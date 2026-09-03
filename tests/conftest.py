@@ -203,3 +203,28 @@ def write_product_spl_pin(
     )
     path.write_text(path.read_text(encoding="utf-8") + block, encoding="utf-8")
     return path
+
+
+# ---------------------------------------------------------------------------
+# Environment isolation
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def forge_env_is_clean(monkeypatch):
+    """No forge configuration reaches a test from the developer's shell.
+
+    Importing the CLI loads the workspace .env, and a workspace pointed at a
+    self-hosted forge (SPLENT_FORGE_HOST and friends) would otherwise make
+    every test that expects the github.com default fail on that machine and
+    nowhere else. Tests that need a forge set it themselves.
+    """
+    for name in (
+        "SPLENT_FORGE_HOST",
+        "SPLENT_FORGE_SSH_HOST",
+        "SPLENT_FORGE_SSH_PORT",
+        "SPLENT_FORGE_API",
+        "SPLENT_FORGE_KIND",
+        "SPLENT_FORGE_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)

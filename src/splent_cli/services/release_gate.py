@@ -42,6 +42,7 @@ import tomllib
 import click
 
 from splent_cli.services import registry
+from splent_cli.utils import forge
 
 
 GITHUB = "github"
@@ -323,25 +324,32 @@ def _is_older(candidate: str, existing: str | None) -> bool:
     return a < b
 
 
+def _forge_label() -> str:
+    """How the forge is named in a refusal: GitHub, or the host it really is."""
+    return "GitHub" if forge.is_github() else forge.host()
+
+
 def _github_error(
     st: ChannelStatus, e: registry.RegistryError, what: str
 ) -> ChannelStatus:
     """Translate a registry failure into a refusal, keeping the causes apart."""
+    label, var = _forge_label(), forge.token_env_name()
     if e.rate_limited or e.status == 429:
         st.rate_limited = True
-        st.summary = f"blocked, GitHub is rate limiting this token (HTTP {e.status})"
+        st.summary = f"blocked, {label} is rate limiting this token (HTTP {e.status})"
         st.hints.append(github_window(None))
         st.hints.append("This is a rate limit, not a credential problem.")
     elif e.status == 401:
-        st.summary = "blocked, GITHUB_TOKEN was rejected (HTTP 401)"
+        st.summary = f"blocked, {var} was rejected (HTTP 401)"
         st.hints.append("The token is invalid, expired or revoked. " + _TOKENS_HINT)
     elif e.status == 403:
-        st.summary = f"blocked, GITHUB_TOKEN is not allowed to {what} (HTTP 403)"
-        st.hints.append("The token needs the 'repo' scope for this repository.")
+        st.summary = f"blocked, {var} is not allowed to {what} (HTTP 403)"
+        scope = "'repo'" if forge.is_github() else "write:repository"
+        st.hints.append(f"The token needs the {scope} scope for this repository.")
     elif e.status is None:
-        st.summary = f"blocked, GitHub could not be reached ({e})"
+        st.summary = f"blocked, {label} could not be reached ({e})"
     else:
-        st.summary = f"blocked, GitHub answered HTTP {e.status} when asked to {what}"
+        st.summary = f"blocked, {label} answered HTTP {e.status} when asked to {what}"
     return st
 
 
@@ -356,7 +364,7 @@ def check_github(
     st = ChannelStatus(GITHUB)
 
     if not token:
-        st.summary = "blocked, GITHUB_TOKEN is not set"
+        st.summary = f"blocked, {forge.token_env_name()} is not set"
         st.hints.append(
             "Without it a push, a tag and a release cannot be verified. " + _TOKENS_HINT
         )
@@ -378,7 +386,9 @@ def check_github(
         return _github_error(st, e, "read the rate limit")
     if limit and limit.get("remaining") == 0:
         st.rate_limited = True
-        st.summary = "blocked, the GitHub API budget for this token is exhausted"
+        st.summary = (
+            f"blocked, the {_forge_label()} API budget for this token is exhausted"
+        )
         st.hints.append(github_window(limit.get("reset")))
         st.hints.append("This is a rate limit, not a credential problem.")
         return st
@@ -773,7 +783,7 @@ def run_gate(
     tag = version if version.startswith("v") else f"v{version}"
 
     if token is None:
-        token = os.getenv("GITHUB_TOKEN")
+        token = registry.github_token()
     if pypi_username is None or pypi_password is None:
         env_user, env_password = pypi_credentials()
         pypi_username = pypi_username or env_user
@@ -993,7 +1003,7 @@ def find_incomplete_release(
         return None
     org, name = repo.split("/", 1)
     if token is None:
-        token = os.getenv("GITHUB_TOKEN")
+        token = registry.github_token()
 
     try:
         tag = registry.latest_semver_tag(org, name, token, strict=strict)
