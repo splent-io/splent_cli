@@ -9,6 +9,7 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils import forge
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import load_toml
 
@@ -33,24 +34,36 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     Asked without cloning, and without ever letting git stop to ask for
     credentials, since a wrong namespace spelling over HTTPS is answered with
     a username prompt rather than an error.
+
+    Each spelling is probed over SSH first and HTTPS after, the order
+    clone() uses, because HTTPS alone is only enough on a forge that serves
+    the repository anonymously. Where the repositories need a login and no
+    token is set, an HTTPS-only probe answered "not tagged" for every
+    feature and blocked product:build on a workspace whose key can read all
+    of them.
     """
-    from splent_cli.utils.git_url import (
-        _non_interactive_env,
-        https_url,
-        namespace_spellings,
-    )
+    from splent_cli.utils.git_url import _non_interactive_env, namespace_spellings
     from splent_cli.utils.proc import run
 
     for spelling in namespace_spellings(namespace):
-        real, _ = https_url(spelling, repo)
-        result = run(
-            ["git", "ls-remote", "--tags", real, f"refs/tags/{tag}"],
-            check=False,
-            capture=True,
-            env=_non_interactive_env(),
-        )
-        if result.returncode == 0 and (result.stdout or "").strip():
-            return True
+        https_real, _ = forge.https_url(spelling, repo)
+        for url in (forge.ssh_url(spelling, repo), https_real):
+            result = run(
+                ["git", "ls-remote", "--tags", url, f"refs/tags/{tag}"],
+                check=False,
+                capture=True,
+                env=_non_interactive_env(),
+            )
+            if result.returncode != 0:
+                # This transport could not reach the repo, so try the next
+                # one before writing the spelling off.
+                continue
+            if (result.stdout or "").strip():
+                return True
+            # The repo answered and has no such tag. The other transport
+            # would reach the same repo and the same answer, so move on to
+            # the next spelling.
+            break
     return False
 
 
@@ -113,7 +126,7 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
                 (
                     short,
                     f"@{version} is on neither channel, not on PyPI and not "
-                    "tagged on GitHub, so the image cannot install it",
+                    f"tagged on {forge.host()}, so the image cannot install it",
                 )
             )
 

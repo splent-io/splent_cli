@@ -644,6 +644,24 @@ def product_build(no_image, skip_preflight):
 
             click.echo(f"\n🐳 Building Docker image: {product}:{version}...")
 
+            # A feature that is not published to PyPI is installed from git
+            # inside the builder stage, and the URL for that is built from the
+            # forge settings. The build sees none of the workspace environment,
+            # so forward whichever of them is configured. The token is
+            # deliberately not forwarded: a build arg is recorded in the image
+            # metadata, so the repositories reached this way must be readable
+            # anonymously.
+            forge_args = []
+            for var in (
+                "SPLENT_FORGE_HOST",
+                "SPLENT_FORGE_SSH_HOST",
+                "SPLENT_FORGE_SSH_PORT",
+                "SPLENT_FORGE_API",
+            ):
+                value = os.getenv(var)
+                if value:
+                    forge_args += ["--build-arg", f"{var}={value}"]
+
             try:
                 subprocess.run(
                     [
@@ -653,6 +671,7 @@ def product_build(no_image, skip_preflight):
                         f"{product}:{version}",
                         "-t",
                         f"{product}:latest",
+                        *forge_args,
                         "-f",
                         dockerfile,
                         workspace,

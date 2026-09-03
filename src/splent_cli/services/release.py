@@ -3,7 +3,7 @@ Shared release pipeline helpers.
 
 Used by feature:release, product:release, release:cli, and release:framework.
 All release commands delegate to these functions instead of reimplementing
-git, PyPI, or GitHub logic.
+git, PyPI, or git host logic.
 """
 
 import os
@@ -15,6 +15,7 @@ import tomllib
 import click
 
 from splent_cli.services import release_gate
+from splent_cli.utils import forge
 from splent_cli.utils.proc import require_tool, run
 
 
@@ -36,10 +37,10 @@ def validate_release_env(
     """
     missing = []
 
-    if require_github and not os.getenv("GITHUB_TOKEN"):
+    if require_github and not forge.token():
         click.secho(
-            "  warn: GITHUB_TOKEN not set, the release gate will refuse the "
-            "GitHub channel",
+            f"  warn: {forge.token_env_name()} not set, the release gate will "
+            "refuse the GitHub channel",
             fg="yellow",
         )
 
@@ -72,17 +73,19 @@ def validate_release_env(
 
 
 def extract_repo(remote_url: str) -> str:
-    """Extract 'org/repo' from a GitHub remote URL (HTTPS or SSH)."""
-    patterns = [
-        r"https://[^@]+@github\.com/(?P<org>[^/]+)/(?P<repo>.+?)(?:\.git)?$",
-        r"https://github\.com/(?P<org>[^/]+)/(?P<repo>.+?)(?:\.git)?$",
-        r"git@github\.com:(?P<org>[^/]+)/(?P<repo>.+?)(?:\.git)?$",
-    ]
-    for pattern in patterns:
-        m = re.match(pattern, remote_url)
-        if m:
-            return f"{m.group('org')}/{m.group('repo')}"
-    raise SystemExit(f"  error: cannot extract GitHub repo from URL: {remote_url}")
+    """Extract 'org/repo' from a git remote URL (HTTPS or SSH).
+
+    The parsing lives in :mod:`splent_cli.utils.forge` and is host-agnostic on
+    purpose: the remotes of a checkout point at whichever forge hosts it, so a
+    per-host pattern rejects every repository the day the host changes.
+    """
+    parsed = forge.parse_remote_url(remote_url)
+    if not parsed:
+        raise SystemExit(
+            f"  error: cannot extract org/repo from the git remote URL: {remote_url}"
+        )
+    org, repo = parsed
+    return f"{org}/{repo}"
 
 
 def get_repo_from_path(cwd: str) -> str:
@@ -98,7 +101,7 @@ def get_repo_from_path(cwd: str) -> str:
     if r.returncode != 0 or not remote_url:
         raise click.ClickException(
             f"  error: no 'origin' remote configured for the repository at {cwd}.\n"
-            "  Add one with: git remote add origin <github-url>"
+            "  Add one with: git remote add origin <repository-url>"
         )
     return extract_repo(remote_url)
 
@@ -165,8 +168,8 @@ def push_main(cwd: str) -> None:
     """Push HEAD to origin/main and verify that origin/main really carries it.
 
     Pushing is not the same as having pushed. A tag whose commit is on no remote
-    branch shows up on GitHub as a release of source nobody can find, and that
-    is what happens when a clean working tree is read as "nothing to do".
+    branch shows up on the git host as a release of source nobody can find, and
+    that is what happens when a clean working tree is read as "nothing to do".
     """
     try:
         subprocess.run(
@@ -368,7 +371,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
 
 
 def release_body(repo: str, tag: str, *, on_pypi: bool = True) -> str:
-    """The Markdown body of a GitHub Release.
+    """The Markdown body of a release on the git host.
 
     When the release does not go to PyPI the body says so, so the asymmetry is
     visible to anyone reading the release instead of only to whoever typed the
@@ -387,11 +390,14 @@ def release_body(repo: str, tag: str, *, on_pypi: bool = True) -> str:
     if on_pypi:
         body += f"### Install\n```\npip install {package}=={version_number}\n```\n"
     else:
+        # 'org/repo' is what web_url() takes apart, and it is the forge that
+        # knows which host the tag can actually be installed from.
+        namespace, _, name = repo.rpartition("/")
         body += (
             "### Install\n"
-            "This version is **not published on PyPI**. It was released to GitHub "
-            "only, on purpose. Install it from this tag.\n"
-            f"```\npip install git+https://github.com/{repo}@{tag}\n```\n"
+            "This version is **not published on PyPI**. It was released on the "
+            "git host only, on purpose. Install it from this tag.\n"
+            f"```\npip install git+{forge.web_url(namespace, name)}@{tag}\n```\n"
         )
     return body
 
@@ -410,7 +416,7 @@ def create_github_release(
     resume_target: str | None = None,
     fatal: bool = True,
 ) -> str | None:
-    """Create a GitHub Release via the API.
+    """Create the release on the git host via its API.
 
     Returns ``None`` on success and the reason on failure. A failure is never
     swallowed: with ``fatal`` it exits non zero, and without it the caller is
@@ -427,8 +433,8 @@ def create_github_release(
         if fatal:
             click.echo()
             click.secho(
-                f"  error: {repo} is now tagged {tag} with no GitHub release. "
-                "The channels have diverged.",
+                f"  error: {repo} is now tagged {tag} with no release on the git "
+                "host. The channels have diverged.",
                 fg="red",
                 bold=True,
             )
@@ -443,7 +449,7 @@ def create_github_release(
         return reason
 
     if not token:
-        return _fail("GITHUB_TOKEN is not set")
+        return _fail(f"{forge.token_env_name()} is not set")
 
     if "/" not in repo:
         return _fail(f"'{repo}' is not an org/repo reference")
@@ -461,7 +467,7 @@ def create_github_release(
             token=token,
         )
     except registry.RegistryError as e:
-        return _fail(f"GitHub could not be reached ({e})")
+        return _fail(f"the git host could not be reached ({e})")
 
     if result.created:
         click.echo(f"  github   release created {result.url or tag}")
@@ -471,20 +477,28 @@ def create_github_release(
         return None
     if result.rate_limited:
         return _fail(
-            f"GitHub is rate limiting this token (HTTP {result.status})",
+            f"the git host is rate limiting this token (HTTP {result.status})",
             extra="This is a rate limit, not a credential problem.",
         )
     if result.status == 401:
         return _fail(
-            "GITHUB_TOKEN was rejected (HTTP 401)",
+            f"{forge.token_env_name()} was rejected (HTTP 401)",
             extra="The token is invalid, expired or revoked.",
         )
     if result.status == 403:
-        return _fail(
-            "GITHUB_TOKEN is not allowed to create releases here (HTTP 403)",
-            extra="The token needs the 'repo' scope for this repository.",
+        # Only GitHub calls the permission a 'repo' scope, so the hint that
+        # names it is the one place this branches on the forge.
+        scope = (
+            "The token needs the 'repo' scope for this repository."
+            if forge.is_github()
+            else "The token needs write access to this repository."
         )
-    return _fail(f"GitHub answered HTTP {result.status}", extra=result.detail)
+        return _fail(
+            f"{forge.token_env_name()} is not allowed to create releases here "
+            "(HTTP 403)",
+            extra=scope,
+        )
+    return _fail(f"the git host answered HTTP {result.status}", extra=result.detail)
 
 
 # ── PyPI ──────────────────────────────────────────────────────────────
@@ -635,8 +649,8 @@ def build_and_upload_pypi(
         target = resume_target or "<name>"
         if diverged:
             click.secho(
-                "  The tag is already pushed, so GitHub and PyPI have DIVERGED for "
-                "this version.",
+                "  The tag is already pushed, so the git host and PyPI have "
+                "DIVERGED for this version.",
                 fg="red",
                 bold=True,
             )
@@ -646,8 +660,8 @@ def build_and_upload_pypi(
             click.echo(f"    splent release:resume {target}")
         else:
             click.secho(
-                "  Nothing was pushed. No tag, no GitHub release, so the channels "
-                "did NOT diverge.",
+                "  Nothing was pushed. No tag, no release on the git host, so the "
+                "channels did NOT diverge.",
                 fg="yellow",
                 bold=True,
             )
@@ -671,11 +685,11 @@ def build_and_upload_pypi(
 
 
 def fetch_latest_tag(org: str, repo_name: str, *, strict: bool = False) -> str | None:
-    """Return the highest semver tag from GitHub, or None.
+    """Return the highest semver tag from the git host, or None.
 
-    Fetches up to 100 tags and sorts by semver (not creation date). With
+    Fetches the repository's tags and sorts by semver (not creation date). With
     ``strict`` a failure raises instead of answering ``None``, so "this repo has
-    no tags" is never manufactured out of "GitHub did not answer".
+    no tags" is never manufactured out of "the git host did not answer".
     """
     from splent_cli.services import registry
 
@@ -685,8 +699,8 @@ def fetch_latest_tag(org: str, repo_name: str, *, strict: bool = False) -> str |
 def local_latest_tag(cwd: str) -> str | None:
     """The highest semver tag in the local clone, or ``None``.
 
-    Local truth the wizard can fall back on when GitHub will not answer. A clone
-    that was ever fetched knows its own tags without the network.
+    Local truth the wizard can fall back on when the git host will not answer. A
+    clone that was ever fetched knows its own tags without the network.
     """
     from splent_cli.services import registry
 
@@ -800,10 +814,11 @@ def semver_wizard(
 ) -> str:
     """Interactive wizard: read the current version, offer bumps, return the choice.
 
-    The current version is the highest of what GitHub reports, what the local
-    clone is tagged with, and what pyproject.toml says. GitHub failing to answer
-    is reported as a failure, never as "no tags found", because the two lead to
-    very different offers and one of them regresses the version permanently.
+    The current version is the highest of what the git host reports, what the
+    local clone is tagged with, and what pyproject.toml says. A host failing to
+    answer is reported as a failure, never as "no tags found", because the two
+    lead to very different offers and one of them regresses the version
+    permanently.
     """
     click.echo()
     click.secho("  Reading the current version...", fg="bright_black")
@@ -825,7 +840,7 @@ def semver_wizard(
 
     if remote_failed:
         click.secho(
-            f"  warn: GitHub would not list the tags of {org}/{repo_name} "
+            f"  warn: the git host would not list the tags of {org}/{repo_name} "
             f"({remote_failed}).",
             fg="yellow",
         )
@@ -861,8 +876,8 @@ def semver_wizard(
         click.echo(f"  Current version: {click.style(current, fg='cyan', bold=True)}")
     else:
         click.secho(
-            "  No tags on GitHub, none locally, and no version in pyproject.toml. "
-            "This is the first release.",
+            "  No tags on the git host, none locally, and no version in "
+            "pyproject.toml. This is the first release.",
             fg="yellow",
         )
         current = "v0.0.0"
@@ -1104,7 +1119,7 @@ def run_release_pipeline(
      6. (optional) pre_commit_hook, e.g. the contract  (local, revertible)
      7. Commit                                         (local, revertible)
      8. Build and upload to PyPI
-     9. Push the branch, the tag, and create the GitHub release
+     9. Push the branch, the tag, and create the release on the git host
     10. (optional) post_pypi_hook, e.g. the snapshot or the Docker image
 
     The order of 8 and 9 is the point. A PyPI version can never be replaced or
@@ -1236,13 +1251,13 @@ def run_release_pipeline(
         failure = create_github_release(
             repo,
             tag,
-            os.getenv("GITHUB_TOKEN"),
+            forge.token(),
             on_pypi=to_pypi,
             resume_target=target,
             fatal=False,
         )
         if failure:
-            failures.append(f"the GitHub release for {tag} ({failure})")
+            failures.append(f"the release for {tag} on the git host ({failure})")
     else:
         create_and_push_tag(path, tag, push=False)
         click.secho(

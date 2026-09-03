@@ -4,6 +4,7 @@ import tomllib
 import click
 import requests
 from splent_cli.services import context, compose
+from splent_cli.utils import forge
 from splent_cli.utils.cache_utils import make_feature_writable
 from splent_cli.utils.proc import run
 from splent_cli.utils.io_utils import load_toml, atomic_write
@@ -62,6 +63,9 @@ def _git_out(path: str, *args) -> subprocess.CompletedProcess:
 def ensure_git_main(path: str, ns_git: str, name: str):
     from splent_cli.utils.git_url import build_git_url
 
+    # build_git_url() resolves the host and transport through the forge module,
+    # so rewriting origin here is also what repoints a checkout cloned from a
+    # previous forge at the one the workspace is configured for now.
     remote_url, _ = build_git_url(ns_git, name)
     r = _git_out(path, "remote", "get-url", "origin")
     if r.returncode == 0:
@@ -193,18 +197,20 @@ def _compile_assets(workspace: str, product_path: str, name: str):
 # =====================================================================
 def _warn_no_push_access(ns_git: str, name: str):
     """Print a warning if the user cannot push to the repo. Non-blocking."""
-    token = os.getenv("GITHUB_TOKEN")
+    token = forge.token()
     if not token:
         return  # no token = can't check, don't nag
 
     headers = {
-        "Accept": "application/vnd.github+json",
+        "Accept": (
+            "application/vnd.github+json" if forge.is_github() else "application/json"
+        ),
         "Authorization": f"token {token}",
         "User-Agent": "splent-cli",
     }
     try:
         resp = requests.get(
-            f"https://api.github.com/repos/{ns_git}/{name}",
+            f"{forge.api_base()}/repos/{ns_git}/{name}",
             headers=headers,
             timeout=5,
         )

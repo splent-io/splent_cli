@@ -1,16 +1,20 @@
 """
 Shared Git URL + clone helpers for SPLENT CLI.
 
+Where the repos live (host, SSH port, token) is not decided here: every URL
+comes from :mod:`splent_cli.utils.forge`, so the same helpers drive github.com
+(the default) or a self-hosted Forgejo on a non-standard SSH port.
+
 Two related concerns live here:
 
 1. clone()  — preferred for fetching feature code into the workspace
    (feature:clone, and therefore product:resolve / product:sync / feature:fork).
    Always tries SSH first and, if SSH cannot reach the repo, falls back to HTTPS
-   (with GITHUB_TOKEN if set, otherwise anonymous). The SSH-vs-HTTPS decision is
-   made PER REPO from the actual clone result — NOT from a global probe.
+   (with the forge token if set, otherwise anonymous). The SSH-vs-HTTPS decision
+   is made PER REPO from the actual clone result — NOT from a global probe.
 
-   Why per-repo and not a global `ssh -T git@github.com` probe: that probe only
-   proves the user can authenticate to GitHub *at all*, not that their key can
+   Why per-repo and not a global `ssh -T git@<forge host>` probe: that probe only
+   proves the user can authenticate to the forge *at all*, not that their key can
    read a specific private repo (e.g. a feature in an org they are not a member
    of). The old global probe made splent commit to SSH and then fail, instead of
    trying HTTPS — exactly the "it worked for me, not for the room" failure mode.
@@ -25,6 +29,7 @@ import subprocess
 
 import click
 
+from splent_cli.utils import forge
 from splent_cli.utils.proc import run
 
 
@@ -34,16 +39,13 @@ from splent_cli.utils.proc import run
 
 
 def ssh_url(namespace: str, repo: str) -> str:
-    return f"git@github.com:{namespace}/{repo}.git"
+    """SSH clone URL for the configured forge."""
+    return forge.ssh_url(namespace, repo)
 
 
 def https_url(namespace: str, repo: str) -> tuple[str, str]:
     """Return (real_url, display_url). display_url never contains the token."""
-    token = os.getenv("GITHUB_TOKEN")
-    display = f"https://github.com/{namespace}/{repo}.git"
-    if token:
-        return f"https://{token}@github.com/{namespace}/{repo}.git", display
-    return display, display
+    return forge.https_url(namespace, repo)
 
 
 def namespace_spellings(namespace: str) -> list[str]:
@@ -128,6 +130,13 @@ def _non_interactive_env() -> dict:
     quickly.
     """
     env = dict(os.environ)
+    # Read git's own errors, not the user's locale. _is_ref_not_found() and
+    # _is_access_or_network() below classify by matching English phrases, so on
+    # a translated git ("No se pudo encontrar la rama remota") a missing tag was
+    # read as an unreachable repo: clone() returned CLONE_FAILED instead of
+    # CLONE_REF_NOT_FOUND and the caller never retried on the default branch.
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_ASKPASS"] = ""
     env["SSH_ASKPASS"] = ""
@@ -169,7 +178,7 @@ def clone(
             cmd += ["--branch", ref]
         cmd += ["--quiet", real_url, dest]
 
-        # Never let git stop and ask. Over HTTPS, GitHub cannot tell a
+        # Never let git stop and ask. Over HTTPS, a forge cannot tell a
         # repository that does not exist from one that is private and
         # unauthenticated, so it answers both with a username prompt. A
         # candidate that is simply the wrong spelling would then hang the
@@ -202,16 +211,16 @@ def clone(
 # ---------------------------------------------------------------------------
 
 # Cache the SSH probe for the lifetime of the process: the probe spawns
-# `ssh -T git@github.com` (up to ~10s when offline) and can otherwise run on
+# `ssh -T git@<forge host>` (up to ~10s when offline) and can otherwise run on
 # every git op. None = not yet probed.
 _ssh_available_cache: bool | None = None
 
 
 def _ssh_available() -> bool:
-    """Check if SSH access to github.com works (key loaded, agent running).
+    """Check if SSH access to the forge works (key loaded, agent running).
 
-    NOTE: this only proves the user can authenticate to GitHub at all, not that
-    they can read a specific private repo. For fetching features prefer
+    NOTE: this only proves the user can authenticate to the forge at all, not
+    that they can read a specific private repo. For fetching features prefer
     ``clone()`` above, which falls back to HTTPS per repo. This helper remains
     for the push-oriented paths (release/unlock) where HTTPS-anonymous is not a
     meaningful fallback.
@@ -220,22 +229,32 @@ def _ssh_available() -> bool:
     if _ssh_available_cache is not None:
         return _ssh_available_cache
 
+    cmd = [
+        "ssh",
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ConnectTimeout=5",
+    ]
+    port = forge.ssh_port()
+    if port is not None:
+        # A forge on a non-default port answers nowhere else: without -p the
+        # probe always fails and every caller silently degrades to HTTPS.
+        cmd += ["-p", str(port)]
+    cmd.append(f"git@{forge.ssh_host()}")
+
     try:
         result = subprocess.run(
-            [
-                "ssh",
-                "-T",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                "ConnectTimeout=5",
-                "git@github.com",
-            ],
+            cmd,
             capture_output=True,
             text=True,
             timeout=10,
         )
-        _ssh_available_cache = "successfully authenticated" in result.stderr.lower()
+        # GitHub greets on stderr, Gitea-compatible forges may greet on either
+        # stream, and both spell the same marker in their banner.
+        banner = f"{result.stderr or ''} {result.stdout or ''}".lower()
+        _ssh_available_cache = "successfully authenticated" in banner
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         _ssh_available_cache = False
 
@@ -253,13 +272,13 @@ def build_git_url(namespace: str, repo: str) -> tuple[str, str]:
         url = ssh_url(namespace, repo)
         return url, url
 
-    token = os.getenv("GITHUB_TOKEN")
-    if token:
+    if forge.token():
         click.secho("  SSH not available — using HTTPS with token.", fg="yellow")
         return https_url(namespace, repo)
 
     click.secho(
-        "  SSH not available and no GITHUB_TOKEN found — using HTTPS (read-only).",
+        f"  SSH not available and no {forge.token_env_name()} found "
+        "— using HTTPS (read-only).",
         fg="yellow",
     )
     return https_url(namespace, repo)
