@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 from pathlib import Path
 import click
@@ -14,6 +15,81 @@ from splent_cli.services import context
 # Test levels in execution order (default = first three)
 TEST_LEVELS = ("unit", "integration", "functional", "e2e", "load")
 DEFAULT_LEVELS = ("unit", "integration", "functional")
+
+
+def _is_product_container() -> bool:
+    """Whether this process already runs inside the product's web container.
+
+    SPLENT_CONTAINER is the explicit answer when set (the CLI container says
+    "cli", product images say "product"); /.dockerenv covers containers older
+    than the variable.
+    """
+    container = os.getenv("SPLENT_CONTAINER")
+    if container:
+        return container != "cli"
+    return os.path.exists("/.dockerenv")
+
+
+def _web_container() -> str:
+    return f"{context.require_app()}_web"
+
+
+def _container_running(name: str) -> bool:
+    result = run(
+        ["docker", "ps", "-q", "-f", f"name=^{name}$"], check=False, capture=True
+    )
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def _delegate_to_web_container(argv: list[str]) -> None:
+    """Re-run this command inside the product's web container, and exit.
+
+    A feature's tests import the feature, and therefore everything it declares
+    as a dependency. Those live in the product's image, never in the CLI's, so
+    running pytest here found the sources on PYTHONPATH and then died on the
+    first third-party import a feature makes. That read as twenty broken tests
+    when the only thing wrong was the interpreter they ran in.
+
+    The web container is also where the product itself runs, so a suite that
+    passes there is a suite that passes where it matters.
+    """
+    name = _web_container()
+    if not _container_running(name):
+        click.secho(
+            f"  {name} is not running, so the tests would run against the CLI's own\n"
+            f"  environment, where the features' dependencies are not installed.\n\n"
+            f"  Start the product first:\n"
+            f"    splent product:up --dev",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    command = " ".join(shlex.quote(a) for a in ["splent", "feature:test", *argv])
+    result = run(
+        [
+            "docker",
+            "exec",
+            "-e",
+            f"SPLENT_APP={context.require_app()}",
+            name,
+            "bash",
+            "-lc",
+            command,
+        ],
+        check=False,
+    )
+    raise SystemExit(result.returncode)
+
+
+def _passthrough_args(feature_ref, keyword, verbose, levels_flags) -> list[str]:
+    """This invocation's arguments, as the container should receive them."""
+    argv = [feature_ref] if feature_ref else []
+    if keyword:
+        argv += ["-k", keyword]
+    if verbose:
+        argv.append("-v")
+    argv += [f"--{flag}" for flag, on in levels_flags if on]
+    return argv
 
 
 def _is_prod_active():
@@ -363,6 +439,18 @@ def feature_test(
         splent feature:test auth --functional  # functional tests for auth
         splent feature:test -k test_login -v   # keyword filter, verbose
     """
+    levels_flags = (
+        ("unit", unit),
+        ("integration", integration),
+        ("functional", functional),
+        ("e2e", e2e),
+        ("load", load),
+    )
+    if not _is_product_container():
+        _delegate_to_web_container(
+            _passthrough_args(feature_ref, keyword, verbose, levels_flags)
+        )
+
     _validate_testing_environment()
 
     levels = _resolve_levels(unit, integration, functional, e2e, load)
