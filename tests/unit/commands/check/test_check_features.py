@@ -157,3 +157,36 @@ class TestCheckFeaturesWithFeature:
         _add_feature_to_pyproject(product_workspace, "splent_io/auth")
         result = runner.invoke(check_features)
         assert "workspace root" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Install state
+# ---------------------------------------------------------------------------
+
+
+class TestCheckFeaturesInstallState:
+    """Features are pip-installed in the product's web container. The CLI
+    container never has them, so check:features (and doctor) used to warn
+    "Not pip-installed" for every feature of a running product."""
+
+    def test_installed_per_the_manifest_is_ok(self, runner, product_workspace):
+        from splent_cli.utils.manifest import set_feature_state
+
+        _add_feature_to_pyproject(product_workspace, "splent_io/auth@v1.0.0")
+        set_feature_state(
+            str(product_workspace / "test_app"),
+            "test_app",
+            "splent_io/auth@v1.0.0",
+            "active",
+            namespace="splent_io",
+            name="auth",
+            version="v1.0.0",
+        )
+        result = runner.invoke(check_features)
+        assert "Installed in the product container (active)" in result.output
+        assert "Not installed" not in result.output
+
+    def test_declared_only_warns(self, runner, product_workspace):
+        _add_feature_to_pyproject(product_workspace, "splent_io/auth@v1.0.0")
+        result = runner.invoke(check_features)
+        assert "Not installed yet (product:derive installs it)" in result.output

@@ -11,6 +11,8 @@ import tomllib
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
+from splent_cli.utils.lifecycle import state_rank
+from splent_cli.utils.manifest import feature_key, get_feature_state
 
 
 def _pkg_installed(name: str) -> bool:
@@ -125,11 +127,17 @@ def check_features():
         else:
             _fail("No symlink in product/features/")
 
-        # 3. Pip install
-        if _pkg_installed(name):
+        # 3. Pip install. Features are installed in the product's web
+        # container, not in the CLI's, so the manifest the install script
+        # updates is what says so. Checking this interpreter alone flagged
+        # every feature of a running product as not installed.
+        state = get_feature_state(product_path, feature_key(org_safe, name, version))
+        if state_rank(state) >= state_rank("installed"):
+            _ok(f"Installed in the product container ({state})")
+        elif _pkg_installed(name):
             _ok("pip installed")
         else:
-            _warn("Not pip-installed (run product:run to install)")
+            _warn("Not installed yet (product:derive installs it)")
 
         # 4. Git state (editable only)
         if not version:
