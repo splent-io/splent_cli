@@ -250,3 +250,16 @@ class TestGiveTreeToItsOwner:
         monkeypatch.setattr(io_utils.os, "lchown", lambda *a: calls.append(a))
         io_utils.give_tree_to_its_owner(tmp_path)
         assert calls == []
+
+
+class TestBackupFileOwner:
+    def test_backup_gets_the_owner_of_the_file_it_backs_up(self, tmp_path, monkeypatch):
+        target = tmp_path / "model.uvl"
+        target.write_text("x")
+        st = target.stat()
+        calls = []
+        monkeypatch.setattr(io_utils.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(io_utils.os, "chown", lambda p, u, g: calls.append((u, g)))
+        bak = io_utils.backup_file(target)
+        assert bak.read_text() == "x"
+        assert calls == [(st.st_uid, st.st_gid)]

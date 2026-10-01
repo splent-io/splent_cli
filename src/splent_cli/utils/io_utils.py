@@ -61,6 +61,15 @@ def backup_file(path: str | os.PathLike, suffix: str = ".bak") -> Path | None:
         return None
     bak = p.with_name(p.name + suffix)
     bak.write_bytes(p.read_bytes())
+    # Same owner as the file it backs up: the CLI runs as root in its
+    # container, and a root-owned .bak next to the user's file is one they
+    # cannot remove from the host.
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        try:
+            st = p.stat()
+            os.chown(bak, st.st_uid, st.st_gid)
+        except OSError:
+            pass
     return bak
 
 
