@@ -1,5 +1,5 @@
 """
-feature:release — Release a feature: bump version, tag, publish to GitHub/PyPI, and snapshot.
+feature:release — Release a feature: bump version, tag, publish to the git forge and PyPI, and snapshot.
 """
 
 import os
@@ -950,7 +950,7 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
 
 @click.command(
     "feature:release",
-    short_help="Release a feature: bump version, tag, publish to GitHub/PyPI, and snapshot.",
+    short_help="Release a feature: bump version, tag, publish to the forge/PyPI, and snapshot.",
 )
 @click.argument("feature_ref")
 @click.argument("version", required=False, default=None)
@@ -963,12 +963,12 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
 @click.option(
     "--no-pypi",
     is_flag=True,
-    help="Publish to GitHub only. The feature will NOT exist on PyPI for this version.",
+    help="Publish to the git forge only. The feature will NOT exist on PyPI for this version.",
 )
 @click.option(
     "--no-github",
     is_flag=True,
-    help="Publish to PyPI only. Nothing at all is pushed to GitHub for this version.",
+    help="Publish to PyPI only. Nothing at all is pushed to the git forge for this version.",
 )
 @click.option(
     "--allow-unfinished",

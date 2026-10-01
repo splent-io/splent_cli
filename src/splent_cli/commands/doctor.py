@@ -110,10 +110,10 @@ def doctor(fast):
       Environment   — Python, env vars, pyproject, Docker, infrastructure
       Product       — product health, feature cache/symlinks, feature status
       Services      — containers, database migrations
-      Credentials   — GitHub and PyPI tokens (skipped with --fast)
+      Credentials   — git forge and PyPI tokens (skipped with --fast)
 
     \b
-    Use --fast to skip network checks (GitHub, PyPI) and database checks.
+    Use --fast to skip network checks (git forge, PyPI) and database checks.
 
     \b
     For full product validation (UVL + contracts + imports), run:
