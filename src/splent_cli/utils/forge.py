@@ -7,8 +7,10 @@ single place that answers "which forge, at which host, over which transport",
 so a self-hosted Forgejo (or Gitea) drives the same CLI with no per-command
 patch and no per-product workaround.
 
-GitHub stays the default, so an unconfigured workspace behaves exactly as
-before. Point the CLI somewhere else with:
+The project's own forge, git.splent.io, is the default: the splent-io
+organisation on github.com is no longer reachable, so an unconfigured
+workspace has to land where the features actually live. Point the CLI
+somewhere else (github.com included) with:
 
     SPLENT_FORGE_HOST=git.example.org      # web + https host
     SPLENT_FORGE_SSH_HOST=git.example.org  # defaults to SPLENT_FORGE_HOST
@@ -30,6 +32,11 @@ import re
 GITHUB_HOST = "github.com"
 GITHUB_API = "https://api.github.com"
 
+# Where splent-io's features, framework and CLI live. Its SSH endpoint is not
+# on 22, so the port is part of the default rather than left to each user.
+DEFAULT_HOST = "git.splent.io"
+DEFAULT_SSH_PORT = 2223
+
 KIND_GITHUB = "github"
 KIND_FORGEJO = "forgejo"
 
@@ -41,7 +48,7 @@ KIND_FORGEJO = "forgejo"
 
 def host() -> str:
     """The forge's web/HTTPS host, e.g. ``github.com`` or ``git.example.org``."""
-    return os.getenv("SPLENT_FORGE_HOST") or GITHUB_HOST
+    return os.getenv("SPLENT_FORGE_HOST") or DEFAULT_HOST
 
 
 def ssh_host() -> str:
@@ -57,7 +64,7 @@ def ssh_port() -> int | None:
     """
     raw = os.getenv("SPLENT_FORGE_SSH_PORT")
     if not raw:
-        return None
+        return DEFAULT_SSH_PORT if ssh_host() == DEFAULT_HOST else None
     try:
         port = int(raw)
     except ValueError:

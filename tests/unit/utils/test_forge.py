@@ -2,9 +2,10 @@
 
 Two properties matter more than any individual case.
 
-The first is that GitHub stays the default. SPLENT ran against github.com for its
-whole life and an unconfigured workspace must not notice this module exists, so
-every builder is asserted against its historical output with no env set.
+The first is that github.com, when configured, behaves exactly as it always
+did. SPLENT ran against it for its whole life, so every builder is asserted
+against its historical output with SPLENT_FORGE_HOST=github.com. The default
+is git.splent.io now, and TestDefaultForge covers that.
 
 The second is that a remote URL parses no matter how it is spelled. The release
 pipeline used to carry three github-only regexes, and a migrated checkout whose
@@ -33,6 +34,7 @@ def clean_env(monkeypatch):
     """No forge configuration leaks in from the developer's shell or a .env."""
     for name in FORGE_VARS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "github.com")
 
 
 @pytest.fixture
@@ -43,11 +45,11 @@ def forgejo(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# GitHub remains the default
+# github.com, when configured, keeps its historical shapes
 # ---------------------------------------------------------------------------
 
 
-def test_defaults_to_github():
+def test_github_when_configured():
     assert forge.host() == "github.com"
     assert forge.ssh_host() == "github.com"
     assert forge.ssh_port() is None
@@ -156,7 +158,7 @@ def test_github_token_remains_a_fallback(monkeypatch):
 
 def test_token_hint_names_the_variable_that_fits_the_forge(monkeypatch, forgejo):
     assert forge.token_env_name() == "SPLENT_FORGE_TOKEN"
-    monkeypatch.delenv("SPLENT_FORGE_HOST")
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "github.com")
     assert forge.token_env_name() == "GITHUB_TOKEN"
 
 
@@ -194,3 +196,26 @@ def test_parse_remote_url_handles_every_spelling(url):
 @pytest.mark.parametrize("url", ["", "not a url", "https://github.com/onlyorg"])
 def test_parse_remote_url_rejects_what_it_cannot_read(url):
     assert forge.parse_remote_url(url) is None
+
+
+class TestDefaultForge:
+    """An unconfigured workspace talks to git.splent.io, where splent-io lives."""
+
+    def test_the_default_host_is_git_splent_io(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        assert forge.host() == "git.splent.io"
+        assert not forge.is_github()
+        assert forge.api_base() == "https://git.splent.io/api/v1"
+
+    def test_the_default_host_brings_its_ssh_port(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        assert forge.ssh_port() == 2223
+
+    def test_another_host_keeps_port_22(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        assert forge.ssh_port() is None
+
+    def test_an_explicit_port_wins(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "22")
+        assert forge.ssh_port() is None

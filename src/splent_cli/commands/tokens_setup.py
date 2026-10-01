@@ -34,6 +34,7 @@ def tokens():
         click.echo("    4. Copy the token (shown only once)")
         click.echo()
         click.secho("  Add to your .env:", fg="bright_black")
+        click.echo("    GITHUB_USER=<your github.com username>")
         click.echo(f"    {forge.token_env_name()}=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxx")
     else:
         # Forgejo and Gitea keep tokens under Applications, and their scopes are
@@ -46,6 +47,9 @@ def tokens():
         click.echo("    4. Copy the token (shown only once)")
         click.echo()
         click.secho("  Add to your .env:", fg="bright_black")
+        # check:github refuses to go on without it, whatever the forge; the
+        # variable keeps its historical name.
+        click.echo(f"    GITHUB_USER=<your {forge.host()} username>")
         click.echo(
             f"    {forge.token_env_name()}=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         )

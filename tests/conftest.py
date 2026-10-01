@@ -228,3 +228,7 @@ def forge_env_is_clean(monkeypatch):
         "SPLENT_FORGE_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
+    # The suite was written against github.com and most tests assert its URL
+    # shapes. Pinning it here keeps them meaningful now that the default is
+    # git.splent.io; tests of the default clear it themselves.
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "github.com")

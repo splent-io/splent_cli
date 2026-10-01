@@ -8,6 +8,8 @@ import sys
 import click
 import importlib.metadata
 
+from splent_cli.utils import forge
+
 
 def _pkg_version(name: str) -> str | None:
     try:
@@ -88,11 +90,12 @@ def check_env():
             f"CLI={'?' if not cli_v else cli_v} / Framework={'?' if not fw_v else fw_v}"
         )
 
-    # Credentials
-    if os.getenv("GITHUB_TOKEN"):
-        _ok("GITHUB_TOKEN set")
+    # Credentials. The forge token is named after the forge in use: asking for
+    # GITHUB_TOKEN on a git.splent.io workspace sent people to the wrong place.
+    if forge.token():
+        _ok(f"{forge.token_env_name()} set ({forge.host()})")
     else:
-        _warn("GITHUB_TOKEN not set")
+        _warn(f"{forge.token_env_name()} not set ({forge.host()})")
 
     if os.getenv("TWINE_PASSWORD") or os.getenv("PYPI_TOKEN"):
         _ok("PyPI token set")

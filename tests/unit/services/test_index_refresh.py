@@ -83,3 +83,45 @@ def test_the_target_repository_can_be_pointed_elsewhere(monkeypatch):
     """A private org runs its own index, so the target is configurable."""
     monkeypatch.setattr(index_refresh, "INDEX_REPO", "acme/their_index")
     assert "acme/their_index" in index_refresh._api_url()
+
+
+class TestOnTheDefaultForge:
+    """git.splent.io is the default forge, so its token is the one asked for.
+
+    1.23.0 still defaulted to github.com, and spl:publish told a user with no
+    token "no GITHUB_TOKEN, so the marketplace index was not asked to rebuild".
+    """
+
+    @pytest.fixture(autouse=True)
+    def _default_forge(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    def test_without_a_token_it_names_the_forge_token(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            index_refresh.urllib.request,
+            "urlopen",
+            lambda *a, **k: pytest.fail("no token means no request"),
+        )
+        assert index_refresh.request_rebuild() is False
+        out = capsys.readouterr().out
+        assert "no SPLENT_FORGE_TOKEN" in out
+        assert "GITHUB" not in out.upper()
+
+    @pytest.mark.parametrize("var", ["SPLENT_FORGE_TOKEN", "GITHUB_TOKEN"])
+    def test_the_forge_token_is_used_and_github_token_is_a_fallback(
+        self, monkeypatch, var
+    ):
+        monkeypatch.setenv(var, "t")
+        seen = {}
+
+        def fake_urlopen(request, timeout=None):
+            seen["url"] = request.full_url
+            seen["auth"] = request.headers.get("Authorization")
+            return _Response(204)
+
+        monkeypatch.setattr(index_refresh.urllib.request, "urlopen", fake_urlopen)
+        assert index_refresh.request_rebuild(quiet=True) is True
+        assert seen["url"].startswith("https://git.splent.io/api/v1/repos/")
+        assert seen["auth"] == "token t"
