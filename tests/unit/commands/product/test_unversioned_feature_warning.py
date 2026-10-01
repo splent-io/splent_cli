@@ -114,16 +114,30 @@ class TestTheTemplatesAgreeWithTheMessages:
         assert "product:resolve" in text
 
     def test_the_install_script_really_only_installs_from_a_local_path(self):
-        """The claim in the header has to match the only pip call in the file."""
+        """The claim in the header has to match every pip call in the file.
+
+        pip runs inside a pip_install helper that forwards its arguments, so
+        the check is on the helper's call sites: each passes -e paths only.
+        """
         text = (TEMPLATES / "product_00_install_features.sh.j2").read_text()
-        pip_calls = [
+        code = [
             line.strip()
             for line in text.splitlines()
-            if "pip install" in line and not line.strip().startswith("#")
+            if not line.strip().startswith("#")
         ]
+        pip_calls = [line for line in code if "pip install" in line]
         assert pip_calls, "no pip install in the install script"
         for call in pip_calls:
-            assert " -e " in call, call
+            assert '"$@"' in call, call
+        helper_calls = [
+            line
+            for line in code
+            if line.startswith(("pip_install ", "if pip_install "))
+        ]
+        assert helper_calls, "the pip_install helper is never called"
+        for call in helper_calls:
+            assert "-e " in call or "editable_args" in call, call
+        assert 'editable_args+=(-e "$path")' in text
 
     def test_the_prod_dockerfile_says_it_is_the_only_install_in_the_image(self):
         text = (TEMPLATES / "product_Dockerfile.prod.j2").read_text()

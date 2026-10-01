@@ -31,21 +31,22 @@ RUN pip install --no-cache-dir "setuptools>=80.3.1" wheel
 # the framework on the same footing and is why a product could run stale
 # framework code under an unchanged version number.
 #
-# Only what pip needs is copied. The whole directories carried files that
+# Only each project's metadata is copied, never its source. The dev compose
+# mounts the workspace over /workspace, and the editable installs point at
+# src/ through a path entry, so the code the container runs is always the
+# mounted one. Copying whole directories (or even src/) carried files that
 # change on every run (bytecode caches, the product's manifest and .env,
 # node_modules), so each derive rebuilt every layer from here on and a restart
-# took minutes. Dockerfile.{{ product_name }}.dev.dockerignore keeps the caches
-# inside src/ out as well.
+# took minutes. Now only a change to a pyproject.toml rebuilds anything.
 COPY splent_framework/pyproject.toml splent_framework/README.md splent_framework/LICENSE splent_framework/
-COPY splent_framework/src/ splent_framework/src/
 COPY splent_cli/pyproject.toml splent_cli/README.md splent_cli/LICENSE splent_cli/
-COPY splent_cli/src/ splent_cli/src/
 # splent_framework[dev] brings pytest: feature:test and product:test run it
 # inside this container, and nothing else in the image installs it.
-RUN pip install --no-cache-dir -e "./splent_framework[dev]" -e ./splent_cli
+RUN mkdir -p splent_framework/src splent_cli/src \
+    && pip install --no-cache-dir -e "./splent_framework[dev]" -e ./splent_cli
 
 COPY {{ product_name }}/pyproject.toml {{ product_name }}/README.md {{ product_name }}/LICENSE {{ product_name }}/
-COPY {{ product_name }}/src/ {{ product_name }}/src/
-RUN pip install --no-cache-dir -e "./{{ product_name }}[dev]"
+RUN mkdir -p {{ product_name }}/src \
+    && pip install --no-cache-dir -e "./{{ product_name }}[dev]"
 
 EXPOSE 5000
