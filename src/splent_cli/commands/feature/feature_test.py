@@ -41,6 +41,9 @@ def _container_running(name: str) -> bool:
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+_PASSTHROUGH_ENV = ("PYTEST_ADDOPTS", "PYTHONDONTWRITEBYTECODE")
+
+
 def _delegate_to_web_container(argv: list[str]) -> None:
     """Re-run this command inside the product's web container, and exit.
 
@@ -65,12 +68,21 @@ def _delegate_to_web_container(argv: list[str]) -> None:
         raise SystemExit(1)
 
     command = " ".join(shlex.quote(a) for a in ["splent", "feature:test", *argv])
+    # What the caller set for pytest and Python has to reach them, in the
+    # container. feature:release --dry-run relies on it to leave no cache and
+    # no bytecode behind in the feature it rehearses.
+    passthrough = []
+    for var in _PASSTHROUGH_ENV:
+        value = os.environ.get(var)
+        if value:
+            passthrough += ["-e", f"{var}={value}"]
     result = run(
         [
             "docker",
             "exec",
             "-e",
             f"SPLENT_APP={context.require_app()}",
+            *passthrough,
             name,
             "bash",
             "-lc",

@@ -1,0 +1,563 @@
+"""feature:release --dry-run: rehearse a release without changing anything.
+
+A dry run goes through every step a real release takes before its first
+irreversible one, and then stops:
+
+  * the version, read and bumped exactly as the wizard does it, never written
+  * the git state the release commit, tag and push would start from
+  * the channel gate, with the same read-only calls the real gate makes
+    (who the forge token belongs to, whether the repository accepts a push,
+    whether PyPI accepts the credentials and the name, the new-project budget)
+  * the lint and tests gate
+  * the contract and the package, both produced in a temporary copy of the
+    feature, so the artifacts built are the ones a real run would upload
+
+It then prints what a real run would do, step by step, and which of those
+steps would be refused today. It never writes to the feature directory, never
+runs a git command that changes anything, and never pushes, tags or uploads.
+Where the real pipeline stops at the first refusal, the rehearsal records it
+and carries on, so one run lists everything that stands in the way.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+import click
+
+from splent_cli.services import registry, release, release_gate
+from splent_cli.utils import forge
+
+
+# What a copy of the feature leaves behind: version control, previous builds
+# and caches. None of it is part of what `python -m build` packages.
+_COPY_IGNORE = shutil.ignore_patterns(
+    ".git",
+    "dist",
+    "build",
+    "*.egg-info",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    ".ruff_cache",
+)
+
+
+@dataclasses.dataclass
+class Rehearsal:
+    """What the dry run found. ``blockers`` is what a real run would stop on."""
+
+    blockers: list[str] = dataclasses.field(default_factory=list)
+    plan: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    artifacts: list[str] = dataclasses.field(default_factory=list)
+
+    def block(self, reason: str) -> None:
+        self.blockers.append(reason)
+
+    def step(self, label: str, text: str) -> None:
+        self.plan.append((label, text))
+
+
+def _line(label: str, text: str, **style) -> None:
+    click.secho(f"  {label:<9}{text}", **style)
+
+
+def _hint(text: str) -> None:
+    click.secho(f"           {text}", fg="bright_black")
+
+
+def _git(path: str, *args: str) -> subprocess.CompletedProcess:
+    # --no-optional-locks: a plain `git status` refreshes .git/index, which is
+    # a write. A rehearsal only reads.
+    return subprocess.run(
+        ["git", "--no-optional-locks", *args],
+        cwd=path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+# ── Git ───────────────────────────────────────────────────────────────
+
+
+@dataclasses.dataclass
+class GitState:
+    is_repo: bool = False
+    origin: str | None = None
+    repo: str | None = None
+    dirty: list[str] = dataclasses.field(default_factory=list)
+    tag_here: bool = False
+    tag_elsewhere: bool = False
+
+
+def read_git_state(path: str, tag: str) -> GitState:
+    """Where the release commit, tag and push would start from. Read only."""
+    state = GitState()
+    top = _git(path, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(
+        path
+    ):
+        return state
+    state.is_repo = True
+
+    origin = _git(path, "config", "--get", "remote.origin.url")
+    if origin.returncode == 0 and origin.stdout.strip():
+        state.origin = origin.stdout.strip()
+        parsed = forge.parse_remote_url(state.origin)
+        if parsed:
+            state.repo = "/".join(parsed)
+
+    status = _git(path, "status", "--porcelain")
+    state.dirty = [line for line in status.stdout.splitlines() if line.strip()]
+
+    if release.local_tag_exists(path, tag):
+        if release.head_is_at_tag(path, tag):
+            state.tag_here = True
+        else:
+            state.tag_elsewhere = True
+    return state
+
+
+def _check_git(r: Rehearsal, state: GitState, tag: str, fallback_repo: str) -> None:
+    if not state.is_repo:
+        _line("git", "not a git repository of its own", fg="red")
+        _hint(
+            "A release commits the version bump, tags it and pushes both. "
+            "Initialise it with git init, commit, and add the forge repository "
+            "as origin."
+        )
+        r.block("the feature is not a git repository")
+        return
+    if not state.origin:
+        _line("git", "no 'origin' remote", fg="red")
+        _hint(
+            "The release pushes main and the tag to origin. Add it with: "
+            f"git remote add origin {forge.ssh_url(*fallback_repo.split('/', 1))}"
+        )
+        r.block("the repository has no 'origin' remote")
+    elif not state.repo:
+        _line("git", f"origin is not a forge repository URL: {state.origin}", fg="red")
+        r.block("origin does not name an org/repo on a forge")
+    else:
+        _line("git", f"origin is {state.repo}", fg="green")
+
+    if state.dirty:
+        _line(
+            "git",
+            f"{len(state.dirty)} uncommitted change(s), the release commit would "
+            "include them all",
+            fg="yellow",
+        )
+        for entry in state.dirty[:10]:
+            _hint(entry)
+        if len(state.dirty) > 10:
+            _hint(f"... and {len(state.dirty) - 10} more")
+    else:
+        _line("git", "working tree clean", fg="green")
+
+    if state.tag_elsewhere:
+        _line("git", f"{tag} already exists locally on another commit", fg="red")
+        _hint("A real run refuses to reuse it. Release a new version instead.")
+        r.block(f"{tag} already exists locally and points at another commit")
+    elif state.tag_here:
+        _line("git", f"{tag} already exists locally at HEAD, it would be kept")
+
+
+# ── Channels ──────────────────────────────────────────────────────────
+
+
+def _check_channels(
+    r: Rehearsal, *, repo: str, package: str, version: str, channels
+) -> release_gate.GateReport:
+    """The real gate, plus what can still be said when a credential is missing."""
+    report = release_gate.run_gate(
+        repo=repo, package=package, version=version, channels=channels, deep=True
+    )
+    release_gate.render(report, header=False)
+
+    if report.unfinished and not report.unfinished_allowed:
+        r.block(
+            f"the previous release never finished ({report.unfinished.description})"
+        )
+    for st in report.blocked:
+        r.block(f"{st.label}: {st.summary.removeprefix('blocked, ')}")
+
+    org, _, name = repo.partition("/")
+    fst = report.forge
+    if fst is not None and fst.blocked and not forge.token():
+        # No token, so the gate could not ask anything. Whether the repository
+        # exists is still public knowledge on a forge that serves it.
+        try:
+            exists = registry.fetch_repo(org, name, None) is not None
+        except registry.RegistryError:
+            exists = None
+        if exists is True:
+            _hint(f"{repo} exists on {forge.host()} and can be read anonymously.")
+        elif exists is False:
+            _hint(
+                f"{repo} is not on {forge.host()}, or not visible without a token. "
+                "A real release needs it to exist and your token to push to it."
+            )
+
+    pst = report.pypi
+    if pst is not None and pst.blocked and not all(release_gate.pypi_credentials()):
+        # Without credentials the gate stops before asking about the name, and
+        # the name is the part a reader most needs to know about.
+        try:
+            taken = registry.pypi_project_exists(package)
+        except registry.RegistryError as e:
+            _hint(f"PyPI would not say whether {package} exists ({e}).")
+        else:
+            if taken:
+                _hint(
+                    f"{package} already exists on PyPI. Only its owners can upload "
+                    "a new version. To publish your own, give it a name of your "
+                    "own in [project].name."
+                )
+            else:
+                _hint(
+                    f"{package} is free on PyPI. A first upload would create the "
+                    "project, permanently, under the account that uploads it."
+                )
+    if pst is not None and (
+        pst.new_project or (pst.blocked and not pst.project_exists)
+    ):
+        from splent_cli.services import pypi_quota
+
+        quota = pypi_quota.check()
+        if not quota.allowed:
+            _hint(
+                f"New-project budget: {quota.reason}. The next creation fits at "
+                f"{pypi_quota.format_at(time.time() + quota.wait)}."
+            )
+    return report
+
+
+# ── Lint and tests ────────────────────────────────────────────────────
+
+
+def _check_lint_and_tests(r: Rehearsal, name: str, path: str) -> None:
+    """The real gate's lint and tests, both run even when the first one fails."""
+    click.echo()
+    click.secho("  Pre-release checks (lint + tests)", bold=True)
+    # Left to themselves, ruff writes a .ruff_cache, pytest a .pytest_cache
+    # and Python the bytecode of every module the tests import, all of it in
+    # the feature directory. A rehearsal writes nothing there.
+    quiet_env = {
+        "RUFF_NO_CACHE": "true",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTEST_ADDOPTS": (
+            os.environ.get("PYTEST_ADDOPTS", "") + " -p no:cacheprovider"
+        ).strip(),
+    }
+    previous = {k: os.environ.get(k) for k in quiet_env}
+    os.environ.update(quiet_env)
+    try:
+        click.echo("  checks   ruff (lint + format)...")
+        if release._lint_path(path):
+            click.secho("  checks   lint OK", fg="green")
+        else:
+            click.secho(
+                "  checks   lint FAILED, a real run would stop here "
+                "(try `splent lint --fix`)",
+                fg="red",
+            )
+            r.block("lint failed")
+        click.echo("  checks   tests...")
+        if release._test_entity("feature", name, path):
+            click.secho("  checks   tests OK", fg="green")
+        else:
+            click.secho("  checks   tests FAILED, a real run would stop here", fg="red")
+            r.block("tests failed")
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+# ── Contract and package, built in a copy ─────────────────────────────
+
+
+def _set_version(pyproject_path: str, version: str) -> None:
+    with open(pyproject_path, encoding="utf-8") as f:
+        content = f.read()
+    content = re.sub(
+        r'(?m)^version\s*=\s*["\'].*?["\']', f'version = "{version}"', content
+    )
+    with open(pyproject_path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def _contract_section(text: str) -> str:
+    m = re.search(r"^# ── Feature Contract\b", text, re.MULTILINE) or re.search(
+        r"^\[tool\.splent\.contract\b", text, re.MULTILINE
+    )
+    return text[m.start() :] if m else ""
+
+
+def _wheel_metadata(wheel: str) -> dict[str, str]:
+    try:
+        with zipfile.ZipFile(wheel) as zf:
+            meta = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
+            text = zf.read(meta).decode("utf-8", errors="replace")
+    except (OSError, StopIteration, zipfile.BadZipFile):
+        return {}
+    fields = {}
+    for line in text.splitlines():
+        if not line.strip():
+            break
+        key, _, value = line.partition(":")
+        fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def _build_in_copy(
+    r: Rehearsal,
+    *,
+    path: str,
+    namespace: str,
+    feature_name: str,
+    package: str,
+    version: str,
+) -> None:
+    """Write the version and the contract into a copy and build the package there."""
+    from splent_cli.commands.feature.feature_contract import update_contract
+
+    tmp = tempfile.mkdtemp(prefix="splent-dry-run-")
+    try:
+        copy = os.path.join(tmp, os.path.basename(path.rstrip(os.sep)))
+        shutil.copytree(path, copy, ignore=_COPY_IGNORE, symlinks=True)
+        pyproject = os.path.join(copy, "pyproject.toml")
+
+        with open(pyproject, encoding="utf-8") as f:
+            before = f.read()
+        _set_version(pyproject, version)
+        try:
+            update_contract(copy, namespace, feature_name)
+        except Exception as e:  # the real run would crash on the same thing
+            _line("contract", f"could not be inferred ({e})", fg="red")
+            r.block("the contract could not be inferred from the source")
+        else:
+            with open(pyproject, encoding="utf-8") as f:
+                after = f.read()
+            if _contract_section(before) == _contract_section(after):
+                _line("contract", "up to date with the source", fg="green")
+            else:
+                _line(
+                    "contract",
+                    "out of date, a real run would rewrite it in pyproject.toml",
+                    fg="yellow",
+                )
+                _hint(f"Review it first with: splent feature:contract {feature_name}")
+
+        click.echo("  build    building the package in a temporary copy...")
+        out_dir = os.path.join(tmp, "dist")
+        built = subprocess.run(
+            [sys.executable, "-m", "build", "--outdir", out_dir, copy],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if built.returncode != 0:
+            tail = [
+                line
+                for line in (built.stderr or built.stdout or "").splitlines()
+                if line.strip()
+            ][-6:]
+            _line("build", "FAILED, a real run would stop here", fg="red")
+            for line in tail:
+                _hint(line)
+            r.block("the package does not build")
+            return
+
+        files = sorted(glob.glob(os.path.join(out_dir, "*")))
+        for f in files:
+            r.artifacts.append(os.path.basename(f))
+            _line(
+                "build",
+                f"{os.path.basename(f)}  ({os.path.getsize(f) / 1024:.1f} KiB)",
+                fg="green",
+            )
+        wheels = [f for f in files if f.endswith(".whl")]
+        if wheels:
+            meta = _wheel_metadata(wheels[0])
+            got_name, got_version = meta.get("Name"), meta.get("Version")
+            if _canonical(got_name) != _canonical(package) or got_version != version:
+                _line(
+                    "build",
+                    f"the wheel says {got_name} {got_version}, expected "
+                    f"{package} {version}",
+                    fg="red",
+                )
+                r.block("the built package does not carry the expected name/version")
+
+        if shutil.which("twine") or _has_module("twine"):
+            checked = subprocess.run(
+                [sys.executable, "-m", "twine", "check", "--strict", *files],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if checked.returncode == 0:
+                _line("build", "twine check passed, PyPI would accept the metadata")
+            else:
+                _line("build", "twine check found problems:", fg="yellow")
+                for line in (checked.stdout + checked.stderr).splitlines()[-6:]:
+                    if line.strip():
+                        _hint(line.strip())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _canonical(name: str | None) -> str:
+    return re.sub(r"[-_.]+", "-", (name or "")).lower()
+
+
+def _has_module(name: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None
+
+
+# ── The rehearsal ─────────────────────────────────────────────────────
+
+
+def rehearse_feature_release(
+    *,
+    feature_path: str,
+    namespace: str,
+    feature_name: str,
+    version: str,
+    repo: str,
+    git_state: GitState,
+    channels,
+    skip_checks: bool,
+    workspace: str,
+    product: str | None,
+    attach: bool,
+) -> Rehearsal:
+    """Run everything up to the first irreversible step, and print the plan."""
+    r = Rehearsal()
+    normalized = version.lstrip("v")
+    tag = f"v{normalized}"
+    pyproject = os.path.join(feature_path, "pyproject.toml")
+    package = release.read_project_name(pyproject) or feature_name
+    current = release.read_project_version(pyproject)
+    to_pypi = release_gate.PYPI in channels
+    to_forge = release_gate.FORGE in channels
+
+    click.echo()
+    click.secho(
+        f"  Rehearsing the release of {namespace}/{feature_name} {tag}", bold=True
+    )
+
+    click.echo()
+    click.secho("  Git", bold=True)
+    _check_git(r, git_state, tag, repo)
+
+    click.echo()
+    click.secho("  Release gate (channels), read-only", bold=True)
+    _check_channels(
+        r, repo=repo, package=package, version=normalized, channels=channels
+    )
+
+    if skip_checks:
+        click.echo()
+        click.secho(
+            "  WARNING  skipping the lint and tests gate (--skip-checks).",
+            fg="yellow",
+        )
+    else:
+        _check_lint_and_tests(r, f"{namespace}/{feature_name}", feature_path)
+
+    click.echo()
+    click.secho("  Contract and package (in a temporary copy)", bold=True)
+    _build_in_copy(
+        r,
+        path=feature_path,
+        namespace=namespace,
+        feature_name=feature_name,
+        package=package,
+        version=normalized,
+    )
+
+    # ── What a real run would do ──────────────────────────────────────
+    from splent_cli.utils.feature_utils import normalize_namespace
+
+    r.step(
+        "version",
+        f"{current or 'none'} -> {normalized} in [project].version of pyproject.toml",
+    )
+    r.step("contract", "refreshed from the source in pyproject.toml")
+    r.step(
+        "commit",
+        f'"chore: release {namespace}/{feature_name} to {tag}", locally'
+        + (
+            f", with {len(git_state.dirty)} uncommitted change(s)"
+            if git_state.dirty
+            else ""
+        ),
+    )
+    if to_pypi:
+        files = ", ".join(r.artifacts) if r.artifacts else "the built package"
+        r.step("pypi", f"upload {package} {normalized} to PyPI ({files}), permanent")
+    else:
+        r.step("pypi", "nothing, the PyPI channel is off for this release")
+    if to_forge:
+        r.step("forge", f"push main to {forge.web_url(*repo.split('/', 1))}")
+        r.step("tag", f"create {tag} and push it to origin")
+        r.step("release", f"create the release {tag} on {forge.host()}")
+        r.step(
+            "snapshot",
+            os.path.join(
+                ".splent_cache",
+                "features",
+                normalize_namespace(namespace),
+                f"{feature_name}@{tag}",
+            )
+            + " (read-only clone of the tag)",
+        )
+    else:
+        r.step("tag", f"create {tag} locally, nothing is pushed (the forge is off)")
+    if product:
+        how = "pin" if attach else "ask whether to pin"
+        r.step(
+            "attach",
+            f"{how} {feature_name}@{tag} in {product}/pyproject.toml",
+        )
+
+    click.echo()
+    click.secho("  A real release would", bold=True)
+    for label, text in r.plan:
+        _line(label, text)
+
+    click.echo()
+    click.secho(
+        "  Dry run. Nothing was changed: no file, no commit, no tag, nothing "
+        "pushed or uploaded.",
+        fg="cyan",
+    )
+    if r.blockers:
+        click.secho("  A real release would be refused right now:", fg="red", bold=True)
+        for reason in r.blockers:
+            click.secho(f"    - {reason}", fg="red")
+    else:
+        click.secho(
+            f"  Ready. The same command without --dry-run would release {tag}.",
+            fg="green",
+            bold=True,
+        )
+    click.echo()
+    return r

@@ -954,7 +954,23 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
 )
 @click.argument("feature_ref")
 @click.argument("version", required=False, default=None)
-@click.option("--attach", is_flag=True)
+@click.option(
+    "--bump",
+    type=click.Choice(release.BUMP_TYPES),
+    default=None,
+    help="Bump the current version instead of asking (patch, minor or major).",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Rehearse the release: version, gates, lint, tests and build, then stop "
+    "before changing anything and print what a real run would do.",
+)
+@click.option(
+    "--attach",
+    is_flag=True,
+    help="Pin the released version in the active product without asking.",
+)
 @click.option(
     "--skip-checks",
     is_flag=True,
@@ -982,6 +998,8 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
 def feature_release(
     feature_ref,
     version,
+    bump,
+    dry_run,
     attach,
     skip_checks,
     no_pypi,
@@ -993,14 +1011,47 @@ def feature_release(
     no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
 
+    if version and bump:
+        raise click.UsageError("Pass either a VERSION or --bump, not both.")
+
     feature_path, namespace, feature_name = resolve_feature_path(feature_ref, workspace)
     ns_github = namespace.replace("_", "-")
 
     channels = release.resolve_channels(
         feature_path, no_forge=no_forge, no_pypi=no_pypi
     )
+
+    if dry_run:
+        _dry_run(
+            feature_path=feature_path,
+            namespace=namespace,
+            feature_name=feature_name,
+            version=version,
+            bump=bump,
+            channels=channels,
+            no_forge=no_forge,
+            no_pypi=no_pypi,
+            skip_checks=skip_checks,
+            attach=attach,
+            workspace=workspace,
+        )
+        return
+
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
+    if not version and bump:
+        version = release.next_version(
+            ns_github,
+            feature_name,
+            bump,
+            package=release.read_project_name(
+                os.path.join(feature_path, "pyproject.toml")
+            )
+            or feature_name,
+            channels=channels,
+            resume_target=feature_name,
+            path=feature_path,
+        )
     if not version:
         version = release.semver_wizard(
             ns_github,
@@ -1059,6 +1110,95 @@ def feature_release(
         click.echo("  attach   linking to product...")
         ctx = click.get_current_context()
         ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
+
+
+def _dry_run(
+    *,
+    feature_path,
+    namespace,
+    feature_name,
+    version,
+    bump,
+    channels,
+    no_forge,
+    no_pypi,
+    skip_checks,
+    attach,
+    workspace,
+):
+    """feature:release --dry-run. Changes nothing, exits 1 if a real run would stop."""
+    import sys
+
+    from splent_cli.services import release_dry_run
+
+    click.echo()
+    click.secho(
+        "  DRY RUN  nothing will be written, committed, tagged, pushed or uploaded.",
+        fg="cyan",
+        bold=True,
+    )
+    if no_forge or no_pypi:
+        off = "the forge" if no_forge else "PyPI"
+        click.secho(
+            f"  {off} is turned off for this rehearsal, as it would be for the "
+            "real run.",
+            fg="yellow",
+        )
+    if not channels:
+        click.secho("  error: that leaves no channel at all.", fg="red")
+        raise SystemExit(1)
+
+    # The tags, the gate and the plan are about the repository the release
+    # would push to, which is origin. Before there is one, it is the repository
+    # the reference names.
+    probe = release_dry_run.read_git_state(feature_path, "v0.0.0")
+    repo = probe.repo or f"{namespace.replace('_', '-')}/{feature_name}"
+    org, repo_name = repo.split("/", 1)
+
+    if not version:
+        if bump:
+            # The unfinished-release check is the gate's job in a rehearsal,
+            # where it is reported instead of stopping everything.
+            version = release.next_version(
+                org, repo_name, bump, path=feature_path, guard=False
+            )
+        elif sys.stdin.isatty():
+            version = release.semver_wizard(
+                org,
+                repo_name,
+                package=release.read_project_name(
+                    os.path.join(feature_path, "pyproject.toml")
+                )
+                or feature_name,
+                channels=channels,
+                resume_target=feature_name,
+                path=feature_path,
+            )
+        else:
+            raise click.UsageError(
+                "Nobody can answer the version wizard here. Pass the version "
+                "(e.g. v1.0.0) or --bump patch|minor|major."
+            )
+
+    tag = f"v{version.lstrip('v')}"
+    git_state = release_dry_run.read_git_state(feature_path, tag)
+    product = os.getenv("SPLENT_APP") or None
+
+    rehearsal = release_dry_run.rehearse_feature_release(
+        feature_path=feature_path,
+        namespace=namespace,
+        feature_name=feature_name,
+        version=version,
+        repo=repo,
+        git_state=git_state,
+        channels=channels,
+        skip_checks=skip_checks,
+        workspace=workspace,
+        product=product,
+        attach=attach,
+    )
+    if rehearsal.blockers:
+        raise SystemExit(1)
 
 
 cli_command = feature_release

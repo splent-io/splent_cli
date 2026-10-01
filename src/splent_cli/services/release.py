@@ -874,22 +874,16 @@ def guard_incomplete_release(
     raise SystemExit(1)
 
 
-def semver_wizard(
-    org: str,
-    repo_name: str,
-    package: str | None = None,
-    *,
-    channels=None,
-    resume_target: str | None = None,
-    path: str | None = None,
-) -> str:
-    """Interactive wizard: read the current version, offer bumps, return the choice.
+def read_current_version(
+    org: str, repo_name: str, path: str | None = None
+) -> str | None:
+    """The version this package is at now, or ``None`` before its first release.
 
-    The current version is the highest of what the git host reports, what the
-    local clone is tagged with, and what pyproject.toml says. A host failing to
-    answer is reported as a failure, never as "no tags found", because the two
-    lead to very different offers and one of them regresses the version
-    permanently.
+    The highest of what the git host reports, what the local clone is tagged
+    with, and what pyproject.toml says. A host failing to answer is reported
+    as a failure, never as "no tags found", because the two lead to very
+    different offers and one of them regresses the version permanently. When
+    nothing at all is known after such a failure it refuses rather than guess.
     """
     click.echo()
     click.secho("  Reading the current version...", fg="bright_black")
@@ -933,6 +927,69 @@ def semver_wizard(
                 fg="yellow",
             )
             raise SystemExit(1)
+    return current
+
+
+BUMP_TYPES = ("patch", "minor", "major")
+
+
+def next_version(
+    org: str,
+    repo_name: str,
+    bump_type: str,
+    package: str | None = None,
+    *,
+    channels=None,
+    resume_target: str | None = None,
+    path: str | None = None,
+    guard: bool = True,
+) -> str:
+    """The wizard without the questions: read the current version and bump it.
+
+    For scripts, CI and dry runs, where nobody is there to pick from a menu.
+    The current version is read exactly as the wizard reads it.
+    """
+    if bump_type not in BUMP_TYPES:
+        raise click.ClickException(
+            f"Unknown bump '{bump_type}', expected one of {', '.join(BUMP_TYPES)}"
+        )
+    current = read_current_version(org, repo_name, path)
+    if guard and package:
+        guard_incomplete_release(
+            org,
+            repo_name,
+            package,
+            channels=channels,
+            resume_target=resume_target,
+        )
+    if current:
+        click.echo(f"  Current version: {click.style(current, fg='cyan', bold=True)}")
+    else:
+        click.secho(
+            "  No tags on the git host, none locally, and no version in "
+            "pyproject.toml. This is the first release.",
+            fg="yellow",
+        )
+        current = "v0.0.0"
+    chosen = bump(current, bump_type)
+    click.echo(f"  {bump_type} bump: {click.style(chosen, fg='cyan', bold=True)}")
+    return chosen
+
+
+def semver_wizard(
+    org: str,
+    repo_name: str,
+    package: str | None = None,
+    *,
+    channels=None,
+    resume_target: str | None = None,
+    path: str | None = None,
+) -> str:
+    """Interactive wizard: read the current version, offer bumps, return the choice.
+
+    The current version comes from :func:`read_current_version`.
+    """
+    current = read_current_version(org, repo_name, path)
 
     if package:
         guard_incomplete_release(
