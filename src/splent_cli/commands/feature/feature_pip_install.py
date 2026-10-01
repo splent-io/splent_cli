@@ -28,6 +28,10 @@ Three things about this are worth stating plainly rather than discovering:
   * the summary says which features came from which channel. An image built
     from git tags is reproducible, but you should know that is what you have.
 
+A feature published on PyPI under a name of its own (its [project].name is
+not its directory name) is listed in [tool.splent.distributions], which
+feature:attach writes, and is installed by that name.
+
 Example:
     splent-io/splent_feature_auth@v1.2.7  ->  pip install splent_feature_auth==1.2.7
                                           ->  or git+https://github.com/…@v1.2.7
@@ -41,6 +45,7 @@ import click
 import tomllib
 
 from splent_cli.services import context
+from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.git_url import https_url, namespace_spellings
 from splent_cli.utils.proc import run
 
@@ -100,7 +105,9 @@ def _pypi_does_not_have_it(output: str) -> bool:
     )
 
 
-def _git_candidates(namespace: str, name: str, ref: str) -> list[tuple[str, str]]:
+def _git_candidates(
+    namespace: str, name: str, ref: str, dist: str | None = None
+) -> list[tuple[str, str]]:
     """Ordered (real, display) pip requirements for the tag, one per spelling.
 
     The entry carries the Python namespace (``splent_io``) while the repo
@@ -110,7 +117,9 @@ def _git_candidates(namespace: str, name: str, ref: str) -> list[tuple[str, str]
     candidates = []
     for spelling in namespace_spellings(namespace):
         real, display = https_url(spelling, name)
-        candidates.append((f"{name} @ git+{real}@{ref}", f"git+{display}@{ref}"))
+        candidates.append(
+            (f"{dist or name} @ git+{real}@{ref}", f"git+{display}@{ref}")
+        )
     return candidates
 
 
@@ -190,7 +199,8 @@ def feature_pip_install(pypi_only):
     from_git = []
     for entry in features:
         namespace, name, version, ref = _parse_feature_entry(entry)
-        spec = f"{name}=={version}" if version else name
+        dist = feature_distribution(data, name)
+        spec = f"{dist}=={version}" if version else dist
         if not version:
             unpinned.append(name)
 
@@ -216,7 +226,7 @@ def feature_pip_install(pypi_only):
             fg="yellow",
         )
         git_output = ""
-        for real_spec, display_spec in _git_candidates(namespace, name, ref):
+        for real_spec, display_spec in _git_candidates(namespace, name, ref, dist):
             ok, git_output = _pip_install(real_spec)
             if ok:
                 click.echo(f"  ok {display_spec}")

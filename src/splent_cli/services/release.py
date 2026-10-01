@@ -374,7 +374,9 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
 # ── GitHub release ────────────────────────────────────────────────────
 
 
-def release_body(repo: str, tag: str, *, on_pypi: bool = True) -> str:
+def release_body(
+    repo: str, tag: str, *, on_pypi: bool = True, package: str | None = None
+) -> str:
     """The Markdown body of a release on the git host.
 
     When the release does not go to PyPI the body says so, so the asymmetry is
@@ -382,7 +384,9 @@ def release_body(repo: str, tag: str, *, on_pypi: bool = True) -> str:
     flag.
     """
     version_number = tag.lstrip("v")
-    package = repo.split("/")[-1]
+    # The PyPI name, which is the repository name unless [project].name says
+    # otherwise (a release under a name of one's own).
+    package = package or repo.split("/")[-1]
     body = (
         f"## {tag}\n\n"
         f"Automated release by **SPLENT**.\n\n"
@@ -419,6 +423,7 @@ def create_github_release(
     on_pypi: bool = True,
     resume_target: str | None = None,
     fatal: bool = True,
+    package: str | None = None,
 ) -> str | None:
     """Create the release on the git host via its API.
 
@@ -467,7 +472,7 @@ def create_github_release(
             name,
             tag=tag,
             name=f"Release {tag}",
-            body=release_body(repo, tag, on_pypi=on_pypi),
+            body=release_body(repo, tag, on_pypi=on_pypi, package=package),
             token=token,
         )
     except registry.RegistryError as e:
@@ -1460,6 +1465,7 @@ def run_release_pipeline(
             on_pypi=to_pypi,
             resume_target=target,
             fatal=False,
+            package=package,
         )
         if failure:
             failures.append(f"the release for {tag} on the git host ({failure})")

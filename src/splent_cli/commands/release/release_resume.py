@@ -362,6 +362,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
             on_pypi=release_gate.PYPI in channels,
             resume_target=target,
             fatal=False,
+            package=package,
         )
         if failure:
             failures.append(f"the release for {tag} on the forge ({failure})")
@@ -378,7 +379,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
         )
 
         namespace, feature_name = label.split("/", 1)
-        create_versioned_snapshot(namespace, feature_name, tag, workspace)
+        create_versioned_snapshot(namespace, feature_name, tag, workspace, repo=repo)
 
     click.echo()
     if failures or stuck:

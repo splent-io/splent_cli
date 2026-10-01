@@ -5,6 +5,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
     drop_feature_entries,
+    set_feature_distribution,
     find_feature_entries,
     normalize_namespace,
     parse_feature_entry,
@@ -109,6 +110,8 @@ def feature_remove(feature_name, namespace, env_scope, force):
     remaining = find_feature_entries(data, feature_name, namespace=org_safe)
 
     if removed:
+        if not remaining:
+            set_feature_distribution(data, feature_name, None)
         atomic_write(pyproject_path, tomli_w.dumps(data))
         for features_key, _ in removed:
             click.echo(f"  {short} removed from {features_key}")

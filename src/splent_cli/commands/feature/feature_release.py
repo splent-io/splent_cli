@@ -896,16 +896,25 @@ def _remove_snapshot_dir(path: str) -> None:
     shutil.rmtree(path, onerror=_on_rm_error)
 
 
-def create_versioned_snapshot(namespace, feature_name, version, workspace):
+def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=None):
+    """Clone the released tag into the cache, read-only.
+
+    ``repo`` is the ``org/name`` the tag was pushed to, which is origin. It is
+    not always the reference's namespace: a release of one's own of
+    splent_feature_notes lives under one's own account on the forge while the
+    package keeps its splent_io namespace.
+    """
     namespace_fs = normalize_namespace(namespace)
-    org_github = namespace.replace("_", "-")
+    org_github, repo_name = (
+        repo.split("/", 1) if repo else (namespace.replace("_", "-"), feature_name)
+    )
 
     cache_root = os.path.join(workspace, ".splent_cache", "features", namespace_fs)
     snapshot_path = os.path.join(cache_root, f"{feature_name}@{version}")
 
     from splent_cli.utils.git_url import build_git_url
 
-    clone_url, display_url = build_git_url(org_github, feature_name)
+    clone_url, display_url = build_git_url(org_github, repo_name)
 
     click.echo(f"  snapshot cloning {feature_name}@{version}...")
 
@@ -1078,7 +1087,13 @@ def feature_release(
     def _post_pypi(path, ver):
         _compile_before_release(feature_name)
         if release_gate.FORGE in channels:
-            create_versioned_snapshot(namespace, feature_name, tag, workspace)
+            create_versioned_snapshot(
+                namespace,
+                feature_name,
+                tag,
+                workspace,
+                repo=release.get_repo_from_path(path),
+            )
         else:
             # The snapshot is a clone of the tag from the forge, and with the
             # forge channel off the tag never left this machine.

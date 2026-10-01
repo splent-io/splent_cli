@@ -9,6 +9,7 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     read_feature_list,
     remove_feature_link,
+    set_feature_distribution,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml, atomic_write
@@ -108,6 +109,8 @@ def feature_detach(feature_identifier, version, force):
             changed = True
 
     if changed:
+        # Back to the editable checkout, which is never installed from PyPI.
+        set_feature_distribution(data, feature_name, None)
         atomic_write(pyproject_path, tomli_w.dumps(data))
 
     click.echo(f"  {short}@{version} removed from pyproject.toml")

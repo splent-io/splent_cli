@@ -427,3 +427,66 @@ def write_features_to_data(
     if key == "features":
         opt_deps = data.get("project", {}).get("optional-dependencies", {})
         opt_deps.pop("features", None)
+
+
+# ── PyPI distribution names ───────────────────────────────────────────
+#
+# A feature's PyPI name is usually its directory name, but it does not have
+# to be: someone publishing their own release of splent_feature_notes needs a
+# PyPI name nobody else owns (splent-feature-notes-alice), while the import
+# package, the pin and everything else keep saying splent_feature_notes. The
+# product records the exception in [tool.splent.distributions], which
+# feature:attach fills from the pinned version's [project].name, and which the
+# production image reads to install the feature from PyPI by that name.
+
+DISTRIBUTIONS_KEY = "distributions"
+
+
+def _canonical_dist(name: str) -> str:
+    import re
+
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def feature_distribution(data: dict, feature_name: str) -> str:
+    """The name PyPI knows *feature_name* by, in a product's parsed pyproject."""
+    table = data.get("tool", {}).get("splent", {}).get(DISTRIBUTIONS_KEY) or {}
+    name = table.get(feature_name) if isinstance(table, dict) else None
+    return name.strip() if isinstance(name, str) and name.strip() else feature_name
+
+
+def set_feature_distribution(
+    data: dict, feature_name: str, distribution: str | None
+) -> bool:
+    """Record (or forget) a feature's PyPI name in a parsed pyproject.
+
+    Only a name that differs from the feature's own is stored. Returns whether
+    anything changed.
+    """
+    splent = data.setdefault("tool", {}).setdefault("splent", {})
+    table = splent.get(DISTRIBUTIONS_KEY)
+    if not isinstance(table, dict):
+        table = {}
+    before = dict(table)
+    if distribution and _canonical_dist(distribution) != _canonical_dist(feature_name):
+        table[feature_name] = distribution
+    else:
+        table.pop(feature_name, None)
+    if table:
+        splent[DISTRIBUTIONS_KEY] = table
+    else:
+        splent.pop(DISTRIBUTIONS_KEY, None)
+    return table != before
+
+
+def read_project_name(feature_dir: str) -> str | None:
+    """``[project].name`` of the feature checked out at *feature_dir*."""
+    import tomllib
+
+    try:
+        with open(os.path.join(feature_dir, "pyproject.toml"), "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    name = data.get("project", {}).get("name")
+    return name if isinstance(name, str) and name.strip() else None

@@ -10,7 +10,9 @@ from splent_cli.utils.feature_utils import (
     product_namespace_spelling,
     prune_feature_links,
     read_feature_list,
+    read_project_name,
     remove_feature_link,
+    set_feature_distribution,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml, atomic_write
@@ -146,6 +148,18 @@ def feature_attach(feature_identifier, version, env_scope):
         atomic_write(pyproject_path, tomli_w.dumps(data))
         scope_label = f" ({env_scope} only)" if env_scope else ""
         click.echo(f"  {short}@{version} attached{scope_label}")
+
+    # ── PyPI name, when it is not the feature's own ──────────────────
+    # The production image installs pinned features from PyPI, so it has to
+    # know the name this version was published under. A release under a name
+    # of one's own (splent-feature-notes-alice) keeps the import package, and
+    # this pin, as splent_feature_notes.
+    distribution = read_project_name(versioned_dir)
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    if set_feature_distribution(data, feature_name, distribution):
+        atomic_write(pyproject_path, tomli_w.dumps(data))
+        if distribution and distribution != feature_name:
+            click.echo(f"  pypi     {short} is published on PyPI as {distribution}")
 
     # ── Create/update symlink ─────────────────────────────────────────
     product_features_dir = os.path.join(product_path, "features", namespace_fs)

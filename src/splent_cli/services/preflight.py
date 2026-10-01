@@ -10,7 +10,10 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils import forge
-from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.feature_utils import (
+    feature_distribution,
+    read_features_from_data,
+)
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -114,7 +117,8 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
 
         version = name.split("@")[1]
 
-        if _check_pypi_exists(bare_name, version):
+        # Under the name it was published as, which is not always its own.
+        if _check_pypi_exists(feature_distribution(data, bare_name), version):
             continue
 
         # Not on PyPI. The tag is the other half of the same release, so the
