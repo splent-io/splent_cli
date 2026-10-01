@@ -1,6 +1,6 @@
 """The release gate: prove every channel accepts a publication BEFORE mutating.
 
-A release publishes to GitHub and PyPI, and a product also publishes a Docker
+A release publishes to the git forge and PyPI, and a product also publishes a Docker
 image. A refusal discovered halfway through leaves those channels permanently
 out of step: a tag that no package on PyPI corresponds to, or a version on PyPI
 whose source nobody can find.
@@ -8,7 +8,7 @@ whose source nobody can find.
 This module answers, for one specific repository, package version and image,
 the only question that prevents that:
 
-    will GitHub accept a push, a tag and a release, will PyPI accept this
+    will the forge accept a push, a tag and a release, will PyPI accept this
     upload, and will Docker Hub accept this image, right now?
 
 Every answer is one of three things and never anything else:
@@ -30,7 +30,7 @@ project is always reported as unproven and paced from the local ledger in
 :mod:`splent_cli.services.pypi_quota`.
 
 All network access goes through :mod:`splent_cli.services.registry`, the single
-GitHub, PyPI and Docker Hub boundary. Nothing here publishes anything.
+forge, PyPI and Docker Hub boundary. Nothing here publishes anything.
 """
 
 from __future__ import annotations
@@ -46,16 +46,22 @@ from splent_cli.services import registry
 from splent_cli.utils import forge
 
 
-GITHUB = "github"
+FORGE = "forge"
 PYPI = "pypi"
 DOCKER = "docker"
 
+# The forge channel was called "github" while the features lived on GitHub.
+# The constant stays importable and the name stays readable, so a package
+# that declares channels = ["github"] keeps publishing exactly where it did.
+GITHUB = FORGE
+CHANNEL_ALIASES = {"github": FORGE}
+
 # Every channel the pipeline knows how to publish to, in the order they are
 # reported. Docker Hub only applies to products, so it is never a default.
-ALL_CHANNELS: tuple[str, ...] = (GITHUB, PYPI, DOCKER)
-DEFAULT_CHANNELS: tuple[str, ...] = (GITHUB, PYPI)
+ALL_CHANNELS: tuple[str, ...] = (FORGE, PYPI, DOCKER)
+DEFAULT_CHANNELS: tuple[str, ...] = (FORGE, PYPI)
 
-_LABELS = {GITHUB: "github", PYPI: "pypi", DOCKER: "docker"}
+_LABELS = {FORGE: "forge", PYPI: "pypi", DOCKER: "docker"}
 
 _TOKENS_HINT = "Run 'splent tokens:setup' for instructions on obtaining tokens."
 
@@ -82,9 +88,9 @@ class ChannelStatus:
     Channel specific facts are carried so callers (notably ``release:resume``)
     do not have to ask the same questions a second time:
 
-    github
+    forge
         ``tag_exists``       ``refs/tags/<tag>`` is already on the remote
-        ``already_published`` a GitHub Release already exists for the tag
+        ``already_published`` a release already exists on the forge for the tag
     pypi
         ``project_exists``   the project already exists on PyPI
         ``new_project``      this upload would create the project
@@ -132,8 +138,11 @@ class GateReport:
         return None
 
     @property
-    def github(self) -> ChannelStatus | None:
-        return self.of(GITHUB)
+    def forge(self) -> ChannelStatus | None:
+        return self.of(FORGE)
+
+    # The name the forge channel had while it was GitHub.
+    github = forge
 
     @property
     def pypi(self) -> ChannelStatus | None:
@@ -176,8 +185,14 @@ def normalize_channels(channels) -> tuple[str, ...]:
     """Keep only known channel names, in canonical order, without duplicates."""
     if channels is None:
         return DEFAULT_CHANNELS
-    wanted = {str(c).strip().lower() for c in channels}
+    wanted = {canonical_channel(c) for c in channels}
     return tuple(c for c in ALL_CHANNELS if c in wanted)
+
+
+def canonical_channel(name) -> str:
+    """The current name of a channel, reading the old ``github`` as ``forge``."""
+    key = str(name).strip().lower()
+    return CHANNEL_ALIASES.get(key, key)
 
 
 _RELEASE_KEYS = {"channels"}
@@ -190,12 +205,13 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
     it once in its own pyproject::
 
         [tool.splent.release]
-        channels = ["github"]
+        channels = ["forge"]
 
-    Silence means the default (GitHub and PyPI). Anything that is present but
+    ``"github"``, the name the channel had before, is read as ``"forge"``.
+    Silence means the default (the forge and PyPI). Anything that is present but
     unusable raises :class:`ChannelDeclarationError` instead of falling back:
     a misspelled channel name or a misspelled key would otherwise publish to
-    PyPI a package whose author asked for GitHub only, and that cannot be undone.
+    PyPI a package whose author asked for the forge only, and that cannot be undone.
     """
     try:
         with open(pyproject_path, "rb") as f:
@@ -227,7 +243,7 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
     if not isinstance(raw, list):
         raise ChannelDeclarationError(
             "[tool.splent.release] channels must be a list, for example "
-            'channels = ["github"]'
+            'channels = ["forge"]'
         )
     if not raw:
         raise ChannelDeclarationError(
@@ -235,7 +251,7 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
             "publish nowhere. Remove the key to publish to the default channels."
         )
     normalized = normalize_channels(raw)
-    unrecognized = sorted({str(c).strip().lower() for c in raw} - set(ALL_CHANNELS))
+    unrecognized = sorted({canonical_channel(c) for c in raw} - set(ALL_CHANNELS))
     if unrecognized:
         raise ChannelDeclarationError(
             "[tool.splent.release] channels names an unknown channel: "
@@ -304,7 +320,7 @@ def pypi_window(retry_after: str | None) -> str:
     )
 
 
-# ── GitHub channel ────────────────────────────────────────────────────
+# ── Forge channel ─────────────────────────────────────────────────────
 
 
 def semver_key(version: str | None) -> tuple[int, int, int] | None:
@@ -362,7 +378,7 @@ def check_github(
     resume: bool = False,
 ) -> ChannelStatus:
     """Establish that *repo* will accept a push, the tag *tag*, and a release."""
-    st = ChannelStatus(GITHUB)
+    st = ChannelStatus(FORGE)
 
     if not token:
         st.summary = f"blocked, {forge.token_env_name()} is not set"
@@ -370,7 +386,7 @@ def check_github(
             "Without it a push, a tag and a release cannot be verified. " + _TOKENS_HINT
         )
         st.hints.append(
-            "To publish to PyPI only, re-run with --no-github (explicit, one channel)."
+            "To publish to PyPI only, re-run with --no-forge (explicit, one channel)."
         )
         return st
 
@@ -512,7 +528,7 @@ def check_pypi(
         st.summary = "blocked, PyPI credentials are not set"
         st.hints.append("Missing " + ", ".join(missing) + ". " + _TOKENS_HINT)
         st.hints.append(
-            "To publish to GitHub only, re-run with --no-pypi (explicit, one channel)."
+            "To publish to the forge only, re-run with --no-pypi (explicit, one channel)."
         )
         return st
 
@@ -825,7 +841,7 @@ def run_gate(
             skipped.summary = "SKIPPED on purpose, this release does not publish here"
             report.statuses.append(skipped)
             continue
-        if channel == GITHUB:
+        if channel == FORGE:
             report.statuses.append(check_github(repo, tag, token=token, resume=resume))
         elif channel == PYPI:
             report.statuses.append(
@@ -853,7 +869,7 @@ def run_gate(
     # burned. It is checked here, in the gate, so it applies to every path,
     # including the one that passes the version on the command line and never
     # opens the wizard.
-    if not resume and GITHUB in enabled and (report.github and report.github.ok):
+    if not resume and FORGE in enabled and (report.forge and report.forge.ok):
         try:
             report.unfinished = find_incomplete_release(
                 repo,
@@ -864,7 +880,7 @@ def run_gate(
                 skip_tag=tag,
             )
         except registry.RegistryError as e:
-            st = report.github
+            st = report.forge
             st.ok = False
             st.summary = (
                 f"blocked, could not tell whether the previous release finished ({e})"
@@ -1040,10 +1056,10 @@ def find_incomplete_release(
         ):
             missing.append("PyPI")
         if (
-            GITHUB in enabled
+            FORGE in enabled
             and registry.github_release_by_tag(org, name, tag, token) is None
         ):
-            missing.append("the GitHub release")
+            missing.append("the release on the forge")
     except registry.RegistryError:
         if strict:
             raise

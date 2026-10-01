@@ -127,7 +127,7 @@ class TestCheckGitHub:
         assert st.blocked is True
         assert "github_token" in _text(st)
         # The escape hatch is offered, never taken silently.
-        assert "--no-github" in _text(st)
+        assert "--no-forge" in _text(st)
 
     def test_401_is_credentials_never_rate_limit(self, gh, monkeypatch):
         def _raise(token):
@@ -709,7 +709,7 @@ class TestRefuse:
         out = capsys.readouterr().out
         assert "pypi is RATE LIMITED" in out
         # The 401 is named as a different problem, in the same breath.
-        assert "github is a different problem" in out
+        assert "forge is a different problem" in out
         assert "waiting will not fix it" in out
         # And it is never described as fine.
         assert "The credentials are fine, the channel" not in out
@@ -764,7 +764,12 @@ class TestDeclaredChannels:
 
     def test_github_only_declaration(self, tmp_path):
         path = self._write(tmp_path, '\n[tool.splent.release]\nchannels = ["github"]\n')
-        assert release_gate.declared_channels(path) == ("github",)
+        # The old name of the forge channel is still read, as the forge.
+        assert release_gate.declared_channels(path) == ("forge",)
+
+    def test_forge_only_declaration(self, tmp_path):
+        path = self._write(tmp_path, '\n[tool.splent.release]\nchannels = ["forge"]\n')
+        assert release_gate.declared_channels(path) == ("forge",)
 
     def test_a_misspelled_channel_is_an_error_not_a_silent_default(self, tmp_path):
         """Falling back to both would publish a private package to PyPI forever."""
@@ -791,7 +796,7 @@ class TestDeclaredChannels:
 
     def test_normalize_keeps_canonical_order(self):
         assert release_gate.normalize_channels(["pypi", "github"]) == (
-            "github",
+            "forge",
             "pypi",
         )
 
@@ -883,7 +888,7 @@ class TestFindIncompleteRelease:
         )
         found = release_gate.find_incomplete_release("org/repo", "pkg")
         assert found is not None
-        assert found.missing == ["the GitHub release"]
+        assert found.missing == ["the release on the forge"]
 
     def test_fully_published_is_not_incomplete(self, monkeypatch):
         monkeypatch.setattr(

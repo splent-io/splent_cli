@@ -27,7 +27,8 @@ def validate_release_env(
     *,
     require_pypi: bool = True,
     require_docker: bool = False,
-    require_github: bool = True,
+    require_forge: bool = True,
+    require_github: bool | None = None,
 ):
     """Check that the required credentials are present in the environment.
 
@@ -37,11 +38,13 @@ def validate_release_env(
     mutation and refuses instead of warning.
     """
     missing = []
+    if require_github is not None:
+        require_forge = require_github
 
-    if require_github and not forge.token():
+    if require_forge and not forge.token():
         click.secho(
             f"  warn: {forge.token_env_name()} not set, the release gate will "
-            "refuse the GitHub channel",
+            "refuse the forge channel",
             fg="yellow",
         )
 
@@ -348,7 +351,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
 
         if not push:
             click.secho(
-                f"  tag      {tag} kept LOCAL, github is off for this release",
+                f"  tag      {tag} kept LOCAL, the forge is off for this release",
                 fg="yellow",
             )
             return tag
@@ -428,7 +431,7 @@ def create_github_release(
     target = resume_target or repo.split("/")[-1]
 
     def _fail(reason: str, *, extra: str = "") -> str:
-        click.secho(f"  github   release FAILED, {reason}", fg="red")
+        click.secho(f"  forge    release FAILED, {reason}", fg="red")
         if extra:
             click.secho(f"           {extra}", fg="bright_black")
         if fatal:
@@ -471,10 +474,10 @@ def create_github_release(
         return _fail(f"the git host could not be reached ({e})")
 
     if result.created:
-        click.echo(f"  github   release created {result.url or tag}")
+        click.echo(f"  forge    release created {result.url or tag}")
         return None
     if result.already_exists:
-        click.secho(f"  github   release for {tag} already exists, kept", fg="yellow")
+        click.secho(f"  forge    release for {tag} already exists, kept", fg="yellow")
         return None
     if result.rate_limited:
         return _fail(
@@ -1088,12 +1091,46 @@ def run_pre_release_checks(kind: str, name: str, path: str) -> None:
 # ── Orchestrator ──────────────────────────────────────────────────────
 
 
+def no_forge_option(help_text: str):
+    """``--no-forge``, plus the hidden ``--no-github`` it replaces.
+
+    The forge channel was called "github" while the features lived there, and
+    scripts that pass ``--no-github`` keep working: it means ``--no-forge``,
+    and saying so is :func:`no_forge_requested`'s job.
+    """
+
+    def decorator(fn):
+        fn = click.option(
+            "--no-github",
+            "no_github",
+            is_flag=True,
+            hidden=True,
+            help="Deprecated name of --no-forge.",
+        )(fn)
+        return click.option("--no-forge", "no_forge", is_flag=True, help=help_text)(fn)
+
+    return decorator
+
+
+def no_forge_requested(no_forge: bool, no_github: bool) -> bool:
+    """Whether the forge is off for this run, noting the deprecated spelling."""
+    if no_github:
+        click.secho(
+            "  note: --no-github is now --no-forge. The old name still works, "
+            "and will be removed in a future version.",
+            fg="yellow",
+            err=True,
+        )
+    return bool(no_forge or no_github)
+
+
 def resolve_channels(
     path: str,
     *,
-    no_github: bool = False,
+    no_forge: bool = False,
     no_pypi: bool = False,
     extra=(),
+    no_github: bool = False,
 ):
     """The channels this release publishes to.
 
@@ -1118,14 +1155,21 @@ def resolve_channels(
     for channel in extra:
         if channel not in channels:
             channels.append(channel)
-    if no_github and release_gate.GITHUB in channels:
-        channels.remove(release_gate.GITHUB)
+    channels = [release_gate.canonical_channel(c) for c in channels]
+    if (no_forge or no_github) and release_gate.FORGE in channels:
+        channels.remove(release_gate.FORGE)
     if no_pypi and release_gate.PYPI in channels:
         channels.remove(release_gate.PYPI)
     return release_gate.normalize_channels(channels)
 
 
-def confirm_single_channel(channels, *, no_github: bool = False, no_pypi: bool = False):
+def confirm_single_channel(
+    channels,
+    *,
+    no_forge: bool = False,
+    no_pypi: bool = False,
+    no_github: bool = False,
+):
     """Make an ad-hoc one-channel release an explicit, deliberate act.
 
     A package that publishes to one channel by policy declares it once in its
@@ -1134,23 +1178,26 @@ def confirm_single_channel(channels, *, no_github: bool = False, no_pypi: bool =
     from the repository, so it is confirmed out loud, and refused by default
     when there is nobody to ask.
     """
-    if not (no_github or no_pypi):
+    no_forge = no_forge or no_github
+    if not (no_forge or no_pypi):
         return
 
-    off = "PyPI" if no_pypi else "GitHub"
-    on = "GitHub" if no_pypi else "PyPI"
+    off = "PyPI" if no_pypi else "the forge"
+    on = "the forge" if no_pypi else "PyPI"
     click.echo()
     click.secho(
-        f"  Releasing to {on} ONLY. {off} is turned off.", fg="yellow", bold=True
+        f"  Releasing to {on} ONLY. {off[0].upper() + off[1:]} is turned off.",
+        fg="yellow",
+        bold=True,
     )
     click.secho(
         f"  This version will exist on {on} and not on {off}. That is a divergence "
         "you are creating on purpose, and nothing will fix it later.",
         fg="yellow",
     )
-    if no_github:
+    if no_forge:
         click.secho(
-            "  Nothing at all goes to GitHub, so the commit and the tag stay on "
+            "  Nothing at all goes to the forge, so the commit and the tag stay on "
             "this machine. Push them yourself if you want them there.",
             fg="yellow",
         )
@@ -1227,13 +1274,13 @@ def run_release_pipeline(
         raise SystemExit(1)
 
     to_pypi = release_gate.PYPI in channels
-    to_github = release_gate.GITHUB in channels
+    to_forge = release_gate.FORGE in channels
     to_docker = release_gate.DOCKER in channels
 
     validate_release_env(
         require_pypi=to_pypi,
         require_docker=require_docker and to_docker,
-        require_github=to_github,
+        require_forge=to_forge,
     )
 
     # Validate git availability + origin remote up front, before any
@@ -1346,7 +1393,7 @@ def run_release_pipeline(
 
     failures: list[str] = []
 
-    if to_github:
+    if to_forge:
         push_main(path)
         create_and_push_tag(path, tag)
         failure = create_github_release(
@@ -1362,7 +1409,7 @@ def run_release_pipeline(
     else:
         create_and_push_tag(path, tag, push=False)
         click.secho(
-            "  github   nothing published, --no-github. The commit and the tag "
+            "  forge    nothing published, --no-forge. The commit and the tag "
             "are local only.",
             fg="yellow",
         )
@@ -1372,7 +1419,7 @@ def run_release_pipeline(
 
     click.echo()
     if failures:
-        done = [c for c in channels if c != release_gate.GITHUB]
+        done = [c for c in channels if c != release_gate.FORGE]
         where = "published on " + ", ".join(done) if done else "tagged"
         click.secho(
             f"  error: {name} {tag} is {where} but "
@@ -1398,7 +1445,7 @@ def run_release_pipeline(
     index_refresh.request_rebuild()
 
     click.secho(f"  {name} {tag} released.", fg="green")
-    if not to_pypi or not to_github:
+    if not to_pypi or not to_forge:
         published = ", ".join(channels)
         click.secho(
             f"  Published to {published} only. The channels do not match for this "

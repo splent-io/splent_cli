@@ -299,7 +299,7 @@ class TestChannelGateOrdering:
         result, mocks = self._run(tmp_path, _gate())
         assert result.exit_code == 0
         mocks["pypi"].assert_not_called()
-        assert mocks["gate"].call_args.kwargs["channels"] == ("github",)
+        assert mocks["gate"].call_args.kwargs["channels"] == ("forge",)
 
     def test_a_failed_github_release_does_not_undo_the_rest(self, tmp_path):
         """Requirement 4 without turning one gap into two.
@@ -356,11 +356,11 @@ class TestChannelGateOrdering:
 class TestResolveChannels:
     def test_defaults_to_both(self, tmp_path):
         _pyproject(tmp_path)
-        assert release.resolve_channels(str(tmp_path)) == ("github", "pypi")
+        assert release.resolve_channels(str(tmp_path)) == ("forge", "pypi")
 
     def test_no_pypi_removes_pypi(self, tmp_path):
         _pyproject(tmp_path)
-        assert release.resolve_channels(str(tmp_path), no_pypi=True) == ("github",)
+        assert release.resolve_channels(str(tmp_path), no_pypi=True) == ("forge",)
 
     def test_no_github_removes_github(self, tmp_path):
         _pyproject(tmp_path)
@@ -374,7 +374,7 @@ class TestResolveChannels:
         _pyproject(tmp_path)
         assert release.resolve_channels(
             str(tmp_path), extra=(release_gate.DOCKER,)
-        ) == ("github", "pypi", "docker")
+        ) == ("forge", "pypi", "docker")
 
     def test_an_unreadable_declaration_refuses_instead_of_guessing(self, tmp_path):
         """Guessing "both" would publish a private package to PyPI, permanently."""
@@ -387,6 +387,32 @@ class TestResolveChannels:
         result = CliRunner(mix_stderr=False).invoke(cmd)
         assert result.exit_code == 1
         assert "githb" in result.output
+
+
+class TestForgeChannelName:
+    """The channel was called "github" while the features lived on GitHub."""
+
+    def test_stored_github_declaration_is_read_as_forge(self, tmp_path):
+        _pyproject(tmp_path, extra='\n[tool.splent.release]\nchannels = ["github"]\n')
+        assert release.resolve_channels(str(tmp_path)) == ("forge",)
+
+    def test_no_forge_removes_the_forge(self, tmp_path):
+        _pyproject(tmp_path)
+        assert release.resolve_channels(str(tmp_path), no_forge=True) == ("pypi",)
+
+    def test_no_github_still_removes_the_forge(self, tmp_path):
+        _pyproject(tmp_path)
+        assert release.resolve_channels(str(tmp_path), no_github=True) == ("pypi",)
+
+    def test_github_constant_is_the_forge(self):
+        assert release_gate.GITHUB == release_gate.FORGE == "forge"
+
+    def test_feature_release_help_shows_no_forge_and_hides_no_github(self):
+        from splent_cli.commands.feature.feature_release import feature_release
+
+        out = CliRunner().invoke(feature_release, ["--help"]).output
+        assert "--no-forge" in out
+        assert "--no-github" not in out
 
 
 # ── The escape hatch is explicit and loud ─────────────────────────────

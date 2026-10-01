@@ -340,7 +340,7 @@ class TestPartialRecovery:
         mocks["github_release"].assert_not_called()
         # The unfinished half is still reported, and the run still fails.
         assert "Cannot be finished in this run" in result.output
-        assert "still incomplete on github" in result.output
+        assert "still incomplete on forge" in result.output
         assert result.exit_code == 1
 
     def test_a_blocked_pypi_does_not_stop_the_github_half(self, feature_ws):
@@ -374,6 +374,24 @@ class TestPartialRecovery:
         assert mocks["gate"].call_args.kwargs["channels"] == ("pypi",)
         mocks["pypi"].assert_called_once()
 
+    def test_no_forge_flag_skips_the_forge_channel_entirely(self, feature_ws):
+        result, mocks = _run(
+            ["splent_feature_demo", "--no-forge"], _gate(pypi_published=False)
+        )
+        assert result.exit_code == 0
+        assert mocks["gate"].call_args.kwargs["channels"] == ("pypi",)
+        assert "--no-github is now --no-forge" not in result.output
+
+    def test_old_no_github_flag_still_works_and_says_it_is_renamed(self, feature_ws):
+        result, mocks = _run(
+            ["splent_feature_demo", "--no-github"], _gate(pypi_published=False)
+        )
+        assert result.exit_code == 0
+        assert mocks["gate"].call_args.kwargs["channels"] == ("pypi",)
+        assert "--no-github is now --no-forge" in (
+            result.output + (result.stderr if result.stderr_bytes else "")
+        )
+
     def test_no_github_does_not_try_to_snapshot_a_tag_that_never_left(self, feature_ws):
         """The snapshot is a clone of the tag from GitHub."""
         report = release_gate.GateReport(
@@ -392,7 +410,7 @@ class TestPartialRecovery:
             ["splent_feature_demo", "--no-pypi"], _gate(release_exists=False)
         )
         assert result.exit_code == 0
-        assert mocks["gate"].call_args.kwargs["channels"] == ("github",)
+        assert mocks["gate"].call_args.kwargs["channels"] == ("forge",)
         mocks["pypi"].assert_not_called()
 
     def test_a_failed_github_release_is_reported_after_pypi_ran(self, feature_ws):

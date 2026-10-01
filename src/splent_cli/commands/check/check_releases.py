@@ -1,5 +1,5 @@
 """
-check:releases — Report GitHub/PyPI divergence across the workspace.
+check:releases — Report forge/PyPI divergence across the workspace.
 
 Answers, without anyone having to read a published index by hand, the two
 questions a two-channel release can go wrong in:
@@ -28,6 +28,7 @@ import click
 
 from splent_cli.services import context, registry, release_gate
 from splent_cli.services.release import extract_repo, read_project_name
+from splent_cli.utils import forge
 
 
 CORE_PACKAGES = ("splent_cli", "splent_framework")
@@ -142,7 +143,7 @@ def discover_packages(
 
 @click.command(
     "check:releases",
-    short_help="Report GitHub/PyPI divergence for every package in the workspace.",
+    short_help="Report forge/PyPI divergence for every package in the workspace.",
 )
 @click.option("--feature", "only", default=None, help="Check one package by name.")
 @click.option(
@@ -168,7 +169,7 @@ def discover_packages(
 def check_releases(only, include_core, include_products, divergent_only):
     """Compare git tags against PyPI releases for the whole workspace."""
     workspace = str(context.workspace())
-    token = os.getenv("GITHUB_TOKEN")
+    token = forge.token()
 
     packages = discover_packages(
         workspace,
@@ -224,12 +225,12 @@ def check_releases(only, include_core, include_products, divergent_only):
 
         org, repo_name = repo.split("/", 1)
         wants_pypi = release_gate.PYPI in channels
-        wants_github = release_gate.GITHUB in channels
+        wants_github = release_gate.FORGE in channels
 
         try:
             tags = registry.list_semver_tags(org, repo_name, token, quiet=False)
         except registry.RegistryError as e:
-            reason = _reason(e, "GitHub")
+            reason = _reason(e, "the forge")
             unanswered.append((name, reason))
             click.echo(click.style("  [!] ", fg="yellow") + f"{name}: {reason}")
             continue
@@ -249,7 +250,7 @@ def check_releases(only, include_core, include_products, divergent_only):
             try:
                 release_tags = registry.list_release_tags(org, repo_name, token)
             except registry.RegistryError as e:
-                reason = _reason(e, "GitHub") + " when listing releases"
+                reason = _reason(e, "the forge") + " when listing releases"
                 unanswered.append((name, reason))
                 click.echo(click.style("  [!] ", fg="yellow") + f"{name}: {reason}")
                 continue
@@ -277,7 +278,7 @@ def check_releases(only, include_core, include_products, divergent_only):
             if missing:
                 tag_without_release.append((name, missing))
                 problems.append(
-                    f"{len(missing)} tag(s) with no GitHub release: "
+                    f"{len(missing)} tag(s) with no release on the forge: "
                     + ", ".join(missing[:6])
                     + (" ..." if len(missing) > 6 else "")
                 )
@@ -290,7 +291,7 @@ def check_releases(only, include_core, include_products, divergent_only):
             if not wants_pypi:
                 click.echo(
                     click.style("  [OK] ", fg="green")
-                    + f"{name}: github only by declaration, {len(tags)} tag(s)"
+                    + f"{name}: forge only by declaration, {len(tags)} tag(s)"
                 )
             elif not tags and not pypi_versions:
                 click.echo(
@@ -310,7 +311,8 @@ def check_releases(only, include_core, include_products, divergent_only):
     if not total and not unanswered:
         checked = len(packages) - len(no_remote)
         click.secho(
-            f"  GitHub and PyPI agree for all {checked} package(s) checked.", fg="green"
+            f"  The forge and PyPI agree for all {checked} package(s) checked.",
+            fg="green",
         )
         if no_remote:
             click.secho(
@@ -320,7 +322,8 @@ def check_releases(only, include_core, include_products, divergent_only):
         click.echo()
         if not token:
             click.secho(
-                "  Set GITHUB_TOKEN to avoid rate limits on this command.", fg="yellow"
+                f"  Set {forge.token_env_name()} to avoid rate limits on this command.",
+                fg="yellow",
             )
             click.echo()
         return
@@ -358,7 +361,7 @@ def check_releases(only, include_core, include_products, divergent_only):
 
     if tag_without_release:
         click.secho(
-            f"  {len(tag_without_release)} package(s) tagged with no GitHub release",
+            f"  {len(tag_without_release)} package(s) tagged with no release on the forge",
             fg="red",
             bold=True,
         )
@@ -384,7 +387,8 @@ def check_releases(only, include_core, include_products, divergent_only):
 
     if not token:
         click.secho(
-            "  Set GITHUB_TOKEN to avoid rate limits on this command.", fg="yellow"
+            f"  Set {forge.token_env_name()} to avoid rate limits on this command.",
+            fg="yellow",
         )
         click.echo()
 

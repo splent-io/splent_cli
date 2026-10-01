@@ -90,7 +90,7 @@ def release_docker_image(product: str, version: str, docker_dir: str):
 
 @click.command(
     "product:release",
-    short_help="Release a product: version bump, tag, GitHub/PyPI/Docker Hub.",
+    short_help="Release a product: version bump, tag, forge/PyPI/Docker Hub.",
 )
 @click.argument("version", required=False, default=None)
 @click.option("--product", default=None, help="Override SPLENT_APP.")
@@ -102,12 +102,10 @@ def release_docker_image(product: str, version: str, docker_dir: str):
 @click.option(
     "--no-pypi",
     is_flag=True,
-    help="Publish to GitHub only. The product will NOT exist on PyPI for this version.",
+    help="Publish to the git forge only. The product will NOT exist on PyPI for this version.",
 )
-@click.option(
-    "--no-github",
-    is_flag=True,
-    help="Publish to PyPI only. Nothing at all is pushed to GitHub for this version.",
+@release.no_forge_option(
+    "Publish to PyPI only. Nothing at all is pushed to the git forge for this version."
 )
 @click.option(
     "--no-docker",
@@ -130,11 +128,13 @@ def product_release(
     product,
     skip_checks,
     no_pypi,
+    no_forge,
     no_github,
     no_docker,
     allow_unfinished,
     wait,
 ):
+    no_forge = release.no_forge_requested(no_forge, no_github)
     product = product or os.getenv("SPLENT_APP")
     if not product:
         click.secho("  error: no product specified and SPLENT_APP not set", fg="red")
@@ -166,11 +166,11 @@ def product_release(
     # others instead of being discovered at the end.
     channels = release.resolve_channels(
         product_path,
-        no_github=no_github,
+        no_forge=no_forge,
         no_pypi=no_pypi,
         extra=() if no_docker else (release_gate.DOCKER,),
     )
-    release.confirm_single_channel(channels, no_github=no_github, no_pypi=no_pypi)
+    release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
     if no_docker:
         click.secho(
             "  WARNING  no Docker image will be published for this version "

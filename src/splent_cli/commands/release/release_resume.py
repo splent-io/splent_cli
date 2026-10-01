@@ -29,6 +29,7 @@ import tempfile
 import click
 
 from splent_cli.services import context, release, release_gate
+from splent_cli.utils import forge
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -141,10 +142,8 @@ def build_tree(path: str, tag: str):
     is_flag=True,
     help="Do not touch PyPI, even if something is missing there.",
 )
-@click.option(
-    "--no-github",
-    is_flag=True,
-    help="Do not touch GitHub, even if something is missing there.",
+@release.no_forge_option(
+    "Do not touch the git forge, even if something is missing there."
 )
 @click.option(
     "--wait",
@@ -152,17 +151,18 @@ def build_tree(path: str, tag: str):
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
-def release_resume(target, assume_yes, no_pypi, no_github, wait):
+def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
     """Publish the parts of the current version that never made it out.
 
     \b
     Examples:
         splent release:resume splent_feature_team
-        splent release:resume splent_feature_team --no-github
+        splent release:resume splent_feature_team --no-forge
         splent release:resume splent_feature_team --wait
         splent release:resume cli
         splent release:resume product
     """
+    no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
     path, label, kind = resolve_target(target, workspace)
 
@@ -181,7 +181,7 @@ def release_resume(target, assume_yes, no_pypi, no_github, wait):
     repo = release.get_repo_from_path(path)
     package = release.read_project_name(pyproject) or repo.split("/")[-1]
     channels = release.resolve_channels(
-        path, no_github=no_github, no_pypi=no_pypi, extra=_extra_channels(kind)
+        path, no_forge=no_forge, no_pypi=no_pypi, extra=_extra_channels(kind)
     )
     if not channels:
         click.secho(
@@ -220,7 +220,7 @@ def release_resume(target, assume_yes, no_pypi, no_github, wait):
     )
     release_gate.render(report)
 
-    gh = report.github
+    gh = report.forge
     pypi = report.pypi
     docker = report.docker
 
@@ -263,7 +263,7 @@ def release_resume(target, assume_yes, no_pypi, no_github, wait):
     if push_tag:
         steps.append(f"push the tag {tag} to origin")
     if make_release:
-        steps.append(f"create the GitHub release for {tag}")
+        steps.append(f"create the release for {tag} on the forge")
     if push_image:
         steps.append(f"build and push the Docker image {docker_image}:{normalized}")
     if make_snapshot:
@@ -358,13 +358,13 @@ def release_resume(target, assume_yes, no_pypi, no_github, wait):
         failure = release.create_github_release(
             repo,
             tag,
-            os.getenv("GITHUB_TOKEN"),
+            forge.token(),
             on_pypi=release_gate.PYPI in channels,
             resume_target=target,
             fatal=False,
         )
         if failure:
-            failures.append(f"the GitHub release for {tag} ({failure})")
+            failures.append(f"the release for {tag} on the forge ({failure})")
 
     if push_image:
         from splent_cli.commands.product.product_release import release_docker_image

@@ -236,7 +236,7 @@ class TestCheckReleasesCommand:
             releases=set(),
         )
         assert result.exit_code == 1
-        assert "no GitHub release" in result.output
+        assert "no release on the forge" in result.output
 
     def test_every_tag_is_checked_for_a_release_not_only_the_newest(self, workspace):
         """A feature released again after a failure used to hide the broken one."""
@@ -247,7 +247,7 @@ class TestCheckReleasesCommand:
             releases={"v1.1.0"},
         )
         assert result.exit_code == 1
-        assert "no GitHub release" in result.output
+        assert "no release on the forge" in result.output
         assert "v1.0.0" in result.output
 
     def test_a_failed_release_lookup_is_never_a_green_line(self, workspace):
@@ -314,7 +314,7 @@ class TestCheckReleasesCommand:
             pypi={},
         )
         assert result.exit_code == 0
-        assert "github only by declaration" in result.output
+        assert "forge only by declaration" in result.output
 
     def test_package_without_a_remote_is_skipped_not_failed(self, workspace):
         """Nothing to compare is fine and does not fail the run."""

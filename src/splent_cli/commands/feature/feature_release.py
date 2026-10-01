@@ -965,10 +965,8 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
     is_flag=True,
     help="Publish to the git forge only. The feature will NOT exist on PyPI for this version.",
 )
-@click.option(
-    "--no-github",
-    is_flag=True,
-    help="Publish to PyPI only. Nothing at all is pushed to the git forge for this version.",
+@release.no_forge_option(
+    "Publish to PyPI only. Nothing at all is pushed to the git forge for this version."
 )
 @click.option(
     "--allow-unfinished",
@@ -987,19 +985,21 @@ def feature_release(
     attach,
     skip_checks,
     no_pypi,
+    no_forge,
     no_github,
     allow_unfinished,
     wait,
 ):
+    no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
 
     feature_path, namespace, feature_name = resolve_feature_path(feature_ref, workspace)
     ns_github = namespace.replace("_", "-")
 
     channels = release.resolve_channels(
-        feature_path, no_github=no_github, no_pypi=no_pypi
+        feature_path, no_forge=no_forge, no_pypi=no_pypi
     )
-    release.confirm_single_channel(channels, no_github=no_github, no_pypi=no_pypi)
+    release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
     if not version:
         version = release.semver_wizard(
@@ -1026,13 +1026,13 @@ def feature_release(
 
     def _post_pypi(path, ver):
         _compile_before_release(feature_name)
-        if release_gate.GITHUB in channels:
+        if release_gate.FORGE in channels:
             create_versioned_snapshot(namespace, feature_name, tag, workspace)
         else:
-            # The snapshot is a clone of the tag from GitHub, and with the
-            # GitHub channel off the tag never left this machine.
+            # The snapshot is a clone of the tag from the forge, and with the
+            # forge channel off the tag never left this machine.
             click.secho(
-                f"  snapshot SKIPPED, {tag} is local only (--no-github)", fg="yellow"
+                f"  snapshot SKIPPED, {tag} is local only (--no-forge)", fg="yellow"
             )
 
     release.run_release_pipeline(
