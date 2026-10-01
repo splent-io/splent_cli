@@ -24,11 +24,12 @@ def _forge_label() -> str:
 )
 def feature_fork(feature_name, version):
     token = forge.token()
-    github_user = os.getenv("GITHUB_USER")
+    github_user = forge.user()
 
     if not token or not github_user:
         click.secho(
-            f"✖ Error: {forge.token_env_name()} and GITHUB_USER must be set", fg="red"
+            f"✖ Error: {forge.token_env_name()} and {forge.user_env_name()} must be set",
+            fg="red",
         )
         raise SystemExit(1)
 

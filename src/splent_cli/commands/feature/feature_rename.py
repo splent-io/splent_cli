@@ -4,6 +4,7 @@ import stat
 import tomli_w
 import click
 from splent_cli.services import context
+from splent_cli.utils import forge
 from splent_cli.utils.io_utils import atomic_write, load_toml
 from splent_cli.utils.feature_utils import (
     normalize_namespace,
@@ -29,7 +30,9 @@ def _ensure_writable(path):
 @click.argument("old_name")
 @click.argument("new_name")
 @click.option(
-    "--namespace", "-n", help="Namespace (defaults to GITHUB_USER or 'splent-io')."
+    "--namespace",
+    "-n",
+    help="Namespace (defaults to SPLENT_FORGE_USER or 'splent-io').",
 )
 @context.requires_product
 def feature_rename(old_name, new_name, namespace):
@@ -44,7 +47,7 @@ def feature_rename(old_name, new_name, namespace):
     # -----------------------------
     # Namespace resolution
     # -----------------------------
-    github_user = os.getenv("GITHUB_USER")
+    github_user = forge.user()
     org = namespace or github_user or "splent-io"
     org_safe = normalize_namespace(org)
 

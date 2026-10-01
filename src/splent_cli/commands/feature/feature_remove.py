@@ -25,9 +25,7 @@ from splent_cli.utils.manifest import (
     short_help="Unregister an editable feature from the active product (keeps files).",
 )
 @click.argument("feature_name", required=True)
-@click.option(
-    "--namespace", "-n", help="Namespace (defaults to GITHUB_USER or 'splent-io')."
-)
+@click.option("--namespace", "-n", help="Namespace (defaults to 'splent-io').")
 @click.option(
     "--dev",
     "env_scope",

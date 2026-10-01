@@ -112,6 +112,20 @@ def token_env_name() -> str:
     return "GITHUB_TOKEN" if is_github() else "SPLENT_FORGE_TOKEN"
 
 
+def user() -> str | None:
+    """The forge username the token belongs to.
+
+    ``GITHUB_USER`` remains a fallback, as ``GITHUB_TOKEN`` does for the
+    token, so a workspace set up before the forge moved keeps working.
+    """
+    return os.getenv("SPLENT_FORGE_USER") or os.getenv("GITHUB_USER") or None
+
+
+def user_env_name() -> str:
+    """The username variable a user should set, for messages and hints."""
+    return "GITHUB_USER" if is_github() else "SPLENT_FORGE_USER"
+
+
 def web_url(namespace: str, repo: str) -> str:
     """The browsable URL of a repository."""
     return f"https://{host()}/{namespace}/{repo}"

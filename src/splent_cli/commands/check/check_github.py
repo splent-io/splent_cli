@@ -1,4 +1,3 @@
-import os
 import urllib.request
 import urllib.error
 import json
@@ -7,32 +6,29 @@ import click
 from splent_cli.utils import forge
 
 
-@click.command(
-    "check:github",
-    short_help="Verify forge credentials from .env (GITHUB_USER / forge token)",
-)
-def check_github():
-    # The command keeps its name, but the forge it checks is whatever the
-    # workspace is configured against: github.com by default, a self-hosted
-    # Forgejo when SPLENT_FORGE_HOST says so.
+def _check_forge():
+    # The forge checked is whatever the workspace is configured against:
+    # git.splent.io by default, another Forgejo, Gitea or github.com when
+    # SPLENT_FORGE_HOST says so.
     forge_host = forge.host()
     token_var = forge.token_env_name()
+    user_var = forge.user_env_name()
 
     click.echo(click.style(f"\n{forge_host} Credentials Check\n", fg="cyan", bold=True))
 
-    user = os.getenv("GITHUB_USER", "").strip()
+    user = (forge.user() or "").strip()
     # Resolved through forge so a self-hosted forge reads SPLENT_FORGE_TOKEN
     # while GitHub keeps reading GITHUB_TOKEN, as it always has.
     token = (forge.token() or "").strip()
 
     # --- presence checks ---
     if not user:
-        click.echo(click.style("[✖] ", fg="red") + "GITHUB_USER not set in .env")
+        click.echo(click.style("[✖] ", fg="red") + f"{user_var} not set in .env")
         click.secho(
             "   Run 'splent tokens:setup' for setup instructions.", fg="bright_black"
         )
         raise SystemExit(1)
-    click.echo(click.style("[✔] ", fg="green") + f"GITHUB_USER = {user}")
+    click.echo(click.style("[✔] ", fg="green") + f"{user_var} = {user}")
 
     if not token:
         click.echo(click.style("[✖] ", fg="red") + f"{token_var} not set in .env")
@@ -98,7 +94,7 @@ def check_github():
     if api_login.lower() != user.lower():
         click.echo(
             click.style("[⚠] ", fg="yellow")
-            + f"Token belongs to '{api_login}', but GITHUB_USER is '{user}'"
+            + f"Token belongs to '{api_login}', but {user_var} is '{user}'"
         )
     else:
         click.echo(click.style("[✔] ", fg="green") + f"Authenticated as {api_login}")
@@ -123,4 +119,22 @@ def check_github():
     click.secho(f"Credentials for {forge_host} OK.", fg="green")
 
 
-cli_command = check_github
+@click.command(
+    "check:forge",
+    short_help="Verify the git forge credentials (SPLENT_FORGE_USER / token).",
+)
+def check_forge():
+    """Check that the forge user and token in .env work against the forge's
+    API (git.splent.io unless SPLENT_FORGE_HOST says otherwise)."""
+    _check_forge()
+
+
+# The name it had while the features lived on github.com. Kept so scripts and
+# older docs keep working, but out of the help listing.
+@click.command("check:github", hidden=True)
+def check_github():
+    """Alias of check:forge."""
+    _check_forge()
+
+
+cli_commands = [check_forge, check_github]

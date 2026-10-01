@@ -126,3 +126,54 @@ class TestHttpErrors:
             result = runner.invoke(check_github, [])
         assert result.exit_code == 1
         assert "Network" in result.output or "error" in result.output.lower()
+
+
+# ---------------------------------------------------------------------------
+# check:forge, the name the command goes by now that the forge is git.splent.io
+# ---------------------------------------------------------------------------
+
+
+class TestCheckForge:
+    def _forge(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        for var in ("GITHUB_USER", "GITHUB_TOKEN", "SPLENT_FORGE_USER"):
+            monkeypatch.delenv(var, raising=False)
+
+    def test_names_the_forge_variables_when_unset(self, runner, monkeypatch):
+        from splent_cli.commands.check.check_github import check_forge
+
+        self._forge(monkeypatch)
+        monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
+        result = runner.invoke(check_forge, [])
+        assert result.exit_code == 1
+        assert "SPLENT_FORGE_USER not set" in result.output
+
+    def test_reads_splent_forge_user_and_token(self, runner, monkeypatch):
+        from splent_cli.commands.check.check_github import check_forge
+
+        self._forge(monkeypatch)
+        monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
+        with patch("urllib.request.urlopen", return_value=_mock_response("alice")):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0, result.output
+        assert "SPLENT_FORGE_USER = alice" in result.output
+        assert "Authenticated as alice" in result.output
+
+    def test_github_user_still_works_as_a_fallback(self, runner, monkeypatch):
+        from splent_cli.commands.check.check_github import check_forge
+
+        self._forge(monkeypatch)
+        monkeypatch.setenv("GITHUB_USER", "alice")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
+        with patch("urllib.request.urlopen", return_value=_mock_response("alice")):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0, result.output
+
+    def test_check_github_is_a_hidden_alias(self):
+        from splent_cli.commands.check import check_github as mod
+
+        names = {c.name: c for c in mod.cli_commands}
+        assert set(names) == {"check:forge", "check:github"}
+        assert names["check:github"].hidden
+        assert not names["check:forge"].hidden

@@ -12,7 +12,7 @@ from splent_cli.commands.check.check_env import check_env
 from splent_cli.commands.check.check_pyproject import check_pyproject
 from splent_cli.commands.check.check_features import check_features
 from splent_cli.commands.check.check_docker import check_docker
-from splent_cli.commands.check.check_github import check_github
+from splent_cli.commands.check.check_github import check_forge
 from splent_cli.commands.check.check_pypi import check_pypi
 from splent_cli.commands.check.check_infra import check_infra
 from splent_cli.commands.check.check_product import check_product
@@ -49,7 +49,7 @@ SECTIONS = [
     (
         "Credentials",
         [
-            ("check:github", check_github, False, True),
+            ("check:forge", check_forge, False, True),
             ("check:pypi", check_pypi, False, True),
         ],
     ),

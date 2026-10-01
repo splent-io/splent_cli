@@ -10,7 +10,7 @@ from splent_cli.utils import forge
 def tokens():
     """
     Show instructions for obtaining and configuring the tokens required
-    by splent feature:release, check:github and check:pypi.
+    by splent feature:release, check:forge and check:pypi.
     """
     click.echo()
     click.secho("  Required tokens for SPLENT", bold=True)
@@ -23,7 +23,7 @@ def tokens():
     click.echo()
     click.secho(f"  {forge.token_env_name()}", fg="cyan", bold=True)
     click.echo("  Used by: feature:release, feature:versions, feature:upgrade,")
-    click.echo("           feature:search, check:github")
+    click.echo("           feature:search, check:forge")
     click.echo()
     click.echo("  How to get it:")
     if forge.is_github():
@@ -47,9 +47,8 @@ def tokens():
         click.echo("    4. Copy the token (shown only once)")
         click.echo()
         click.secho("  Add to your .env:", fg="bright_black")
-        # check:github refuses to go on without it, whatever the forge; the
-        # variable keeps its historical name.
-        click.echo(f"    GITHUB_USER=<your {forge.host()} username>")
+        # check:forge refuses to go on without it, whatever the forge.
+        click.echo(f"    {forge.user_env_name()}=<your {forge.host()} username>")
         click.echo(
             f"    {forge.token_env_name()}=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         )
@@ -84,11 +83,17 @@ def tokens():
     click.echo()
     click.echo(click.style(f"  {'─' * 56}", fg="bright_black"))
     click.echo()
-    click.secho("  After adding tokens to .env, reload them:", bold=True)
-    click.echo("    source .env")
+    # The CLI loads the workspace .env on every run (load_dotenv in cli.py),
+    # so there is nothing to reload. A variable already exported in the shell
+    # wins over the file, though, which is the one way an edit goes unseen.
+    click.secho("  The CLI reads .env on every run, nothing to reload.", bold=True)
+    click.secho(
+        "  (A variable exported in your shell takes precedence over .env.)",
+        fg="bright_black",
+    )
     click.echo()
     click.secho("  Then verify:", bold=True)
-    click.echo("    splent check:github")
+    click.echo("    splent check:forge")
     click.echo("    splent check:pypi")
     click.echo()
 

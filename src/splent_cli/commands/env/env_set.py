@@ -1,5 +1,6 @@
 import click
 from splent_cli.services import context
+from splent_cli.utils import forge
 
 
 # -------------------------
@@ -67,16 +68,19 @@ def set_mode_interactive():
 
 
 def set_github_interactive():
-    user = click.prompt("GitHub username", type=str)
-    token = click.prompt("GitHub personal access token", hide_input=True)
+    """Ask for the forge user and token and store them under the variables
+    this forge reads (SPLENT_FORGE_* on git.splent.io, GITHUB_* on github.com)."""
+    host = forge.host()
+    user = click.prompt(f"{host} username", type=str)
+    token = click.prompt(f"{host} access token", hide_input=True)
 
-    user = _validate_env_value(user, "GitHub username")
-    token = _validate_env_value(token, "GitHub token")
+    user = _validate_env_value(user, f"{host} username")
+    token = _validate_env_value(token, f"{host} token")
 
-    set_var("GITHUB_USER", user)
-    set_var("GITHUB_TOKEN", token)
+    set_var(forge.user_env_name(), user)
+    set_var(forge.token_env_name(), token)
 
-    click.secho("✔ GitHub configuration updated.", fg="green")
+    click.secho(f"✔ {host} configuration updated.", fg="green")
     remind_source()
 
 
@@ -124,8 +128,15 @@ def env_set_mode():
     set_mode_interactive()
 
 
-@env_set_group.command("github")
+@env_set_group.command("forge")
+def env_set_forge():
+    """Set the git forge user and token."""
+    set_github_interactive()
+
+
+@env_set_group.command("github", hidden=True)
 def env_set_github():
+    """Alias of `env:set forge`."""
     set_github_interactive()
 
 
@@ -143,7 +154,7 @@ def run_wizard():
     while True:
         click.echo("\n=== SPLENT ENV CONFIG WIZARD ===")
         click.echo("1. Set mode (dev/prod)")
-        click.echo("2. Configure GitHub credentials")
+        click.echo("2. Configure git forge credentials")
         click.echo("3. Configure PyPI token")
         click.echo("4. Exit")
         click.echo("--------------------------------")
