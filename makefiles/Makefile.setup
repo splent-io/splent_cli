@@ -50,12 +50,19 @@ docker-up: env-prepare ## Ensure .env, then start the CLI container (host pre-fl
 # Before the Compose project was named, the CLI container belonged to a project
 # called "docker". Under the new name, `up` would stop on the container name it
 # still holds. The container keeps no state (the workspace is a bind mount), so
-# it is removed and recreated.
+# it is removed and recreated. The old project also created splent_network, and
+# Compose warns on every `up` about a network another project owns, so it is
+# recreated too when no product container is still attached to it.
 _drop-legacy-cli:
 	@proj=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' splent_cli_container 2>/dev/null || true); \
-	if [ -n "$$proj" ] && [ "$$proj" != "splent_cli" ]; then \
-		echo "🧹 Replacing splent_cli_container from the old Compose project '$$proj'..."; \
-		docker rm -f splent_cli_container >/dev/null; \
+	net=$$(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}' splent_network 2>/dev/null || true); \
+	if { [ -n "$$proj" ] && [ "$$proj" != "splent_cli" ]; } || { [ -n "$$net" ] && [ "$$net" != "splent_cli" ]; }; then \
+		echo "🧹 Moving the CLI container and network to the splent_cli Compose project..."; \
+		docker rm -f splent_cli_container >/dev/null 2>&1 || true; \
+		if [ -n "$$net" ] && [ "$$net" != "splent_cli" ]; then \
+			docker network rm splent_network >/dev/null 2>&1 || \
+				echo "   splent_network is still used by running products; it is kept (Compose may warn once per start until they stop)."; \
+		fi; \
 	fi
 
 cli-enter: ## Enter the running CLI container (quiet pre-flight)
