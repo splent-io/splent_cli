@@ -4,7 +4,7 @@ import subprocess
 
 import click
 
-from splent_cli.utils.io_utils import env_line
+from splent_cli.utils.io_utils import atomic_write, env_line
 import yaml
 from splent_cli.services import compose, context
 from splent_cli.commands.product.product_build import (
@@ -196,8 +196,7 @@ def product_deploy(down, ci):
         )
         with open(env_example_path, "r", encoding="utf-8") as src:
             content = src.read()
-        with open(env_path, "w", encoding="utf-8") as dst:
-            dst.write(content)
+        atomic_write(env_path, content, dir_owner=True)
 
     # ---------------------------------------------------------
     # Sync .env.deploy with template
@@ -309,11 +308,16 @@ def product_deploy(down, ci):
     # ---------------------------------------------------------
     # The marker comments are carried over so the file itself tells the
     # operator which keys are theirs to edit.
-    with open(env_path, "w", encoding="utf-8") as f:
-        for k, v in env_vars.items():
-            if k in tunable_keys:
-                f.write(f"{USER_TUNABLE_COMMENT}\n")
-            f.write(env_line(k, v))
+    # As the directory's owner: the CLI runs as root in its container, and a
+    # root-owned .env.deploy is a file the user cannot edit on the host.
+    atomic_write(
+        env_path,
+        "".join(
+            (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "") + env_line(k, v)
+            for k, v in env_vars.items()
+        ),
+        dir_owner=True,
+    )
 
     # ---------------------------------------------------------
     # Warn about write directories no volume preserves
@@ -383,8 +387,7 @@ def product_deploy(down, ci):
                     lines.append(line)
         if not found:
             lines.append("SPLENT_ENV=prod\n")
-        with open(product_env_path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+        atomic_write(product_env_path, "".join(lines), dir_owner=True)
 
     # ---------------------------------------------------------
     # Deploy using docker compose

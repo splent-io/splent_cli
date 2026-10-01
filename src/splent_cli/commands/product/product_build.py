@@ -6,7 +6,7 @@ import click
 from splent_cli.services import context, compose
 from splent_cli.services.preflight import run_preflight
 from splent_cli.utils.feature_utils import read_features_from_data
-from splent_cli.utils.io_utils import load_toml, env_line
+from splent_cli.utils.io_utils import atomic_write, load_toml, env_line
 from splent_cli.commands.product.product_env import (
     _declared_config,
     _feature_pyproject,
@@ -521,11 +521,16 @@ def product_build(no_image, skip_preflight):
     tunable_keys &= set(env_result)
 
     env_deploy_path = os.path.join(docker_path, ".env.deploy.example")
-    with open(env_deploy_path, "w", encoding="utf-8") as f:
-        for k, v in env_result.items():
-            if k in tunable_keys:
-                f.write(f"{USER_TUNABLE_COMMENT}\n")
-            f.write(env_line(k, v))
+    # Written as the directory's owner, not as root: the CLI runs as root in
+    # its container and these files live in the user's product.
+    atomic_write(
+        env_deploy_path,
+        "".join(
+            (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "") + env_line(k, v)
+            for k, v in env_result.items()
+        ),
+        dir_owner=True,
+    )
 
     click.echo(f"✅ Created: {env_deploy_path}")
 
@@ -620,8 +625,11 @@ def product_build(no_image, skip_preflight):
             break
 
     deploy_compose_path = os.path.join(docker_path, "docker-compose.deploy.yml")
-    with open(deploy_compose_path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(compose_result, f, sort_keys=False)
+    atomic_write(
+        deploy_compose_path,
+        yaml.safe_dump(compose_result, sort_keys=False),
+        dir_owner=True,
+    )
 
     click.echo(f"✅ Created: {deploy_compose_path}")
 

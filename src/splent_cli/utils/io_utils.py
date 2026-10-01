@@ -64,14 +64,21 @@ def backup_file(path: str | os.PathLike, suffix: str = ".bak") -> Path | None:
     return bak
 
 
-def _match_mode_and_owner(fd: int, target: Path) -> None:
+def _match_mode_and_owner(fd: int, target: Path, *, dir_owner: bool = False) -> None:
     """Give the temp file behind ``fd`` the mode and owner ``target`` should
     end up with. Best effort: a filesystem that refuses chmod/chown still
-    gets the content written."""
+    gets the content written.
+
+    With ``dir_owner`` the owner is always the directory's, even when the file
+    already exists: that is how a file an earlier run left owned by root goes
+    back to the person whose directory it is."""
     try:
         st = target.stat()
         mode = stat.S_IMODE(st.st_mode)
         uid, gid = st.st_uid, st.st_gid
+        if dir_owner:
+            pst = target.parent.stat()
+            uid, gid = pst.st_uid, pst.st_gid
     except OSError:
         umask = os.umask(0)
         os.umask(umask)
@@ -93,7 +100,11 @@ def _match_mode_and_owner(fd: int, target: Path) -> None:
 
 
 def atomic_write(
-    path: str | os.PathLike, content: str, *, encoding: str = "utf-8"
+    path: str | os.PathLike,
+    content: str,
+    *,
+    encoding: str = "utf-8",
+    dir_owner: bool = False,
 ) -> None:
     """Write ``content`` to ``path`` atomically (temp file in the same dir +
     ``os.replace``), so a failure never leaves a half-written/truncated file.
@@ -106,13 +117,14 @@ def atomic_write(
     is turned the user's own ``pyproject.toml`` into a root-only file they
     could no longer open from the host. So the result keeps the mode and
     owner of the file it replaces, and a new file gets the umask's mode and
-    the owner of the directory it lands in.
+    the owner of the directory it lands in. ``dir_owner`` makes the directory's
+    owner win over the existing file's, for files the CLI regenerates.
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=f".{p.name}.", suffix=".tmp")
     try:
-        _match_mode_and_owner(fd, p)
+        _match_mode_and_owner(fd, p, dir_owner=dir_owner)
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(content)
             f.flush()
