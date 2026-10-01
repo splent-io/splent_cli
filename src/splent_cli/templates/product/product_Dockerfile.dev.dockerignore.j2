@@ -1,0 +1,11 @@
+# Build-context filter for Dockerfile.{{ product_name }}.dev (BuildKit reads
+# <Dockerfile>.dockerignore next to the Dockerfile). Paths are relative to the
+# context, the workspace root. These files change on every run and would
+# otherwise invalidate the image's layers, rebuilding it on each derive.
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/node_modules
+**/.pytest_cache
+**/.git
+.splent_cache

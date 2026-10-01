@@ -171,6 +171,7 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
     },
     "docker": {
         "docker/Dockerfile.{name}.dev": "product/product_Dockerfile.dev.j2",
+        "docker/Dockerfile.{name}.dev.dockerignore": "product/product_Dockerfile.dev.dockerignore.j2",
         "docker/Dockerfile.{name}.prod": "product/product_Dockerfile.prod.j2",
         "docker/.env.dev.example": "product/product_.env.dev.example.j2",
         "docker/.env.prod.example": "product/product_.env.prod.example.j2",

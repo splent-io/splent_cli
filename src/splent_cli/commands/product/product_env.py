@@ -1,6 +1,7 @@
+import contextlib
+import io
 import os
 import tomllib
-import subprocess
 import shutil
 import click
 from splent_cli.services import context, compose
@@ -99,6 +100,32 @@ def _is_port_var(key: str, value: str) -> bool:
     if "_PORT_ONE" in key_upper or "_PORT_TWO" in key_upper:
         return True
     return False
+
+
+def _generate_feature_env(feature_name: str, env_name: str) -> tuple[int, str]:
+    """Run feature:env --generate in this process and capture what it prints.
+
+    It used to run as a separate `splent` process per feature, and starting
+    the CLI costs over a second, so every derive spent a second or two per
+    feature here before anything else happened.
+    """
+    from splent_cli.commands.feature.feature_env import feature_env
+
+    buffer = io.StringIO()
+    returncode = 0
+    with contextlib.redirect_stdout(buffer):
+        try:
+            click.get_current_context().invoke(
+                feature_env, feature_name=feature_name, generate=True, env_name=env_name
+            )
+        except SystemExit as exc:
+            returncode = exc.code if isinstance(exc.code, int) else 1
+        except click.exceptions.Exit as exc:
+            returncode = exc.exit_code
+        except click.ClickException as exc:
+            exc.show(file=buffer)
+            returncode = exc.exit_code
+    return returncode, buffer.getvalue()
 
 
 @click.command(
@@ -206,13 +233,12 @@ def product_env(generate, merge, env_name, process_all):
         created, skipped, no_template, failed = 0, 0, 0, 0
         for f_entry in features:
             base_name = f_entry.split("@")[0]
-            cmd = ["splent", "feature:env", base_name, "--generate", f"--{env_name}"]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            output = result.stdout.strip()
+            returncode, output = _generate_feature_env(base_name, env_name)
+            output = output.strip()
             lines = [line.strip() for line in output.splitlines() if line.strip()]
             cleaned = "\n".join(lines)
 
-            if result.returncode != 0:
+            if returncode != 0:
                 if "docker directory not found" in cleaned:
                     no_template += 1
                 else:

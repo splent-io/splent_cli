@@ -220,6 +220,7 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         "docker/docker-compose.dev.yml": "product/product_docker-compose.dev.yml.j2",
         "docker/docker-compose.prod.yml": "product/product_docker-compose.prod.yml.j2",
         f"docker/Dockerfile.{name}.dev": "product/product_Dockerfile.dev.j2",
+        f"docker/Dockerfile.{name}.dev.dockerignore": "product/product_Dockerfile.dev.dockerignore.j2",
         f"docker/Dockerfile.{name}.prod": "product/product_Dockerfile.prod.j2",
         "entrypoints/entrypoint.dev.sh": "product/product_entrypoint.dev.sh.j2",
         "entrypoints/entrypoint.prod.sh": "product/product_entrypoint.prod.sh.j2",

@@ -1,0 +1,50 @@
+"""product:sync-template brings a product's SPLENT-owned files up to date."""
+
+from click.testing import CliRunner
+
+from splent_cli.commands.product.product_sync_template import product_sync_template
+
+
+def test_it_creates_a_file_a_newer_cli_added(product_workspace):
+    """The dev .dockerignore arrived after many products were created. Missing
+    files used to be skipped, so those products never got it."""
+    result = CliRunner().invoke(product_sync_template, ["--docker", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    ignore = product_workspace / "test_app/docker/Dockerfile.test_app.dev.dockerignore"
+    assert ignore.is_file()
+    assert "**/__pycache__" in ignore.read_text()
+    assert "new file" in result.output
+
+
+def test_dev_image_copies_only_what_pip_needs(product_workspace):
+    """Copying whole directories carried the product's manifest and the
+    bytecode caches into the build, so every derive rebuilt the image."""
+    CliRunner().invoke(product_sync_template, ["--docker", "--yes"])
+
+    dockerfile = (
+        product_workspace / "test_app/docker/Dockerfile.test_app.dev"
+    ).read_text()
+    assert "COPY test_app/ test_app/" not in dockerfile
+    assert "COPY splent_cli/ splent_cli/" not in dockerfile
+    assert "COPY test_app/src/ test_app/src/" in dockerfile
+    # System layers come before anything copied from the workspace.
+    assert dockerfile.index("nodesource") < dockerfile.index("COPY ")
+
+
+def test_a_second_run_has_nothing_to_do(product_workspace):
+    CliRunner().invoke(product_sync_template, ["--docker", "--yes"])
+    result = CliRunner().invoke(product_sync_template, ["--docker", "--yes"])
+
+    assert "already up to date" in result.output
+
+
+def test_drift_reports_a_file_a_newer_cli_added(product_workspace):
+    """product:drift used to call a missing file up to date."""
+    from splent_cli.commands.product.product_drift import product_drift
+
+    result = CliRunner().invoke(product_drift, [])
+
+    assert "Dockerfile.test_app.dev.dockerignore" in result.output
+    assert "missing" in result.output
+    assert "sync-template" in result.output

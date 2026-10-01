@@ -89,6 +89,12 @@ def product_sync_template(
             rel_path = resolve_product_rel(rel_tpl, product_name)
             abs_path = product_path / rel_path
             expected = render_template(tpl_name, ctx)
+            if not abs_path.exists():
+                # Every file in these groups is SPLENT-owned, so one missing
+                # is one a newer CLI added. Skipping it left older products
+                # without it for good.
+                changes[rel_path] = (abs_path, expected, None)
+                continue
             diff = file_diff(abs_path, expected)
             if diff is not None:
                 n = count_changed_lines(diff)
@@ -103,7 +109,8 @@ def product_sync_template(
     click.echo()
     click.echo(click.style(f"  Files to update ({len(changes)}):\n", fg="cyan"))
     for rel_path, (_, _, n) in changes.items():
-        click.echo(f"    {rel_path}  ({n} line(s) changed)")
+        detail = "new file" if n is None else f"{n} line(s) changed"
+        click.echo(f"    {rel_path}  ({detail})")
     click.echo()
 
     if dry_run:
@@ -117,6 +124,7 @@ def product_sync_template(
 
     click.echo()
     for rel_path, (abs_path, expected, _) in changes.items():
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
         abs_path.write_text(expected, encoding="utf-8")
         click.secho(f"  ✔  {rel_path}", fg="green")
 

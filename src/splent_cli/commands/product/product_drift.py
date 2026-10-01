@@ -44,6 +44,10 @@ def _check_group(
     for rel_tpl, tpl_name in files.items():
         rel_path = resolve_product_rel(rel_tpl, product_name)
         abs_path = product_path / rel_path
+        if not abs_path.exists():
+            # A file a newer CLI added; product:sync-template creates it.
+            rows.append((rel_path, "missing"))
+            continue
         expected = render_template(tpl_name, ctx)
         diff = file_diff(abs_path, expected)
         rows.append((rel_path, diff))
@@ -58,6 +62,10 @@ def _check_group(
         filename = Path(rel_path).name
         if diff is None:
             status = click.style("✔  up to date", fg="green")
+        elif diff == "missing":
+            status = click.style("⚠  missing", fg="yellow")
+            any_changed = True
+            diff = None
         else:
             n = count_changed_lines(diff)
             status = click.style(f"⚠  {n} line(s) changed", fg="yellow")

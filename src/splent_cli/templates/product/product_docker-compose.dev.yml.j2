@@ -7,6 +7,11 @@ services:
     container_name: {{ product_name }}_web
     volumes:
       - ${SPLENT_HOST_PROJECT_DIR}:/workspace
+      # Features are pip-installed into the container each time it is
+      # created, and product:down removes it. Keeping pip's cache in a volume
+      # means a restart installs them from local wheels instead of
+      # downloading every dependency again.
+      - {{ product_name }}_pip_cache:/root/.cache/pip
     env_file:
       - /workspace/{{ product_name }}/docker/.env
     environment:
@@ -79,6 +84,7 @@ services:
 
 volumes:
   {{ product_name }}_db_data:
+  {{ product_name }}_pip_cache:
 
 networks:
   {{ network_name }}:
