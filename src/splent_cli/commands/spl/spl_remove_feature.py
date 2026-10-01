@@ -18,7 +18,7 @@ import re
 import click
 
 from splent_cli.services import context
-from splent_cli.commands.spl.spl_utils import _resolve_spl
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
 from splent_cli.commands.spl.spl_add_feature import _parse_uvl_packages
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
@@ -121,6 +121,7 @@ def spl_remove_feature(spl_name, feature, force):
     # this feature) would also fail to parse.
     kept = _drop_empty_groups(kept)
 
+    uvl_path = _editable_uvl(spl_name, uvl_path)
     bak = backup_file(uvl_path, ".bak")
     atomic_write(uvl_path, "\n".join(kept) + "\n")
 

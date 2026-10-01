@@ -169,6 +169,56 @@ def working_copy(workspace: str | os.PathLike, name: str) -> Path | None:
     return None
 
 
+def create_working_copy(
+    workspace: str | os.PathLike, name: str, source_uvl: str | os.PathLike
+) -> Path:
+    """Start a working copy of *name* from the model at *source_uvl*.
+
+    For editing a model that so far only exists in the cache. The cache is
+    derived data (a later fetch or a cleared cache would silently undo an edit
+    made there), so a lasting change belongs in ``splent_spl_<name>/``, which
+    then wins over the cache for every product that uses the line. The
+    metadata of the cached copy (its DOI and version) travels with it, so the
+    working copy still says which published model it started from.
+    """
+    source = Path(source_uvl)
+    target_dir = working_copy_candidates(workspace, name)[0]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / uvl_filename(name)
+    atomic_write(str(target), source.read_text(encoding="utf-8"))
+
+    meta = source.parent / METADATA_FILENAME
+    if meta.is_file():
+        atomic_write(
+            str(target_dir / METADATA_FILENAME), meta.read_text(encoding="utf-8")
+        )
+    else:
+        write_metadata(target_dir, read_pin(workspace, name))
+    gitignore = target_dir / ".gitignore"
+    if not gitignore.exists():
+        gitignore.write_text("*.uvl.bak\n", encoding="utf-8")
+
+    _give_to_workspace_owner(workspace, target_dir)
+    return target
+
+
+def _give_to_workspace_owner(workspace: str | os.PathLike, directory: Path) -> None:
+    """The CLI runs as root in its container; the working copy is the user's."""
+    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return
+    try:
+        st = os.stat(workspace)
+    except OSError:
+        return
+    if st.st_uid == 0:
+        return
+    for path in [directory, *directory.rglob("*")]:
+        try:
+            os.lchown(path, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+
+
 def cache_root(workspace: str | os.PathLike) -> Path:
     return Path(workspace).joinpath(*CACHE_ROOT_PARTS)
 

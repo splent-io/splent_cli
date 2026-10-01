@@ -1,0 +1,105 @@
+"""spl:* commands never edit the cache; they edit the working copy.
+
+The cache (.splent_cache/spls/<name>@<version>/) is derived data. A model
+that only exists there is copied to splent_spl_<name>/ first, the edit goes
+to the copy, and the cache is left exactly as it was downloaded.
+"""
+
+from click.testing import CliRunner
+
+from splent_cli.commands.spl.spl_add_feature import spl_add_feature
+from splent_cli.commands.spl.spl_remove_feature import spl_remove_feature
+from splent_cli.services import spl_store
+
+SPL = "sample_splent_spl"
+UVL = """\
+features
+\tSamplePlatform
+\t\tmandatory
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+\t\toptional
+\t\t\tprofile {org 'splent-io', package 'splent_feature_profile'}
+"""
+META = """[spl]
+name = "sample_splent_spl"
+description = ""
+
+[spl.uvl]
+mirror = "uvlhub.io"
+doi = "10.5281/zenodo.23076870"
+concept_doi = "10.5281/zenodo.18873371"
+version = "v4"
+file = "sample_splent_spl.uvl"
+"""
+
+
+def _cached(workspace):
+    d = workspace / ".splent_cache" / "spls" / f"{SPL}@v4"
+    d.mkdir(parents=True)
+    (d / f"{SPL}.uvl").write_text(UVL)
+    (d / "metadata.toml").write_text(META)
+    return d / f"{SPL}.uvl"
+
+
+def _feature(workspace):
+    src = (
+        workspace
+        / "splent_feature_notes"
+        / "src"
+        / "splent_io"
+        / "splent_feature_notes"
+    )
+    src.mkdir(parents=True)
+    (src / "models.py").write_text(
+        "class Notes(db.Model):\n    user_id = db.Column(db.ForeignKey('user.id'))\n"
+    )
+
+
+def test_add_feature_creates_the_working_copy_and_leaves_the_cache(workspace):
+    cached = _cached(workspace)
+    _feature(workspace)
+    result = CliRunner().invoke(
+        spl_add_feature, [SPL, "splent_feature_notes"], input="y\n"
+    )
+    assert result.exit_code == 0, result.output
+
+    assert cached.read_text() == UVL
+    copy = workspace / "splent_spl_sample_splent" / f"{SPL}.uvl"
+    assert copy.is_file()
+    assert "package 'splent_feature_notes'" in copy.read_text()
+    assert (copy.parent / "metadata.toml").read_text() == META
+    assert "came from the cache" in result.output
+    assert "splent_spl_sample_splent/" in result.output
+    # From now on the line resolves to the working copy.
+    assert spl_store.find_uvl(str(workspace), SPL, version="v4") == str(copy)
+
+
+def test_an_existing_working_copy_is_edited_in_place(workspace):
+    _cached(workspace)
+    _feature(workspace)
+    copy_dir = workspace / "splent_spl_sample_splent"
+    copy_dir.mkdir()
+    (copy_dir / f"{SPL}.uvl").write_text(UVL)
+    result = CliRunner().invoke(
+        spl_add_feature, [SPL, "splent_feature_notes"], input="y\n"
+    )
+    assert result.exit_code == 0, result.output
+    assert "came from the cache" not in result.output
+    assert "splent_feature_notes" in (copy_dir / f"{SPL}.uvl").read_text()
+
+
+def test_cancelling_creates_nothing(workspace):
+    cached = _cached(workspace)
+    _feature(workspace)
+    CliRunner().invoke(spl_add_feature, [SPL, "splent_feature_notes"], input="n\n")
+    assert not (workspace / "splent_spl_sample_splent").exists()
+    assert cached.read_text() == UVL
+
+
+def test_remove_feature_goes_to_the_working_copy_too(workspace):
+    cached = _cached(workspace)
+    result = CliRunner().invoke(spl_remove_feature, [SPL, "profile"])
+    assert result.exit_code == 0, result.output
+    assert cached.read_text() == UVL
+    copy = workspace / "splent_spl_sample_splent" / f"{SPL}.uvl"
+    assert "profile" not in copy.read_text()

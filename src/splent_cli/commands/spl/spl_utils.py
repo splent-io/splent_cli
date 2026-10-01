@@ -89,3 +89,37 @@ def _ensure_uvl(spl_name: str) -> str:
 def _resolve_spl(spl_name: str) -> tuple[str, str]:
     """Resolve SPL name and UVL path, downloading the UVL if missing."""
     return spl_name, _ensure_uvl(spl_name)
+
+
+def _editable_uvl(spl_name: str, uvl_path: str) -> str:
+    """The model to write an edit to, creating the working copy if needed.
+
+    A model resolved from the cache is copied to ``splent_spl_<name>/`` first
+    and the edit goes there. The cache is derived data and is never edited:
+    a later fetch, or clearing the cache, would undo the change without a
+    word, and nothing would show it was ever made.
+    """
+    import os
+    from pathlib import Path
+
+    workspace = str(context.workspace())
+    copy = spl_store.working_copy(workspace, spl_name)
+    if copy is not None and Path(os.path.realpath(uvl_path)).is_relative_to(
+        os.path.realpath(copy)
+    ):
+        return uvl_path
+
+    target = spl_store.create_working_copy(workspace, spl_name, uvl_path)
+    rel_source = os.path.relpath(uvl_path, workspace)
+    rel_copy = os.path.relpath(target.parent, workspace)
+    click.echo()
+    click.secho(
+        f"  {spl_name} came from the cache ({rel_source}), which is never edited.",
+        fg="yellow",
+    )
+    click.secho(
+        f"  Created your working copy at {rel_copy}/ and changed it there. "
+        "It now wins over the cache for every product that uses this line.",
+        fg="yellow",
+    )
+    return str(target)

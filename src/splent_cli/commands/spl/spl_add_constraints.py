@@ -10,7 +10,7 @@ import re
 import click
 
 from splent_cli.services import context
-from splent_cli.commands.spl.spl_utils import _resolve_spl
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
 
@@ -294,6 +294,7 @@ def spl_fix(spl_name):
         click.echo()
 
         if click.confirm("  Write to UVL file?", default=True):
+            uvl_path = _editable_uvl(spl_name, uvl_path)
             _write_constraints(uvl_path, raw_text, to_add)
             click.secho(f"  UVL updated: {uvl_path}", fg="green")
         else:

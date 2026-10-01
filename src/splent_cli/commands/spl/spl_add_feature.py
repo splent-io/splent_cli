@@ -8,7 +8,7 @@ import re
 import click
 
 from splent_cli.services import context
-from splent_cli.commands.spl.spl_utils import _resolve_spl
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
 
@@ -215,6 +215,10 @@ def spl_add_feature(spl_name, feature_package, org):
         click.echo("  ❎ Cancelled.")
         return
 
+    # Never into the cache: a model that only exists there is copied to the
+    # working copy first, and the edit goes to the copy.
+    uvl_path = _editable_uvl(spl_name, uvl_path)
+
     # Write to UVL
     with open(uvl_path, "r", encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -303,6 +307,7 @@ def spl_add_feature(spl_name, feature_package, org):
 
     click.echo()
     click.secho(f"  ✅ Feature '{short_name}' added to {spl_name}.", fg="green")
+    click.echo(f"     Model: {os.path.relpath(uvl_path, workspace)}")
     if detected_deps:
         click.echo(
             f"     Constraints: {', '.join(f'{short_name} => {d}' for d in sorted(detected_deps))}"
