@@ -233,6 +233,17 @@ def _print_diff(current: dict, inferred: dict) -> bool:
             diff_lines.append(click.style(f"    - archetype: {old_arch}", fg="red"))
         diff_lines.append(click.style(f"    + archetype: {new_arch}", fg="green"))
 
+    # extensible.routes is a boolean; a flip alone is still a change to write
+    old_routes = bool(current.get("extensible_routes", False))
+    new_routes = bool(inferred.get("extensible_routes", False))
+    if old_routes != new_routes:
+        diff_lines.append(
+            click.style(
+                f"    ~ extensible.routes: {old_routes} → {new_routes}",
+                fg="green" if new_routes else "red",
+            )
+        )
+
     for key, label in FIELDS:
         diff_lines.extend(
             _diff_field(label, current.get(key, []), inferred.get(key, []))

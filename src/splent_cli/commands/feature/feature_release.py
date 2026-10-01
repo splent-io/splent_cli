@@ -77,8 +77,16 @@ def _extract_blueprints(init_path: Path) -> list[str]:
     if not init_path.exists():
         return []
     text = init_path.read_text()
+    # create_blueprint(__name__) is what the scaffold writes and what every
+    # feature uses; missing it left blueprints empty and routes not
+    # extensible for all of them.
     return sorted(
-        set(re.findall(r"""(\w+)\s*=\s*(?:BaseBlueprint|Blueprint)\s*\(""", text))
+        set(
+            re.findall(
+                r"""(\w+)\s*=\s*(?:BaseBlueprint|Blueprint|create_blueprint)\s*\(""",
+                text,
+            )
+        )
     )
 
 
@@ -93,9 +101,31 @@ def _extract_hooks(hooks_path: Path) -> list[str]:
     if not hooks_path.exists():
         return []
     text = hooks_path.read_text()
-    return sorted(
-        set(re.findall(r"""register_template_hook\s*\(\s*['"]([^'"]+)['"]""", text))
-    )
+    # Real calls only. The scaffold's docstring shows two example
+    # registrations, and a text search reported them as hooks the feature
+    # registers, in every feature that kept the docstring.
+    import ast
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return sorted(
+            set(re.findall(r"""register_template_hook\s*\(\s*['"]([^'"]+)['"]""", text))
+        )
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        first = node.args[0]
+        if (
+            name == "register_template_hook"
+            and isinstance(first, ast.Constant)
+            and isinstance(first.value, str)
+        ):
+            found.add(first.value)
+    return sorted(found)
 
 
 def _extract_services(services_path: Path) -> list[str]:
@@ -473,6 +503,49 @@ def build_service_map(workspace: str) -> dict[str, str]:
     return {k: v for k, v in mapping.items() if k not in ambiguous}
 
 
+def _model_tables(models_path: Path) -> set[str]:
+    """Tables a models.py declares, by the SQLAlchemy naming convention."""
+    try:
+        text = models_path.read_text()
+    except OSError:
+        return set()
+    return {
+        re.sub(r"(?<!^)(?=[A-Z])", "_", cls).lower()
+        for cls in re.findall(r"""class\s+(\w+)\s*\([^)]*db\.Model[^)]*\)""", text)
+    }
+
+
+def build_table_map(workspace: str) -> dict[str, str]:
+    """Map table name → feature short, for every feature in reach.
+
+    Same reach as :func:`build_service_map`; a table two features claim is
+    dropped rather than guessed.
+    """
+    mapping: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    ws = Path(workspace)
+    models = list(ws.glob("splent_feature_*/src/*/*/models.py")) + list(
+        ws.glob(".splent_cache/features/*/*/src/*/*/models.py")
+    )
+    for models_path in models:
+        name = models_path.parent.name
+        if not name.startswith("splent_feature_"):
+            continue
+        short = name.removeprefix("splent_feature_")
+        for table in _model_tables(models_path):
+            if table in mapping and mapping[table] != short:
+                ambiguous.add(table)
+            mapping[table] = short
+    return {k: v for k, v in mapping.items() if k not in ambiguous}
+
+
+def _default_table_map() -> dict[str, str]:
+    try:
+        return build_table_map(str(context.workspace()))
+    except SystemExit:
+        return {}
+
+
 def _default_service_map() -> dict[str, str]:
     try:
         return build_service_map(str(context.workspace()))
@@ -486,6 +559,7 @@ def infer_contract(
     namespace: str,
     feature_name: str,
     service_map: dict[str, str] | None = None,
+    table_map: dict[str, str] | None = None,
 ) -> dict:
     feature_root = Path(feature_path)
     src_dir = feature_root / "src" / normalize_namespace(namespace) / feature_name
@@ -519,6 +593,25 @@ def infer_contract(
             continue
         dep_short = service_map.get(svc)
         if dep_short and dep_short != own_short and dep_short not in req_features:
+            req_features.append(dep_short)
+    # A foreign key names another feature's table as a string, which no
+    # import scan sees: notes' user_id → user.id is a hard dependency on auth
+    # that the contract left out, although spl:add-feature finds it.
+    if table_map is None:
+        table_map = _default_table_map()
+    own_tables = _model_tables(src_dir / "models.py")
+    try:
+        models_text = (src_dir / "models.py").read_text()
+    except OSError:
+        models_text = ""
+    for table in re.findall(r"""ForeignKey\s*\(\s*['"](\w+)\.\w+['"]""", models_text):
+        dep_short = table_map.get(table)
+        if (
+            dep_short
+            and table not in own_tables
+            and dep_short != own_short
+            and dep_short not in req_features
+        ):
             req_features.append(dep_short)
     req_features = sorted(req_features)
     req_optional: list[str] = []

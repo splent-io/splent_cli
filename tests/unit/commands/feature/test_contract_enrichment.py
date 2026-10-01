@@ -11,6 +11,7 @@ from pathlib import Path
 
 from splent_cli.commands.feature.feature_release import (
     build_service_map,
+    build_table_map,
     infer_contract,
     write_contract,
 )
@@ -342,3 +343,55 @@ class TestSoftDependencies:
         )
         assert contract["requires_features"] == ["mail"]
         assert contract["requires_features_optional"] == []
+
+
+class TestExtensibleRoutesDiff:
+    def test_routes_flip_alone_is_a_change(self, capsys):
+        from splent_cli.commands.feature.feature_contract import _print_diff
+
+        assert _print_diff({"extensible_routes": False}, {"extensible_routes": True})
+        assert "extensible.routes: False → True" in capsys.readouterr().out
+
+    def test_same_routes_flag_is_no_change(self):
+        from splent_cli.commands.feature.feature_contract import _print_diff
+
+        assert not _print_diff({"extensible_routes": True}, {"extensible_routes": True})
+
+
+class TestForeignKeyInference:
+    def test_fk_to_another_features_table_is_a_requirement(self, tmp_path):
+        root, src = _feature(tmp_path, name="splent_feature_notes")
+        (src / "models.py").write_text(
+            "class Notes(db.Model):\n"
+            '    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))\n'
+        )
+        contract = infer_contract(
+            str(root),
+            "splent_io",
+            root.name,
+            service_map={},
+            table_map={"user": "auth"},
+        )
+        assert contract["requires_features"] == ["auth"]
+
+    def test_fk_to_own_or_unknown_table_is_not(self, tmp_path):
+        root, src = _feature(tmp_path, name="splent_feature_notes")
+        (src / "models.py").write_text(
+            "class Notes(db.Model):\n"
+            '    parent_id = db.Column(db.Integer, db.ForeignKey("notes.id"))\n'
+            '    x_id = db.Column(db.Integer, db.ForeignKey("nowhere.id"))\n'
+        )
+        contract = infer_contract(
+            str(root), "splent_io", root.name, service_map={}, table_map={"notes": "x"}
+        )
+        assert contract["requires_features"] == []
+
+    def test_table_map_reads_the_workspace(self, tmp_path):
+        _, src = _feature(tmp_path, name="splent_feature_auth")
+        (src / "models.py").write_text("class User(db.Model, UserMixin):\n    pass\n")
+        _, src2 = _feature(tmp_path, name="splent_feature_profile")
+        (src2 / "models.py").write_text("class UserProfile(db.Model):\n    pass\n")
+        assert build_table_map(str(tmp_path)) == {
+            "user": "auth",
+            "user_profile": "profile",
+        }

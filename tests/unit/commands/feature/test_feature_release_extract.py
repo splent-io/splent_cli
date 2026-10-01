@@ -102,6 +102,11 @@ class TestExtractBlueprints:
         result = _extract_blueprints(f)
         assert "bp" in result
 
+    def test_finds_create_blueprint(self, tmp_path):
+        f = tmp_path / "__init__.py"
+        f.write_text("notes_bp = create_blueprint(__name__)\n")
+        assert _extract_blueprints(f) == ["notes_bp"]
+
     def test_returns_empty_when_file_missing(self, tmp_path):
         assert _extract_blueprints(tmp_path / "missing.py") == []
 
@@ -163,6 +168,15 @@ class TestExtractHooks:
 
     def test_returns_empty_when_file_missing(self, tmp_path):
         assert _extract_hooks(tmp_path / "missing.py") == []
+
+    def test_ignores_examples_in_docstrings_and_comments(self, tmp_path):
+        f = tmp_path / "hooks.py"
+        f.write_text(
+            '"""Examples:\n\n    register_template_hook("layout.scripts", fn)\n"""\n'
+            '# register_template_hook("layout.footer", fn)\n'
+            'register_template_hook("sidebar", render_sidebar)\n'
+        )
+        assert _extract_hooks(f) == ["sidebar"]
 
     def test_deduplicates_hooks(self, tmp_path):
         f = tmp_path / "hooks.py"
