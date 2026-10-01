@@ -119,9 +119,21 @@ def release_docker_image(product: str, version: str, docker_dir: str):
     is_flag=True,
     help="Release even though the previous version never finished publishing.",
 )
+@click.option(
+    "--wait",
+    is_flag=True,
+    help="If PyPI's new-project limit is spent, wait for it however long it takes.",
+)
 @context.requires_product
 def product_release(
-    version, product, skip_checks, no_pypi, no_github, no_docker, allow_unfinished
+    version,
+    product,
+    skip_checks,
+    no_pypi,
+    no_github,
+    no_docker,
+    allow_unfinished,
+    wait,
 ):
     product = product or os.getenv("SPLENT_APP")
     if not product:
@@ -196,6 +208,7 @@ def product_release(
         docker_image=f"{os.getenv('DOCKERHUB_USERNAME', '')}/{product}".lstrip("/")
         or None,
         post_pypi_hook=_docker_hook,
+        wait=wait,
     )
 
 

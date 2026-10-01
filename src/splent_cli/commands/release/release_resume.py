@@ -146,13 +146,20 @@ def build_tree(path: str, tag: str):
     is_flag=True,
     help="Do not touch GitHub, even if something is missing there.",
 )
-def release_resume(target, assume_yes, no_pypi, no_github):
+@click.option(
+    "--wait",
+    "wait",
+    is_flag=True,
+    help="If PyPI's new-project limit is spent, wait for it however long it takes.",
+)
+def release_resume(target, assume_yes, no_pypi, no_github, wait):
     """Publish the parts of the current version that never made it out.
 
     \b
     Examples:
         splent release:resume splent_feature_team
         splent release:resume splent_feature_team --no-github
+        splent release:resume splent_feature_team --wait
         splent release:resume cli
         splent release:resume product
     """
@@ -297,9 +304,29 @@ def release_resume(target, assume_yes, no_pypi, no_github):
     if upload:
         from splent_cli.commands.clear.clear_build import clean_build_artifacts
 
+        new_project = bool(pypi.new_project)
+        if new_project:
+            # Before the build and before any tag is pushed: creating the
+            # project is the rate-limited step, and a stop here changes nothing.
+            from splent_cli.services import pypi_quota
+
+            pypi_quota.ensure_can_create(
+                package,
+                force_wait=wait,
+                advice="Nothing was uploaded or pushed by this run. Finish it "
+                "after that time with",
+                command=f"splent release:resume {target}",
+            )
+
         with build_tree(path, tag) as source:
             clean_build_artifacts(source, quiet=True)
-            release.build_and_upload_pypi(source, resume_target=target)
+            release.build_and_upload_pypi(
+                source,
+                resume_target=target,
+                package=package,
+                new_project=new_project,
+                wait=wait,
+            )
 
     if push_tag:
         # A tag must describe a commit the remote branch has. After a failed

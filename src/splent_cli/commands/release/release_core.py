@@ -28,7 +28,7 @@ def _wizard_from_remote(package_path: str, channels, resume_target: str) -> str:
 
 
 def _channel_options(fn):
-    """The two escape-hatch flags, shared by both core release commands."""
+    """The escape-hatch flags, shared by both core release commands."""
     fn = click.option(
         "--no-pypi",
         is_flag=True,
@@ -43,6 +43,11 @@ def _channel_options(fn):
         "--allow-unfinished",
         is_flag=True,
         help="Release even though the previous version never finished publishing.",
+    )(fn)
+    fn = click.option(
+        "--wait",
+        is_flag=True,
+        help="If PyPI's new-project limit is spent, wait for it however long it takes.",
     )(fn)
     return fn
 
@@ -64,6 +69,7 @@ def release_cli(
     no_pypi: bool,
     no_github: bool,
     allow_unfinished: bool,
+    wait: bool,
 ):
     workspace = str(context.workspace())
     package_path = os.path.join(workspace, "splent_cli")
@@ -85,6 +91,7 @@ def release_cli(
         channels=channels,
         resume_target="cli",
         allow_unfinished=allow_unfinished,
+        wait=wait,
     )
 
 
@@ -105,6 +112,7 @@ def release_framework(
     no_pypi: bool,
     no_github: bool,
     allow_unfinished: bool,
+    wait: bool,
 ):
     workspace = str(context.workspace())
     package_path = os.path.join(workspace, "splent_framework")
@@ -126,4 +134,5 @@ def release_framework(
         channels=channels,
         resume_target="framework",
         allow_unfinished=allow_unfinished,
+        wait=wait,
     )

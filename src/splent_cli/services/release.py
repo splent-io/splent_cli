@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import subprocess
+import time
 import tomllib
 
 import click
@@ -554,8 +555,45 @@ def twine_env() -> dict:
     return env
 
 
+def _twine_upload(
+    path: str, dist_files: list[str]
+) -> subprocess.CalledProcessError | None:
+    """Run twine once. ``None`` on success, the failure otherwise."""
+    # twine reads TWINE_USERNAME / TWINE_PASSWORD from the environment and
+    # nothing else, so twine_env() puts the resolved credentials under exactly
+    # those names. --non-interactive makes twine fail loudly instead of blocking
+    # on a credentials prompt; --skip-existing keeps re-runs idempotent (a
+    # half-uploaded release can be retried safely).
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "twine",
+                "upload",
+                "--non-interactive",
+                "--skip-existing",
+                *dist_files,
+            ],
+            env=twine_env(),
+            check=True,
+            cwd=path,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except subprocess.CalledProcessError as e:
+        return e
+    return None
+
+
 def build_and_upload_pypi(
-    path: str, *, resume_target: str | None = None, diverged: bool = True
+    path: str,
+    *,
+    resume_target: str | None = None,
+    diverged: bool = True,
+    package: str | None = None,
+    new_project: bool = False,
+    wait: bool = False,
 ):
     """Build the package and upload to PyPI.
 
@@ -563,7 +601,14 @@ def build_and_upload_pypi(
     the release pipeline the upload runs BEFORE anything is pushed, so a refusal
     costs a retry and nothing else; on a resume the tag is already out there and
     the failure is a real divergence. The message says which of the two it is.
+
+    ``new_project`` says this upload creates the project on PyPI. A success is
+    then written to the creation ledger (:mod:`splent_cli.services.pypi_quota`),
+    and a refusal on the creation limit is waited out ONCE, for exactly as long
+    as PyPI or the ledger says, never retried in a loop.
     """
+    from splent_cli.services import pypi_quota
+
     click.echo("  pypi     building package...")
     subprocess.run(["rm", "-rf", "dist"], cwd=path)
     try:
@@ -591,34 +636,56 @@ def build_and_upload_pypi(
         click.secho("  error: no built artifacts found in dist/", fg="red")
         raise SystemExit(1)
 
-    # twine reads TWINE_USERNAME / TWINE_PASSWORD from the environment and
-    # nothing else, so twine_env() puts the resolved credentials under exactly
-    # those names. --non-interactive makes twine fail loudly instead of blocking
-    # on a credentials prompt; --skip-existing keeps re-runs idempotent (a
-    # half-uploaded release can be retried safely).
-    try:
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "twine",
-                "upload",
-                "--non-interactive",
-                "--skip-existing",
-                *dist_files,
-            ],
-            env=twine_env(),
-            check=True,
-            cwd=path,
-            stderr=subprocess.PIPE,
-            text=True,
+    target = resume_target or "<name>"
+    name = package or target
+    e = _twine_upload(path, dist_files)
+    creation_wait = None
+    if e is not None and pypi_quota.is_creation_refusal(e.stderr):
+        # A rejected creation is not counted by PyPI, so one retry after the
+        # full wait is safe. Anything sooner is refused again and changes nothing.
+        stderr = (e.stderr or "").strip()
+        if stderr:
+            click.secho(stderr, fg="bright_black")
+        creation_wait = pypi_quota.wait_after_refusal(stderr)
+        pypi_quota.record_refusal(creation_wait)
+        pypi_quota.wait_or_stop(
+            name,
+            creation_wait,
+            "PyPI refused it, too many new projects created (HTTP 429)",
+            force_wait=wait,
+            advice=(
+                "Nothing was pushed, the channels did NOT diverge. The version "
+                "bump is committed locally. Finish it then, without bumping, with"
+                if not diverged
+                else "The tag is already pushed, so the git host and PyPI have "
+                "DIVERGED for this version. Finish it then with"
+            ),
+            command=f"splent release:resume {target}",
         )
-    except subprocess.CalledProcessError as e:
+        click.echo("  pypi     uploading again...")
+        e = _twine_upload(path, dist_files)
+
+    if e is not None:
         stderr = (e.stderr or "").strip()
         if stderr:
             click.secho(stderr, fg="bright_black")
 
-        if _looks_rate_limited(stderr):
+        if pypi_quota.is_creation_refusal(stderr):
+            wait_s = pypi_quota.wait_after_refusal(stderr)
+            pypi_quota.record_refusal(wait_s)
+            click.secho(
+                f"  error: PyPI REFUSED creating {name} again, too many new "
+                f"projects (exit {e.returncode}).",
+                fg="red",
+            )
+            click.secho(
+                "  This is a rate limit, not a credential problem. New projects "
+                "are allowed again at "
+                + pypi_quota.format_at(time.time() + wait_s)
+                + ". Not retrying before then.",
+                fg="yellow",
+            )
+        elif _looks_rate_limited(stderr):
             click.secho(
                 f"  error: PyPI REFUSED the upload, rate limited (exit {e.returncode}).",
                 fg="red",
@@ -646,7 +713,6 @@ def build_and_upload_pypi(
             )
 
         click.echo()
-        target = resume_target or "<name>"
         if diverged:
             click.secho(
                 "  The tag is already pushed, so the git host and PyPI have "
@@ -678,6 +744,8 @@ def build_and_upload_pypi(
         )
         raise SystemExit(1)
 
+    if new_project or creation_wait is not None:
+        pypi_quota.record_creation(name)
     click.echo("  pypi     upload complete")
 
 
@@ -1106,14 +1174,16 @@ def run_release_pipeline(
     docker_image: str | None = None,
     pre_commit_hook=None,
     post_pypi_hook=None,
+    wait: bool = False,
 ):
     """Run the standard release pipeline.
 
     \b
      1. Validate the environment (presence of credentials)
      2. Release gate, every enabled channel, before anything is mutated
+        and, when the upload creates a NEW PyPI project, the creation budget
      3. Lint and tests
-     4. Release gate again, so the verdict acted on is seconds old, not minutes
+     4. Release gate and budget again, so the verdict acted on is seconds old
      -- everything below changes something --
      5. Update the version in pyproject.toml           (local, revertible)
      6. (optional) pre_commit_hook, e.g. the contract  (local, revertible)
@@ -1127,6 +1197,12 @@ def run_release_pipeline(
     PyPI refusal, including the rate limit on creating a new project, leaves
     nothing published anywhere and no divergence to repair. The reverse order is
     what put 13 features on GitHub with nothing on PyPI.
+
+    Creating a project on PyPI is rate limited on its own (see
+    :mod:`splent_cli.services.pypi_quota`). When the budget is spent the
+    pipeline waits it out with a countdown, or, when the wait is longer than
+    ``pypi_quota.AUTO_WAIT_MAX`` and ``wait`` is off, stops before step 5 and
+    says when to come back. A new version of an existing project never waits.
 
     Hooks receive (path, version) as arguments.
     """
@@ -1185,10 +1261,25 @@ def run_release_pipeline(
             release_gate.refuse(report, resume_target=target)
         return report
 
+    def _creation_budget(report) -> float:
+        """Wait for, or refuse on, PyPI's new-project limit. Seconds waited."""
+        st = report.pypi
+        if not (to_pypi and st and st.new_project and not st.already_published):
+            return 0.0
+        from splent_cli.services import pypi_quota
+
+        return pypi_quota.ensure_can_create(
+            package,
+            force_wait=wait,
+            advice="Nothing was changed. No version bump, no commit, no tag, no "
+            "release. Run the same release command again after that time.",
+        )
+
     # Gate, pass 1: cheap and early, so a bad token or an already published
     # version costs seconds instead of a full test run. Its verdict is not the
-    # one acted on; pass 2 below is.
-    _gate(deep=False)
+    # one acted on; pass 2 below is. The creation budget is asked here too, so
+    # a release that would have to stop does so before the test run.
+    _creation_budget(_gate(deep=False))
 
     # Lint + tests, still before the first mutation. Skippable for emergencies.
     if skip_checks:
@@ -1207,6 +1298,9 @@ def run_release_pipeline(
     click.echo()
     click.secho("  Re-checking the channels, right before publishing", bold=True)
     report = _gate(deep=True, header=False)
+    if _creation_budget(report):
+        # Whatever was waited for, the verdict above is now that much older.
+        report = _gate(deep=True, header=False)
 
     if report.unproven:
         # Whatever could not be proven, the ordering below means a refusal
@@ -1235,7 +1329,14 @@ def run_release_pipeline(
         from splent_cli.commands.clear.clear_build import clean_build_artifacts
 
         clean_build_artifacts(path, quiet=True)
-        build_and_upload_pypi(path, resume_target=target, diverged=False)
+        build_and_upload_pypi(
+            path,
+            resume_target=target,
+            diverged=False,
+            package=package,
+            new_project=bool(report.pypi and report.pypi.new_project),
+            wait=wait,
+        )
     else:
         click.secho(
             "  pypi     upload SKIPPED on purpose (--no-pypi), "

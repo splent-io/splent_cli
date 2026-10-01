@@ -384,13 +384,22 @@ class TestCheckPyPI:
         assert "new projects" in st.summary
         assert "not a credential problem" in _text(st)
 
-    def test_new_project_accepted_by_a_named_probe_is_proven(self, pypi):
+    def test_new_project_is_never_proven_even_by_a_named_probe(
+        self, pypi, tmp_path, monkeypatch
+    ):
+        """Warehouse refuses a fileless upload before the creation limiter runs.
+
+        So a 400 from a named probe says nothing about project creation, and
+        calling it proven was a false green (warehouse 8e4dc6d, legacy.py).
+        """
+        monkeypatch.setenv("SPLENT_PYPI_LEDGER", str(tmp_path / "ledger.json"))
         pypi["project_exists"] = False
         st = release_gate.check_pypi("brand_new", "0.1.0", username="u", password="p")
         assert st.ok is True
         assert st.new_project is True
-        assert st.unproven is False
-        assert "would create brand_new" in st.summary
+        assert st.unproven is True
+        assert "would create the project" in st.summary
+        assert "0 of 18 new projects used" in _text(st)
 
     def test_shallow_probe_admits_the_new_project_is_unproven(self, pypi):
         """The cheap first pass says what it did not check instead of implying it did."""

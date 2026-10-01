@@ -23,10 +23,11 @@ Every answer is one of three things and never anything else:
 Doubt counts as blocked. A false green costs a permanent divergence; a false
 red costs waiting.
 
-The PyPI check names the project it is about, so the answer covers the two
-refusals a nameless credential probe is structurally blind to: the rate limit
-on creating a NEW project, which is keyed on the project name, and a
-project-scoped token that is not scoped to this project.
+The PyPI check names the project it is about, and says when the upload would
+CREATE the project. Creating a project is rate limited on its own, and no probe
+can see that limiter (PyPI meters it only once a file is uploaded), so a new
+project is always reported as unproven and paced from the local ledger in
+:mod:`splent_cli.services.pypi_quota`.
 
 All network access goes through :mod:`splent_cli.services.registry`, the single
 GitHub, PyPI and Docker Hub boundary. Nothing here publishes anything.
@@ -494,11 +495,10 @@ def check_pypi(
     """Establish that PyPI will accept *package* *version* right now.
 
     With ``deep`` (the default) the probe carries the project name and version,
-    so PyPI resolves the project before it looks for the missing file. That is
-    what makes the two failures that actually happen visible in advance: the
-    project-CREATION rate limit, which is keyed on the name and is far stricter
-    than the limit on a new version of an existing project, and a project-scoped
-    token that is not scoped to this project.
+    so the upload form is validated for them. The project-CREATION rate limit
+    is not something any probe can reach (PyPI meters it after the file is
+    received), so a new project is always ``unproven`` here and the pipeline
+    paces it with :mod:`splent_cli.services.pypi_quota`.
     """
     st = ChannelStatus(PYPI)
     normalized = version.lstrip("v")
@@ -555,7 +555,16 @@ def check_pypi(
             )
         else:
             st.summary = "blocked, PyPI is rate limiting this account (HTTP 429)"
-        st.hints.append(pypi_window(probe.retry_after))
+        from splent_cli.services import pypi_quota
+
+        announced = pypi_quota.header_wait(probe.ratelimit)
+        if announced is not None:
+            st.hints.append(
+                "PyPI's RateLimit header says the window reopens at "
+                f"{pypi_quota.format_at(time.time() + announced)}."
+            )
+        else:
+            st.hints.append(pypi_window(probe.retry_after))
         st.hints.append("This is a rate limit, not a credential problem.")
         return st
 
@@ -609,22 +618,32 @@ def check_pypi(
             f"ready, {package} {normalized} is already on PyPI, nothing to upload"
         )
     elif st.new_project:
-        if probe.named:
-            st.summary = (
-                f"ready, this upload would create {package} and PyPI accepted the "
-                "project name and the credentials"
+        # No probe can exercise the creation limiter: warehouse refuses a
+        # fileless upload ("Upload payload does not have a file",
+        # forklift/legacy.py) before it ever looks the project up, so even a
+        # named probe answers 400 while creations are exhausted. The pipeline
+        # checks the local creation ledger instead (services/pypi_quota.py).
+        from splent_cli.services import pypi_quota
+
+        st.unproven = True
+        st.summary = (
+            f"ready, credentials accepted, {package} does not exist yet so this "
+            "upload would create the project"
+        )
+        st.hints.append(
+            "Project creation is rate limited separately and was not verified "
+            "for this name. PyPI only meters it once a file is uploaded."
+        )
+        quota = pypi_quota.check()
+        if quota.allowed:
+            st.hints.append(
+                f"Local ledger: {quota.used} of {quota.budget} new projects used "
+                "this hour."
             )
         else:
-            # A nameless probe cannot exercise the creation limiter, which is
-            # keyed on the project name. Say so rather than implying a proof.
-            st.unproven = True
-            st.summary = (
-                f"ready, credentials accepted, {package} does not exist yet so this "
-                "upload would create the project"
-            )
             st.hints.append(
-                "Project creation is rate limited separately and was not verified "
-                "for this name."
+                f"Local ledger: {quota.reason}. The next creation fits at "
+                f"{pypi_quota.format_at(time.time() + quota.wait)}."
             )
     else:
         st.summary = (

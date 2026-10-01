@@ -882,9 +882,21 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace):
     is_flag=True,
     help="Release even though the previous version never finished publishing.",
 )
+@click.option(
+    "--wait",
+    is_flag=True,
+    help="If PyPI's new-project limit is spent, wait for it however long it takes.",
+)
 @context.requires_product
 def feature_release(
-    feature_ref, version, attach, skip_checks, no_pypi, no_github, allow_unfinished
+    feature_ref,
+    version,
+    attach,
+    skip_checks,
+    no_pypi,
+    no_github,
+    allow_unfinished,
+    wait,
 ):
     workspace = str(context.workspace())
 
@@ -941,6 +953,7 @@ def feature_release(
         allow_unfinished=allow_unfinished,
         pre_commit_hook=_pre_commit,
         post_pypi_hook=_post_pypi,
+        wait=wait,
     )
 
     if not attach:

@@ -26,6 +26,12 @@ from click.testing import CliRunner
 from splent_cli.services import registry, release, release_gate
 
 
+@pytest.fixture(autouse=True)
+def _isolated_creation_ledger(tmp_path, monkeypatch):
+    """The PyPI new-project ledger of the machine running the tests is never read."""
+    monkeypatch.setenv("SPLENT_PYPI_LEDGER", str(tmp_path / "pypi_creations.json"))
+
+
 def _gate(github_ok=True, pypi_ok=True, **kw):
     return release_gate.GateReport(
         statuses=[

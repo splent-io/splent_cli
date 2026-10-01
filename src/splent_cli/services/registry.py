@@ -451,9 +451,14 @@ class PyPIProbe:
 
     ``named`` records whether the probe carried the project name and version.
     A nameless probe can only prove that the credentials are accepted by the
-    endpoint; a named one additionally exercises the project lookup, the
-    project-creation rate limiter and the per-project upload permission, which
-    are the three things that actually refuse a release.
+    endpoint; a named one additionally exercises the upload form validation.
+
+    Neither reaches the project-creation rate limiter: warehouse refuses a
+    fileless upload before it looks the project up (forklift/legacy.py, "Upload
+    payload does not have a file"), so creation is paced from the local ledger
+    in :mod:`splent_cli.services.pypi_quota` instead.
+
+    ``ratelimit`` is the raw ``RateLimit`` response header, when PyPI sent one.
     """
 
     status: int
@@ -461,6 +466,7 @@ class PyPIProbe:
     retry_after: str | None = None
     detail: str = ""
     named: bool = False
+    ratelimit: str | None = None
 
 
 def _multipart_body(fields: dict, boundary: str) -> bytes:
@@ -492,13 +498,11 @@ def pypi_upload_probe(
 
     Without *package* only the credentials are exercised (this is what
     ``check:pypi`` needs). With *package* and *version* the form carries the
-    project metadata, so PyPI resolves the project name before it ever looks
-    for the file, and the answer covers the two failures a nameless probe is
-    structurally blind to:
-
-      * creating a NEW project is rate limited separately, keyed on the project
-        name, and answers ``429``
-      * a project-scoped token that is not scoped to THIS project answers ``403``
+    project metadata, so the upload form is validated for this name and
+    version. It does NOT reach the project-creation rate limiter: warehouse
+    (8e4dc6d, forklift/legacy.py) refuses the missing file before it looks the
+    project up, and creation is metered after that lookup. Creation is paced
+    from the local ledger in :mod:`splent_cli.services.pypi_quota` instead.
 
     Status codes:
 
@@ -549,6 +553,7 @@ def pypi_upload_probe(
     except urllib.error.HTTPError as e:
         headers = e.headers or {}
         retry_after = headers.get("Retry-After") if hasattr(headers, "get") else None
+        ratelimit = headers.get("RateLimit") if hasattr(headers, "get") else None
         try:
             detail = (e.read() or b"").decode("utf-8", errors="replace")[:200].strip()
         except Exception:
@@ -559,6 +564,7 @@ def pypi_upload_probe(
             retry_after=retry_after,
             detail=detail,
             named=named,
+            ratelimit=ratelimit,
         )
     except (urllib.error.URLError, TimeoutError) as e:
         raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
