@@ -1048,10 +1048,15 @@ def feature_release(
 
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
+    # The version already released is read where the release will push,
+    # which is origin. A release of one's own lives under one's own account
+    # while the reference keeps the splent-io namespace.
+    tags_org, tags_repo = _origin_or(feature_path, ns_github, feature_name)
+
     if not version and bump:
         version = release.next_version(
-            ns_github,
-            feature_name,
+            tags_org,
+            tags_repo,
             bump,
             package=release.read_project_name(
                 os.path.join(feature_path, "pyproject.toml")
@@ -1063,8 +1068,8 @@ def feature_release(
         )
     if not version:
         version = release.semver_wizard(
-            ns_github,
-            feature_name,
+            tags_org,
+            tags_repo,
             package=release.read_project_name(
                 os.path.join(feature_path, "pyproject.toml")
             )
@@ -1127,6 +1132,14 @@ def feature_release(
         ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
 
 
+def _origin_or(path: str, org: str, repo: str) -> tuple[str, str]:
+    """``(org, repo)`` of origin, or the given pair when there is no usable origin."""
+    from splent_cli.services import release_dry_run
+
+    found = release_dry_run.read_git_state(path, "v0.0.0").repo
+    return tuple(found.split("/", 1)) if found else (org, repo)
+
+
 def _dry_run(
     *,
     feature_path,
@@ -1166,9 +1179,8 @@ def _dry_run(
     # The tags, the gate and the plan are about the repository the release
     # would push to, which is origin. Before there is one, it is the repository
     # the reference names.
-    probe = release_dry_run.read_git_state(feature_path, "v0.0.0")
-    repo = probe.repo or f"{namespace.replace('_', '-')}/{feature_name}"
-    org, repo_name = repo.split("/", 1)
+    org, repo_name = _origin_or(feature_path, namespace.replace("_", "-"), feature_name)
+    repo = f"{org}/{repo_name}"
 
     if not version:
         if bump:

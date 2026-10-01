@@ -341,3 +341,21 @@ class TestNextVersion:
 
         with pytest.raises(click.ClickException):
             release.next_version("o", "r", "huge")
+
+
+class TestRealRunReadsTagsFromOrigin:
+    def test_bump_reads_the_tags_of_origin_not_of_the_reference(
+        self, feature_ws, monkeypatch
+    ):
+        asked = []
+
+        def next_version(org, repo, bump, *a, **k):
+            asked.append((org, repo))
+            raise SystemExit(0)
+
+        monkeypatch.setattr(release, "next_version", next_version)
+        monkeypatch.setattr(release, "confirm_single_channel", lambda *a, **k: None)
+        CliRunner(mix_stderr=False).invoke(
+            fr.feature_release, ["splent-io/splent_feature_notes", "--bump", "patch"]
+        )
+        assert asked == [("someone", "splent_feature_notes")]
