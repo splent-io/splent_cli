@@ -232,3 +232,16 @@ def forge_env_is_clean(monkeypatch):
     # shapes. Pinning it here keeps them meaningful now that the default is
     # git.splent.io; tests of the default clear it themselves.
     monkeypatch.setenv("SPLENT_FORGE_HOST", "github.com")
+
+
+@pytest.fixture(autouse=True)
+def no_builtin_spl_pins(monkeypatch):
+    """Tests see only the SPLs their own workspace holds.
+
+    The CLI ships a pin for the sample line so a fresh workspace can list and
+    fetch it. Left in place it would appear in every listing and resolution
+    these tests assert on. Tests of the built-in pin restore it themselves.
+    """
+    from splent_cli.services import spl_store
+
+    monkeypatch.setattr(spl_store, "BUILTIN_PINS", {})

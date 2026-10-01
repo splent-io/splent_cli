@@ -175,10 +175,10 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         "spl_doi": pin.doi or "",
         "spl_concept_doi": pin.concept_doi or "",
         "spl_version": pin.version or "",
-        # The filename on UVLHub is not derivable from the name
-        # (sample_splent_spl publishes sample_splent_app.uvl). Dropping it here
-        # made every product created this way fall back to "<name>.uvl" and
-        # 404, with nothing local left that knew the real name.
+        # The filename on UVLHub is not always derivable from the name
+        # (sample_splent_spl up to v3 published sample_splent_app.uvl).
+        # Dropping it here made every product created this way fall back to
+        # "<name>.uvl" and 404, with nothing local left that knew the real name.
         "spl_file": pin.file or "",
         # Production persistence. These switch on the named-volume mounts in
         # the prod compose template so uploads survive redeploys. Products

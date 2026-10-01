@@ -145,6 +145,28 @@ class TestSplList:
         assert result.exit_code == 0
         assert "spl:create" in result.output
 
+    def test_a_fresh_workspace_lists_the_sample_line(
+        self, workspace, runner, no_network, monkeypatch
+    ):
+        from splent_cli.services import spl_store
+
+        monkeypatch.setattr(
+            spl_store,
+            "BUILTIN_PINS",
+            {
+                "sample_splent_spl": spl_store.SplPin(
+                    name="sample_splent_spl",
+                    doi="10.5281/zenodo.23076870",
+                    version="v4",
+                    file="sample_splent_spl.uvl",
+                )
+            },
+        )
+        result = runner.invoke(spl_list, [])
+        assert result.exit_code == 0, _out(result)
+        assert "sample_splent_spl" in result.output
+        assert "not fetched" in result.output
+
 
 # ---------------------------------------------------------------------------
 # spl:fetch

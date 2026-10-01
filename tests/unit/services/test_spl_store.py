@@ -23,6 +23,8 @@ from tests.conftest import make_spl_cache_entry, make_spl_working_copy
 
 
 UVL = "features\n\tdemo_spl\n"
+# Captured at import, before the autouse fixture empties it for each test.
+SHIPPED_PINS = dict(spl_store.BUILTIN_PINS)
 DOI = "10.5281/zenodo.21610307"
 CONCEPT = "10.5281/zenodo.21610306"
 
@@ -245,7 +247,7 @@ class TestFetching:
     def test_the_remote_filename_is_not_assumed_to_match_the_name(
         self, tmp_path, fake_get
     ):
-        """sample_splent_spl publishes sample_splent_app.uvl, and always did."""
+        """sample_splent_spl up to v3 published sample_splent_app.uvl."""
         pin = spl_store.SplPin(
             name="sample_splent_spl",
             doi="10.5281/zenodo.20837624",
@@ -543,3 +545,49 @@ class TestCatalogMigrationIsNamed:
 
     def test_a_workspace_with_no_catalog_has_nothing_pending(self, tmp_path):
         assert spl_store.catalog_migration_pending(tmp_path) == []
+
+
+# ---------------------------------------------------------------------------
+# The built-in pin: what a workspace fresh from Getting started can resolve
+# ---------------------------------------------------------------------------
+
+
+class TestBuiltinPins:
+    SAMPLE = spl_store.SplPin(
+        name="sample_splent_spl",
+        doi="10.5281/zenodo.23076870",
+        concept_doi="10.5281/zenodo.18873371",
+        version="v4",
+        file="sample_splent_spl.uvl",
+    )
+
+    @pytest.fixture(autouse=True)
+    def _builtin(self, monkeypatch):
+        monkeypatch.setattr(
+            spl_store, "BUILTIN_PINS", {"sample_splent_spl": self.SAMPLE}
+        )
+
+    def test_an_empty_workspace_knows_the_sample_line(self, tmp_path):
+        assert spl_store.known_spls(tmp_path) == ["sample_splent_spl"]
+
+    def test_the_builtin_pin_is_fetchable_and_names_the_real_file(self, tmp_path):
+        pin = spl_store.read_pin(tmp_path, "sample_splent_spl")
+        assert pin.fetchable
+        assert pin.doi == "10.5281/zenodo.23076870"
+        assert pin.remote_file == "sample_splent_spl.uvl"
+
+    def test_a_product_pin_wins_over_the_builtin(self, tmp_path):
+        _product(tmp_path, name="app", spl="sample_splent_spl", doi=DOI)
+        pin = spl_store.read_pin(tmp_path, "sample_splent_spl")
+        assert pin.doi == DOI
+        assert pin.version == "v2"
+
+
+def test_the_shipped_sample_pin_is_the_published_one():
+    """The pin the CLI actually ships, not the one the tests substitute."""
+    shipped = SHIPPED_PINS["sample_splent_spl"]
+    assert shipped.fetchable
+    assert shipped.doi == "10.5281/zenodo.23076870"
+    assert shipped.version == "v4"
+    assert shipped.remote_file == "sample_splent_spl.uvl"
+    assert shipped.concept_doi == "10.5281/zenodo.18873371"

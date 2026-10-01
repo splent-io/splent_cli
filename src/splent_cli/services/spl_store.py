@@ -97,15 +97,39 @@ class SplPin:
     def remote_file(self) -> str:
         """Filename to ask UVLHub for.
 
-        The name on UVLHub is not always ``<name>.uvl`` (sample_splent_spl
-        publishes ``sample_splent_app.uvl``), so it is recorded separately and
-        only defaulted when nothing said otherwise.
+        The name on UVLHub is not always ``<name>.uvl`` (sample_splent_spl up
+        to v3 published ``sample_splent_app.uvl``, and products pinned to those
+        versions still need it), so it is recorded separately and only
+        defaulted when nothing said otherwise.
         """
         return self.file or f"{self.name}.uvl"
 
     @property
     def fetchable(self) -> bool:
         return bool(self.doi and self.mirror)
+
+
+# ---------------------------------------------------------------------------
+# Built-in pins: the models a fresh workspace knows before it holds anything
+# ---------------------------------------------------------------------------
+
+# A workspace fresh from Getting started holds splent_cli and splent_framework
+# and nothing else, so no working copy, cache entry or product can name a
+# model yet. Without this, the very first command of the first tutorial
+# (spl:list) printed an empty list and spl:fetch had no DOI to download. The
+# sample line is the one every tutorial derives from, so the CLI ships its pin.
+# It is the least authoritative source there is: any product, working copy or
+# cache entry that says something else wins.
+BUILTIN_PINS: dict[str, SplPin] = {
+    "sample_splent_spl": SplPin(
+        name="sample_splent_spl",
+        doi="10.5281/zenodo.23076870",
+        concept_doi="10.5281/zenodo.18873371",
+        version="v4",
+        file="sample_splent_spl.uvl",
+        description="Sample SPLENT app, the product line the tutorials use",
+    ),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +390,10 @@ def read_pin(
     legacy = catalog_entry(workspace, name) if use_catalog else None
     if legacy is not None:
         sources.append(pin_from_metadata(name, _load_toml(legacy / METADATA_FILENAME)))
+
+    builtin = BUILTIN_PINS.get(name)
+    if builtin is not None:
+        sources.append(builtin)
 
     merged = SplPin(name=name)
     for source in sources:
@@ -764,6 +792,8 @@ def known_spls(workspace: str | os.PathLike) -> list[str]:
     for entry in _safe_iterdir(root / CATALOG_DIRNAME):
         if entry.is_dir() and _NAME_RE.match(entry.name):
             names.add(entry.name)
+
+    names.update(BUILTIN_PINS)
 
     return sorted(names)
 

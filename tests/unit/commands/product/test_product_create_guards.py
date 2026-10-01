@@ -281,9 +281,9 @@ class TestTheWrittenPinResolves:
 
     A pin is the whole contract: a clone of the product repository plus UVLHub
     has to be enough to fetch the model. The remote filename is part of that
-    contract and is not derivable from the SPL name (sample_splent_spl
-    publishes sample_splent_app.uvl), so a pin that drops it resolves to a URL
-    that 404s and the product cannot be derived on a clean machine.
+    contract and is not always derivable from the SPL name (sample_splent_spl
+    up to v3 published sample_splent_app.uvl), so a pin that drops it resolves
+    to a URL that 404s and the product cannot be derived on a clean machine.
 
     These render the real pyproject template rather than the stub, because the
     seam that broke was between the command's context and that template.
