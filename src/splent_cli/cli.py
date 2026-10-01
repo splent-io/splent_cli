@@ -1,3 +1,4 @@
+import logging
 import os
 
 import click
@@ -37,6 +38,15 @@ class SPLENTCLI(click.Group):
             return self._feature_cmds_cache
 
         self._feature_cmds_cache: dict[str, click.BaseCommand] = {}
+        # Discovery runs before every command, including the ones a product
+        # that is not built yet (selected, not configured or derived) runs
+        # while getting there. Building its app then fails, and the framework
+        # logged that failure with a full traceback on every single command,
+        # although nothing was wrong. The failure is expected here and
+        # handled below, so the framework's logging is muted for the attempt.
+        debug = bool(os.getenv("SPLENT_DEBUG"))
+        if not debug:
+            logging.disable(logging.CRITICAL)
         try:
             from splent_cli.utils.dynamic_imports import get_app
 
@@ -57,10 +67,13 @@ class SPLENTCLI(click.Group):
                         group.add_command(cmd)
                     self._feature_cmds_cache[group.name] = group
         except Exception as e:
-            if os.getenv("SPLENT_DEBUG"):
+            if debug:
                 click.secho(
                     f"  ⚠ Feature commands not loaded: {e}", fg="yellow", err=True
                 )
+        finally:
+            if not debug:
+                logging.disable(logging.NOTSET)
         return self._feature_cmds_cache
 
     def get_command(self, ctx, cmd_name):

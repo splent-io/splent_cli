@@ -393,12 +393,15 @@ def _run_pytest(
                 failed += 1
 
     click.echo()
+    # These count pytest runs (one per feature and level), not tests: pytest
+    # already printed the test counts, and "1 passed" under "3 passed in
+    # 0.06s" reads as if two tests went missing.
     parts = [f"{passed} passed"]
     if skipped:
         parts.append(f"{skipped} skipped")
     if failed:
         parts.append(f"{failed} failed")
-    summary = ", ".join(parts)
+    summary = "Test runs (feature × level): " + ", ".join(parts)
 
     if failed == 0:
         click.secho(f"✅ {summary}.", fg="green")
