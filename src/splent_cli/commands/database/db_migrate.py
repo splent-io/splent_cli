@@ -1,4 +1,6 @@
 import os
+import shutil
+import subprocess
 
 import click
 from flask_migrate import migrate as alembic_migrate
@@ -46,10 +48,23 @@ def _is_empty_migration(path: str) -> bool:
     return True
 
 
+def _format_migration(path: str) -> None:
+    """Run ``ruff format`` on a freshly generated migration, if ruff exists.
+
+    Alembic writes single quotes and one long create_table() call, which the
+    release gate's ``ruff format --check`` then rejects: the first release of
+    any feature with a model failed lint on a file nobody wrote by hand.
+    """
+    ruff = shutil.which("ruff")
+    if not ruff:
+        return
+    subprocess.run([ruff, "format", "--quiet", path], check=False)
+
+
 @requires_db
 @click.command(
     "db:migrate",
-    short_help="Generate a new migration from model changes and apply it.",
+    short_help="Generate a new migration from model changes (db:upgrade applies it).",
 )
 @click.argument("feature", required=False, default=None)
 @click.option(
@@ -67,8 +82,8 @@ def _is_empty_migration(path: str) -> bool:
 @context.requires_product
 def db_migrate(feature, message, empty):
     """
-    Generate new migration files for features that have schema changes,
-    then apply all pending migrations.
+    Generate new migration files for features that have schema changes.
+    Nothing is applied: run ``splent db:upgrade`` for that.
 
     Empty migrations (no schema changes detected) are automatically removed,
     unless ``--empty`` is passed, in which case a blank migration is created
@@ -158,10 +173,23 @@ def db_migrate(feature, message, empty):
 
         after = _count_versions(mdir)
 
+        newest = None
+        if after > before:
+            versions_dir = os.path.join(mdir, "versions")
+            newest = max(
+                (
+                    os.path.join(versions_dir, f)
+                    for f in os.listdir(versions_dir)
+                    if f.endswith(".py")
+                ),
+                key=os.path.getmtime,
+            )
+
         # A blank migration requested with --empty is intentional: keep it so the
         # user can fill in upgrade()/downgrade() by hand (e.g. refinement columns).
         if empty:
-            if after > before:
+            if newest:
+                _format_migration(newest)
                 click.echo(
                     click.style(
                         f"  📝 {feat}: blank migration generated — "
@@ -174,20 +202,12 @@ def db_migrate(feature, message, empty):
             continue
 
         # If a new file was generated, check if it's empty (no real schema changes)
-        if after > before:
-            versions_dir = os.path.join(mdir, "versions")
-            newest = max(
-                (
-                    os.path.join(versions_dir, f)
-                    for f in os.listdir(versions_dir)
-                    if f.endswith(".py")
-                ),
-                key=os.path.getmtime,
-            )
+        if newest:
             if _is_empty_migration(newest):
                 os.remove(newest)
                 click.echo(click.style(f"  ✔ {feat}: up to date", fg="green"))
             else:
+                _format_migration(newest)
                 click.echo(
                     click.style(f"  📝 {feat}: new migration generated", fg="cyan")
                 )

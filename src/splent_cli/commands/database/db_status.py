@@ -104,8 +104,10 @@ def db_status():
         mdir = dirs.get(feat)
         fs_head = _get_filesystem_head(mdir) if mdir else None
 
-        db_display = db_rev[:12] if db_rev else "—"
-        fs_display = fs_head[:12] if fs_head else "—"
+        # Cut to the column, not to 12: a hex revision is 12 characters but a
+        # named one is not, and "auth0002_role" showed as "auth0002_rol".
+        db_display = db_rev[:col_rev] if db_rev else "—"
+        fs_display = fs_head[:col_rev] if fs_head else "—"
 
         if db_rev and fs_head and db_rev == fs_head:
             status = click.style("✔ synced", fg="green")

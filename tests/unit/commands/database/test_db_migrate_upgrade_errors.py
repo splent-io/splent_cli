@@ -606,3 +606,49 @@ class TestDbUpgradeRetriesDependents:
         assert "Migration upgrade failed for: slider" in (
             result.output + str(result.stderr)
         )
+
+
+# ---------------------------------------------------------------------------
+# db:migrate — a kept migration is ruff-formatted, so the release lint passes
+# ---------------------------------------------------------------------------
+
+
+class TestDbMigrateFormatsKeptMigration:
+    def _invoke(self, tmp_path, monkeypatch, empty):
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        mdir = _make_versions_dir(tmp_path, "notes")
+        versions = os.path.join(mdir, "versions")
+
+        def _generate(**_kw):
+            _write_migration(versions, "abc_notes.py", empty=empty)
+
+        with (
+            patch(
+                "splent_cli.commands.database.db_migrate."
+                "MigrationManager.get_feature_migration_dir",
+                return_value=mdir,
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.get_features_from_pyproject",
+                return_value=[],
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.alembic_migrate",
+                side_effect=_generate,
+            ),
+            patch("splent_cli.commands.database.db_migrate._format_migration") as fmt,
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_migrate, ["notes"])
+        return result, fmt, os.path.join(versions, "abc_notes.py")
+
+    def test_new_migration_is_formatted(self, tmp_path, monkeypatch):
+        result, fmt, path = self._invoke(tmp_path, monkeypatch, empty=False)
+        assert "new migration generated" in result.output
+        fmt.assert_called_once_with(path)
+
+    def test_discarded_empty_migration_is_not_formatted(self, tmp_path, monkeypatch):
+        result, fmt, path = self._invoke(tmp_path, monkeypatch, empty=True)
+        assert "up to date" in result.output
+        fmt.assert_not_called()
+        assert not os.path.exists(path)
