@@ -61,6 +61,22 @@ def _format_migration(path: str) -> None:
     subprocess.run([ruff, "format", "--quiet", path], check=False)
 
 
+def _hand_to_directory_owner(path: str) -> None:
+    """Give a generated migration the owner of the directory it lands in.
+
+    The CLI runs as root inside its container, so Alembic wrote the file as
+    root:root 0644. On the host that is a file the user cannot save, and a
+    blank ``--empty`` migration exists precisely to be edited by hand.
+    """
+    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return
+    try:
+        st = os.stat(os.path.dirname(path))
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
 @requires_db
 @click.command(
     "db:migrate",
@@ -190,6 +206,7 @@ def db_migrate(feature, message, empty):
         if empty:
             if newest:
                 _format_migration(newest)
+                _hand_to_directory_owner(newest)
                 click.echo(
                     click.style(
                         f"  📝 {feat}: blank migration generated — "
@@ -208,6 +225,7 @@ def db_migrate(feature, message, empty):
                 click.echo(click.style(f"  ✔ {feat}: up to date", fg="green"))
             else:
                 _format_migration(newest)
+                _hand_to_directory_owner(newest)
                 click.echo(
                     click.style(f"  📝 {feat}: new migration generated", fg="cyan")
                 )
