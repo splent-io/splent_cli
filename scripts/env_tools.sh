@@ -287,7 +287,9 @@ do_check() {
         # Keys here that the template does not know about. A small allow-list of
         # keys injected at runtime (not part of the template) is expected.
         unknown="$(comm -13 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
-        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_ENV "
+        # GITHUB_USER / GITHUB_TOKEN are the forge credentials' older names,
+        # still read as fallbacks of SPLENT_FORGE_USER / SPLENT_FORGE_TOKEN.
+        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_ENV GITHUB_USER GITHUB_TOKEN "
         local reported=""
         while IFS= read -r k; do
             [ -z "$k" ] && continue
