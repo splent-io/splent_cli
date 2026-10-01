@@ -54,6 +54,53 @@ def _is_stub(content: str) -> bool:
     return any(marker.lower() in lower for marker in _SCAFFOLD_MARKERS)
 
 
+def _scaffold_renderings(path: str) -> set[str]:
+    """What feature:create writes at *path*, for every feature type.
+
+    The refiner is created with feature:create right before the wizard runs,
+    so its models.py, services.py, repositories.py and __init__.py are exactly
+    the scaffold, yet none of them carries a marker. The wizard used to ask
+    whether to overwrite each one, default No, and keeping the old __init__.py
+    left an import of a service the wizard had just replaced, so the app no
+    longer booted. Comparing against the rendered scaffold recognises them
+    without stamping a marker into files developers then edit.
+    """
+    from splent_cli.commands.feature.feature_create import (
+        FEATURE_TYPES,
+        _build_file_map,
+        setup_jinja_env,
+    )
+
+    parts = os.path.normpath(path).split(os.sep)
+    if "src" not in parts:
+        return set()
+    at = len(parts) - 1 - parts[::-1].index("src")
+    if len(parts) < at + 4:
+        return set()
+    org_safe, feature_name = parts[at + 1], parts[at + 2]
+    rel = "/".join(parts[at + 3 :])
+    short_name = feature_name.removeprefix("splent_feature_")
+    ctx = {
+        "feature_name": feature_name,
+        "short_name": short_name,
+        "pascal_name": "".join(w.capitalize() for w in short_name.split("_")),
+        "org_safe": org_safe,
+        "feature_import": f"{org_safe}.{feature_name}",
+        "env_prefix": short_name.upper(),
+        "host_port_ref": "${" + short_name.upper() + "_HOST_PORT}",
+    }
+    env = setup_jinja_env()
+    rendered = set()
+    for feature_type in FEATURE_TYPES:
+        template = _build_file_map(feature_type, short_name)[0].get(rel)
+        if template:
+            try:
+                rendered.add(env.get_template(template).render(ctx).strip())
+            except Exception:
+                continue
+    return rendered
+
+
 def _confirm_overwrite(path: str, label: str) -> bool:
     """Warn before overwriting a non-stub source file. Returns True if it is
     safe to write (file absent, a stub, or the user confirmed)."""
@@ -61,7 +108,7 @@ def _confirm_overwrite(path: str, label: str) -> bool:
         return True
     with open(path, "r", encoding="utf-8") as f:
         existing = f.read()
-    if _is_stub(existing):
+    if _is_stub(existing) or existing.strip() in _scaffold_renderings(path):
         return True
     click.echo()
     click.secho(
@@ -301,17 +348,22 @@ class {mixin_name}:
         with open(models_path, "r") as f:
             content = f.read()
         if mixin_name in content:
-            return
+            click.echo(
+                click.style("  kept:       ", dim=True)
+                + f"models.py ({mixin_name} already there)"
+            )
+            return False
 
     # Warn before clobbering developer-authored models.py
     if not _confirm_overwrite(models_path, "models.py"):
         click.echo(click.style("  skipped:    ", dim=True) + "models.py (kept)")
-        return
+        return False
 
     # Overwrite — refinement features only need mixins, not db.Model classes
     os.makedirs(os.path.dirname(models_path), exist_ok=True)
     with open(models_path, "w") as f:
         f.write(mixin_code)
+    return True
 
 
 def _scaffold_service(
@@ -348,12 +400,16 @@ def _scaffold_service(
         with open(services_path, "r") as f:
             content = f.read()
         if replacement_name in content:
-            return
+            click.echo(
+                click.style("  kept:       ", dim=True)
+                + f"services.py ({replacement_name} already there)"
+            )
+            return False
 
     # Warn before clobbering developer-authored services.py
     if not _confirm_overwrite(services_path, "services.py"):
         click.echo(click.style("  skipped:    ", dim=True) + "services.py (kept)")
-        return
+        return False
 
     # Overwrite — refinement features only need replacement classes
     os.makedirs(os.path.dirname(services_path), exist_ok=True)
@@ -370,6 +426,7 @@ def _scaffold_service(
                 "# Refinement features do not need their own repository.\n"
                 "# The base feature's repository is used via the service locator.\n"
             )
+    return True
 
 
 def _scaffold_init(
@@ -436,14 +493,23 @@ def _scaffold_init(
         + "    return {}\n"
     )
 
+    # Running the wizard again finds the file it wrote last time; asking
+    # whether to overwrite it with the very same text only invites a "no".
+    if os.path.isfile(init_path):
+        with open(init_path, "r", encoding="utf-8") as f:
+            if f.read().strip() == code.strip():
+                click.echo(click.style("  unchanged:  ", dim=True) + "__init__.py")
+                return False
+
     # Warn before clobbering a developer-authored __init__.py
     if not _confirm_overwrite(init_path, "__init__.py"):
         click.echo(click.style("  skipped:    ", dim=True) + "__init__.py (kept)")
-        return
+        return False
 
     os.makedirs(os.path.dirname(init_path), exist_ok=True)
     with open(init_path, "w") as f:
         f.write(code)
+    return True
 
 
 def _update_env_py(
@@ -503,7 +569,9 @@ def _scaffold_hooks(
     for hook in fill_hooks:
         # notes.index.before_list → notes_index_before_list
         func_name = hook.replace(".", "_")
-        func_lines.append(f"def {func_name}():")
+        # Slots pass their context (notes.index.note_extra passes the note),
+        # so a stub that takes nothing raised TypeError the first time it ran.
+        func_lines.append(f"def {func_name}(*args, **kwargs):")
         func_lines.append(f'    """Fill the {hook} slot."""')
         func_lines.append(f'    return render_template("hooks/{func_name}.html")')
         func_lines.append("")
@@ -516,21 +584,40 @@ def _scaffold_hooks(
         "\n\n" + "\n".join(func_lines) + "\n".join(register_lines) + "\n"
     )
 
-    # Don't overwrite if hooks.py already has content
+    # Don't overwrite a hooks.py that already registers something. The
+    # scaffold only mentions register_template_hook inside its docstring, so a
+    # plain substring test mistook it for real content, skipped the write and
+    # still reported the hooks as scaffolded.
     if os.path.isfile(hooks_path):
         with open(hooks_path, "r") as f:
             existing = f.read()
-        if "register_template_hook" in existing:
-            return
+        if re.search(r"^register_template_hook\(", existing, re.MULTILINE):
+            click.echo(
+                click.style("  kept:       ", dim=True)
+                + "hooks.py (already registers hooks)"
+            )
+            return False
 
     # Warn before clobbering developer-authored hooks.py
     if not _confirm_overwrite(hooks_path, "hooks.py"):
         click.echo(click.style("  skipped:    ", dim=True) + "hooks.py (kept)")
-        return
+        return False
 
     os.makedirs(os.path.dirname(hooks_path), exist_ok=True)
     with open(hooks_path, "w") as f:
         f.write(code)
+
+    # The stubs render hooks/<name>.html. Without those files every page
+    # holding one of the slots failed with TemplateNotFound until each stub
+    # was rewritten, so an empty template goes with each stub.
+    tpl_dir = os.path.join(os.path.dirname(hooks_path), "templates", "hooks")
+    os.makedirs(tpl_dir, exist_ok=True)
+    for hook in fill_hooks:
+        tpl = os.path.join(tpl_dir, f"{hook.replace('.', '_')}.html")
+        if not os.path.exists(tpl):
+            with open(tpl, "w", encoding="utf-8") as f:
+                f.write(f"{{# Fills the {hook} slot. #}}\n")
+    return True
 
 
 def _clean_scaffold_for_refinement(feature_path: str, ns: str, feature_name: str):
@@ -906,31 +993,36 @@ def feature_refinement(refiner_name):
                 ns = d
                 break
 
+    # Each helper says itself why it left a file alone; "scaffolded" is only
+    # claimed for what was actually written.
     for model, mixin in extend_models:
-        _scaffold_mixin(refiner_path, ns, refiner_name, model, mixin)
-        click.echo(click.style("  scaffolded: ", dim=True) + f"models.py <- {mixin}")
+        if _scaffold_mixin(refiner_path, ns, refiner_name, model, mixin):
+            click.echo(
+                click.style("  scaffolded: ", dim=True) + f"models.py <- {mixin}"
+            )
 
     for target, replacement in override_services:
-        _scaffold_service(refiner_path, ns, refiner_name, target, replacement)
-        click.echo(
-            click.style("  scaffolded: ", dim=True) + f"services.py <- {replacement}"
-        )
+        if _scaffold_service(refiner_path, ns, refiner_name, target, replacement):
+            click.echo(
+                click.style("  scaffolded: ", dim=True)
+                + f"services.py <- {replacement}"
+            )
 
-    _scaffold_init(
+    if _scaffold_init(
         refiner_path,
         ns,
         refiner_name,
         base_short,
         extend_models,
         override_services,
-    )
-    click.echo(click.style("  scaffolded: ", dim=True) + "__init__.py")
+    ):
+        click.echo(click.style("  scaffolded: ", dim=True) + "__init__.py")
 
-    if fill_hooks:
-        _scaffold_hooks(refiner_path, ns, refiner_name, fill_hooks)
+    if fill_hooks and _scaffold_hooks(refiner_path, ns, refiner_name, fill_hooks):
         click.echo(
             click.style("  scaffolded: ", dim=True)
-            + f"hooks.py <- {len(fill_hooks)} hook slot(s)"
+            + f"hooks.py <- {len(fill_hooks)} hook slot(s), with empty "
+            "templates/hooks/*.html"
         )
 
     # Clean up scaffold files that are not needed for refinement features
