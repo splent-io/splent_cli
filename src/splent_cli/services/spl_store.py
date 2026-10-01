@@ -668,6 +668,9 @@ def fetch_uvl(
     target_dir.mkdir(parents=True, exist_ok=True)
     atomic_write(str(target), response.text)
     write_metadata(target_dir, pin)
+    # Derived data, but in the user's workspace: root (the CLI container)
+    # must not be the only one able to clear it.
+    _give_to_workspace_owner(workspace, target_dir)
 
     if not quiet:
         click.echo(f"  UVL cached at {target}")

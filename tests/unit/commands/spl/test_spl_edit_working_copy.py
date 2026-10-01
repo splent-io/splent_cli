@@ -103,3 +103,42 @@ def test_remove_feature_goes_to_the_working_copy_too(workspace):
     assert cached.read_text() == UVL
     copy = workspace / "splent_spl_sample_splent" / f"{SPL}.uvl"
     assert "profile" not in copy.read_text()
+
+
+def test_working_copy_and_fetched_cache_go_to_the_workspace_owner(
+    workspace, monkeypatch
+):
+    """The CLI runs as root in its container; these live in the user's workspace."""
+    import os
+    from types import SimpleNamespace
+
+    import requests
+
+    chowned = []
+    monkeypatch.setattr(spl_store.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(
+        spl_store.os, "lchown", lambda p, u, g: chowned.append((str(p), u, g))
+    )
+    real_stat = os.stat
+    monkeypatch.setattr(
+        spl_store.os,
+        "stat",
+        lambda p, *a, **k: SimpleNamespace(st_uid=1000, st_gid=1000)
+        if str(p) == str(workspace)
+        else real_stat(p, *a, **k),
+    )
+    monkeypatch.setattr(
+        "splent_cli.commands.uvl.uvl_utils.resolve_uvlhub_raw_url",
+        lambda *a: "https://example.invalid/model.uvl",
+    )
+    monkeypatch.setattr(
+        requests, "get", lambda *a, **k: SimpleNamespace(status_code=200, text=UVL)
+    )
+    pin = spl_store.SplPin(name=SPL, doi="10.1/x", version="v4")
+    cached = spl_store.fetch_uvl(str(workspace), pin, quiet=True)
+    assert any(p == os.path.dirname(cached) for p, _, _ in chowned)
+
+    chowned.clear()
+    copy = spl_store.create_working_copy(str(workspace), SPL, cached)
+    assert any(p == str(copy) for p, _, _ in chowned)
+    assert all((u, g) == (1000, 1000) for _, u, g in chowned)
