@@ -1,8 +1,53 @@
 import os
 import subprocess
+import time
+
 import click
 from splent_cli.services import compose, context
 from splent_cli.utils.proc import require_docker, run
+
+# The dev entrypoint starts Flask in the background and returns at once, so
+# without a wait product:derive announced the URL before anything listened on
+# it and the first request was refused. The first start imports every feature,
+# hence the generous limit.
+DEV_SERVER_TIMEOUT = 120
+DEV_SERVER_POLL = 1.0
+DEV_SERVER_LOG = "/var/log/entrypoint.log"
+
+
+def wait_for_dev_server(container_id, timeout=DEV_SERVER_TIMEOUT, poll=DEV_SERVER_POLL):
+    """Wait until Flask answers HTTP on port 5000 inside the web container.
+
+    Any HTTP status counts, a 500 included: the server is up and the error is
+    the application's, which the browser will show. Returns True when ready.
+    """
+    deadline = time.monotonic() + timeout
+    announced = False
+    while True:
+        probe = subprocess.run(
+            [
+                "docker",
+                "exec",
+                container_id,
+                "curl",
+                "-s",
+                "-o",
+                "/dev/null",
+                "--max-time",
+                "3",
+                "http://localhost:5000/",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if probe.returncode == 0:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        if not announced:
+            click.echo("  waiting for the web server to answer...")
+            announced = True
+        time.sleep(poll)
 
 
 @click.command(
@@ -102,6 +147,20 @@ def product_runc(env_dev, env_prod):
             ["docker", "exec", "-i", target_id, "bash", "-lc", f"bash {entrypoint}"],
             check=False,
         )
+        if env == "dev" and not wait_for_dev_server(target_id):
+            # Flask writes to this file, not to the container's stdout, so
+            # product:logs would not show why it is not answering.
+            tail = subprocess.run(
+                ["docker", "exec", target_id, "tail", "-n", "20", DEV_SERVER_LOG],
+                capture_output=True,
+                text=True,
+            )
+            click.secho(
+                f"  The web server did not answer within {DEV_SERVER_TIMEOUT}s. "
+                f"Last lines of {DEV_SERVER_LOG}:",
+                fg="yellow",
+            )
+            click.echo((tail.stdout or tail.stderr or "").rstrip())
     else:
         click.secho(f"  No containers found, running locally ({env})", fg="yellow")
         run(["bash", entrypoint], cwd=docker_dir, check=False)
