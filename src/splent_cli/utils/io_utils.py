@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 import tomllib
 from pathlib import Path
@@ -63,6 +64,34 @@ def backup_file(path: str | os.PathLike, suffix: str = ".bak") -> Path | None:
     return bak
 
 
+def _match_mode_and_owner(fd: int, target: Path) -> None:
+    """Give the temp file behind ``fd`` the mode and owner ``target`` should
+    end up with. Best effort: a filesystem that refuses chmod/chown still
+    gets the content written."""
+    try:
+        st = target.stat()
+        mode = stat.S_IMODE(st.st_mode)
+        uid, gid = st.st_uid, st.st_gid
+    except OSError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+        try:
+            pst = target.parent.stat()
+            uid, gid = pst.st_uid, pst.st_gid
+        except OSError:
+            uid = gid = -1
+    try:
+        os.fchmod(fd, mode)
+    except OSError:
+        pass
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and uid != -1:
+        try:
+            os.fchown(fd, uid, gid)
+        except OSError:
+            pass
+
+
 def atomic_write(
     path: str | os.PathLike, content: str, *, encoding: str = "utf-8"
 ) -> None:
@@ -71,11 +100,19 @@ def atomic_write(
 
     Critical for files like the workspace ``.env`` (holds credentials) and
     ``pyproject.toml`` that must never be corrupted.
+
+    The temp file mkstemp creates is 0600 and owned by whoever runs the CLI,
+    which inside the CLI container is root. Renaming it over the target as
+    is turned the user's own ``pyproject.toml`` into a root-only file they
+    could no longer open from the host. So the result keeps the mode and
+    owner of the file it replaces, and a new file gets the umask's mode and
+    the owner of the directory it lands in.
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=f".{p.name}.", suffix=".tmp")
     try:
+        _match_mode_and_owner(fd, p)
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(content)
             f.flush()

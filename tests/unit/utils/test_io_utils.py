@@ -13,6 +13,9 @@ Covers the hardened behaviors:
 No docker / git / network / db: pure filesystem against pytest tmp_path.
 """
 
+import os
+import stat
+
 import click
 import pytest
 
@@ -104,6 +107,44 @@ class TestAtomicWrite:
         atomic_write(target, "data")
         leftovers = [p.name for p in tmp_path.iterdir() if p.name != "out.txt"]
         assert leftovers == []
+
+    def test_keeps_the_mode_of_the_file_it_replaces(self, tmp_path):
+        # mkstemp makes 0600 files; renaming one over pyproject.toml left the
+        # user's product file unreadable from the host.
+        target = tmp_path / "pyproject.toml"
+        target.write_text("old", encoding="utf-8")
+        target.chmod(0o664)
+        atomic_write(target, "new")
+        assert stat.S_IMODE(target.stat().st_mode) == 0o664
+
+    def test_new_file_follows_the_umask_not_0600(self, tmp_path):
+        old = os.umask(0o022)
+        try:
+            atomic_write(tmp_path / "fresh.toml", "x")
+        finally:
+            os.umask(old)
+        assert stat.S_IMODE((tmp_path / "fresh.toml").stat().st_mode) == 0o644
+
+    def test_as_root_keeps_the_owner_of_the_file_it_replaces(
+        self, tmp_path, monkeypatch
+    ):
+        target = tmp_path / "pyproject.toml"
+        target.write_text("old", encoding="utf-8")
+        st = target.stat()
+        calls = []
+        monkeypatch.setattr(io_utils.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(
+            io_utils.os, "fchown", lambda fd, uid, gid: calls.append((uid, gid))
+        )
+        atomic_write(target, "new")
+        assert calls == [(st.st_uid, st.st_gid)]
+
+    def test_not_root_does_not_chown(self, tmp_path, monkeypatch):
+        calls = []
+        monkeypatch.setattr(io_utils.os, "geteuid", lambda: 1000)
+        monkeypatch.setattr(io_utils.os, "fchown", lambda *a: calls.append(a))
+        atomic_write(tmp_path / "f.txt", "new")
+        assert calls == []
 
     def test_overwrites_existing_atomically(self, tmp_path):
         target = tmp_path / "out.txt"
