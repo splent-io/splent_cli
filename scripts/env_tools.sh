@@ -114,7 +114,12 @@ env_get() {
 env_count() {
     local key="$1"
     [ -f "$ENV_FILE" ] || { printf '0'; return 0; }
-    grep -cE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null || printf '0'
+    # grep -c already prints 0 when nothing matches, but exits 1. Chaining
+    # `|| printf 0` printed a second 0, and the resulting "0\n0" broke every
+    # numeric test ("integer expected") on a freshly created .env.
+    local n
+    n="$(grep -cE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null)"
+    printf '%s' "${n:-0}"
 }
 
 # Insert-or-replace KEY=VALUE in .env (no sed: values may contain slashes).

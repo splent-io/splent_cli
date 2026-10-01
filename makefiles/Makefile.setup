@@ -7,7 +7,7 @@ COMPOSE = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(SPLENT_DOCKER_COMPOSE)
 
 .PHONY: setup setup-rebuild _confirm-rebuild \
         env-prepare env-check fix-workdir fix-app fix-env \
-        docker-up cli-enter enter
+        docker-up cli-enter enter _drop-legacy-cli
 
 # ---------------------------------------------------------------------------
 # .env file — generation, repair & validation
@@ -42,9 +42,21 @@ fix-env: ## Repair workdir + app, then re-validate ../.env
 
 docker-up: env-prepare ## Ensure .env, then start the CLI container (host pre-flight)
 	@bash scripts/preflight_cli.sh
+	@$(MAKE) _drop-legacy-cli
 	@echo "🐳 Starting containers..."
 	@echo "🐳 Using UID=$$(id -u) GID=$$(id -g)"
 	@$(COMPOSE) up -d
+
+# Before the Compose project was named, the CLI container belonged to a project
+# called "docker". Under the new name, `up` would stop on the container name it
+# still holds. The container keeps no state (the workspace is a bind mount), so
+# it is removed and recreated.
+_drop-legacy-cli:
+	@proj=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' splent_cli_container 2>/dev/null || true); \
+	if [ -n "$$proj" ] && [ "$$proj" != "splent_cli" ]; then \
+		echo "🧹 Replacing splent_cli_container from the old Compose project '$$proj'..."; \
+		docker rm -f splent_cli_container >/dev/null; \
+	fi
 
 cli-enter: ## Enter the running CLI container (quiet pre-flight)
 	@bash scripts/preflight_cli.sh splent_cli_container --quiet

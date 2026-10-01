@@ -1,3 +1,9 @@
+# Without an explicit name Compose names the project after the directory
+# holding this file, "docker". Every other stack kept in a docker/ folder on the
+# machine then shares the project: `up` warns about their containers as
+# orphans, and the image is tagged with the generic name docker-cli.
+name: splent_cli
+
 services:
 
   cli:
