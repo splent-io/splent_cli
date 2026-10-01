@@ -455,7 +455,9 @@ class TestDeployProjectName:
 class TestLegacyDeployProjectNotice:
     def test_it_reports_containers_under_the_shared_project(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
-            run.return_value = _docker_ps("abc123\ndef456\n")
+            run.return_value = _docker_ps(
+                "abc123 /workspace/egc_wiki/docker/docker-compose.deploy.yml\ndef456 /workspace/egc_wiki/docker/docker-compose.deploy.yml\n"
+            )
             notice = compose.legacy_deploy_project_notice("egc_wiki")
         assert "2 container(s)" in notice
         assert "docker compose -p docker" in notice
@@ -463,9 +465,21 @@ class TestLegacyDeployProjectNotice:
     def test_it_counts_stopped_containers_too(self):
         """They still hold the volumes and the names the new project wants."""
         with patch("splent_cli.services.compose.subprocess.run") as run:
-            run.return_value = _docker_ps("abc123\n")
+            run.return_value = _docker_ps(
+                "abc123 /workspace/egc_wiki/docker/docker-compose.deploy.yml\n"
+            )
             compose.legacy_deploy_project_notice("egc_wiki")
-        assert "-aq" in run.call_args[0][0]
+        assert "-a" in run.call_args[0][0]
+
+    def test_other_projects_in_a_docker_dir_are_not_leftovers(self):
+        """Compose names any project whose file sits in docker/ 'docker', the
+        CLI's own container included. Those are not deploy leftovers."""
+        with patch("splent_cli.services.compose.subprocess.run") as run:
+            run.return_value = _docker_ps(
+                "cli123 /workspace/splent_cli/docker/docker-compose.yml\n"
+                "old456 /home/me/other/docker/docker-compose.dev.yml\n"
+            )
+            assert compose.legacy_deploy_project_notice("egc_wiki") is None
 
     def test_silent_when_there_is_nothing_to_report(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:

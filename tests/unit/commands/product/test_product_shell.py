@@ -163,3 +163,32 @@ class TestContainerFound:
         # Should have tried bash and then sh
         assert len(exec_calls) >= 2
         assert exec_calls[-1][-1] == "sh"
+
+
+# ---------------------------------------------------------------------------
+# --prod reaches the product:deploy deployment
+# ---------------------------------------------------------------------------
+
+
+class TestProdDeployment:
+    def test_prod_falls_back_to_the_deploy_web_container(
+        self, runner, product_workspace
+    ):
+        call_cmds = []
+
+        def fake_run(cmd, **kwargs):
+            call_cmds.append(cmd)
+            if "compose" in cmd:
+                return MagicMock(returncode=0, stdout="")
+            if cmd[:2] == ["docker", "ps"]:
+                assert "name=^test_app_web_deploy$" in cmd
+                return MagicMock(returncode=0, stdout="dep999\n")
+            return MagicMock(returncode=0)
+
+        with patch("subprocess.run", side_effect=fake_run):
+            result = runner.invoke(product_shell, ["--prod", "--cmd", "ls"])
+
+        assert result.exit_code == 0
+        exec_calls = [c for c in call_cmds if c[:2] == ["docker", "exec"]]
+        # No terminal under the runner, so no -t: docker would refuse it.
+        assert exec_calls[0][:4] == ["docker", "exec", "-i", "dep999"]

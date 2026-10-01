@@ -254,6 +254,32 @@ class TestMissingBuildArtifacts:
 # ---------------------------------------------------------------------------
 
 
+class TestRefusedDeployLeavesDevAlone:
+    def test_port_conflict_refusal_keeps_splent_env(
+        self, runner, tmp_path, monkeypatch
+    ):
+        """Refusing to stop the dev containers must not mark the product prod."""
+        docker_dir = _deploy_workspace(tmp_path, monkeypatch)
+        (docker_dir / ".env").write_text("SPLENT_ENV=dev\n")
+
+        with (
+            patch("splent_cli.commands.product.product_deploy.require_docker"),
+            patch(
+                "splent_cli.commands.product.product_derive._extract_host_ports",
+                return_value=[(8080, "web")],
+            ),
+            patch(
+                "splent_cli.commands.product.product_derive._containers_using_port",
+                return_value=[("abc", "test_app_web")],
+            ),
+        ):
+            result = runner.invoke(product_deploy, [], input="n\n")
+
+        assert result.exit_code == 1
+        assert "Cannot proceed" in result.output
+        assert (docker_dir / ".env").read_text() == "SPLENT_ENV=dev\n"
+
+
 class TestHappyPath:
     def test_successful_deploy_healthy_app(self, runner, tmp_path, monkeypatch):
         _deploy_workspace(tmp_path, monkeypatch)

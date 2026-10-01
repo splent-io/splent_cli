@@ -85,9 +85,11 @@ def legacy_deploy_project_notice(product: str) -> str | None:
             [
                 "docker",
                 "ps",
-                "-aq",
+                "-a",
                 "--filter",
                 f"label=com.docker.compose.project={LEGACY_DEPLOY_PROJECT}",
+                "--format",
+                '{{.ID}} {{.Label "com.docker.compose.project.config_files"}}',
             ],
             capture_output=True,
             text=True,
@@ -97,7 +99,15 @@ def legacy_deploy_project_notice(product: str) -> str | None:
         return None
     if result.returncode != 0:
         return None
-    containers = [c.strip() for c in result.stdout.splitlines() if c.strip()]
+    # 'docker' is also what Compose calls ANY project whose file sits in a
+    # docker/ directory, the CLI's own container included, so the project
+    # label alone flagged the CLI on every deploy. Only a container started
+    # from a deploy file is a leftover of the shared deploy project.
+    containers = [
+        line.split(" ", 1)[0]
+        for line in result.stdout.splitlines()
+        if line.strip() and "docker-compose.deploy.yml" in line
+    ]
     if not containers:
         return None
 

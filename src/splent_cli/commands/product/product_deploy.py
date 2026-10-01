@@ -321,25 +321,6 @@ def product_deploy(down, ci):
     _warn_unmounted_persistence_dirs(compose_path, env_vars)
 
     # ---------------------------------------------------------
-    # Update product .env with SPLENT_ENV=prod
-    # ---------------------------------------------------------
-    product_env_path = os.path.join(docker_dir, ".env")
-    if os.path.isfile(product_env_path):
-        lines = []
-        found = False
-        with open(product_env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip().startswith("SPLENT_ENV="):
-                    lines.append("SPLENT_ENV=prod\n")
-                    found = True
-                else:
-                    lines.append(line)
-        if not found:
-            lines.append("SPLENT_ENV=prod\n")
-        with open(product_env_path, "w", encoding="utf-8") as f:
-            f.writelines(lines)
-
-    # ---------------------------------------------------------
     # Ensure docker is available before any container operations
     # ---------------------------------------------------------
     require_docker()
@@ -383,6 +364,27 @@ def product_deploy(down, ci):
         else:
             click.secho("  Cannot proceed with conflicts unresolved.", fg="red")
             raise SystemExit(1)
+
+    # ---------------------------------------------------------
+    # Update product .env with SPLENT_ENV=prod
+    # ---------------------------------------------------------
+    # Not before the port conflicts are settled: written earlier, a deploy
+    # refused over a conflict left the dev product marked prod.
+    product_env_path = os.path.join(docker_dir, ".env")
+    if os.path.isfile(product_env_path):
+        lines = []
+        found = False
+        with open(product_env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith("SPLENT_ENV="):
+                    lines.append("SPLENT_ENV=prod\n")
+                    found = True
+                else:
+                    lines.append(line)
+        if not found:
+            lines.append("SPLENT_ENV=prod\n")
+        with open(product_env_path, "w", encoding="utf-8") as f:
+            f.writelines(lines)
 
     # ---------------------------------------------------------
     # Deploy using docker compose

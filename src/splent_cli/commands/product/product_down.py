@@ -32,12 +32,21 @@ def product_down(dev, prod, v):
     product_path = compose.product_path(product, workspace)
     docker_dir = os.path.join(product_path, "docker")
 
+    # The deployment runs under its own project and env file (product:deploy).
+    # Without them Compose named the project after the directory, "docker",
+    # found nothing to stop, and this still reported the deployment stopped.
+    deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
+    deploy_env = os.path.join(docker_dir, ".env.deploy")
+    deploy_cmd = ["docker", "compose", "-p", compose.deploy_project_name(product)]
+    if os.path.isfile(deploy_env):
+        deploy_cmd += ["--env-file", deploy_env]
+    deploy_cmd += ["-f", deploy_compose]
+
     # Auto-detect if no flag given
     if not dev and not prod:
-        deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
         if os.path.isfile(deploy_compose):
             result = subprocess.run(
-                ["docker", "compose", "-f", deploy_compose, "ps", "-q"],
+                deploy_cmd + ["ps", "-q"],
                 capture_output=True,
                 text=True,
                 cwd=docker_dir,
@@ -62,12 +71,11 @@ def product_down(dev, prod, v):
 
     # --prod: stop deployment
     if prod:
-        deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
         if not os.path.isfile(deploy_compose):
             click.secho("⚠️  No docker-compose.deploy.yml found.", fg="yellow")
             return
 
-        args = ["docker", "compose", "-f", deploy_compose, "down"]
+        args = deploy_cmd + ["down"]
         if remove_volumes:
             args += ["-v"]
         subprocess.run(
