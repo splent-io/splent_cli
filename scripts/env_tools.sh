@@ -168,6 +168,14 @@ do_check() {
     [ "$EMBED" = 1 ] || printf "\n${C_BOLD}🩺 SPLENT .env check${C_RESET}  (%s)\n\n" "$ENV_FILE"
 
     if [ ! -f "$ENV_FILE" ]; then
+        # Inside the pre-flight a missing .env is the normal state of a new
+        # workspace: make setup creates it right after this check. Failing here
+        # made "make preflight" fail for everyone who ran it before setup,
+        # which is exactly when the installation guide tells them to run it.
+        if [ "$EMBED" = 1 ]; then
+            info ".env not created yet (make setup creates it from .env.example)"
+            summary; return
+        fi
         fail ".env not found at ${ENV_FILE}"
         hint "Create it with: make env-prepare"
         FAILED=1

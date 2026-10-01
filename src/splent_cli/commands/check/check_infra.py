@@ -382,17 +382,33 @@ def check_infra():
     else:
         _ok(f"No port conflicts ({len(all_ports)} ports declared)")
 
-    # Check against running containers (query docker ps once, not per-port)
+    # Check against running containers (query docker ps once, not per-port).
+    # The product's own stacks are not conflicts: with the product up, every
+    # declared port is held by exactly the container meant to hold it, and
+    # reporting those as warnings made a healthy product look broken.
+    own_projects = {compose.project_name(product, env)} | {
+        compose.feature_project_name(compose.normalize_feature_ref(f), product, env)
+        for f in features
+    }
     running_conflicts = []
-    ps_result = _run(["docker", "ps", "--format", "{{.ID}}\t{{.Names}}\t{{.Ports}}"])
+    ps_result = _run(
+        [
+            "docker",
+            "ps",
+            "--format",
+            '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Ports}}',
+        ]
+    )
     if ps_result.returncode == 0:
         ps_lines = ps_result.stdout.splitlines()
         for port in all_ports:
             for line in ps_lines:
-                parts = line.split("\t", 2)
-                if len(parts) < 3:
+                parts = line.split("\t", 3)
+                if len(parts) < 4:
                     continue
-                cid, name, ports_str = parts
+                cid, name, project, ports_str = parts
+                if project in own_projects:
+                    continue
                 if f":{port}->" in ports_str:
                     running_conflicts.append((port, name))
 

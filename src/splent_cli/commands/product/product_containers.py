@@ -96,11 +96,14 @@ def _service_label(
 
 def _format_ports(ports) -> str:
     if isinstance(ports, list):
-        return ", ".join(
+        # Docker reports each binding once per address family (IPv4 and IPv6),
+        # which printed every port twice.
+        pairs = dict.fromkeys(
             f"{p.get('PublishedPort', '')}→{p.get('TargetPort', '')}"
             for p in ports
             if p.get("PublishedPort")
         )
+        return ", ".join(pairs)
     return str(ports) if ports else "—"
 
 

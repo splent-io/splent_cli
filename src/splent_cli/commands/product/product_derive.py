@@ -64,19 +64,34 @@ def _extract_host_ports(
     return ports
 
 
-def _containers_using_port(host_port: int) -> list[tuple[str, str]]:
-    """Return [(container_id, container_name)] of running containers bound to host_port."""
+def _containers_using_port(
+    host_port: int, own_projects: frozenset[str] = frozenset()
+) -> list[tuple[str, str]]:
+    """Return [(container_id, container_name)] of running containers bound to host_port.
+
+    Containers of *own_projects* are left out: they are the stacks this very
+    derive is about to bring up, and Compose reuses them. A derive interrupted
+    halfway (a pull that lost the network) left the product's own redis up, and
+    the next derive refused to start because of it.
+    """
     result = subprocess.run(
-        ["docker", "ps", "--format", "{{.ID}}\t{{.Names}}\t{{.Ports}}"],
+        [
+            "docker",
+            "ps",
+            "--format",
+            '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Ports}}',
+        ],
         capture_output=True,
         text=True,
     )
     conflicts = []
     for line in result.stdout.splitlines():
-        parts = line.split("\t", 2)
-        if len(parts) < 3:
+        parts = line.split("\t", 3)
+        if len(parts) < 4:
             continue
-        cid, name, ports_str = parts
+        cid, name, project, ports_str = parts
+        if project in own_projects:
+            continue
         if f":{host_port}->" in ports_str:
             conflicts.append((cid, name))
     return conflicts
@@ -94,13 +109,22 @@ def _run_port_check(
     # Every file is read with the product's merged .env, the same one product:up
     # hands to the feature stacks, so the ports compared here are the real ones.
     env_args = compose.env_file_args(product_path, env)
+    own_projects = frozenset(
+        [compose.project_name(product, env)]
+        + [
+            compose.feature_project_name(
+                compose.normalize_feature_ref(feat), product, env
+            )
+            for feat in features
+        ]
+    )
 
     def check_file(label, compose_file):
         for host_port, svc_name in _extract_host_ports(compose_file, env_args):
             if host_port in seen_ports:
                 continue
             seen_ports.add(host_port)
-            blocking = _containers_using_port(host_port)
+            blocking = _containers_using_port(host_port, own_projects)
             if blocking:
                 conflicts.append(
                     {
