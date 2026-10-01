@@ -126,6 +126,33 @@ def atomic_write(
         raise
 
 
+def give_tree_to_its_owner(root: str | os.PathLike) -> None:
+    """Hand everything under ``root`` to the owner of ``root`` itself.
+
+    For commands that scaffold into a user's feature while running as root in
+    the CLI container: a directory they create there is root's, and the user
+    cannot add a file to it from the host, which is exactly what the next
+    tutorial step asks. Only acts when running as root; best effort.
+    """
+    if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+        return
+    try:
+        st = os.stat(root)
+    except OSError:
+        return
+    uid, gid = st.st_uid, st.st_gid
+    if uid == 0:
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                if os.lstat(path).st_uid != uid:
+                    os.lchown(path, uid, gid)
+            except OSError:
+                pass
+
+
 def env_line(key: str, value: str) -> str:
     """One ``KEY=value`` line for a generated .env file.
 

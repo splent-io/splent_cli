@@ -14,7 +14,12 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
-from splent_cli.utils.io_utils import atomic_write, backup_file, load_toml
+from splent_cli.utils.io_utils import (
+    atomic_write,
+    backup_file,
+    give_tree_to_its_owner,
+    load_toml,
+)
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -1039,6 +1044,10 @@ def feature_refinement(refiner_name):
         click.echo(click.style("  contract updated.", dim=True))
     except Exception:
         pass
+
+    # Everything above ran as root in the CLI container. templates/hooks/ was
+    # left root's, and Tutorial 7 asks the reader to add files to it.
+    give_tree_to_its_owner(refiner_path)
 
     # ── Register the refinement in the active product ───────────────
     # A refinement only takes effect once the feature is part of the product

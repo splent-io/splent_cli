@@ -208,3 +208,45 @@ class TestBackupFile:
         bak = backup_file(src, suffix=".orig")
         assert bak == tmp_path / "pyproject.toml.orig"
         assert bak.read_text(encoding="utf-8") == "data"
+
+
+class TestGiveTreeToItsOwner:
+    def test_as_root_hands_foreign_entries_to_the_root_dirs_owner(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "templates" / "hooks").mkdir(parents=True)
+        (tmp_path / "templates" / "hooks" / "a.html").write_text("x")
+        owner = tmp_path.stat()
+        calls = []
+
+        real_lstat = os.lstat
+
+        def root_owned(p, *a, **kw):
+            # Everything looks root's, as the CLI container leaves it.
+            r = real_lstat(p, *a, **kw)
+            return os.stat_result(
+                (r.st_mode, r.st_ino, r.st_dev, r.st_nlink, 0, r.st_gid)
+                + (r.st_size, r.st_atime, r.st_mtime, r.st_ctime)
+            )
+
+        monkeypatch.setattr(io_utils.os, "lstat", root_owned)
+        monkeypatch.setattr(io_utils.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(
+            io_utils.os, "lchown", lambda p, u, g: calls.append((p, u, g))
+        )
+        io_utils.give_tree_to_its_owner(tmp_path)
+        changed = {os.path.relpath(p, tmp_path) for p, _, _ in calls}
+        assert changed == {
+            "templates",
+            os.path.join("templates", "hooks"),
+            os.path.join("templates", "hooks", "a.html"),
+        }
+        assert all((u, g) == (owner.st_uid, owner.st_gid) for _, u, g in calls)
+
+    def test_does_nothing_when_not_root(self, tmp_path, monkeypatch):
+        (tmp_path / "f").write_text("x")
+        calls = []
+        monkeypatch.setattr(io_utils.os, "geteuid", lambda: 1000)
+        monkeypatch.setattr(io_utils.os, "lchown", lambda *a: calls.append(a))
+        io_utils.give_tree_to_its_owner(tmp_path)
+        assert calls == []
