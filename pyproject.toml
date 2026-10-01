@@ -11,11 +11,20 @@ requires-python = ">=3.13"
 authors = [{ name = "DiversoLab", email = "diversolab@us.es" }]
 license-files = ["LICENSE"]
 
+# Everything the CLI imports at module level must be listed here (or come
+# with splent_framework, see tests/unit/test_declared_dependencies.py):
+# startup imports every command module, so one undeclared import breaks
+# `splent --help` on a clean `pip install splent_cli`.
 dependencies = [
     "click==8.1.8",
+    "jinja2>=3.1",
     "packaging>=24.0",
+    "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "requests>=2.31.0",
+    # The CLI drives the framework (paths, feature order, migrations, the
+    # app factory) and only works with the same major version of it.
+    "splent_framework>=1.14.5,<2",
     "tomli_w>=1.0.0",
 ]
 

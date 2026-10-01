@@ -72,16 +72,20 @@ class TestMakeFeatureWritable:
         for f in feat.iterdir():
             assert _is_writable(str(f)), f"{f} should be writable again"
 
-    def test_skips_git_internals(self, tmp_path):
+    def test_git_internals_become_writable_too(self, tmp_path):
+        """Unlike make_feature_readonly, .git is not skipped: git leaves
+        read-only pack files there and a later rmtree must be able to unlink
+        them. (This used to assert the mode was left untouched, which only
+        held where the umask happened to produce 0644 files.)"""
         feat = tmp_path / "feature"
         feat.mkdir()
         git_dir = feat / ".git"
         git_dir.mkdir()
         git_file = git_dir / "config"
         git_file.write_text("[core]")
-        original_mode = os.stat(str(git_file)).st_mode
+        os.chmod(str(git_file), 0o444)
         make_feature_writable(str(feat))
-        assert os.stat(str(git_file)).st_mode == original_mode
+        assert _is_writable(str(git_file))
 
     def test_nested_files_become_writable(self, tmp_path):
         feat = tmp_path / "feature"
