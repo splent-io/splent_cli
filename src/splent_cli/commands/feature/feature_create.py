@@ -58,6 +58,10 @@ def _build_file_map(feature_type, short_name, docker=False):
     base_common = {
         ".gitignore": f"{T}feature_.gitignore.j2",
         "MANIFEST.in": f"{T}feature_MANIFEST.in.j2",
+        # pyproject.toml names it as the readme, and the package build reads
+        # it as the long description PyPI shows. Without the file the build
+        # warned and the published page was blank.
+        "README.md": f"{T}feature_README.md.j2",
     }
 
     if feature_type == "full":
