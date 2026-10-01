@@ -69,6 +69,7 @@ def _find_dependents(feature: str, product_dir: str) -> list[str]:
 )
 @click.option("--cascade", is_flag=True, help="Also rollback dependent features.")
 @context.requires_product
+@context.refuses_production
 def db_rollback(feature, steps, cascade):
     app = current_app
     product_path = PathUtils.get_app_base_dir()

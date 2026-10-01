@@ -177,6 +177,7 @@ def _truncate_data():
 @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts.")
 @click.argument("module", required=False)
 @context.requires_product
+@context.refuses_production
 def db_seed(reset, yes, module):
     if reset:
         if yes or click.confirm(

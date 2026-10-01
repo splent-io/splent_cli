@@ -114,6 +114,7 @@ def _entry_lookup() -> dict:
 @click.argument("feature_name", required=False)
 @click.option("-y", "--yes", is_flag=True, help="Confirm without prompting.")
 @context.requires_product
+@context.refuses_production
 def db_reset(feature_name, yes):
     """Reset the database.
 

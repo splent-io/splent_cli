@@ -67,6 +67,41 @@ def requires_product(fn):
     return wrapper
 
 
+def refuses_production(fn):
+    """Decorator: refuse to run against the production deployment.
+
+    For commands that rewrite or invent data (db:reset, db:seed,
+    db:rollback). While production is deployed the CLI builds the
+    production app and reaches the production database, which is right for
+    feature commands such as ``splent feature:auth create-user`` and wrong
+    for these.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        # Inside the production image itself (SPLENT_CONTAINER=product) the
+        # entrypoint is in charge: it runs db:seed when the operator set
+        # RUN_DB_SEED=true for that deployment, on purpose.
+        inside_product_image = os.getenv("SPLENT_CONTAINER") == "product"
+        if (
+            os.getenv("SPLENT_ENV", "").strip().lower() == "prod"
+            and not inside_product_image
+        ):
+            name = click.get_current_context().info_name
+            app = os.getenv("SPLENT_APP") or "the product"
+            click.secho(
+                f"  {name} refuses to run against production: {app} is "
+                "deployed, and this would change its database.\n"
+                "  Go back to development first: splent product:down --prod, "
+                "then splent product:up --dev.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
 def requires_detached(fn):
     """Decorator: abort if a product IS selected.
 

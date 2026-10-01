@@ -22,16 +22,45 @@ _module_cache = None
 module_name = os.getenv("SPLENT_APP")
 dotenv_path = None
 
-if module_name:
-    dotenv_path = PathUtils.get_app_env_file()
-    if os.path.exists(dotenv_path):
+
+def _load_product_env() -> str:
+    """Load the product's environment files and return the last one read."""
+    path = PathUtils.get_app_env_file()
+    if os.path.exists(path):
         # The product's .env beats the workspace .env, hence override=True.
         # But it must never beat the process environment: a product .env
         # carries container paths (WORKING_DIR=/workspace/), and blindly
         # overriding made the CLI unusable from the host, because whatever
         # WORKING_DIR the operator exported was clobbered on import.
-        load_dotenv(dotenv_path, override=True)
+        load_dotenv(path, override=True)
         os.environ.update(_shell_env)
+
+    # product:deploy marks the product's docker/.env with SPLENT_ENV=prod.
+    # The file to read was chosen above, BEFORE that line was read, so the
+    # CLI built a production app (ProductionConfig) out of the development
+    # .env: no SECRET_KEY, the dev database credentials, and every command
+    # that builds the app, down to `splent db:seed --help`, died with
+    # "SECRET_KEY must be set in production". While production is what is
+    # deployed, its environment is .env.deploy, and the CLI reads it too.
+    deploy_env = os.path.join(os.path.dirname(path), ".env.deploy")
+    if (
+        production_active()
+        and os.path.abspath(path) != os.path.abspath(deploy_env)
+        and os.path.exists(deploy_env)
+    ):
+        load_dotenv(deploy_env, override=True)
+        os.environ.update(_shell_env)
+        path = deploy_env
+    return path
+
+
+def production_active() -> bool:
+    """Whether the product the CLI builds is the production deployment."""
+    return os.getenv("SPLENT_ENV", "").strip().lower() == "prod"
+
+
+if module_name:
+    dotenv_path = _load_product_env()
 
 
 def install_features_if_needed():
@@ -131,8 +160,24 @@ def get_app():
     _join_the_products_network()
 
     create_app = get_create_app()
-    _app_instance = create_app()
+    try:
+        _app_instance = create_app()
+    except RuntimeError as e:
+        if "SECRET_KEY" not in str(e):
+            raise
+        raise click.ClickException(_production_without_deploy_env())
     return _app_instance
+
+
+def _production_without_deploy_env() -> str:
+    product = module_name or "the product"
+    return (
+        f"{product} is marked as deployed to production (SPLENT_ENV=prod in "
+        f"{product}/docker/.env), but there is no {product}/docker/.env.deploy "
+        "to read its SECRET_KEY and database settings from.\n"
+        "  Deploy it again (splent product:deploy), or go back to development "
+        "(splent product:down --prod, then splent product:up --dev)."
+    )
 
 
 def _join_the_products_network() -> None:
