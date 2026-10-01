@@ -1,7 +1,7 @@
 """
 product:configure — Interactive SPL feature configurator.
 
-Reads the UVL from the SPL catalog, builds an abstract SPL model,
+Reads the UVL of the product's SPL model (working copy or cache), builds an abstract SPL model,
 presents an interactive prompt respecting all UVL group semantics
 (mandatory, optional, alternative, or, cardinality), propagates
 constraints including parent-chain activation and contrapositive

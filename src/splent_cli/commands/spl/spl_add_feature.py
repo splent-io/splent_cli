@@ -225,24 +225,33 @@ def spl_add_feature(spl_name, feature_package, org):
     constraints_idx = next(
         (i for i, line in enumerate(lines) if line.strip() == "constraints"), None
     )
+    # The "optional" group the feature joins: the last one directly under the
+    # root (two tabs). Matching any line reading "optional" used to pick a
+    # nested group, or none, and then inserted just before "constraints",
+    # which in a model whose last group is mandatory (the sample line ends
+    # with the mandatory session_type) made the new feature mandatory.
+    features_end = constraints_idx if constraints_idx is not None else len(lines)
     optional_idx = next(
-        (i for i, line in enumerate(lines) if line.strip() == "optional"), None
+        (i for i in range(features_end - 1, -1, -1) if lines[i] == "\t\toptional"),
+        None,
     )
 
     # Insert the feature under a SINGLE shared "optional" group, reusing it if it
     # already exists (so repeated calls don't emit multiple 'optional' headers,
-    # which produced invalid UVL). The feature goes just before "constraints" if
-    # present, otherwise at the end of the features block. Indentation is tabs
+    # which produced invalid UVL). It goes right after that group's last child,
+    # or into a new group at the end of the features block. Indentation is tabs
     # throughout, consistent with spl:create.
-    feat_at = constraints_idx if constraints_idx is not None else len(lines)
     feature_decl = f"\t\t\t{short_name} {{org '{org}', package '{feature_package}'}}"
     if optional_idx is not None:
+        feat_at = optional_idx + 1
+        while feat_at < features_end and lines[feat_at].startswith("\t\t\t"):
+            feat_at += 1
         lines.insert(feat_at, feature_decl)
         if constraints_idx is not None:
             constraints_idx += 1
     else:
-        lines.insert(feat_at, "\t\toptional")
-        lines.insert(feat_at + 1, feature_decl)
+        lines.insert(features_end, "\t\toptional")
+        lines.insert(features_end + 1, feature_decl)
         if constraints_idx is not None:
             constraints_idx += 2
 

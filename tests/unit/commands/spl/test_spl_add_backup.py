@@ -184,6 +184,60 @@ features
         assert uvl_path.read_bytes() != before
 
 
+class TestAddFeatureLandsInAnOptionalGroup:
+    """The sample line ends with a mandatory group (session_type), and adding a
+    feature there used to make it mandatory for every product of the line."""
+
+    SAMPLE_SHAPE = """\
+features
+\tSamplePlatform
+\t\tmandatory
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+\t\toptional
+\t\t\tredis {org 'splent-io', package 'splent_feature_redis'}
+\t\tmandatory
+\t\t\tsession_type
+\t\t\t\talternative
+\t\t\t\t\tsession_redis {org 'splent-io', package 'splent_feature_session_redis'}
+constraints
+\tsession_redis => redis
+"""
+
+    def test_new_feature_joins_the_last_optional_group(self, workspace, runner):
+        uvl_path = _make_uvl(workspace, self.SAMPLE_SHAPE)
+        _make_feature(workspace, "splent_feature_tags")
+
+        result = runner.invoke(
+            spl_add_feature, [SPL, "splent_feature_tags"], input="y\n"
+        )
+
+        assert result.exit_code == 0, result.output
+        lines = uvl_path.read_text().splitlines()
+        tags = next(i for i, line in enumerate(lines) if "splent_feature_tags" in line)
+        # Right after redis, inside the optional group, before the mandatory one.
+        assert "splent_feature_redis" in lines[tags - 1]
+        assert lines[tags + 1] == "\t\tmandatory"
+
+    def test_a_model_without_optional_group_gets_one(self, workspace, runner):
+        only_mandatory = """\
+features
+\tSamplePlatform
+\t\tmandatory
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+"""
+        uvl_path = _make_uvl(workspace, only_mandatory)
+        _make_feature(workspace, "splent_feature_tags")
+
+        result = runner.invoke(
+            spl_add_feature, [SPL, "splent_feature_tags"], input="y\n"
+        )
+
+        assert result.exit_code == 0, result.output
+        lines = uvl_path.read_text().splitlines()
+        tags = next(i for i, line in enumerate(lines) if "splent_feature_tags" in line)
+        assert lines[tags - 1] == "\t\toptional"
+
+
 # ===========================================================================
 # spl:add-constraints — _write_constraints unit-level hardening
 # ===========================================================================

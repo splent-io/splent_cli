@@ -817,7 +817,7 @@ def export_puml(
     if not uvl_path:
         click.secho(
             "❌ No UVL file found.\n"
-            "   Set [tool.splent].spl in pyproject.toml (SPL catalog)\n"
+            "   Set [tool.splent].spl in pyproject.toml (the SPL model)\n"
             "   or [tool.splent.uvl].file (legacy).",
             fg="red",
         )

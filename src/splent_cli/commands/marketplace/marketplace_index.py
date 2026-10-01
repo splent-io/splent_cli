@@ -34,7 +34,7 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
 
 @click.command(
     "marketplace:index",
-    short_help="Build the marketplace index from feature contracts and the SPL catalog.",
+    short_help="Build the marketplace index from feature contracts and the SPL models.",
 )
 @click.option(
     "--org",

@@ -65,7 +65,7 @@ def feature_impact(feature_ref):
         click.secho("  pyproject.toml not found.", fg="red")
         raise SystemExit(1)
 
-    uvl = _uvl_path(product_dir)
+    uvl = _uvl_path(product_dir, workspace)
     if not uvl or not os.path.isfile(uvl):
         click.secho("  No UVL file found — cannot compute impact.", fg="red")
         raise SystemExit(1)
