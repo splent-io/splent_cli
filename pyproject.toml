@@ -24,7 +24,7 @@ dependencies = [
     "requests>=2.31.0",
     # The CLI drives the framework (paths, feature order, migrations, the
     # app factory) and only works with the same major version of it.
-    "splent_framework>=1.15.0,<2",
+    "splent_framework>=1.15.1,<2",
     "tomli_w>=1.0.0",
 ]
 
