@@ -3,11 +3,34 @@ Contract freshness detection.
 
 Compares the mtime of a feature's pyproject.toml against its source files.
 If any .py or .html file is newer than the pyproject, the contract may be stale.
+
+Tests and migrations are not part of the contract, so they are left out:
+``db:migrate`` writes a migration file after ``feature:contract --write``, and
+counting it made every freshly written contract look stale.
 """
 
 import os
 
 import click
+
+
+# Directories whose files never change the contract.
+_NOT_CONTRACT_DIRS = frozenset({"tests", "migrations", "__pycache__", "node_modules"})
+
+
+def mark_contract_fresh(feature_dir: str) -> None:
+    """Record that the contract was just checked against the source.
+
+    An up to date contract is not rewritten, so pyproject.toml keeps its old
+    mtime and the source still looks newer. Touching it stops feature:xray
+    from offering to refresh a contract that was just confirmed current.
+    """
+    path = os.path.join(feature_dir, "pyproject.toml")
+    try:
+        os.utime(path, None)
+    except OSError:
+        # Read-only snapshot (a pinned feature) or removed: nothing to record.
+        pass
 
 
 def _pyproject_mtime(feature_dir: str) -> float | None:
@@ -28,10 +51,10 @@ def _newest_source_mtime(feature_dir: str) -> float:
     src_dir = os.path.join(feature_dir, "src")
     if not os.path.isdir(src_dir):
         return newest
-    for root, _, files in os.walk(src_dir):
-        # Skip test directories
-        if "/tests" in root:
-            continue
+    for root, dirs, files in os.walk(src_dir):
+        # Pruned by name, not by a substring of the path: a workspace that
+        # happens to live under a directory called tests is still scanned.
+        dirs[:] = [d for d in dirs if d not in _NOT_CONTRACT_DIRS]
         for f in files:
             if f.endswith((".py", ".html")):
                 try:

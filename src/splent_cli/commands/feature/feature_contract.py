@@ -22,6 +22,7 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import infer_contract, write_contract
 from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -351,6 +352,8 @@ def feature_contract(feature_ref, write):
 
     if not has_changes:
         click.secho("  ✅ Contract is already up to date.", fg="green")
+        if write:
+            mark_contract_fresh(str(cache_path))
         # Reported here too: a settings gap has nothing to do with whether
         # the contract changed, and an up to date contract is exactly when
         # nobody would think to look.
