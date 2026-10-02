@@ -27,6 +27,7 @@ boundary so no network / pip / flamapy / filesystem-catalog is needed:
 import os
 import tempfile
 import tomllib
+import click
 from unittest.mock import MagicMock
 
 import pytest
@@ -236,6 +237,28 @@ class TestVersionResolutionFailureWarns:
         assert "could not resolve a version" in out
         assert "splent-io/splent_feature_auth" in result.output
         # No traceback leaked.
+        assert "Traceback" not in result.output
+
+    def test_pip_timeout_warns_instead_of_aborting(self, tmp_path, monkeypatch, runner):
+        workspace, product_path, pyproject = _setup_product(tmp_path)
+        monkeypatch.setenv("WORKING_DIR", str(workspace))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+
+        model = _make_model()
+        # A slow index: proc.run turns the TimeoutExpired into a ClickException.
+        pip_run = MagicMock(
+            side_effect=click.ClickException(
+                "'pip' timed out after 60s and was aborted."
+            )
+        )
+        _patch_flow(monkeypatch, model, selected={"Auth"}, pip_run=pip_run)
+
+        result = runner.invoke(product_configure, input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert "timed out" in result.output
+        assert "could not resolve a version" in result.output.lower()
+        assert "splent-io/splent_feature_auth" in result.output
         assert "Traceback" not in result.output
 
     def test_pip_used_only_when_cache_misses(self, tmp_path, monkeypatch, runner):

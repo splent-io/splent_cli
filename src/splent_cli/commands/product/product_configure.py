@@ -1056,13 +1056,23 @@ def product_configure():
                 version = candidates[0].split("@", 1)[1]
 
         if not version:
-            result = run(
-                ["pip", "index", "versions", package],
-                check=False,
-                capture=True,
-                timeout=10,
-            )
-            if result.returncode == 0 and "(" in (result.stdout or ""):
+            # A slow or unreachable index must not abort the whole
+            # configuration: treat it like an index that knows nothing.
+            try:
+                result = run(
+                    ["pip", "index", "versions", package],
+                    check=False,
+                    capture=True,
+                    timeout=60,
+                )
+            except click.ClickException as exc:
+                click.secho(f"    {exc.format_message()}", fg="yellow")
+                result = None
+            if (
+                result is not None
+                and result.returncode == 0
+                and "(" in (result.stdout or "")
+            ):
                 pypi_ver = result.stdout.split("(")[1].split(")")[0].strip()
                 version = f"v{pypi_ver}"
 
