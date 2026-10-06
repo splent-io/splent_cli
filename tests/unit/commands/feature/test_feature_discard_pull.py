@@ -1,0 +1,140 @@
+"""feature:discard and feature:pull act on the editable copies at the
+workspace root, which is where feature:create, feature:unlock and
+feature:install --editable put them.
+
+Both used to look under .splent_cache/features/ for directories without a
+version, the place editable copies were kept before, and so never found one.
+"""
+
+import pytest
+from click.testing import CliRunner
+
+from splent_cli.commands.feature import feature_pull as pull_module
+from splent_cli.commands.feature.feature_discard import feature_discard
+from splent_cli.commands.feature.feature_pull import feature_pull
+
+
+FEATURE = "splent_feature_notes"
+
+
+@pytest.fixture
+def runner():
+    return CliRunner(mix_stderr=False)
+
+
+def _editable_copy(workspace, name=FEATURE, namespace="splent_io"):
+    root = workspace / name
+    (root / "src" / namespace / name).mkdir(parents=True)
+    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    return root
+
+
+class TestDiscard:
+    def test_it_removes_the_copy_at_the_workspace_root(self, runner, product_workspace):
+        copy = _editable_copy(product_workspace)
+
+        result = runner.invoke(feature_discard, [FEATURE])
+
+        assert result.exit_code == 0, result.output
+        assert not copy.exists()
+
+    def test_the_short_name_works_too(self, runner, product_workspace):
+        copy = _editable_copy(product_workspace)
+
+        runner.invoke(feature_discard, ["notes"])
+
+        assert not copy.exists()
+
+    def test_snapshots_in_the_cache_are_kept(self, runner, product_workspace):
+        _editable_copy(product_workspace)
+        snapshot = (
+            product_workspace
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / f"{FEATURE}@v1.0.0"
+        )
+        snapshot.mkdir(parents=True)
+
+        runner.invoke(feature_discard, [FEATURE])
+
+        assert snapshot.is_dir()
+
+    def test_a_product_declaring_it_editable_is_asked_first(
+        self, runner, product_workspace
+    ):
+        copy = _editable_copy(product_workspace)
+        (product_workspace / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\n\n'
+            f'[tool.splent]\nfeatures = ["splent_io/{FEATURE}"]\n'
+        )
+
+        result = runner.invoke(feature_discard, [FEATURE], input="n\n")
+
+        assert result.exit_code == 1
+        assert "test_app" in result.output
+        assert copy.exists()
+
+    def test_a_product_pinning_a_version_is_not_in_the_way(
+        self, runner, product_workspace
+    ):
+        copy = _editable_copy(product_workspace)
+        (product_workspace / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\n\n'
+            f'[tool.splent]\nfeatures = ["splent_io/{FEATURE}@v1.0.0"]\n'
+        )
+
+        result = runner.invoke(feature_discard, [FEATURE])
+
+        assert result.exit_code == 0, result.output
+        assert "test_app" not in result.output
+        assert not copy.exists()
+
+    def test_nothing_at_the_root_means_nothing_to_discard(
+        self, runner, product_workspace
+    ):
+        result = runner.invoke(feature_discard, [FEATURE])
+
+        assert result.exit_code == 0
+        assert "Nothing to discard" in result.output
+
+
+class TestPull:
+    def test_it_pulls_the_copies_at_the_workspace_root(
+        self, runner, product_workspace, monkeypatch
+    ):
+        copy = _editable_copy(product_workspace)
+        pulled = []
+        monkeypatch.setattr(
+            pull_module,
+            "_git_pull",
+            lambda path: (pulled.append(path), (True, "ok"))[1],
+        )
+
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 0, result.output
+        assert pulled == [copy]
+
+    def test_one_feature_by_namespace_and_name(
+        self, runner, product_workspace, monkeypatch
+    ):
+        wanted = _editable_copy(product_workspace)
+        _editable_copy(product_workspace, name="splent_feature_other")
+        pulled = []
+        monkeypatch.setattr(
+            pull_module,
+            "_git_pull",
+            lambda path: (pulled.append(path), (True, "ok"))[1],
+        )
+
+        result = runner.invoke(feature_pull, [f"splent_io/{FEATURE}"])
+
+        assert result.exit_code == 0, result.output
+        assert pulled == [wanted]
+
+    def test_nothing_at_the_root_says_so(self, runner, product_workspace):
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 0
+        assert "No editable features" in result.output

@@ -255,3 +255,61 @@ class TestEnvScopedLists:
         result = runner.invoke(feature_remove, ["splent_feature_admin"])
         assert result.exit_code == 0
         assert not link.is_symlink()
+
+
+# ---------------------------------------------------------------------------
+# The migration guard sees pinned features
+# ---------------------------------------------------------------------------
+
+
+class TestMigrationGuardOnPinnedFeature:
+    """The manifest is keyed on the version, the guard used to look up the
+    bare key, so a pinned feature with applied migrations was removed without
+    a word."""
+
+    def _pinned_and_migrated(self, product_workspace, state="migrated"):
+        from splent_cli.utils.manifest import set_feature_state
+
+        (product_workspace / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\n\n'
+            '[tool.splent]\nfeatures = ["splent_io/splent_feature_notes@v1.0.0"]\n'
+        )
+        set_feature_state(
+            str(product_workspace / "test_app"),
+            "test_app",
+            "splent_io/splent_feature_notes@v1.0.0",
+            state,
+            namespace="splent_io",
+            name="splent_feature_notes",
+            version="v1.0.0",
+            mode="pinned",
+        )
+
+    def test_it_refuses_and_names_the_rollback(self, runner, product_workspace):
+        self._pinned_and_migrated(product_workspace)
+
+        result = runner.invoke(feature_remove, ["splent_feature_notes"])
+
+        assert result.exit_code == 1
+        assert "db:rollback" in result.output
+        pyproject = (product_workspace / "test_app" / "pyproject.toml").read_text()
+        assert "splent_feature_notes@v1.0.0" in pyproject
+
+    def test_an_active_feature_is_refused_too(self, runner, product_workspace):
+        self._pinned_and_migrated(product_workspace, state="active")
+
+        result = runner.invoke(feature_remove, ["splent_feature_notes"])
+
+        assert result.exit_code == 1
+
+    def test_force_still_removes_it(self, runner, product_workspace, monkeypatch):
+        import splent_cli.commands.feature.feature_remove as remove_module
+
+        monkeypatch.setattr(remove_module, "hot_uninstall", lambda *a, **k: None)
+        self._pinned_and_migrated(product_workspace)
+
+        result = runner.invoke(feature_remove, ["splent_feature_notes", "--force"])
+
+        assert result.exit_code == 0, result.output
+        pyproject = (product_workspace / "test_app" / "pyproject.toml").read_text()
+        assert "splent_feature_notes" not in pyproject

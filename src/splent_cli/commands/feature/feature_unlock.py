@@ -8,6 +8,7 @@ from splent_cli.utils import forge
 from splent_cli.utils.cache_utils import make_feature_writable
 from splent_cli.utils.proc import run
 from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
 
 # =====================================================================
@@ -306,6 +307,22 @@ def _edit_one(
     except FileExistsError:
         os.unlink(new)
         os.symlink(rel_target, new)
+
+    # The manifest is keyed on the version. Without this the product kept
+    # reporting the feature as pinned at a version it no longer declared,
+    # and the editable copy it now runs had no record at all.
+    product = os.path.basename(product_path)
+    remove_feature(product_path, product, feature_key(ns_fs, name, version))
+    set_feature_state(
+        product_path,
+        product,
+        feature_key(ns_fs, name),
+        "declared",
+        namespace=ns_fs,
+        name=name,
+        version=None,
+        mode="editable",
+    )
 
     # Reinstall via pip in the product's web container so the running
     # Flask process picks up the new location without a manual restart.

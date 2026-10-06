@@ -74,7 +74,7 @@ BLOCKED_STATES: dict[str, set[str]] = {
     "feature:remove": {"migrated", "active"},  # must rollback first
     "feature:detach": {"migrated", "active"},  # must rollback first
     "feature:unlock": {"migrated", "active"},  # must rollback first
-    "feature:upgrade": set(),  # always ok — only updates cache + pyproject + symlink
+    "feature:upgrade": {"migrated", "active"},  # the new version has its own migrations
     "feature:rename": {"migrated", "active"},  # must rollback first
     "db:migrate": set(),  # needs "installed" min (handled by require_state)
     "db:upgrade": set(),  # needs "installed" min

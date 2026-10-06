@@ -189,6 +189,47 @@ def parse_feature_entry(entry: str) -> tuple[str, str, str | None]:
 FEATURE_LIST_KEYS = ("features", "features_dev", "features_prod")
 
 
+def editable_feature_dirs(workspace: str | os.PathLike) -> list[tuple[str, str, str]]:
+    """The editable features at the workspace root, as ``(namespace, name, path)``.
+
+    An editable feature is a ``splent_feature_*`` directory at the root that
+    holds a ``pyproject.toml`` and a ``src/<namespace>/<name>/`` package; the
+    namespace is read from that layout, not guessed. Sorted by name.
+    """
+    found: list[tuple[str, str, str]] = []
+    try:
+        entries = sorted(os.listdir(workspace))
+    except OSError:
+        return found
+    for leaf in entries:
+        path = os.path.join(workspace, leaf)
+        if not leaf.startswith("splent_feature_") or not os.path.isdir(path):
+            continue
+        if not os.path.isfile(os.path.join(path, "pyproject.toml")):
+            continue
+        src = os.path.join(path, "src")
+        if not os.path.isdir(src):
+            continue
+        for ns in sorted(os.listdir(src)):
+            if ns.startswith(("_", ".")) or "." in ns:
+                continue
+            if os.path.isdir(os.path.join(src, ns, leaf)):
+                found.append((ns, leaf, path))
+                break
+    return found
+
+
+def editable_feature_dir(
+    workspace: str | os.PathLike, name: str, namespace: str | None = None
+) -> str | None:
+    """Path of the editable copy of *name* at the workspace root, or None."""
+    wanted = normalize_namespace(namespace) if namespace else None
+    for ns, leaf, path in editable_feature_dirs(workspace):
+        if leaf == name and (wanted is None or ns == wanted):
+            return path
+    return None
+
+
 def read_feature_list(data: dict, key: str = "features") -> list[str]:
     """Return a single feature list from a parsed pyproject dict (no env merge).
 

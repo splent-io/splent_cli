@@ -3,13 +3,19 @@ import tomllib
 from pathlib import Path
 
 import click
+import tomli_w
 from packaging.version import Version, InvalidVersion
 
 from splent_cli.services import context, registry
 from splent_cli.utils.feature_utils import (
+    find_feature_entries,
     normalize_namespace,
+    prune_feature_links,
+    read_feature_list,
     read_features_from_data,
+    write_features_to_data,
 )
+from splent_cli.utils.io_utils import atomic_write, load_toml
 
 
 # ── GitHub helpers ────────────────────────────────────────────────────────────
@@ -76,22 +82,22 @@ def _read_features(pyproject_path: Path) -> list[dict]:
     return result
 
 
-def _update_pyproject(
-    pyproject_path: Path,
-    ns_github: str,
-    name: str,
-    old_ver: str | None,
-    new_ver: str,
-):
-    content = pyproject_path.read_text()
-    if old_ver:
-        content = content.replace(f"{name}@{old_ver}", f"{name}@{new_ver}")
-    else:
-        # editable entry: append version
-        content = content.replace(
-            f"{ns_github}/{name}", f"{ns_github}/{name}@{new_ver}"
-        )
-    pyproject_path.write_text(content)
+def _update_pyproject(pyproject_path: Path, ns_fs: str, name: str, new_ver: str):
+    """Move every declaration of the feature to *new_ver*, in place.
+
+    The entry is rewritten where it is declared, with the namespace spelled
+    the way it already is. This used to be a text replace that spelled the
+    namespace as the forge does (splent-io), while products spell it as the
+    package does (splent_io), so an editable entry never matched: the
+    symlink moved to the new version and the declaration stayed editable.
+    """
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    for key, entry in find_feature_entries(data, name, namespace=ns_fs):
+        base = entry.partition("@")[0]
+        entries = read_feature_list(data, key)
+        entries[entries.index(entry)] = f"{base}@{new_ver}"
+        write_features_to_data(data, entries, key=key)
+    atomic_write(pyproject_path, tomli_w.dumps(data))
 
 
 # ── Cache / clone helpers ─────────────────────────────────────────────────────
@@ -118,25 +124,19 @@ def _clone_if_missing(ns_fs: str, name: str, version: str, cache_root: Path):
 
 
 def _update_symlink(
-    product_path: Path,
-    ns_fs: str,
-    name: str,
-    old_ver: str | None,
-    new_ver: str,
-    cache_root: Path,
+    product_path: Path, ns_fs: str, name: str, new_ver: str, cache_root: Path
 ):
     features_dir = product_path / "features" / ns_fs
     features_dir.mkdir(parents=True, exist_ok=True)
-    if old_ver:
-        old_link = features_dir / f"{name}@{old_ver}"
-        if old_link.is_symlink():
-            old_link.unlink()
     new_link = features_dir / f"{name}@{new_ver}"
     target = cache_root / ns_fs / f"{name}@{new_ver}"
     if new_link.is_symlink():
         new_link.unlink()
     rel_target = os.path.relpath(str(target), str(features_dir))
     new_link.symlink_to(rel_target)
+    # The link the previous declaration created, name@old for a pinned
+    # feature or plain name for an editable one, and any other leftover.
+    prune_feature_links(str(product_path), ns_fs, name, keep=new_link.name)
 
 
 # ── Command ───────────────────────────────────────────────────────────────────
@@ -244,7 +244,7 @@ def feature_upgrade(feature_ref, yes):
 
     click.echo()
     from splent_cli.utils.lifecycle import require_state
-    from splent_cli.utils.manifest import feature_key
+    from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
     for u in upgrades:
         # Guard: cannot upgrade a feature with applied migrations
@@ -256,20 +256,22 @@ def feature_upgrade(feature_ref, yes):
 
         try:
             _clone_if_missing(u["ns_fs"], u["name"], u["latest"], cache_root)
-            _update_pyproject(
-                pyproject_path,
-                u["ns_github"],
-                u["name"],
-                u["version"],
-                u["latest"],
-            )
+            _update_pyproject(pyproject_path, u["ns_fs"], u["name"], u["latest"])
             _update_symlink(
-                product_path,
-                u["ns_fs"],
-                u["name"],
-                u["version"],
-                u["latest"],
-                cache_root,
+                product_path, u["ns_fs"], u["name"], u["latest"], cache_root
+            )
+            # The manifest is keyed on the version, so the old record goes
+            # and the new version starts over as declared and pinned.
+            remove_feature(str(product_path), product, key)
+            set_feature_state(
+                str(product_path),
+                product,
+                feature_key(u["ns_fs"], u["name"], u["latest"]),
+                "declared",
+                namespace=u["ns_fs"],
+                name=u["name"],
+                version=u["latest"],
+                mode="pinned",
             )
             click.secho(f"  ✔  {u['ns_fs']}/{u['name']} → {u['latest']}", fg="green")
         except Exception as e:

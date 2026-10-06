@@ -3,79 +3,77 @@ import click
 import tomllib
 from splent_cli.services import context
 from splent_cli.utils.cache_utils import rmtree_force
-from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
+from splent_cli.utils.feature_utils import (
+    editable_feature_dir,
+    find_feature_entries,
+    get_normalize_feature_name_in_splent_format,
+    normalize_namespace,
+    parse_feature_entry,
+)
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
 
 
-def _get_namespace_safe(ns: str):
-    return normalize_namespace(ns)
+def _products_declaring_editable(workspace, feature_name, ns_safe) -> list[str]:
+    """The products in the workspace that declare the feature without a version.
 
-
-def _find_products_using_editable(workspace, feature_name, ns_safe):
-    """Scan all products in workspace and return the ones using the editable feature."""
+    Those are the ones running the editable copy, and the ones that break when
+    it goes. The match ignores how the namespace is spelled.
+    """
     used_in = []
-
-    for item in os.listdir(workspace):
-        product_path = os.path.join(workspace, item)
-        if not os.path.isdir(product_path):
+    for item in sorted(os.listdir(workspace)):
+        pyproject_path = os.path.join(workspace, item, "pyproject.toml")
+        if not os.path.isfile(pyproject_path):
             continue
-
-        pyproject_path = os.path.join(product_path, "pyproject.toml")
-        if not os.path.exists(pyproject_path):
-            continue
-
         try:
             with open(pyproject_path, "rb") as f:
                 data = tomllib.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
-
-        features = read_features_from_data(data)
-
-        # Editable feature = aparece SIN @versión
-        if feature_name in features:
-            used_in.append(item)
-
+        for _, entry in find_feature_entries(data, feature_name, namespace=ns_safe):
+            if parse_feature_entry(entry)[2] is None:
+                used_in.append(item)
+                break
     return used_in
 
 
 @click.command(
     "feature:discard",
-    short_help="Delete the editable copy of a feature from cache (versioned snapshots kept).",
+    short_help="Delete the editable copy of a feature from the workspace root (snapshots kept).",
 )
 @click.argument("feature_name", required=True)
 @click.option("--namespace", default=DEFAULT_NAMESPACE, help="Feature namespace.")
 @context.requires_product
 def feature_discard(feature_name, namespace):
     """
-    Delete the editable version of a feature:
+    Delete the editable copy of a feature, the checkout at the workspace root:
 
-      - Ensures that no product depends on it in editable mode.
-      - Removes ONLY the editable folder, never the versioned cache.
-
-    This is a safe operation: versioned snapshots remain untouched.
+      - Warns when a product in the workspace declares it without a version.
+      - Removes ONLY that checkout, never the versioned snapshots in the cache.
     """
 
     workspace = str(context.workspace())
-    ns_safe = _get_namespace_safe(namespace)
+    ns_safe = normalize_namespace(namespace)
+    feature_name = get_normalize_feature_name_in_splent_format(feature_name)
 
-    editable_path = os.path.join(
-        workspace, ".splent_cache", "features", ns_safe, feature_name
-    )
+    # Editable copies live at the workspace root, next to splent_cli and
+    # splent_framework. This used to look under .splent_cache/features/, where
+    # they were kept before, and so never found one.
+    editable_path = editable_feature_dir(workspace, feature_name, ns_safe)
 
     # 1) Check if editable exists
-    if not os.path.exists(editable_path):
+    if editable_path is None:
         click.echo(
-            f"ℹ️ No editable folder found for {feature_name}. Nothing to discard."
+            f"ℹ️ No editable copy of {feature_name} at the workspace root. "
+            "Nothing to discard."
         )
         return
 
     click.echo(f"🧩 Editable feature detected at:\n   {editable_path}")
 
     # 2) Detect products using this editable feature
-    used_in = _find_products_using_editable(workspace, feature_name, ns_safe)
+    used_in = _products_declaring_editable(workspace, feature_name, ns_safe)
 
     if used_in:
         click.echo("⚠️ This editable feature is currently being used in:")
@@ -88,10 +86,9 @@ def feature_discard(feature_name, namespace):
             click.echo("🚫 Aborted. Nothing removed.")
             raise SystemExit(1)
 
-    # 3) Delete editable folder.
-    # The cache may be read-only (versioned snapshots are protected), so a
-    # plain rmtree raises PermissionError and leaves a partial delete. Use an
-    # error handler that clears the read-only bit and retries.
+    # 3) Delete the checkout. A copy that came out of the cache through
+    # feature:unlock may still carry read-only files, so a plain rmtree would
+    # raise PermissionError and leave a partial delete.
     click.echo("🗑️ Removing editable feature folder...")
     try:
         rmtree_force(editable_path)
@@ -103,3 +100,6 @@ def feature_discard(feature_name, namespace):
 
     click.echo("✅ Editable feature removed.")
     click.echo("🎯 All versioned snapshots preserved.")
+
+
+cli_command = feature_discard

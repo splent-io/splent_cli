@@ -2,21 +2,11 @@ import subprocess
 import click
 from pathlib import Path
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
-
-
-def _editable_features(cache_root: Path) -> list:
-    """Return list of (namespace, name, path) for all editable (non-versioned) cache entries."""
-    result = []
-    if not cache_root.exists():
-        return result
-    for ns_dir in sorted(cache_root.iterdir()):
-        if not ns_dir.is_dir():
-            continue
-        for feat_dir in sorted(ns_dir.iterdir()):
-            if feat_dir.is_dir() and "@" not in feat_dir.name:
-                result.append((ns_dir.name, feat_dir.name, feat_dir))
-    return result
+from splent_cli.utils.feature_utils import (
+    editable_feature_dirs,
+    get_normalize_feature_name_in_splent_format,
+    normalize_namespace,
+)
 
 
 def _git_pull(path: Path) -> tuple:
@@ -40,25 +30,30 @@ def _git_pull(path: Path) -> tuple:
 
 
 @click.command(
-    "feature:pull", short_help="Git pull on one or all editable features in cache."
+    "feature:pull",
+    short_help="Git pull on one or all editable features at the workspace root.",
 )
 @click.argument("feature_ref", required=False)
 @context.requires_product
 def feature_pull(feature_ref):
     """
-    Run git pull on editable (non-versioned) features in the local cache.
+    Run git pull on the editable features, the checkouts at the workspace root.
 
     \b
     With no arguments, pulls all editable features.
     With FEATURE_REF (e.g. splent_io/splent_feature_auth), pulls only that one.
     """
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
 
-    all_features = _editable_features(cache_root)
+    # Editable copies live at the workspace root. This used to walk
+    # .splent_cache/features/ for directories without a version, where they
+    # were kept before, and so always found nothing.
+    all_features = [
+        (ns, name, Path(path)) for ns, name, path in editable_feature_dirs(workspace)
+    ]
 
     if not all_features:
-        click.secho("ℹ️  No editable features found in cache.", fg="yellow")
+        click.secho("ℹ️  No editable features at the workspace root.", fg="yellow")
         return
 
     if feature_ref:
@@ -67,6 +62,7 @@ def feature_pull(feature_ref):
         if "/" in feature_ref:
             ns_filter, name_filter = feature_ref.split("/", 1)
             ns_filter = normalize_namespace(ns_filter)
+        name_filter = get_normalize_feature_name_in_splent_format(name_filter)
 
         targets = [
             f
@@ -75,7 +71,8 @@ def feature_pull(feature_ref):
         ]
         if not targets:
             click.secho(
-                f"⚠️  No editable cache entry found for '{feature_ref}'.", fg="yellow"
+                f"⚠️  No editable copy of '{feature_ref}' at the workspace root.",
+                fg="yellow",
             )
             return
     else:

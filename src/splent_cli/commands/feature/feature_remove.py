@@ -68,30 +68,6 @@ def feature_remove(feature_name, namespace, env_scope, force):
     product_path = os.path.join(workspace, product)
     short = feature_name.replace("splent_feature_", "")
 
-    if not force:
-        # Guard: dependency check
-        dependents = get_dependents(product_path, feature_name)
-        if dependents:
-            click.secho(
-                f"  Cannot remove '{short}': the following features depend on it:\n"
-                + "".join(f"    - {d}\n" for d in dependents)
-                + "  Remove those first, or use --force.",
-                fg="red",
-            )
-            raise SystemExit(1)
-
-        # Guard: migration state
-        key = feature_key(org_safe, feature_name)
-        state = get_feature_state(product_path, key)
-        if state == "migrated":
-            click.secho(
-                f"  {short} has migrations applied (state: {state}).\n"
-                f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"
-                f"  Or use --force.",
-                fg="red",
-            )
-            raise SystemExit(1)
-
     # ── Update pyproject.toml ─────────────────────────────────────────
     pyproject_path = os.path.join(product_path, "pyproject.toml")
     if not os.path.exists(pyproject_path):
@@ -105,6 +81,39 @@ def feature_remove(feature_name, namespace, env_scope, force):
     # normalizes the namespace spelling (splent-io == splent_io) and ignores any
     # pinned version, so every spelling of the entry is caught.
     keys = (f"features_{env_scope}",) if env_scope else FEATURE_LIST_KEYS
+    declared = find_feature_entries(data, feature_name, namespace=org_safe, keys=keys)
+
+    if not force:
+        # Guard: dependency check
+        dependents = get_dependents(product_path, feature_name)
+        if dependents:
+            click.secho(
+                f"  Cannot remove '{short}': the following features depend on it:\n"
+                + "".join(f"    - {d}\n" for d in dependents)
+                + "  Remove those first, or use --force.",
+                fg="red",
+            )
+            raise SystemExit(1)
+
+        # Guard: migration state. The manifest is keyed on the version, so
+        # the state is looked up under the key of each declaration about to
+        # go, plus the bare key, which is what a pinned feature removed by
+        # name alone used to be checked against, and never matched.
+        candidates = {feature_key(org_safe, feature_name)}
+        for _, entry in declared:
+            _, entry_name, entry_version = parse_feature_entry(entry)
+            candidates.add(feature_key(org_safe, entry_name, entry_version))
+        for key in sorted(candidates):
+            state = get_feature_state(product_path, key)
+            if state in ("migrated", "active"):
+                click.secho(
+                    f"  {short} has migrations applied (state: {state}).\n"
+                    f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"
+                    f"  Or use --force.",
+                    fg="red",
+                )
+                raise SystemExit(1)
+
     removed = drop_feature_entries(data, feature_name, namespace=org_safe, keys=keys)
     # What survives the removal, e.g. a features entry when --dev was used.
     remaining = find_feature_entries(data, feature_name, namespace=org_safe)
