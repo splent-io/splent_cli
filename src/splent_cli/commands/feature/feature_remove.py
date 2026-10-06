@@ -103,9 +103,11 @@ def feature_remove(feature_name, namespace, env_scope, force):
         for _, entry in declared:
             _, entry_name, entry_version = parse_feature_entry(entry)
             candidates.add(feature_key(org_safe, entry_name, entry_version))
+        # "active" is not a blocker: the framework marks every feature active
+        # on each start, so it is the normal state of a feature in use.
         for key in sorted(candidates):
             state = get_feature_state(product_path, key)
-            if state in ("migrated", "active"):
+            if state == "migrated":
                 click.secho(
                     f"  {short} has migrations applied (state: {state}).\n"
                     f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"

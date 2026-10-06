@@ -295,12 +295,17 @@ class TestMigrationGuardOnPinnedFeature:
         pyproject = (product_workspace / "test_app" / "pyproject.toml").read_text()
         assert "splent_feature_notes@v1.0.0" in pyproject
 
-    def test_an_active_feature_is_refused_too(self, runner, product_workspace):
+    def test_an_active_feature_is_removed(self, runner, product_workspace, monkeypatch):
+        """Active is the state of every feature whose app has started, so it
+        blocks nothing. Tutorial 5 removes an active feature."""
+        import splent_cli.commands.feature.feature_remove as remove_module
+
+        monkeypatch.setattr(remove_module, "hot_uninstall", lambda *a, **k: None)
         self._pinned_and_migrated(product_workspace, state="active")
 
         result = runner.invoke(feature_remove, ["splent_feature_notes"])
 
-        assert result.exit_code == 1
+        assert result.exit_code == 0, result.output
 
     def test_force_still_removes_it(self, runner, product_workspace, monkeypatch):
         import splent_cli.commands.feature.feature_remove as remove_module
