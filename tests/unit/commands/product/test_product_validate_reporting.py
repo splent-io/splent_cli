@@ -6,10 +6,8 @@ sentence is a verdict from the solver. When the model cannot be read the solver
 never ran, so the sentence is false and it sends the reader hunting a
 constraint bug that does not exist.
 
-The catch-all is old, but it used to be nearly unreachable: the catalog was
-always present, so a model was always resolvable. After the catalog went away
-it became the default state of every workspace that has not run
-spl:migrate-catalog yet.
+It is reached whenever the product names an SPL whose model is not on disk
+and whose DOI nothing records.
 """
 
 import pytest
@@ -19,7 +17,6 @@ from splent_cli.commands.product.product_validate import product_validate
 
 
 UVL = "features\n\tdemo_spl\n"
-DOI = "10.5281/zenodo.21610307"
 
 
 @pytest.fixture
@@ -48,15 +45,6 @@ def _product(workspace, name="demo_app", spl="demo_spl", doi=None):
         f'[tool.splent]\nspl = "{spl}"\n{block}'
     )
     return path
-
-
-def _catalog(workspace, name="demo_spl"):
-    entry = workspace / "splent_catalog" / name
-    entry.mkdir(parents=True)
-    (entry / "metadata.toml").write_text(
-        f'[spl]\nname = "{name}"\n\n[spl.uvl]\ndoi = "{DOI}"\n'
-    )
-    return entry
 
 
 @pytest.fixture
@@ -101,22 +89,3 @@ class TestAMissingModelIsNotAConstraintFailure:
         result = runner.invoke(product_validate, ["--only", "config"])
 
         assert "No UVL model found" in _out(result)
-
-    def test_an_unmigrated_workspace_is_told_to_migrate(
-        self, selected, runner, no_network
-    ):
-        _catalog(selected)
-        _product(selected)
-
-        result = runner.invoke(product_validate, ["--only", "config"])
-
-        assert "spl:migrate-catalog" in _out(result)
-
-    def test_a_workspace_with_no_catalog_is_not_told_to_migrate(
-        self, selected, runner, no_network
-    ):
-        _product(selected)
-
-        result = runner.invoke(product_validate, ["--only", "config"])
-
-        assert "spl:migrate-catalog" not in _out(result)

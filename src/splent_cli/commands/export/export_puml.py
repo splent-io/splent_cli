@@ -788,7 +788,7 @@ def export_puml(
     product = context.require_app()
     product_dir = os.path.join(workspace, product)
 
-    # Read UVL — try SPL catalog first, fall back to legacy [tool.splent.uvl]
+    # Read UVL — the model the product's SPL pin names first, then legacy [tool.splent.uvl]
     import tomllib
 
     uvl_path = None

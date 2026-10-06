@@ -117,12 +117,6 @@ class TestResolutionOrder:
         assert ".splent_cache" in message
         assert "spl:create" in message
 
-    def test_a_leftover_catalog_entry_is_pointed_at_the_migration(self, tmp_path):
-        (tmp_path / "splent_catalog" / "demo_spl").mkdir(parents=True)
-        with pytest.raises(Exception) as exc:
-            spl_store.resolve_uvl(tmp_path, "demo_spl")
-        assert "spl:migrate-catalog" in str(exc.value)
-
 
 # ---------------------------------------------------------------------------
 # The bootstrap answer: the DOI travels with the product
@@ -385,54 +379,27 @@ class TestKnownSpls:
         ]
 
 
-class TestACheckoutThatOnlyHasTheCatalog:
-    """The one place the legacy catalog is still the only source.
+class TestALeftoverCatalogDirectory:
+    """splent_catalog is gone. A copy still on disk is just a directory."""
 
-    Nothing needs splent_catalog to resolve a model any more, and that is the
-    point of this module. But the job that builds the marketplace index
-    clones the catalog into an otherwise empty checkout: no products, no
-    working copies, no cache. When discovery stopped looking there, the
-    published index carried forty features and zero product lines, and every
-    configurator page in the deployed marketplace answered 404.
-    """
-
-    def _catalog_entry(self, workspace, name="demo_spl", doi=DOI):
+    def _catalog_entry(self, workspace, name="demo_spl"):
         entry = workspace / "splent_catalog" / name
         entry.mkdir(parents=True)
         (entry / f"{name}.uvl").write_text(UVL)
         (entry / "metadata.toml").write_text(
-            f'[spl]\nname = "{name}"\ndescription = "from the catalog"\n'
-            f'\n[spl.uvl]\nmirror = "uvlhub.io"\ndoi = "{doi}"\n'
-            f'version = "1"\nfile = "{name}.uvl"\n'
+            f'[spl]\nname = "{name}"\n\n[spl.uvl]\nmirror = "uvlhub.io"\n'
+            f'doi = "{DOI}"\nfile = "{name}.uvl"\n'
         )
         return entry
 
-    def test_the_names_are_discovered(self, tmp_path):
-        self._catalog_entry(tmp_path, "demo_spl")
-        self._catalog_entry(tmp_path, "other_spl")
-        assert spl_store.known_spls(tmp_path) == ["demo_spl", "other_spl"]
-
-    def test_the_model_is_found(self, tmp_path):
-        entry = self._catalog_entry(tmp_path)
-        assert spl_store.find_uvl(tmp_path, "demo_spl") == str(entry / "demo_spl.uvl")
-
-    def test_the_doi_and_description_are_read(self, tmp_path):
+    def test_it_names_no_spl(self, tmp_path):
         self._catalog_entry(tmp_path)
-        pin = spl_store.read_pin(tmp_path, "demo_spl")
-        assert pin.doi == DOI
-        assert pin.description == "from the catalog"
-
-    def test_a_working_copy_still_wins(self, tmp_path):
-        """The catalog is the last resort, not a competitor."""
-        copy = make_spl_working_copy(tmp_path, "demo_spl", "features\n\tedited\n")
-        self._catalog_entry(tmp_path)
-        found = spl_store.find_uvl(tmp_path, "demo_spl")
-        assert str(copy) in found
-        assert "splent_catalog" not in found
-
-    def test_a_workspace_without_a_catalog_is_unaffected(self, tmp_path):
         assert spl_store.known_spls(tmp_path) == []
+
+    def test_it_provides_no_model_and_no_doi(self, tmp_path):
+        self._catalog_entry(tmp_path)
         assert spl_store.find_uvl(tmp_path, "demo_spl") is None
+        assert spl_store.read_pin(tmp_path, "demo_spl").doi is None
 
 
 class TestTwoProductsPinningTwoVersions:
@@ -521,30 +488,6 @@ class TestTwoProductsPinningTwoVersions:
             "10.5281_zenodo.20837624"
         )
         assert "/" not in spl_store.doi_slug("10.5281/zenodo.1")
-
-
-class TestCatalogMigrationIsNamed:
-    def _catalog_entry(self, workspace, name="demo_spl"):
-        entry = workspace / "splent_catalog" / name
-        entry.mkdir(parents=True)
-        (entry / "metadata.toml").write_text(
-            f'[spl]\nname = "{name}"\n\n[spl.uvl]\ndoi = "{DOI}"\n'
-        )
-        return entry
-
-    def test_an_unmigrated_workspace_is_reported_as_pending(self, tmp_path):
-        self._catalog_entry(tmp_path)
-
-        assert spl_store.catalog_migration_pending(tmp_path) == ["demo_spl"]
-
-    def test_a_model_a_product_already_pins_is_not_pending(self, tmp_path):
-        self._catalog_entry(tmp_path)
-        _product(tmp_path)
-
-        assert spl_store.catalog_migration_pending(tmp_path) == []
-
-    def test_a_workspace_with_no_catalog_has_nothing_pending(self, tmp_path):
-        assert spl_store.catalog_migration_pending(tmp_path) == []
 
 
 # ---------------------------------------------------------------------------

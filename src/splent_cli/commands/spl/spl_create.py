@@ -40,8 +40,8 @@ def spl_create(name):
     uvl_path = spl_dir / spl_store.uvl_filename(name)
     uvl_path.write_text(f"features\n\t{name}\n", encoding="utf-8")
 
-    # Unlike the old catalog, the model itself is tracked here. Only the
-    # backups spl:add-feature leaves behind are noise.
+    # The model itself is tracked here. Only the backups spl:add-feature
+    # leaves behind are noise.
     (spl_dir / ".gitignore").write_text("*.uvl.bak\n", encoding="utf-8")
 
     click.secho(f"  SPL '{name}' created at {spl_dir}", fg="green")

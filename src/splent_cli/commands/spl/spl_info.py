@@ -78,14 +78,6 @@ def spl_info(spl_name):
         )
     else:
         click.echo(click.style("Status      : no model and no DOI", fg="red"))
-        # The DOI is very likely sitting in splent_catalog, unmigrated. Saying
-        # so here saves the reader from concluding the model is simply lost.
-        if spl_store.catalog_entry(workspace, spl_name) is not None:
-            click.secho(
-                "              splent_catalog still describes it. "
-                f"{spl_store.MIGRATE_HINT}",
-                fg="yellow",
-            )
 
     click.echo()
 

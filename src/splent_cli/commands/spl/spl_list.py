@@ -51,18 +51,5 @@ def spl_list():
             click.secho(f"  {' ' * width}  {pin.description}", dim=True)
     click.echo()
 
-    # A workspace that predates the pin has a splent_catalog holding every DOI
-    # and no product carrying one, so every row above reads "no model". Naming
-    # the fix here is the whole point: this is the command someone runs to find
-    # out what is wrong, and the hint used to live only behind a hard failure.
-    pending = spl_store.catalog_migration_pending(workspace)
-    if pending:
-        click.secho(
-            f"  {len(pending)} of these are still described only by splent_catalog.",
-            fg="yellow",
-        )
-        click.echo(f"  {spl_store.MIGRATE_HINT}")
-        click.echo()
-
 
 cli_command = spl_list

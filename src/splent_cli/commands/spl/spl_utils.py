@@ -15,9 +15,8 @@ def _resolve_spl_metadata(spl_name: str) -> dict:
     """Everything known about an SPL, in the shape metadata.toml used to have.
 
     Kept in the old shape because callers pass it straight to
-    :func:`_fetch_uvl`. The values no longer come from a catalog checkout:
-    they are merged from the product that pins the model, the working copy,
-    and the cache, in that order.
+    :func:`_fetch_uvl`. The values are merged from the product that pins the
+    model, the working copy, and the cache, in that order.
     """
     workspace = str(context.workspace())
     pin = spl_store.read_pin(workspace, spl_name)

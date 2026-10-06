@@ -62,20 +62,6 @@ def _infer_parents(uvl_path: str, selected: set[str]) -> set[str]:
     return extra
 
 
-def _catalog_migration_hint(workspace):
-    """Name the migration when the workspace still depends on splent_catalog.
-
-    Before the pin existed the catalog held every DOI, so an unmigrated
-    workspace cannot resolve any model and every phase that needs one fails
-    for the same single reason.
-    """
-    from splent_cli.services import spl_store
-
-    if spl_store.catalog_migration_pending(workspace):
-        return spl_store.MIGRATE_HINT
-    return None
-
-
 def _run_sat_check(workspace, app_name, data, feature_list, print_config):
     """Run UVL SAT check. Returns (ok, selected, universe, uvl_path)."""
     local_uvl = _resolve_uvl_path(workspace, app_name, data)
@@ -296,9 +282,6 @@ def product_validate(feature_list, pyproject, print_config, only):
                 "proved either way",
                 fg="red",
             )
-            hint = _catalog_migration_hint(workspace)
-            if hint:
-                click.secho(f"     {hint}", fg="yellow")
             failed = True
         elif sat_ok:
             click.secho(

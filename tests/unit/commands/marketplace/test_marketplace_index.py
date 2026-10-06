@@ -233,3 +233,56 @@ class TestRegistryFile:
         assert "GITHUB_TOKEN" in result.output
         assert "Traceback" not in result.output
         assert not marketplace.index_cache_path(str(tmp_path)).is_file()
+
+
+class TestIndexRemoteSpls:
+    """Without --local the SPL lines come from the marketplace.
+
+    The features side is stubbed out: what matters here is where the product
+    lines come from, and that an index without them is never written.
+    """
+
+    LINE = {
+        "name": "demo_spl",
+        "description": "Demo SPL",
+        "published": True,
+        "uvl": {"mirror": "uvlhub.io", "doi": "10.1234/v2", "file": "demo_spl.uvl"},
+    }
+
+    def _wire(self, tmp_path, monkeypatch, list_spls):
+        from splent_cli.services import marketplace_api, spl_store
+
+        _workspace(tmp_path, monkeypatch)
+        monkeypatch.setenv("SPLENT_MARKETPLACE_URL", "https://marketplace.example")
+        monkeypatch.setattr(
+            marketplace, "build_remote_features", lambda *a, **k: ([], [])
+        )
+        monkeypatch.setattr(
+            marketplace_api.MarketplaceClient, "list_spls", lambda self: list_spls()
+        )
+        monkeypatch.setattr(spl_store, "fetch_uvl", lambda *a, **k: None)
+
+    def test_the_lines_come_from_the_marketplace(self, tmp_path, monkeypatch):
+        self._wire(tmp_path, monkeypatch, lambda: [self.LINE])
+
+        result = CliRunner().invoke(marketplace_index, [])
+
+        assert result.exit_code == 0, result.output
+        index = json.loads(marketplace.index_cache_path(str(tmp_path)).read_text())
+        assert [s["name"] for s in index["spls"]] == ["demo_spl"]
+        assert index["spls"][0]["uvl"]["doi"] == "10.1234/v2"
+        assert index["sources"]["marketplace"] == "https://marketplace.example"
+
+    def test_an_unreachable_marketplace_writes_no_index(self, tmp_path, monkeypatch):
+        from splent_cli.services import marketplace_api
+
+        def _down():
+            raise marketplace_api.MarketplaceError("The marketplace is down.")
+
+        self._wire(tmp_path, monkeypatch, _down)
+
+        result = CliRunner().invoke(marketplace_index, [])
+
+        assert result.exit_code == 1
+        assert "Index NOT written" in result.output
+        assert not marketplace.index_cache_path(str(tmp_path)).exists()

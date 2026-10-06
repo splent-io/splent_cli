@@ -2,11 +2,12 @@
 marketplace:index — Build the marketplace index from the real sources.
 
 The index is a regenerable cache: every entry derives from a feature's
-[tool.splent.contract] (read at its latest released tag on GitHub, or from
-the workspace in --local mode) plus the SPL catalog. Publishing a feature
-is `splent feature:release` — the tag IS the publication; this command just
-picks it up. There is no server, no upload, and nothing to keep in sync by
-hand: when in doubt, rebuild.
+[tool.splent.contract] (read at its latest released tag on the forge, or from
+the workspace in --local mode) plus the SPL lines the marketplace publishes
+(or the models the workspace knows, in --local mode). Publishing a feature
+is `splent feature:release`, and publishing an SPL is `splent spl:publish`;
+this command just picks both up. Nothing is kept in sync by hand: when in
+doubt, rebuild.
 """
 
 import os
@@ -14,7 +15,8 @@ from pathlib import Path
 
 import click
 
-from splent_cli.services import context, marketplace, registry
+from splent_cli.services import context, marketplace, marketplace_api, registry
+from splent_cli.services.marketplace_url import InvalidRegistryURL, resolve_registry
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -78,7 +80,9 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     The index is derived from:
       - [tool.splent.contract] of each feature at its latest released tag
         (or the workspace pyprojects with --local)
-      - every SPL model the workspace knows: UVL structure and constraints
+      - every SPL line the marketplace publishes, at the DOI it publishes
+        (or every SPL model the workspace knows, with --local): UVL
+        structure and constraints
       - computed relations: used_by (reverse deps) and provides collisions
 
     \b
@@ -147,7 +151,21 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             click.secho("  Index NOT written.", fg="red")
             raise SystemExit(1)
 
-    spls = marketplace.build_spls(workspace)
+    if local:
+        spls = marketplace.build_spls(workspace)
+        marketplace_url = None
+    else:
+        try:
+            marketplace_url = resolve_registry(None).url
+            click.echo(f"  spls     marketplace: {marketplace_url}")
+            lines = marketplace_api.MarketplaceClient(marketplace_url).list_spls()
+        except (InvalidRegistryURL, marketplace_api.MarketplaceError) as e:
+            # Same rule as the features: an index without the product lines
+            # must never overwrite a good one.
+            click.secho(f"  ❌ Could not read the SPL lines. {e}", fg="red")
+            click.secho("  Index NOT written.", fg="red")
+            raise SystemExit(1)
+        spls = marketplace.build_published_spls(workspace, lines)
 
     index = marketplace.assemble_index(
         features,
@@ -156,6 +174,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             "orgs": org_list if not local else [],
             "repos": repo_list if not local else [],
             "workspace": local,
+            "marketplace": marketplace_url,
         },
     )
 

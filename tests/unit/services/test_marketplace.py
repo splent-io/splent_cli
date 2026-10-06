@@ -180,11 +180,7 @@ class TestBuildSpls:
     """
 
     def _pinning_product(self, tmp_path, name="demo_spl", doi="10.1234/demo"):
-        """A product that names the SPL and records its DOI, and nothing else.
-
-        This is the case the catalog used to be needed for, and the one that
-        proves it is not needed any more.
-        """
+        """A product that names the SPL and records its DOI, and nothing else."""
         product = tmp_path / "demo_app"
         product.mkdir(parents=True)
         (product / "pyproject.toml").write_text(
@@ -277,6 +273,101 @@ class TestBuildSpls:
         assert model is not None
         assert model["features"]["events"]["presence"] == "optional"
         assert ["events", "media"] in model["constraints"]
+
+
+class TestBuildPublishedSpls:
+    """Without --local the SPL lines come from the marketplace's registry.
+
+    Each line is indexed at the DOI it publishes now. Whatever the workspace
+    holds, other models or an edited copy of the same one, stays out of it.
+    """
+
+    def _line(self, name="demo_spl", doi="10.1234/v2", **extra):
+        line = {
+            "name": name,
+            "description": "Demo SPL",
+            "published": True,
+            "uvl": {"mirror": "uvlhub.io", "doi": doi, "file": f"{name}.uvl"},
+        }
+        line.update(extra)
+        return line
+
+    def _fake_fetch(self, monkeypatch, calls):
+        from splent_cli.services import spl_store
+
+        def _fetch(workspace, pin, **kwargs):
+            calls.append((pin.name, pin.doi))
+            target = spl_store.cache_dir(workspace, pin.name, pin.version, pin.doi)
+            target.mkdir(parents=True, exist_ok=True)
+            path = target / spl_store.uvl_filename(pin.name)
+            path.write_text(UVL_TEXT)
+            return str(path)
+
+        monkeypatch.setattr(spl_store, "fetch_uvl", _fetch)
+
+    def test_each_line_is_indexed_at_the_doi_it_publishes(self, tmp_path, monkeypatch):
+        calls = []
+        self._fake_fetch(monkeypatch, calls)
+
+        spls = marketplace.build_published_spls(
+            str(tmp_path),
+            [self._line("b_spl", "10.1234/b"), self._line("a_spl", "10.1234/a")],
+        )
+
+        assert [s["name"] for s in spls] == ["a_spl", "b_spl"]
+        assert [s["uvl"]["doi"] for s in spls] == ["10.1234/a", "10.1234/b"]
+        assert calls == [("a_spl", "10.1234/a"), ("b_spl", "10.1234/b")]
+        assert spls[0]["description"] == "Demo SPL"
+        assert "theme" in spls[0]["model"]["features"]
+
+    def test_a_working_copy_with_unpublished_edits_is_not_indexed(
+        self, tmp_path, monkeypatch
+    ):
+        make_spl_working_copy(
+            tmp_path,
+            "demo_spl",
+            "features\n\tdemo_spl\n\t\toptional\n\t\t\tunpublished\n",
+            doi="10.1234/v1",
+        )
+        self._fake_fetch(monkeypatch, [])
+
+        spls = marketplace.build_published_spls(str(tmp_path), [self._line()])
+
+        assert spls[0]["uvl"]["doi"] == "10.1234/v2"
+        assert "unpublished" not in spls[0]["model"]["features"]
+
+    def test_models_only_the_workspace_knows_are_left_out(self, tmp_path, monkeypatch):
+        make_spl_cache_entry(tmp_path, "local_spl", UVL_TEXT, doi="10.1234/local")
+        self._fake_fetch(monkeypatch, [])
+
+        spls = marketplace.build_published_spls(str(tmp_path), [self._line()])
+
+        assert [s["name"] for s in spls] == ["demo_spl"]
+
+    def test_lines_with_no_model_or_not_published_are_skipped(self, tmp_path):
+        lines = [
+            self._line("no_doi_spl", doi=""),
+            self._line("hidden_spl", published=False),
+            {"description": "a line with no name"},
+        ]
+
+        assert marketplace.build_published_spls(str(tmp_path), lines) == []
+
+    def test_a_fetch_failure_warns_and_keeps_the_line(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        from splent_cli.services import spl_store
+
+        def _failing_fetch(workspace, pin, **kwargs):
+            raise RuntimeError("UVLHub is down")
+
+        monkeypatch.setattr(spl_store, "fetch_uvl", _failing_fetch)
+
+        spls = marketplace.build_published_spls(str(tmp_path), [self._line()])
+
+        assert spls[0]["model"] is None
+        assert spls[0]["uvl"]["doi"] == "10.1234/v2"
+        assert "could not fetch UVL for demo_spl" in capsys.readouterr().out
 
 
 class TestSearch:

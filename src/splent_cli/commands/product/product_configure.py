@@ -887,7 +887,7 @@ def product_configure():
     Interactive SPL feature configurator.
 
     \b
-    Reads the UVL model from the SPL catalog, walks the full feature tree
+    Reads the product's SPL model (UVL), walks the full feature tree
     recursively, respects mandatory/optional/alternative/or/cardinality
     group semantics, propagates constraints (including parent-chain,
     excludes, and contrapositive), validates with Flamapy,

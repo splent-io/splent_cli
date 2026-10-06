@@ -2,9 +2,10 @@
 
 The index is a REGENERABLE CACHE derived from the feature contracts
 (``[tool.splent.contract]`` in each feature's pyproject.toml at its latest
-released tag) plus the SPL catalog. It is never a second source of truth:
-rebuilding it from the sources must always be safe, and nothing in the
-index can be edited without the change originating in a feature repo.
+released tag) plus the SPL lines published on the marketplace. It is never
+a second source of truth: rebuilding it from the sources must always be safe,
+and nothing in the index can be edited without the change originating in a
+feature repo or a publication.
 
 Layout of the index document (schema 1)::
 
@@ -256,7 +257,7 @@ def compute_collisions(entries: list[dict]) -> list[dict]:
     return collisions
 
 
-# ── SPL catalog ───────────────────────────────────────────────────────
+# ── SPL models ────────────────────────────────────────────────────────
 
 
 def parse_uvl_structure(uvl_text: str) -> dict:
@@ -354,48 +355,97 @@ def parse_uvl_structure(uvl_text: str) -> dict:
     }
 
 
+def _spl_entry(pin, uvl_path: str | None) -> dict:
+    """One index entry: the pointer to the model plus its parsed structure."""
+    entry = {
+        "name": pin.name,
+        "description": pin.description,
+        "uvl": {
+            "mirror": pin.mirror,
+            "doi": pin.doi or "",
+            "concept_doi": pin.concept_doi or "",
+            "version": pin.version or "",
+            "file": pin.remote_file,
+        },
+        "model": None,
+    }
+    if uvl_path:
+        try:
+            entry["model"] = parse_uvl_structure(Path(uvl_path).read_text())
+        except OSError:
+            pass
+    return entry
+
+
+def _fetch_best_effort(workspace: str, pin) -> str | None:
+    """Download *pin*'s model, warning instead of failing the build."""
+    from splent_cli.services import spl_store
+
+    try:
+        return spl_store.fetch_uvl(workspace, pin)
+    except Exception as e:  # noqa: BLE001 - best-effort indexing
+        click.secho(f"  could not fetch UVL for {pin.name}: {e}", fg="yellow")
+        return None
+
+
 def build_spls(workspace: str) -> list[dict]:
     """Index every SPL model the workspace knows: pointer + parsed structure.
 
-    The models come from the working copies, the cache and whatever the
-    products pin, which between them is everything the old catalog listed and
-    then some. A model that is not on disk is downloaded by DOI, best-effort:
-    an SPL with no published model is indexed without one and never fails the
-    build, but the failure is warned about rather than swallowed.
+    This is the --local view. The models come from the working copies, the
+    cache and whatever the products pin. A model that is not on disk is
+    downloaded by DOI, best-effort: an SPL with no published model is indexed
+    without one and never fails the build, but the failure is warned about
+    rather than swallowed.
     """
     from splent_cli.services import spl_store
 
     spls = []
     for name in spl_store.known_spls(workspace):
         pin = spl_store.read_pin(workspace, name)
-        entry = {
-            "name": name,
-            "description": pin.description,
-            "uvl": {
-                "mirror": pin.mirror,
-                "doi": pin.doi or "",
-                "concept_doi": pin.concept_doi or "",
-                "version": pin.version or "",
-                "file": pin.remote_file,
-            },
-            "model": None,
-        }
         uvl_path = spl_store.find_uvl(workspace, name, version=pin.version, doi=pin.doi)
         if not uvl_path and pin.fetchable:
-            try:
-                uvl_path = spl_store.fetch_uvl(workspace, pin)
-            except Exception as e:  # noqa: BLE001 - best-effort indexing
-                click.secho(
-                    f"  could not fetch UVL for {name}: {e}",
-                    fg="yellow",
-                )
-        if uvl_path:
-            try:
-                entry["model"] = parse_uvl_structure(Path(uvl_path).read_text())
-            except OSError:
-                pass
-        spls.append(entry)
+            uvl_path = _fetch_best_effort(workspace, pin)
+        spls.append(_spl_entry(pin, uvl_path))
     return spls
+
+
+def published_pin(line: dict):
+    """The pin a marketplace SPL line describes, or None when it has no model.
+
+    *line* is one item of the marketplace's ``GET /api/v1/spls``. Its ``uvl``
+    block names the DOI of the model the line currently publishes.
+    """
+    from splent_cli.services import spl_store
+
+    name = str(line.get("name") or "").strip()
+    uvl = line.get("uvl") if isinstance(line.get("uvl"), dict) else {}
+    doi = str(uvl.get("doi") or "").strip()
+    if not name or not doi or line.get("published") is False:
+        return None
+    return spl_store.SplPin(
+        name=name,
+        doi=doi,
+        concept_doi=str(uvl.get("concept_doi") or "").strip() or None,
+        mirror=str(uvl.get("mirror") or "").strip() or spl_store.DEFAULT_MIRROR,
+        file=str(uvl.get("file") or "").strip() or None,
+        description=str(line.get("description") or ""),
+    )
+
+
+def build_published_spls(workspace: str, lines: list[dict]) -> list[dict]:
+    """Index the SPL lines the marketplace publishes.
+
+    An SPL is published through the marketplace (``spl:publish``), so its
+    registry is the list of lines, the way release tags on the forge are the
+    list of features. Each line is indexed at the DOI it publishes now, and
+    the model is read by that DOI, from the cache or from UVLHub, never from a
+    working copy that may hold unpublished edits.
+    """
+    pins = [pin for pin in map(published_pin, lines) if pin is not None]
+    return [
+        _spl_entry(pin, _fetch_best_effort(workspace, pin))
+        for pin in sorted(pins, key=lambda p: p.name)
+    ]
 
 
 # ── Assemble / persist / load ─────────────────────────────────────────

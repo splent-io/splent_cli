@@ -1,11 +1,6 @@
 """Where SPL models live, and how a name becomes a UVL file on disk.
 
-This module replaces ``splent_catalog``. The catalog was a fourth git
-repository whose only job was to map an SPL name to a DOI, which made it a
-hard dependency of every workspace and of every deployment that had to
-resolve a model.
-
-Three places hold a model now, and they are tried in this order:
+Three places hold a model, and they are tried in this order:
 
 1. The working copy, ``<workspace>/splent_spl_<name>/``. This is the
    developer's own repository, the mirror image of ``splent_feature_<name>/``.
@@ -23,10 +18,9 @@ Three places hold a model now, and they are tried in this order:
 The bootstrap problem and its answer
 ------------------------------------
 A product declares only the NAME of its SPL, and a name cannot be turned
-into a download without a directory somewhere that maps names to DOIs. That
-directory was the catalog, and it would have to be reachable from every
-deployment, including the deployment of the marketplace itself, which is
-circular.
+into a download without something that maps names to DOIs. A central
+directory would have to be reachable from every deployment, including the
+deployment of the marketplace itself, which is circular.
 
 So the product records the DOI alongside the name, in its own
 ``pyproject.toml``:
@@ -71,7 +65,7 @@ DEFAULT_MIRROR = "uvlhub.io"
 
 
 # ---------------------------------------------------------------------------
-# The pin: what a product records so a name can be resolved without a catalog
+# The pin: what a product records so its SPL name resolves on its own
 # ---------------------------------------------------------------------------
 
 
@@ -244,9 +238,8 @@ def cache_dir(
     ``<name>@<version>`` when a version is pinned, so two products pinning two
     versions never fight over one directory.
 
-    ``<name>@<doi slug>`` when there is no version but there is a DOI. Both
-    writers of pins (``spl:migrate-catalog`` and ``product:create``) record an
-    empty version, so in practice almost every pin lands here. Keying those on
+    ``<name>@<doi slug>`` when there is no version but there is a DOI. Pins
+    are often written with an empty version, so in practice most land here. Keying those on
     the name alone made every product in a workspace share one directory: the
     first one to resolve won, and every other product silently derived from a
     model it does not pin. The DOI is what the pin actually promises, so the
@@ -391,7 +384,6 @@ def read_pin(
     name: str,
     *,
     product: str | None = None,
-    use_catalog: bool = True,
 ) -> SplPin:
     """Best pin available for *name*, merging every place that knows something.
 
@@ -403,8 +395,7 @@ def read_pin(
        it than anything downstream does;
     3. any product in the workspace that pins this SPL. The commands that most
        need a DOI (spl:fetch, spl:list, spl:info) all run detached, so without
-       this they would have nowhere to read one from and the catalog would
-       still be load-bearing;
+       this they would have nowhere to read one from;
     4. the cache, which is whatever a previous fetch happened to record and is
        therefore the most likely to be stale.
     """
@@ -433,13 +424,6 @@ def read_pin(
         if meta.is_file():
             sources.append(pin_from_metadata(name, _load_toml(meta)))
             break
-
-    # The catalog counts as a source everywhere except when the question is
-    # precisely whether anything OTHER than the catalog knows this SPL, which
-    # is what catalog_migration_pending asks.
-    legacy = catalog_entry(workspace, name) if use_catalog else None
-    if legacy is not None:
-        sources.append(pin_from_metadata(name, _load_toml(legacy / METADATA_FILENAME)))
 
     builtin = BUILTIN_PINS.get(name)
     if builtin is not None:
@@ -609,18 +593,6 @@ def find_uvl(
         cached = directory / uvl_filename(name)
         if cached.is_file():
             return str(cached)
-
-    # Last, the legacy catalog. Nothing needs it any more, but a checkout
-    # whose only content is a catalog clone is a real place: the job that
-    # builds the marketplace index clones exactly that and has no products,
-    # no working copies and no cache to read from.
-    legacy = catalog_entry(workspace, name)
-    if legacy is not None:
-        model = legacy / uvl_filename(name)
-        if model.is_file():
-            return str(model)
-        for candidate in sorted(legacy.glob("*.uvl")):
-            return str(candidate)
     return None
 
 
@@ -735,41 +707,6 @@ def product_uvl(
         return None
 
 
-CATALOG_DIRNAME = "splent_catalog"
-MIGRATE_HINT = "Run: splent spl:migrate-catalog"
-
-
-def catalog_entry(workspace: str | os.PathLike, name: str) -> Path | None:
-    """The leftover ``splent_catalog`` entry for *name*, if one is still there."""
-    candidate = Path(workspace) / CATALOG_DIRNAME / name
-    return candidate if candidate.is_dir() else None
-
-
-def catalog_migration_pending(workspace: str | os.PathLike) -> list[str]:
-    """SPL names whose only remaining description is the legacy catalog.
-
-    Until ``spl:migrate-catalog`` has run, no product carries a
-    ``[tool.splent.spl_model]`` block and nothing in the workspace can resolve
-    a model. That is the default state of every workspace that predates the
-    pin, so the commands a developer reaches for first have to name the fix
-    instead of only reporting the symptom.
-    """
-    root = Path(workspace) / CATALOG_DIRNAME
-    if not root.is_dir():
-        return []
-    pending = []
-    for entry in sorted(_safe_iterdir(root)):
-        if not entry.is_dir() or entry.name.startswith("."):
-            continue
-        name = entry.name
-        if not _NAME_RE.match(name):
-            continue
-        if read_pin(workspace, name, use_catalog=False).fetchable:
-            continue
-        pending.append(name)
-    return pending
-
-
 def missing_model_message(
     workspace: str | os.PathLike, name: str, pin: SplPin | None = None
 ) -> str:
@@ -793,8 +730,6 @@ def missing_model_message(
         lines.append(
             f"  in the product's pyproject.toml, or run: splent spl:create {name}"
         )
-    if catalog_entry(workspace, name) is not None:
-        lines.append(f"  A splent_catalog entry still exists for it. {MIGRATE_HINT}")
     return "\n".join(lines)
 
 
@@ -836,15 +771,6 @@ def known_spls(workspace: str | os.PathLike) -> list[str]:
         pin = pin_from_pyproject(_load_toml(entry / "pyproject.toml"))
         if pin and _NAME_RE.match(pin.name):
             names.add(pin.name)
-
-    # A leftover catalog still names SPLs even though nothing needs it to
-    # resolve them any more, and in one place it is the only thing that does:
-    # the job that builds the marketplace index clones the catalog into an
-    # otherwise empty checkout. Dropping it from discovery published an index
-    # with every feature and not a single product line.
-    for entry in _safe_iterdir(root / CATALOG_DIRNAME):
-        if entry.is_dir() and _NAME_RE.match(entry.name):
-            names.add(entry.name)
 
     names.update(BUILTIN_PINS)
 

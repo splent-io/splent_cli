@@ -42,8 +42,8 @@ spl = "{{ spl_name }}"
 
 # Where the SPL model itself comes from. The name above is not enough to
 # download anything, so the DOI travels with the product and any clone of this
-# repository can resolve the model from UVLHub alone, with no catalog and no
-# marketplace in the way.
+# repository can resolve the model from UVLHub alone, with nothing else in
+# the way.
 [tool.splent.spl_model]
 mirror = "{{ spl_mirror | default('uvlhub.io') }}"
 doi = "{{ spl_doi | default('') }}"

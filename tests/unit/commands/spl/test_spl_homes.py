@@ -1,14 +1,9 @@
-"""The spl:* commands after splent_catalog.
+"""The spl:* commands and the places an SPL model lives.
 
-Covers the commands whose whole job changed when the catalog went away:
-
-  * spl:create writes a working copy at the workspace root, not a catalog entry;
-  * spl:list and spl:fetch find a model through a product's pin, which is the
-    case the catalog used to be the only answer to;
+  * spl:create writes a working copy at the workspace root;
+  * spl:list and spl:fetch find a model through a product's pin;
   * spl:pin records the DOI in the product, which is what makes deriving need
-    the product plus UVLHub and nothing else;
-  * spl:migrate-catalog moves the old contents across and does NOT delete the
-    directory it read.
+    the product plus UVLHub and nothing else.
 
 Nothing here touches the network. Every command runs detached except spl:pin,
 which by design operates on the selected product.
@@ -22,7 +17,6 @@ from click.testing import CliRunner
 from splent_cli.commands.spl.spl_create import spl_create
 from splent_cli.commands.spl.spl_fetch import spl_fetch
 from splent_cli.commands.spl.spl_list import spl_list
-from splent_cli.commands.spl.spl_migrate_catalog import spl_migrate_catalog
 from splent_cli.commands.spl.spl_outdated import spl_outdated
 from splent_cli.commands.spl.spl_pin import spl_pin
 from splent_cli.services import spl_store
@@ -83,12 +77,9 @@ class TestSplCreate:
         copy = workspace / "splent_spl_cms"
         assert (copy / "cms_spl.uvl").is_file()
         assert (copy / "metadata.toml").is_file()
-        assert not (workspace / "splent_catalog").exists()
 
-    def test_the_model_itself_is_tracked_unlike_in_the_catalog(
-        self, workspace, runner, no_network
-    ):
-        """The catalog gitignored *.uvl. A working copy is the source of truth."""
+    def test_the_model_itself_is_tracked(self, workspace, runner, no_network):
+        """A working copy is the source of truth, so *.uvl is not ignored."""
         runner.invoke(spl_create, ["cms_spl"])
 
         gitignore = (workspace / "splent_spl_cms" / ".gitignore").read_text()
@@ -120,7 +111,6 @@ class TestSplList:
     def test_a_model_known_only_through_a_product_pin_is_listed(
         self, workspace, runner, no_network
     ):
-        """This is exactly what the catalog used to be required for."""
         _product(workspace)
 
         result = runner.invoke(spl_list, [])
@@ -336,206 +326,6 @@ class TestSplOutdated:
         assert "up to date" not in result.output
 
 
-# ---------------------------------------------------------------------------
-# spl:migrate-catalog
-# ---------------------------------------------------------------------------
-
-
-def _catalog(workspace, name="demo_spl", doi=DOI, with_uvl=True):
-    spl_dir = workspace / "splent_catalog" / name
-    spl_dir.mkdir(parents=True, exist_ok=True)
-    (spl_dir / "metadata.toml").write_text(
-        "[spl]\n"
-        f'name = "{name}"\n'
-        'description = "A catalogued SPL"\n'
-        "\n[spl.uvl]\n"
-        'mirror = "uvlhub.io"\n'
-        f'doi = "{doi}"\n'
-        f'file = "{name}.uvl"\n'
-    )
-    if with_uvl:
-        (spl_dir / f"{name}.uvl").write_text(UVL)
-    return spl_dir
-
-
-class TestMigrateCatalog:
-    def test_the_model_is_cached_and_the_doi_lands_in_the_product(
-        self, workspace, runner, no_network
-    ):
-        _catalog(workspace)
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_migrate_catalog, [])
-
-        assert result.exit_code == 0, _out(result)
-        pin = spl_store.read_product_pin(str(workspace), "demo_app")
-        assert (
-            spl_store.cache_dir(str(workspace), "demo_spl", pin.version, pin.doi)
-            / "demo_spl.uvl"
-        ).is_file()
-        assert pin.doi == DOI
-
-    def test_the_catalog_directory_is_left_alone(self, workspace, runner, no_network):
-        spl_dir = _catalog(workspace)
-        _product(workspace, doi=None)
-
-        runner.invoke(spl_migrate_catalog, [])
-
-        assert spl_dir.is_dir()
-        assert (spl_dir / "metadata.toml").is_file()
-        assert (spl_dir / "demo_spl.uvl").is_file()
-        assert "was not touched" in _out(runner.invoke(spl_migrate_catalog, []))
-
-    def test_after_migrating_the_model_resolves_with_no_catalog_read(
-        self, workspace, runner, no_network
-    ):
-        """The point of the whole exercise, asserted end to end."""
-        _catalog(workspace)
-        _product(workspace, doi=None)
-        runner.invoke(spl_migrate_catalog, [])
-
-        import shutil
-
-        shutil.rmtree(workspace / "splent_catalog")
-
-        assert spl_store.product_uvl(str(workspace), "demo_app") is not None
-
-    def test_dry_run_writes_nothing(self, workspace, runner, no_network):
-        _catalog(workspace)
-        _product(workspace, doi=None)
-        before = (workspace / "demo_app" / "pyproject.toml").read_bytes()
-
-        result = runner.invoke(spl_migrate_catalog, ["--dry-run"])
-
-        assert result.exit_code == 0, _out(result)
-        assert "would" in result.output
-        assert not (workspace / ".splent_cache").exists()
-        assert (workspace / "demo_app" / "pyproject.toml").read_bytes() == before
-
-    def test_running_it_twice_changes_nothing_the_second_time(
-        self, workspace, runner, no_network
-    ):
-        _catalog(workspace)
-        _product(workspace, doi=None)
-        runner.invoke(spl_migrate_catalog, [])
-        after_first = (workspace / "demo_app" / "pyproject.toml").read_bytes()
-
-        result = runner.invoke(spl_migrate_catalog, [])
-
-        assert result.exit_code == 0, _out(result)
-        assert "already records this DOI" in result.output
-        assert (workspace / "demo_app" / "pyproject.toml").read_bytes() == after_first
-
-    def test_a_catalog_entry_with_no_local_model_still_pins_the_doi(
-        self, workspace, runner, no_network
-    ):
-        """The .uvl files were gitignored, so a fresh clone had none."""
-        _catalog(workspace, with_uvl=False)
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_migrate_catalog, [])
-
-        assert result.exit_code == 0, _out(result)
-        assert "will be fetched on demand" in result.output
-        assert spl_store.read_product_pin(str(workspace), "demo_app").doi == DOI
-
-    def test_an_spl_with_no_doi_is_reported_rather_than_half_migrated(
-        self, workspace, runner, no_network
-    ):
-        _catalog(workspace, doi="")
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_migrate_catalog, [])
-
-        assert result.exit_code == 0, _out(result)
-        assert "Left alone" in result.output
-        assert spl_store.read_product_pin(str(workspace), "demo_app").doi is None
-
-    def test_no_catalog_is_not_an_error(self, workspace, runner, no_network):
-        result = runner.invoke(spl_migrate_catalog, [])
-        assert result.exit_code == 0
-        assert "nothing to migrate" in result.output
-
-
 @pytest.fixture
 def runner():
     return CliRunner(mix_stderr=False)
-
-
-# ---------------------------------------------------------------------------
-# The unmigrated workspace names its own fix
-# ---------------------------------------------------------------------------
-
-
-class TestUnmigratedWorkspaceNamesTheFix:
-    """Every workspace that predates the pin starts here.
-
-    No product carries a [tool.splent.spl_model] block yet, so nothing can
-    resolve a model and every command reports the same symptom. The hint used
-    to exist only inside missing_model_message, which fires on a hard failure,
-    so the two commands a developer actually reaches for first reported the
-    symptom and never named the fix.
-    """
-
-    def test_spl_list_points_at_the_migration(self, workspace, runner, no_network):
-        _catalog(workspace, with_uvl=False)
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_list, [])
-
-        assert result.exit_code == 0, _out(result)
-        assert "demo_spl" in result.output
-        assert "spl:migrate-catalog" in result.output
-
-    def test_spl_list_stays_quiet_once_the_product_pins_the_model(
-        self, workspace, runner, no_network
-    ):
-        _catalog(workspace, with_uvl=False)
-        _product(workspace)
-
-        result = runner.invoke(spl_list, [])
-
-        assert "spl:migrate-catalog" not in result.output
-
-    def test_spl_list_says_nothing_about_it_without_a_catalog(
-        self, workspace, runner, no_network
-    ):
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_list, [])
-
-        assert "spl:migrate-catalog" not in result.output
-
-    def test_spl_info_reads_the_doi_the_catalog_still_holds(
-        self, workspace, runner, no_network
-    ):
-        """It used to report no model and no DOI, and name the migration.
-
-        The catalog entry has always held the DOI; nothing read it. Now that
-        the resolver does, the honest answer is that the model is known and
-        simply not downloaded yet, which is something the developer can act
-        on. spl:list still names the migration, so the workspace is not left
-        thinking it is done.
-        """
-        from splent_cli.commands.spl.spl_info import spl_info
-
-        _catalog(workspace, with_uvl=False)
-        _product(workspace, doi=None)
-
-        result = runner.invoke(spl_info, ["demo_spl"])
-
-        assert result.exit_code == 0, _out(result)
-        assert "spl:fetch demo_spl" in result.output
-        assert "no model and no DOI" not in result.output
-
-    def test_spl_info_stays_quiet_once_the_model_is_pinned(
-        self, workspace, runner, no_network
-    ):
-        from splent_cli.commands.spl.spl_info import spl_info
-
-        _catalog(workspace, with_uvl=False)
-        _product(workspace)
-
-        result = runner.invoke(spl_info, ["demo_spl"])
-
-        assert "spl:migrate-catalog" not in result.output
