@@ -62,5 +62,36 @@ class TestClearLog:
             with patch("os.remove", side_effect=boom):
                 result = runner.invoke(clear_log, [])
 
-        assert result.exit_code == 0
+        # product:clean branches on the exit code: a failure must not pass
+        # for "Log cleared".
+        assert result.exit_code == 1
         assert "Error" in result.output
+
+    def test_deletes_workspace_root_app_log_unpatched(
+        self, runner, tmp_path, monkeypatch
+    ):
+        """The real path: $WORKING_DIR/app.log, nothing else."""
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        log_file = tmp_path / "app.log"
+        log_file.write_text("old log content")
+        other = tmp_path / "test_app" / "app.log"
+        other.parent.mkdir()
+        other.write_text("keep")
+
+        result = runner.invoke(clear_log, [])
+
+        assert result.exit_code == 0, result.output
+        assert not log_file.exists()
+        assert other.exists()
+
+    def test_refuses_without_product(self, runner, tmp_path, monkeypatch):
+        monkeypatch.delenv("SPLENT_APP", raising=False)
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        log_file = tmp_path / "app.log"
+        log_file.write_text("content")
+
+        result = runner.invoke(clear_log, [])
+
+        assert result.exit_code == 1
+        assert "No product selected" in result.output
+        assert log_file.exists()

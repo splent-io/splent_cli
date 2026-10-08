@@ -204,7 +204,7 @@ class TestSuccessPath:
             patch.object(db_reset_mod, "get_features_from_pyproject", return_value=[]),
             patch.object(db_reset_mod, "advance_state", MagicMock()),
             patch.object(db_reset_mod, "PathUtils", MagicMock()),
-            patch.object(db_reset_mod, "clear_uploads", MagicMock()),
+            patch.object(db_reset_mod, "clear_product_uploads", return_value=[]),
         ):
             result = runner.invoke(db_reset, ["--yes"])
         return result, conn
