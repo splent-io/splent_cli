@@ -4,6 +4,7 @@ from splent_cli.commands.export.export_puml import (
     _parse_models,
     _parse_uvl,
     _read_contract,
+    _resolve_feature_path,
 )
 
 
@@ -100,6 +101,64 @@ class TestParseUvl:
         data = _parse_uvl(path)
         assert data["features"] == []
 
+    def test_alternative_children_are_not_mandatory(self, tmp_path):
+        path = self._uvl(
+            tmp_path,
+            (
+                "features\n"
+                "\tapp\n"
+                "\t\tmandatory\n"
+                "\t\t\tauth {org 'x', package 'splent_feature_auth'}\n"
+                "\t\t\tsession\n"
+                "\t\t\t\talternative\n"
+                "\t\t\t\t\ts_fs {org 'x', package 'splent_feature_s_fs'}\n"
+                "\t\t\t\t\ts_redis {org 'x', package 'splent_feature_s_redis'}\n"
+                "\t\t\tskin\n"
+                "\t\t\t\tor\n"
+                "\t\t\t\t\tskin_a {org 'x', package 'splent_feature_skin_a'}\n"
+                "\t\t\tadmin {org 'x', package 'splent_feature_admin'}\n"
+                "\t\toptional\n"
+                "\t\t\tblog {org 'x', package 'splent_feature_blog'}\n"
+                "constraints\n"
+            ),
+        )
+        by_name = {f["name"]: f["cardinality"] for f in _parse_uvl(path)["features"]}
+        assert by_name == {
+            "auth": "mandatory",
+            "s_fs": "alternative",
+            "s_redis": "alternative",
+            "skin_a": "or",
+            "admin": "mandatory",
+            "blog": "optional",
+        }
+
+    def test_constraints_strip_uvl_line_comments(self, tmp_path):
+        path = self._uvl(
+            tmp_path,
+            (
+                "features\n"
+                "    auth { org 'x' package 'splent_feature_auth' }\n"
+                "constraints\n"
+                "    profile => auth // needs login\n"
+                "    // admin => auth\n"
+            ),
+        )
+        assert _parse_uvl(path)["constraints"] == ["profile => auth"]
+
+    def test_compound_constraints_are_not_kept_as_arrows(self, tmp_path):
+        path = self._uvl(
+            tmp_path,
+            (
+                "features\n"
+                "    a { org 'x' package 'splent_feature_a' }\n"
+                "constraints\n"
+                "    !a => b\n"
+                "    a => b | c\n"
+                "    c => d\n"
+            ),
+        )
+        assert _parse_uvl(path)["constraints"] == ["c => d"]
+
 
 # ---------------------------------------------------------------------------
 # _parse_models
@@ -164,6 +223,58 @@ class TestParseModels:
         assert rels[0]["target"] == "Post"
         assert rels[0]["uselist"] is True
 
+    def test_parses_foreign_key_with_ondelete(self, tmp_path):
+        p = tmp_path / "models.py"
+        p.write_text(
+            "class Survey(db.Model):\n"
+            "    course_id = db.Column(db.Integer, "
+            'db.ForeignKey("course.id", ondelete="CASCADE"), nullable=False)\n'
+        )
+        fks = _parse_models(str(p))[0]["fks"]
+        assert fks == [
+            {"column": "course_id", "target_table": "course", "target_col": "id"}
+        ]
+
+    def test_parses_multi_line_foreign_key_with_ondelete(self, tmp_path):
+        p = tmp_path / "models.py"
+        p.write_text(
+            "class Survey(db.Model):\n"
+            "    course_id = db.Column(\n"
+            "        db.Integer,\n"
+            '        db.ForeignKey("course.id", ondelete="CASCADE"),\n'
+            "        nullable=False,\n"
+            "    )\n"
+        )
+        fks = _parse_models(str(p))[0]["fks"]
+        assert fks == [
+            {"column": "course_id", "target_table": "course", "target_col": "id"}
+        ]
+
+    def test_parses_multi_line_relationship(self, tmp_path):
+        p = tmp_path / "models.py"
+        p.write_text(
+            "class Course(db.Model):\n"
+            "    categories = db.relationship(\n"
+            '        "Category",\n'
+            '        backref="course",\n'
+            '        cascade="all, delete-orphan",\n'
+            "    )\n"
+        )
+        rels = _parse_models(str(p))[0]["relationships"]
+        assert [(r["name"], r["target"]) for r in rels] == [("categories", "Category")]
+
+    def test_captures_tablename(self, tmp_path):
+        p = tmp_path / "models.py"
+        p.write_text(
+            "class Category(db.Model):\n"
+            '    __tablename__ = "course_category"\n'
+            "    id = db.Column(db.Integer, primary_key=True)\n"
+            "class Page(db.Model):\n"
+            "    id = db.Column(db.Integer, primary_key=True)\n"
+        )
+        tables = {m["name"]: m["table"] for m in _parse_models(str(p))}
+        assert tables == {"Category": "course_category", "Page": None}
+
     def test_relationship_uselist_false(self, tmp_path):
         p = tmp_path / "models.py"
         p.write_text(
@@ -204,6 +315,50 @@ class TestParseModels:
         p = tmp_path / "models.py"
         p.write_text("")
         assert _parse_models(str(p)) == []
+
+
+# ---------------------------------------------------------------------------
+# _resolve_feature_path
+# ---------------------------------------------------------------------------
+
+
+class TestResolveFeaturePath:
+    def _features(self, tmp_path, *entries):
+        base = tmp_path / "app" / "features" / "splent_io"
+        for entry in entries:
+            (base / entry).mkdir(parents=True)
+        return base
+
+    def test_does_not_match_a_longer_sibling(self, tmp_path):
+        base = self._features(
+            tmp_path, "splent_feature_auth_ldap@v1.0.0", "splent_feature_auth@v2.0.0"
+        )
+        found = _resolve_feature_path(
+            str(tmp_path), "app", "splent-io", "splent_feature_auth"
+        )
+        assert found == str(base / "splent_feature_auth@v2.0.0")
+
+    def test_matches_an_editable_entry_without_version(self, tmp_path):
+        base = self._features(
+            tmp_path, "splent_feature_auth_ldap", "splent_feature_auth"
+        )
+        found = _resolve_feature_path(
+            str(tmp_path), "app", "splent-io", "splent_feature_auth"
+        )
+        assert found == str(base / "splent_feature_auth")
+
+    def test_only_sibling_present_is_no_match(self, tmp_path):
+        self._features(tmp_path, "splent_feature_auth_ldap@v1.0.0")
+        assert (
+            _resolve_feature_path(
+                str(tmp_path), "app", "splent-io", "splent_feature_auth"
+            )
+            is None
+        )
+
+    def test_empty_package_is_no_match(self, tmp_path):
+        self._features(tmp_path, "splent_feature_auth@v1.0.0")
+        assert _resolve_feature_path(str(tmp_path), "app", "splent-io", "") is None
 
 
 # ---------------------------------------------------------------------------

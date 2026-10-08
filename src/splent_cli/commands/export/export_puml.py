@@ -10,48 +10,107 @@ Outputs:
   - .pdf  (--pdf), .png (--png), .svg (--svg)
 """
 
+import glob
 import os
 import re
-import subprocess
+import shutil
+import tempfile
 import tomllib
 
 import click
 
+from splent_cli.commands.uvl.uvl_utils import extract_implications_from_uvl_text
 from splent_cli.services import context
+from splent_cli.utils import proc
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_framework.utils.pyproject_reader import PyprojectReader
+
+
+# ---------------------------------------------------------------------------
+# Text helpers
+# ---------------------------------------------------------------------------
+
+
+def _puml_text(value) -> str:
+    """Make *value* safe inside a PlantUML label or line.
+
+    A double quote would close the label, and a real newline would start a new
+    PlantUML line (a ``!include`` among them), so the quote becomes an HTML
+    entity and a newline becomes PlantUML's own ``\\n``.
+    """
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace('"', "&#34;").replace("\n", "\\n")
+
+
+def _strip_uvl_comment(line: str) -> str:
+    """Drop a UVL ``//`` comment, whole line or trailing."""
+    return re.sub(r"(^|\s)//.*$", "", line).rstrip()
+
+
+def _implications(constraints: list[str]) -> list[tuple[str, str]]:
+    """The simple ``A => B`` constraints, the only ones drawn as arrows.
+
+    Negations and compound expressions have no arrow form and are skipped.
+    """
+    text = "\n".join(_strip_uvl_comment(c) for c in constraints)
+    return extract_implications_from_uvl_text(text)
 
 
 # ---------------------------------------------------------------------------
 # UVL parser
 # ---------------------------------------------------------------------------
 
+# Group keywords of the UVL tree. The children of a group take its keyword as
+# their cardinality; a group cardinality such as [1..2] reads like an 'or'.
+_UVL_GROUPS = ("mandatory", "optional", "alternative", "or")
+_DEFAULT_CARDINALITY = "optional"
+
 
 def _parse_uvl(uvl_path: str) -> dict:
-    """Return {features: [{name, package, org, cardinality}], constraints: [str]}."""
+    """Return {features: [{name, package, org, cardinality}], constraints: [str]}.
+
+    ``cardinality`` is the keyword of the closest enclosing group: mandatory,
+    optional, alternative or or. ``constraints`` holds the simple ``A => B``
+    implications, with comments removed.
+    """
     with open(uvl_path, "r", encoding="utf-8") as f:
         text = f.read()
 
     features = []
-    constraints = []
+    constraint_lines = []
     in_features = False
     in_constraints = False
-    current_cardinality = "optional"
+    # (indent, keyword) of each open group, innermost last
+    groups: list[tuple[int, str]] = []
 
     for line in text.splitlines():
+        line = _strip_uvl_comment(line)
         stripped = line.strip()
+        if not stripped:
+            continue
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
 
         if stripped == "features":
             in_features, in_constraints = True, False
+            groups = []
             continue
         if stripped == "constraints":
             in_features, in_constraints = False, True
             continue
 
         if in_features:
-            if stripped in ("mandatory", "optional"):
-                current_cardinality = stripped
+            group = stripped
+            if re.fullmatch(r"\[\s*\d+\s*(\.\.\s*(\d+|\*)\s*)?\]", stripped):
+                group = "or"
+            if group in _UVL_GROUPS:
+                # A group closes every group at its own depth or deeper.
+                while groups and groups[-1][0] >= indent:
+                    groups.pop()
+                groups.append((indent, group))
                 continue
+            # A feature closes the groups nested deeper than itself.
+            while groups and groups[-1][0] > indent:
+                groups.pop()
             m = re.match(r"(\w+)\s*\{([^}]*)\}", stripped)
             if m:
                 attrs = m.group(2)
@@ -62,13 +121,16 @@ def _parse_uvl(uvl_path: str) -> dict:
                         "name": m.group(1),
                         "package": pkg_m.group(1) if pkg_m else "",
                         "org": org_m.group(1) if org_m else "",
-                        "cardinality": current_cardinality,
+                        "cardinality": groups[-1][1]
+                        if groups
+                        else _DEFAULT_CARDINALITY,
                     }
                 )
 
-        if in_constraints and "=>" in stripped:
-            constraints.append(stripped)
+        if in_constraints:
+            constraint_lines.append(stripped)
 
+    constraints = [f"{a} => {b}" for a, b in _implications(constraint_lines)]
     return {"features": features, "constraints": constraints}
 
 
@@ -89,12 +151,19 @@ def _read_contract(feature_path: str) -> dict | None:
 def _resolve_feature_path(
     workspace: str, product: str, org: str, package: str
 ) -> str | None:
+    """The feature's directory under <product>/features/<org>/, or None.
+
+    An entry is the package itself (editable) or ``<package>@<version>``; a
+    longer sibling such as ``<package>_ldap`` is not a match.
+    """
+    if not package:
+        return None
     org_safe = normalize_namespace(org)
     features_dir = os.path.join(workspace, product, "features", org_safe)
     if not os.path.isdir(features_dir):
         return None
-    for entry in os.listdir(features_dir):
-        if entry.startswith(package):
+    for entry in sorted(os.listdir(features_dir)):
+        if entry == package or entry.startswith(package + "@"):
             return os.path.abspath(os.path.join(features_dir, entry))
     return None
 
@@ -120,7 +189,7 @@ def _parse_models(models_path: str) -> list[dict]:
     """Parse a models.py file and extract class info.
 
     Returns list of:
-      {name, feature, attributes: [{name, type, pk, nullable, unique}],
+      {name, table, attributes: [{name, type, pk, nullable, unique}],
        methods: [str], fks: [{column, target_table, target_col}],
        relationships: [{name, target, uselist}]}
     """
@@ -167,9 +236,16 @@ def _parse_models(models_path: str) -> list[dict]:
         methods = []
         fks = []
         relationships = []
+        table = None
 
         for line in body.splitlines():
             stripped = line.strip()
+
+            # __tablename__ = "..."
+            table_m = re.match(r"""__tablename__\s*=\s*["']([^"']+)["']""", stripped)
+            if table_m:
+                table = table_m.group(1)
+                continue
 
             # db.Column(...)
             col_m = re.match(r"(\w+)\s*=\s*db\.Column\((.+)\)", stripped)
@@ -197,7 +273,9 @@ def _parse_models(models_path: str) -> list[dict]:
                 )
 
                 # Foreign key
-                fk_m = re.search(r'db\.ForeignKey\(["\'](\w+)\.(\w+)["\']\)', col_args)
+                fk_m = re.search(
+                    r"""db\.ForeignKey\(\s*["'](\w+)\.(\w+)["']""", col_args
+                )
                 if fk_m:
                     fks.append(
                         {
@@ -214,7 +292,7 @@ def _parse_models(models_path: str) -> list[dict]:
                 rel_name = rel_m.group(1)
                 rel_args = rel_m.group(2)
                 # Target can be unquoted (User) or quoted ("User" / 'User')
-                target_m = re.match(r"""[\"']?(\w+)[\"']?""", rel_args)
+                target_m = re.match(r"""\s*[\"']?(\w+)[\"']?""", rel_args)
                 target = target_m.group(1) if target_m else None
                 if not target:
                     continue
@@ -238,6 +316,7 @@ def _parse_models(models_path: str) -> list[dict]:
         classes.append(
             {
                 "name": class_name,
+                "table": table,
                 "attributes": attributes,
                 "methods": methods,
                 "fks": fks,
@@ -253,11 +332,18 @@ def _parse_models(models_path: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+def _puml_join(values) -> str:
+    """Comma-joined contract values, each made safe for a label."""
+    if isinstance(values, (str, bytes)):
+        values = [values]
+    return ", ".join(_puml_text(v) for v in values)
+
+
 def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -> str:
     """Feature model component diagram."""
     lines = [
         "@startuml",
-        f"title {product_name} — Feature Model",
+        f"title {_puml_text(product_name)} — Feature Model",
         "",
         "skinparam packageStyle rectangle",
         "skinparam componentStyle rectangle",
@@ -265,14 +351,16 @@ def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -
         "skinparam shadowing false",
         "skinparam linetype ortho",
         "",
-        f'package "{product_name}" as product {{',
+        f'package "{_puml_text(product_name)}" as product {{',
     ]
 
     for feat in uvl_data["features"]:
         name = feat["name"]
         package = feat["package"]
         card = feat["cardinality"]
-        stereotype = "<<mandatory>>" if card == "mandatory" else "<<optional>>"
+        if card not in _UVL_GROUPS:
+            card = _DEFAULT_CARDINALITY
+        stereotype = f"<<{card}>>"
         contract = contracts.get(package)
 
         details = []
@@ -289,29 +377,26 @@ def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -
             ]:
                 vals = provides.get(key, [])
                 if vals:
-                    details.append(f"**{label}**: {', '.join(vals)}")
+                    details.append(f"**{label}**: {_puml_join(vals)}")
             env_vars = requires.get("env_vars", [])
             if env_vars:
-                details.append(f"**Env vars**: {', '.join(env_vars)}")
+                details.append(f"**Env vars**: {_puml_join(env_vars)}")
             req_features = requires.get("features", [])
             if req_features:
-                details.append(f"**Requires**: {', '.join(req_features)}")
+                details.append(f"**Requires**: {_puml_join(req_features)}")
 
         detail_block = "\\n".join(details) if details else ""
         description = contract.get("description", "") if contract else ""
+        description = _puml_text(description or "")
         lines.append(
-            f'  component "{name}\\n{stereotype}\\n---\\n{description}\\n{detail_block}" as {name}'
+            f'  component "{_puml_text(name)}\\n{stereotype}\\n---\\n{description}\\n{detail_block}" as {name}'
         )
 
     lines.append("}")
     lines.append("")
 
-    for constraint in uvl_data["constraints"]:
-        parts = constraint.split("=>")
-        if len(parts) == 2:
-            src = parts[0].split("#")[0].strip()
-            dst = parts[1].split("#")[0].strip()
-            lines.append(f"{src} ..> {dst} : requires")
+    for src, dst in _implications(uvl_data["constraints"]):
+        lines.append(f"{src} ..> {dst} : requires")
 
     lines.extend(["", "@enduml"])
     return "\n".join(lines)
@@ -323,7 +408,7 @@ def _generate_class_puml(
     """UML class diagram from parsed SQLAlchemy models."""
     lines = [
         "@startuml",
-        f"title {product_name} — Class Diagram",
+        f"title {_puml_text(product_name)} — Class Diagram",
         "",
         "skinparam classAttributeIconSize 0",
         "skinparam defaultFontSize 11",
@@ -342,9 +427,14 @@ def _generate_class_puml(
     for feat_name, models in all_models.items():
         for model in models:
             class_to_feature[model["name"]] = feat_name
-            # SQLAlchemy default table name: class name lowercased
+            # Default table name: class name in snake case
             table_name = re.sub(r"(?<!^)(?=[A-Z])", "_", model["name"]).lower()
-            table_to_class[table_name] = model["name"]
+            table_to_class.setdefault(table_name, model["name"])
+    # An explicit __tablename__ wins over a snake-case guess
+    for models in all_models.values():
+        for model in models:
+            if model.get("table"):
+                table_to_class[model["table"]] = model["name"]
 
     # Group classes by feature package
     for feat_name, models in all_models.items():
@@ -358,7 +448,7 @@ def _generate_class_puml(
                 short_name = f["name"]
                 break
 
-        lines.append(f'package "{short_name}" <<Feature>> {{')
+        lines.append(f'package "{_puml_text(short_name)}" <<Feature>> {{')
 
         for model in models:
             lines.append(f"  class {model['name']} {{")
@@ -395,7 +485,9 @@ def _generate_class_puml(
         tuple[str, str, str, str]
     ] = []  # (source, target, label, cardinality)
 
-    for feat_name, models in all_models.items():
+    # Foreign keys first, from every model: they know the direction, so they
+    # win over a relationship drawn for the same pair of classes.
+    for models in all_models.values():
         for model in models:
             for fk in model["fks"]:
                 target_class = table_to_class.get(fk["target_table"])
@@ -408,7 +500,18 @@ def _generate_class_puml(
                 card = '"1" -- "1"' if (fk_attr and fk_attr["unique"]) else '"1" -- "*"'
                 all_rels.append((target_class, model["name"], fk["column"], card))
 
+    for models in all_models.values():
+        for model in models:
+            # Tables this model points at through its own foreign keys: a
+            # relationship to one of them is the many-to-one side, already
+            # drawn by the FK, and would come out reversed as "1" -- "*".
+            fk_tables = {fk["target_table"] for fk in model["fks"]}
             for rel in model.get("relationships", []):
+                rel_tables = {
+                    t for t, c in table_to_class.items() if c == rel["target"]
+                }
+                if fk_tables & rel_tables:
+                    continue
                 card = '"1" -- "1"' if not rel["uselist"] else '"1" -- "*"'
                 all_rels.append((model["name"], rel["target"], rel["name"], card))
 
@@ -428,11 +531,25 @@ def _generate_class_puml(
 # ---------------------------------------------------------------------------
 
 
+_DEPS_COLORS = {
+    "mandatory": "#2E86C1",
+    "optional": "#AED6F1",
+    "alternative": "#F5B041",
+    "or": "#82E0AA",
+}
+_DEPS_LEGEND = (
+    ("mandatory", "Mandatory"),
+    ("optional", "Optional"),
+    ("alternative", "Alternative (pick one)"),
+    ("or", "Or group (pick at least one)"),
+)
+
+
 def _generate_deps_puml(product_name: str, uvl_data: dict) -> str:
     """Clean dependency graph — just nodes and arrows."""
     lines = [
         "@startuml",
-        f"title {product_name} — Feature Dependencies",
+        f"title {_puml_text(product_name)} — Feature Dependencies",
         "",
         "skinparam defaultFontSize 12",
         "skinparam shadowing false",
@@ -445,24 +562,20 @@ def _generate_deps_puml(product_name: str, uvl_data: dict) -> str:
     for feat in uvl_data["features"]:
         name = feat["name"]
         card = feat["cardinality"]
-        color = "#2E86C1" if card == "mandatory" else "#AED6F1"
+        color = _DEPS_COLORS.get(card, _DEPS_COLORS[_DEFAULT_CARDINALITY])
         lines.append(f"[{name}] as {name} {color}")
 
     lines.append("")
 
-    for constraint in uvl_data["constraints"]:
-        parts = constraint.split("=>")
-        if len(parts) == 2:
-            src = parts[0].split("#")[0].strip()
-            dst = parts[1].split("#")[0].strip()
-            lines.append(f"{src} --> {dst} : requires")
+    for src, dst in _implications(uvl_data["constraints"]):
+        lines.append(f"{src} --> {dst} : requires")
 
     lines.append("")
 
     # Legend
     lines.append("legend right")
-    lines.append("  <#2E86C1> Mandatory")
-    lines.append("  <#AED6F1> Optional")
+    for card, label in _DEPS_LEGEND:
+        lines.append(f"  <{_DEPS_COLORS[card]}> {label}")
     lines.append("endlegend")
 
     lines.extend(["", "@enduml"])
@@ -493,7 +606,7 @@ def _generate_deployment_puml(
     """Deployment diagram from docker-compose files."""
     lines = [
         "@startuml",
-        f"title {product_name} — Deployment Diagram",
+        f"title {_puml_text(product_name)} — Deployment Diagram",
         "",
         "skinparam defaultFontSize 11",
         "skinparam shadowing false",
@@ -571,29 +684,30 @@ def _generate_deployment_puml(
     lines.append('cloud "splent_network" {')
 
     for svc in all_services:
-        cname = svc["container_name"]
-        safe_id = re.sub(r"[^a-zA-Z0-9_]", "_", cname)
-        image = svc["image"]
+        safe_id = re.sub(r"[^a-zA-Z0-9_]", "_", str(svc["container_name"]))
+        cname = _puml_text(svc["container_name"])
+        raw_image = str(svc["image"])
+        image = _puml_text(raw_image)
 
         # Ports
         port_lines = []
         for p in svc["ports"]:
-            port_lines.append(str(p))
+            port_lines.append(_puml_text(p))
 
         port_str = ""
         if port_lines:
             port_str = "\\n" + "\\n".join(port_lines)
 
         # Icon based on type
-        if "mariadb" in image or "mysql" in image or "postgres" in image:
+        if "mariadb" in raw_image or "mysql" in raw_image or "postgres" in raw_image:
             lines.append(
                 f'  database "{cname}\\n<size:9>{image}</size>{port_str}" as {safe_id}'
             )
-        elif "redis" in image:
+        elif "redis" in raw_image:
             lines.append(
                 f'  storage "{cname}\\n<size:9>{image}</size>{port_str}" as {safe_id}'
             )
-        elif "mailhog" in image or "mail" in image:
+        elif "mailhog" in raw_image or "mail" in raw_image:
             lines.append(
                 f'  collections "{cname}\\n<size:9>{image}</size>{port_str}" as {safe_id}'
             )
@@ -634,7 +748,7 @@ def _generate_deployment_puml(
             vol_safe = re.sub(r"[^a-zA-Z0-9_]", "_", vol_name)
             if vol_name not in volumes_seen:
                 volumes_seen.add(vol_name)
-                lines.append(f'file "{vol_name}" as {vol_safe}')
+                lines.append(f'file "{_puml_text(vol_name)}" as {vol_safe}')
             lines.append(f"{safe_id} --> {vol_safe} : volume")
 
     lines.extend(["", "@enduml"])
@@ -646,88 +760,100 @@ def _generate_deployment_puml(
 # ---------------------------------------------------------------------------
 
 
+# PlantUML can take minutes on a large diagram; this only stops a hung JVM.
+_RENDER_TIMEOUT = 600
+_CHECK_TIMEOUT = 60
+_REBUILD_HINT = "Rebuild the CLI container: make setup-rebuild"
+
+
+def _echo_tool_output(*chunks) -> None:
+    for chunk in chunks:
+        if isinstance(chunk, bytes):
+            chunk = chunk.decode(errors="replace")
+        if chunk and chunk.strip():
+            click.secho(chunk.strip(), fg="bright_black")
+
+
+def _convert_svg(fmt: str, extra_args: list[str], svg_path: str, out_path: str) -> bool:
+    """Convert *svg_path* with rsvg-convert. Report and return False on failure."""
+    label = fmt.upper()
+    try:
+        proc.run(
+            ["rsvg-convert", "-f", fmt, *extra_args, "-o", out_path, svg_path],
+            capture=True,
+            timeout=_RENDER_TIMEOUT,
+            tool_hint=_REBUILD_HINT,
+        )
+    except click.ClickException as e:
+        click.secho(f"❌ Could not export {label}.", fg="red")
+        _echo_tool_output(e.format_message())
+        return False
+    click.secho(f"✅ {label} exported: {out_path}", fg="green")
+    return True
+
+
 def _render_exports(
     puml_path: str, base: str, export_pdf: bool, export_png: bool, export_svg: bool
 ) -> None:
-    """Generate SVG/PDF/PNG from a .puml file."""
+    """Generate SVG/PDF/PNG from a .puml file.
+
+    PlantUML renders into a temporary directory, so an existing <base>.svg is
+    only replaced when --svg is asked for. Any requested format that is not
+    produced makes the command exit 1.
+    """
     plantuml_bin = "plantuml"
 
     try:
-        subprocess.run([plantuml_bin, "-version"], capture_output=True, check=True)
-    except (FileNotFoundError, subprocess.CalledProcessError):
+        proc.run([plantuml_bin, "-version"], capture=True, timeout=_CHECK_TIMEOUT)
+    except click.ClickException:
         click.secho(
-            "❌ PlantUML not found. Rebuild the CLI container:\n   make setup-rebuild",
+            f"❌ PlantUML not found. {_REBUILD_HINT}",
             fg="red",
         )
         raise SystemExit(1)
 
-    svg_path = f"{base}.svg"
     click.echo("🔧 Rendering diagram...")
-    try:
-        subprocess.run(
-            [plantuml_bin, "-tsvg", puml_path],
-            check=True,
-            capture_output=True,
-        )
-    except subprocess.CalledProcessError as e:
-        click.secho("❌ PlantUML failed to render diagram.", fg="red")
-        stderr = e.stderr
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode(errors="replace")
-        if stderr:
-            click.secho(stderr.strip(), fg="bright_black")
-        stdout = e.stdout
-        if isinstance(stdout, bytes):
-            stdout = stdout.decode(errors="replace")
-        if stdout:
-            click.secho(stdout.strip(), fg="bright_black")
-        return
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="splent_puml_") as tmp_dir:
+        try:
+            result = proc.run(
+                [plantuml_bin, "-tsvg", "-o", tmp_dir, os.path.abspath(puml_path)],
+                check=False,
+                capture=True,
+                timeout=_RENDER_TIMEOUT,
+            )
+        except click.ClickException as e:
+            click.secho("❌ PlantUML failed to render diagram.", fg="red")
+            _echo_tool_output(e.format_message())
+            raise SystemExit(1)
 
-    try:
+        rendered = sorted(glob.glob(os.path.join(tmp_dir, "*.svg")))
+        if result.returncode != 0 or not rendered:
+            click.secho("❌ PlantUML failed to render diagram.", fg="red")
+            _echo_tool_output(result.stderr, result.stdout)
+            raise SystemExit(1)
+
+        expected = os.path.join(
+            tmp_dir, os.path.splitext(os.path.basename(puml_path))[0] + ".svg"
+        )
+        svg_path = expected if expected in rendered else rendered[0]
+
         if export_svg:
-            click.secho(f"✅ SVG exported: {svg_path}", fg="green")
+            shutil.copyfile(svg_path, f"{base}.svg")
+            click.secho(f"✅ SVG exported: {base}.svg", fg="green")
 
         if export_pdf:
             click.echo("📄 Converting to PDF...")
-            try:
-                subprocess.run(
-                    ["rsvg-convert", "-f", "pdf", "-o", f"{base}.pdf", svg_path],
-                    check=True,
-                )
-                click.secho(f"✅ PDF exported: {base}.pdf", fg="green")
-            except FileNotFoundError:
-                click.secho(
-                    "❌ rsvg-convert not found. Rebuild: make setup-rebuild",
-                    fg="red",
-                )
+            failed |= not _convert_svg("pdf", [], svg_path, f"{base}.pdf")
 
         if export_png:
             click.echo("🖼️  Converting to PNG...")
-            try:
-                subprocess.run(
-                    [
-                        "rsvg-convert",
-                        "-f",
-                        "png",
-                        "--dpi-x",
-                        "150",
-                        "--dpi-y",
-                        "150",
-                        "-o",
-                        f"{base}.png",
-                        svg_path,
-                    ],
-                    check=True,
-                )
-                click.secho(f"✅ PNG exported: {base}.png", fg="green")
-            except FileNotFoundError:
-                click.secho(
-                    "❌ rsvg-convert not found. Rebuild: make setup-rebuild",
-                    fg="red",
-                )
-    finally:
-        if not export_svg and os.path.exists(svg_path):
-            os.remove(svg_path)
+            failed |= not _convert_svg(
+                "png", ["--dpi-x", "150", "--dpi-y", "150"], svg_path, f"{base}.png"
+            )
+
+    if failed:
+        raise SystemExit(1)
 
 
 # ---------------------------------------------------------------------------
@@ -784,14 +910,28 @@ def export_puml(
         splent export:puml --deployment --svg
         splent export:puml -o docs/model --pdf
     """
+    modes = [
+        flag
+        for flag, on in (
+            ("--classes", mode_classes),
+            ("--deps", mode_deps),
+            ("--deployment", mode_deployment),
+        )
+        if on
+    ]
+    if len(modes) > 1:
+        raise click.UsageError(
+            f"Choose one diagram mode, not {' and '.join(modes)}. "
+            "Run the command once per diagram."
+        )
+
     workspace = str(context.workspace())
     product = context.require_app()
     product_dir = os.path.join(workspace, product)
 
-    # Read UVL — the model the product's SPL pin names first, then legacy [tool.splent.uvl]
-    import tomllib
-
+    # Read UVL: the model the product's SPL names, else legacy [tool.splent.uvl]
     uvl_path = None
+    spl_name = None
     pyproject_path = os.path.join(product_dir, "pyproject.toml")
     if os.path.isfile(pyproject_path):
         with open(pyproject_path, "rb") as f:
@@ -800,10 +940,14 @@ def export_puml(
         if spl_name:
             from splent_cli.services import spl_store
 
-            uvl_path = spl_store.product_uvl(workspace, product, allow_fetch=True)
+            # Raises a ClickException naming where it looked when the model
+            # is nowhere to be found.
+            uvl_path = spl_store.resolve_uvl(
+                workspace, spl_name, product=product, allow_fetch=True
+            )
 
-    # Legacy fallback: [tool.splent.uvl].file
-    if not uvl_path:
+    # Legacy fallback, only for a product that names no SPL: [tool.splent.uvl].file
+    if not uvl_path and not spl_name:
         try:
             uvl_cfg = PyprojectReader.for_product(product_dir).uvl_config
             uvl_file = uvl_cfg.get("file")
@@ -831,7 +975,7 @@ def export_puml(
     from splent_cli.utils.feature_utils import load_product_features
 
     try:
-        features_raw = load_product_features(product_dir, os.getenv("SPLENT_ENV"))
+        features_raw = load_product_features(product_dir, context.resolve_env())
         check_and_refresh_contracts(workspace, features_raw)
     except FileNotFoundError:
         pass
@@ -879,10 +1023,8 @@ def export_puml(
             pyproject_path = os.path.join(fpath, "pyproject.toml")
             if not os.path.isfile(pyproject_path):
                 continue
-            import tomllib as _tomllib
-
             with open(pyproject_path, "rb") as f:
-                feat_data = _tomllib.load(f)
+                feat_data = tomllib.load(f)
             extends = (
                 feat_data.get("tool", {})
                 .get("splent", {})

@@ -28,14 +28,35 @@ def _feat(name, package=None, org="splent-io", cardinality="optional"):
     }
 
 
-def _model(name, attributes=None, methods=None, fks=None, relationships=None):
+def _model(
+    name, attributes=None, methods=None, fks=None, relationships=None, table=None
+):
     return {
         "name": name,
+        "table": table,
         "attributes": attributes or [],
         "methods": methods or [],
         "fks": fks or [],
         "relationships": relationships or [],
     }
+
+
+def _fk(column, target_table, target_col="id"):
+    return {"column": column, "target_table": target_table, "target_col": target_col}
+
+
+def _rel(name, target, uselist=True):
+    return {"name": name, "target": target, "uselist": uselist}
+
+
+def _relationship_lines(puml):
+    return [line for line in puml.splitlines() if " -- " in line]
+
+
+def _assert_no_raw_directive_or_broken_quote(puml):
+    for line in puml.splitlines():
+        assert not line.lstrip().startswith("!"), line
+        assert line.count('"') % 2 == 0, line
 
 
 def _attr(name, type_="str", pk=False, nullable=True, unique=False):
@@ -86,13 +107,47 @@ class TestGenerateFeaturePuml:
         result = _generate_feature_puml("myapp", data, {})
         assert "profile ..> auth" in result
 
-    def test_constraint_strips_inline_comments(self):
+    def test_constraint_strips_uvl_line_comment(self):
         data = _uvl(
             features=[_feat("auth"), _feat("profile")],
-            constraints=["profile => auth  # some comment"],
+            constraints=["profile => auth  // some comment"],
         )
         result = _generate_feature_puml("myapp", data, {})
-        assert "auth  # some comment" not in result
+        assert "profile ..> auth : requires" in result.splitlines()
+        assert "//" not in result
+
+    def test_compound_constraint_not_drawn_as_arrow(self):
+        data = _uvl(
+            features=[_feat("a"), _feat("b"), _feat("c")],
+            constraints=["!a => b", "a => b | c"],
+        )
+        result = _generate_feature_puml("myapp", data, {})
+        assert "..>" not in result
+
+    def test_alternative_and_or_features_have_own_stereotype(self):
+        data = _uvl(
+            features=[
+                _feat("s_fs", cardinality="alternative"),
+                _feat("skin", cardinality="or"),
+            ]
+        )
+        result = _generate_feature_puml("myapp", data, {})
+        assert "<<alternative>>" in result
+        assert "<<or>>" in result
+        assert "<<mandatory>>" not in result
+
+    def test_contract_text_is_escaped(self):
+        data = _uvl(features=[_feat("auth", package="splent_feature_auth")])
+        contracts = {
+            "splent_feature_auth": {
+                "description": 'Login "and" logout\n!include ~/.ssh/id_rsa',
+                "provides": {"routes": ['/a"b', "/c\n!define X"]},
+                "requires": {"env_vars": ['SECRET"KEY']},
+            }
+        }
+        result = _generate_feature_puml("myapp", data, contracts)
+        _assert_no_raw_directive_or_broken_quote(result)
+        assert "\\n!include ~/.ssh/id_rsa" in result
 
     def test_contract_models_shown(self):
         data = _uvl(features=[_feat("auth", package="splent_feature_auth")])
@@ -165,6 +220,38 @@ class TestGenerateDepsPuml:
     def test_legend_is_present(self):
         result = _generate_deps_puml("myapp", _uvl())
         assert "legend" in result
+
+    def test_alternative_children_are_not_drawn_mandatory(self):
+        data = _uvl(
+            features=[
+                _feat("s_fs", cardinality="alternative"),
+                _feat("skin", cardinality="or"),
+            ]
+        )
+        result = _generate_deps_puml("myapp", data)
+        node_lines = [line for line in result.splitlines() if line.startswith("[")]
+        assert node_lines
+        assert all("#2E86C1" not in line for line in node_lines)
+        assert all("#AED6F1" not in line for line in node_lines)
+        assert "Alternative" in result
+        assert "Or group" in result
+
+    def test_constraint_strips_uvl_line_comment(self):
+        data = _uvl(
+            features=[_feat("auth"), _feat("profile")],
+            constraints=["profile => auth // needs login"],
+        )
+        result = _generate_deps_puml("myapp", data)
+        assert "profile --> auth : requires" in result.splitlines()
+        assert "//" not in result
+
+    def test_compound_constraint_not_drawn_as_arrow(self):
+        data = _uvl(
+            features=[_feat("a"), _feat("b"), _feat("c")],
+            constraints=["!a => b", "a => b | c"],
+        )
+        result = _generate_deps_puml("myapp", data)
+        assert "-->" not in result
 
     def test_no_features_still_valid(self):
         result = _generate_deps_puml("empty", _uvl())
@@ -258,9 +345,83 @@ class TestGenerateClassPuml:
             ],
         }
         result = _generate_class_puml("myapp", models, _uvl())
-        # FK from Post to User should produce a relationship line
-        assert "User" in result
-        assert "Post" in result
+        assert _relationship_lines(result) == ['User "1" -- "*" Post : user_id']
+
+    def test_unique_fk_is_one_to_one(self):
+        attrs = [_attr("user_id", type_="int", unique=True)]
+        models = {
+            "splent_feature_auth": [_model("User")],
+            "splent_feature_profile": [
+                _model("UserProfile", attributes=attrs, fks=[_fk("user_id", "user")])
+            ],
+        }
+        result = _generate_class_puml("myapp", models, _uvl())
+        assert _relationship_lines(result) == ['User "1" -- "1" UserProfile : user_id']
+
+    def test_fk_to_unknown_table_is_skipped(self):
+        models = {
+            "splent_feature_blog": [
+                _model(
+                    "Post",
+                    attributes=[_attr("ghost_id", type_="int")],
+                    fks=[_fk("ghost_id", "ghost")],
+                )
+            ]
+        }
+        result = _generate_class_puml("myapp", models, _uvl())
+        assert _relationship_lines(result) == []
+
+    def test_tablename_override_resolves_fk(self):
+        models = {
+            "splent_feature_courses": [
+                _model("Category", table="course_category"),
+                _model(
+                    "Page",
+                    attributes=[_attr("category_id", type_="int")],
+                    fks=[_fk("category_id", "course_category")],
+                ),
+            ]
+        }
+        result = _generate_class_puml("myapp", models, _uvl())
+        assert _relationship_lines(result) == ['Category "1" -- "*" Page : category_id']
+
+    def test_many_to_one_relationship_is_not_drawn_reversed(self):
+        # Category declares both the FK and the relationship to Course; the
+        # FK decides the direction, the relationship adds no reversed edge.
+        models = {
+            "splent_feature_courses": [
+                _model("Course"),
+                _model(
+                    "Category",
+                    table="course_category",
+                    attributes=[_attr("course_id", type_="int")],
+                    fks=[_fk("course_id", "course")],
+                    relationships=[_rel("course", "Course")],
+                ),
+            ]
+        }
+        result = _generate_class_puml("myapp", models, _uvl())
+        assert _relationship_lines(result) == ['Course "1" -- "*" Category : course_id']
+
+    def test_fk_wins_over_the_other_side_relationship(self):
+        models = {
+            "splent_feature_blog": [
+                _model("User", relationships=[_rel("posts", "Post")]),
+                _model(
+                    "Post",
+                    attributes=[_attr("user_id", type_="int")],
+                    fks=[_fk("user_id", "user")],
+                ),
+            ]
+        }
+        result = _generate_class_puml("myapp", models, _uvl())
+        assert _relationship_lines(result) == ['User "1" -- "*" Post : user_id']
+
+    def test_package_label_is_escaped(self):
+        uvl = _uvl(features=[_feat('a"b', package="splent_feature_auth")])
+        models = {"splent_feature_auth": [_model("User")]}
+        result = _generate_class_puml('my"app', models, uvl)
+        _assert_no_raw_directive_or_broken_quote(result)
 
     def test_uvl_short_name_used_for_package_label(self):
         uvl = _uvl(features=[_feat("auth", package="splent_feature_auth")])
