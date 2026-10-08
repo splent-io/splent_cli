@@ -15,11 +15,25 @@ from splent_cli.utils.proc import run, require_docker
 
 
 def _guard_all_features_pinned(product_path: str):
-    """Abort if any feature is editable (not pinned to a version)."""
-    from splent_cli.utils.feature_utils import load_product_features
+    """Abort if any feature is editable (not pinned to a version).
 
-    features = load_product_features(product_path)
-    editable = [f for f in features if "@" not in f]
+    Every list counts. A release runs whatever features, features_dev and
+    features_prod declare, so an editable entry in any of them makes the
+    release irreproducible, not only one in the base list.
+    """
+    from splent_cli.utils.feature_utils import (
+        FEATURE_LIST_KEYS,
+        load_product_pyproject,
+        read_feature_list,
+    )
+
+    data = load_product_pyproject(product_path)
+    editable = [
+        (key, entry)
+        for key in FEATURE_LIST_KEYS
+        for entry in read_feature_list(data, key)
+        if "@" not in entry
+    ]
     if not editable:
         return
 
@@ -27,8 +41,8 @@ def _guard_all_features_pinned(product_path: str):
         "\n  Cannot release: the following features are editable (no version pinned):\n",
         fg="red",
     )
-    for f in editable:
-        click.echo(f"    - {f}")
+    for key, entry in editable:
+        click.echo(f"    - {entry}  (in [tool.splent].{key})")
     click.echo(
         "\n  A product release must be reproducible. Pin all features first:\n"
         "    splent feature:release <feature>\n"

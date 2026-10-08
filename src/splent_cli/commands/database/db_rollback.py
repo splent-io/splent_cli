@@ -190,7 +190,7 @@ def db_rollback(feature, steps, cascade):
                         )
                         click.secho(
                             "     To recover, re-apply migrations with "
-                            "'flask db:migrate' for those features, "
+                            "'splent db:migrate' for those features, "
                             "or fix the error above and re-run db:rollback.",
                             fg="yellow",
                         )
@@ -232,7 +232,7 @@ def db_rollback(feature, steps, cascade):
             )
             click.secho(
                 "     The product is in a mixed state. Fix the error above and "
-                "re-run db:rollback, or re-apply migrations with 'flask "
+                "re-run db:rollback, or re-apply migrations with 'splent "
                 "db:migrate' to restore the rolled-back dependents.",
                 fg="yellow",
             )

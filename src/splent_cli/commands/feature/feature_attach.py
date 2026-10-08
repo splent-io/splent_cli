@@ -72,6 +72,7 @@ def feature_attach(feature_identifier, version, env_scope):
         # release, on a machine that has never seen that version, is the
         # normal case and not an error.
         from splent_cli.commands.feature.feature_clone import feature_clone
+        from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
 
         click.secho(
             f"  {feature_name}@{version} is not in the cache yet, fetching it.",
@@ -79,7 +80,25 @@ def feature_attach(feature_identifier, version, env_scope):
         )
         # The callback, not the command: this is not a click context and
         # feature_attach is itself invoked from the release pipeline.
-        feature_clone.callback(full_name=f"{namespace}/{feature_name}@{version}")
+        #
+        # Attaching pins the version, so it has to be that version. On its
+        # own, feature:clone falls back to the default branch when a tag does
+        # not exist, and that checkout would be pinned under the tag's name.
+        outcome = feature_clone.callback(
+            full_name=f"{namespace}/{feature_name}@{version}",
+            allow_default_branch=False,
+        )
+        if outcome == CLONE_REF_NOT_FOUND:
+            click.secho(
+                f"  {feature_name} has no version {version} on the forge, "
+                "so there is nothing to attach.",
+                fg="red",
+            )
+            click.echo(
+                f"  Run 'splent feature:versions {feature_name}' to see the "
+                "versions that exist."
+            )
+            raise SystemExit(1)
         if not os.path.exists(versioned_dir):
             click.secho(
                 f"  {feature_name}@{version} could not be fetched, so there is "

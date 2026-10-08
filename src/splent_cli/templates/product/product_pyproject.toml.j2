@@ -14,9 +14,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Installed by the dev image (Dockerfile.dev installs <product>[dev]), so
+# feature:test --e2e and 'splent locust' work inside the web container with
+# nothing else to set up. splent_framework.selenium.common drives the browser
+# through selenium and resolves local driver binaries with webdriver-manager.
 dev = [
     "watchdog",
-    "locust"
+    "locust",
+    "selenium",
+    "webdriver-manager"
 ]
 
 core = [

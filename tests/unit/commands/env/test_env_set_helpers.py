@@ -119,3 +119,71 @@ class TestEnvSetGroup:
         result = runner.invoke(env_set_group, ["--help"])
         assert result.exit_code == 0
         assert "env:set" in result.output or "Set environment" in result.output
+
+
+# ---------------------------------------------------------------------------
+# env:set pypi writes what the release pipeline reads
+# ---------------------------------------------------------------------------
+
+
+class TestEnvSetPypi:
+    def test_writes_twine_variables(self, workspace):
+        runner = CliRunner(mix_stderr=False)
+        result = runner.invoke(env_set_group, ["pypi"], input="pypi-abc==\n")
+
+        assert result.exit_code == 0, result.output + result.stderr
+        env = load_env()
+        assert env["TWINE_USERNAME"] == "__token__"
+        assert env["TWINE_PASSWORD"] == "pypi-abc=="
+        assert "PYPI_TOKEN" not in env
+        assert "PYPI_USERNAME" not in env
+        assert "PyPI credentials updated (TWINE_USERNAME, TWINE_PASSWORD)." in (
+            result.output
+        )
+
+    def test_check_pypi_resolution_sees_the_token(self, workspace, monkeypatch):
+        """What env:set pypi writes is what release_gate.pypi_credentials() reads."""
+        from splent_cli.services.release_gate import pypi_credentials
+
+        runner = CliRunner(mix_stderr=False)
+        runner.invoke(env_set_group, ["pypi"], input="pypi-xyz\n")
+        for key, value in load_env().items():
+            monkeypatch.setenv(key, value)
+        monkeypatch.delenv("PYPI_USERNAME", raising=False)
+        monkeypatch.delenv("PYPI_PASSWORD", raising=False)
+
+        assert pypi_credentials() == ("__token__", "pypi-xyz")
+
+
+# ---------------------------------------------------------------------------
+# env:set mode is gone (SPLENT_MODE was read by nothing)
+# ---------------------------------------------------------------------------
+
+
+class TestEnvSetMode:
+    def test_mode_subcommand_no_longer_exists(self, workspace):
+        runner = CliRunner(mix_stderr=False)
+        result = runner.invoke(env_set_group, ["mode"], input="dev\n")
+
+        assert result.exit_code == 2
+        assert "No such command" in (result.output + result.stderr)
+        assert not (workspace / ".env").exists()
+
+    def test_help_lists_forge_and_pypi_only(self, workspace):
+        runner = CliRunner(mix_stderr=False)
+        result = runner.invoke(env_set_group, ["--help"])
+
+        assert "forge" in result.output
+        assert "pypi" in result.output
+        assert "mode" not in result.output.lower()
+
+    def test_wizard_offers_credentials_only(self, workspace):
+        runner = CliRunner(mix_stderr=False)
+        result = runner.invoke(env_set_group, ["--wizard"], input="3\n")
+
+        assert result.exit_code == 0
+        assert "1. Configure git forge credentials" in result.output
+        assert "2. Configure PyPI token" in result.output
+        assert "3. Exit" in result.output
+        assert "Leaving wizard." in result.output
+        assert "mode" not in result.output.lower()

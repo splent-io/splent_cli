@@ -38,7 +38,7 @@ def _feature_env_tag(entry: str, dev_set: set[str], prod_set: set[str]) -> str:
 
 @click.command(
     "product:resolve",
-    short_help="Sync all versioned features from GitHub into the local cache.",
+    short_help="Sync all versioned features from the forge into the local cache.",
 )
 @click.pass_context
 @click.option(

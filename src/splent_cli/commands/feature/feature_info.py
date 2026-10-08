@@ -14,6 +14,7 @@ import tomllib
 import click
 
 from splent_cli.services import context, marketplace, registry
+from splent_cli.utils import forge
 from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     load_product_features,
@@ -95,7 +96,7 @@ def feature_info(feature_ref, refresh, as_json):
             repo = feature_ref
         repo = get_normalize_feature_name_in_splent_format(repo.split("@")[0])
         entry = _fetch_live_entry(org, repo, token)
-        origin = "github (live)"
+        origin = f"{forge.host()} (live)"
 
     if entry is None:
         click.secho(f"❌ Feature '{feature_ref}' not found.", fg="red")
@@ -186,7 +187,7 @@ def feature_info(feature_ref, refresh, as_json):
         else:
             click.echo(
                 f"  {'pypi':<14}"
-                + click.style("not published (dev-only via GitHub)", fg="yellow")
+                + click.style("not published (dev-only via the forge)", fg="yellow")
             )
 
     gh = entry.get("github") or {}

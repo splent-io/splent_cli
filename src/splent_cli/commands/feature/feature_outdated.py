@@ -30,7 +30,7 @@ def _parse_semver(tag: str) -> tuple[int, ...] | None:
 
 @click.command(
     "feature:outdated",
-    short_help="Check GitHub for newer versions of pinned features.",
+    short_help="Check the forge for newer versions of pinned features.",
 )
 @click.option(
     "--upgrade",
@@ -39,7 +39,7 @@ def _parse_semver(tag: str) -> tuple[int, ...] | None:
 )
 @context.requires_product
 def feature_outdated(upgrade):
-    """Compare pinned feature versions against the latest on GitHub.
+    """Compare pinned feature versions against the latest on the forge.
 
     \b
     Shows a table of pinned features with their current and latest versions.
@@ -76,7 +76,7 @@ def feature_outdated(upgrade):
     click.echo()
     click.secho("  feature:outdated", fg="cyan", bold=True)
     click.echo()
-    click.echo(f"  Checking {len(pinned)} pinned feature(s) against GitHub...")
+    click.echo(f"  Checking {len(pinned)} pinned feature(s) against the forge...")
     click.echo()
 
     # Column widths

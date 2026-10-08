@@ -8,10 +8,8 @@ from flask_migrate import revision as alembic_revision
 
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
-from splent_cli.utils.lifecycle import (
-    resolve_feature_key_from_entry,
-    require_editable,
-)
+from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
+from splent_cli.utils.manifest import read_manifest
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.utils.feature_utils import get_features_from_pyproject
 from splent_framework.utils.path_utils import PathUtils
@@ -59,6 +57,21 @@ def _format_migration(path: str) -> None:
     if not ruff:
         return
     subprocess.run([ruff, "format", "--quiet", path], check=False)
+
+
+def _is_pinned(product_path: str, key: str, version: str | None) -> bool:
+    """Whether a feature is a pinned (read-only) snapshot.
+
+    The manifest is the authority, the same ``mode`` lifecycle.require_editable
+    checks. A feature the manifest does not know yet is pinned when its
+    pyproject entry carries a version, since that entry links to a cache
+    snapshot no migration should be written into.
+    """
+    entry = read_manifest(product_path).get("features", {}).get(key, {})
+    mode = entry.get("mode")
+    if mode:
+        return mode == "pinned"
+    return version is not None
 
 
 def _hand_to_directory_owner(path: str) -> None:
@@ -136,13 +149,19 @@ def db_migrate(feature, message, empty):
         entry_lookup[name] = (key, ns, name, version)
 
     for feat, mdir in dirs.items():
-        # Guard: cannot generate migrations for a pinned (read-only) feature
+        # A pinned (read-only) feature is skipped, not refused: generating
+        # migrations for every feature at once must not stop on it.
         info = entry_lookup.get(feat)
         if info:
-            key, _, _, _ = info
-            try:
-                require_editable(product_path, key, command="db:migrate")
-            except SystemExit:
+            key, _, _, version = info
+            if _is_pinned(product_path, key, version):
+                click.echo(
+                    click.style(
+                        f"  skipping {feat} (pinned, run feature:unlock to "
+                        "generate migrations for it)",
+                        fg="bright_black",
+                    )
+                )
                 continue
 
         before = _count_versions(mdir)

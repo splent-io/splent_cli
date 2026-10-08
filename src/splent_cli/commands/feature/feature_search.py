@@ -13,6 +13,7 @@ import os
 import click
 
 from splent_cli.services import context, marketplace, registry
+from splent_cli.utils import forge
 
 
 # ── Live GitHub fallback ──────────────────────────────────────────────
@@ -26,14 +27,15 @@ def _live_search(query: str | None, org: str, show_all: bool, token: str | None)
         repos = registry.list_org_repos(org, token)
     except registry.RegistryError as e:
         if e.rate_limited:
-            click.secho("❌ GitHub API rate limit exceeded.", fg="red")
+            click.secho("❌ Forge API rate limit exceeded.", fg="red")
         elif e.status == 403:
-            click.secho("❌ GitHub API access forbidden (HTTP 403).", fg="red")
+            click.secho("❌ Forge API access forbidden (HTTP 403).", fg="red")
         else:
             click.secho(f"❌ {e}.", fg="red")
         if not token:
             click.secho(
-                "💡 Set GITHUB_TOKEN to raise your rate limit and access private repos.",
+                f"💡 Set {forge.token_env_name()} to raise your rate limit "
+                "and access private repos.",
                 fg="yellow",
             )
         raise SystemExit(1)
@@ -71,7 +73,8 @@ def _live_search(query: str | None, org: str, show_all: bool, token: str | None)
     click.echo()
     if not token:
         click.secho(
-            "💡 Set GITHUB_TOKEN to avoid rate limits and access private repos.",
+            f"💡 Set {forge.token_env_name()} to avoid rate limits and access "
+            "private repos.",
             fg="yellow",
         )
 
@@ -159,13 +162,13 @@ def _index_search(index, origin, query, category, archetype, tag, provides, requ
 
 @click.command(
     "marketplace:search",
-    short_help="Search features in the marketplace index (or live on GitHub).",
+    short_help="Search features in the marketplace index (or live on the forge).",
 )
 @click.argument("query", required=False)
 @click.option(
     "--org",
     default=None,
-    help="Search this GitHub organisation live instead of the index.",
+    help="Search this forge organisation live instead of the index.",
 )
 @click.option(
     "--all",
@@ -202,7 +205,7 @@ def feature_search(
 
     \b
     Uses the marketplace index when one is available (marketplace:index or
-    SPLENT_INDEX_URL); otherwise lists the GitHub organisation live.
+    SPLENT_INDEX_URL); otherwise lists the forge organisation live.
 
     \b
     Examples:
@@ -211,7 +214,7 @@ def feature_search(
         splent feature:search --archetype service
         splent feature:search --provides MediaService
         splent feature:search --requires auth
-        splent feature:search --org my-org        # live GitHub listing
+        splent feature:search --org my-org        # live forge listing
     """
     token = registry.github_token()
 

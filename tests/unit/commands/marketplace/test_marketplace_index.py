@@ -167,7 +167,7 @@ class TestInfoOverIndex:
         assert result.exit_code == 0, result.output
         assert "mail feature for tests" in result.output
         assert "v0.2.0" in result.output
-        assert "github (live)" in result.output
+        assert "github.com (live)" in result.output
 
 
 class TestRegistryFile:
@@ -233,6 +233,34 @@ class TestRegistryFile:
         assert "GITHUB_TOKEN" in result.output
         assert "Traceback" not in result.output
         assert not marketplace.index_cache_path(str(tmp_path)).is_file()
+
+    def test_on_a_self_hosted_forge_the_hints_name_its_token(
+        self, tmp_path, monkeypatch
+    ):
+        """The features live on a Forgejo now, which reads SPLENT_FORGE_TOKEN.
+
+        Telling people to set GITHUB_TOKEN there sent them to the wrong
+        variable, and calling the source GitHub was simply false.
+        """
+        from splent_cli.services import registry as reg
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
+
+        def _limited(*a, **k):
+            raise reg.RegistryError(
+                "API error (HTTP 403)", status=403, rate_limited=True
+            )
+
+        monkeypatch.setattr("splent_cli.services.registry.list_org_repos", _limited)
+        result = CliRunner().invoke(marketplace_index, [])
+        assert result.exit_code == 1
+        assert "git.example.org" in result.output
+        assert "SPLENT_FORGE_TOKEN" in result.output
+        assert "GitHub" not in result.output
+        assert "GITHUB_TOKEN" not in result.output
 
 
 class TestIndexRemoteSpls:

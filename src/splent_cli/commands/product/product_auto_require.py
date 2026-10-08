@@ -185,7 +185,7 @@ def product_complete(pyproject, default_org, yes, dry_run):
     for f in missing_names:
         click.echo(f"- {f}")
     click.echo()
-    click.echo("Will add to pyproject [project.optional-dependencies].features:")
+    click.echo("Will add to pyproject [tool.splent].features")
     for s in to_add_specs:
         click.echo(f"- {s}")
     click.echo()

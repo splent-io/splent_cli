@@ -62,14 +62,53 @@ class TestLatest:
 
 
 class TestGetProductFeatures:
-    def _make_product(self, tmp_path, name, features_list):
+    def _make_product(
+        self, tmp_path, name, features_list, features_dev=(), features_prod=()
+    ):
+        """A product declaring its features where products declare them today."""
         product = tmp_path / name
         product.mkdir()
-        entries = ", ".join(f'"{f}"' for f in features_list)
+
+        def _entries(items):
+            return ", ".join(f'"{f}"' for f in items)
+
         (product / "pyproject.toml").write_text(
-            f"[project.optional-dependencies]\nfeatures = [{entries}]\n"
+            f"[tool.splent]\nfeatures = [{_entries(features_list)}]\n"
+            f"features_dev = [{_entries(features_dev)}]\n"
+            f"features_prod = [{_entries(features_prod)}]\n"
         )
         return product
+
+    def test_reads_every_environment_list(self, tmp_path):
+        self._make_product(
+            tmp_path,
+            "myapp",
+            ["ns/feat_a@v1.0.0"],
+            features_dev=["ns/feat_dev"],
+            features_prod=["ns/feat_prod@v2.0.0"],
+        )
+        result = _get_product_features(tmp_path)
+        assert result["myapp"] == {
+            "feat_a": "v1.0.0",
+            "feat_dev": None,
+            "feat_prod": "v2.0.0",
+        }
+
+    def test_reads_legacy_layout(self, tmp_path):
+        product = tmp_path / "legacy"
+        product.mkdir()
+        (product / "pyproject.toml").write_text(
+            '[project.optional-dependencies]\nfeatures = ["ns/feat_a@v1.0.0"]\n'
+        )
+        result = _get_product_features(tmp_path)
+        assert result["legacy"]["feat_a"] == "v1.0.0"
+
+    def test_skips_malformed_pyproject(self, tmp_path):
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "pyproject.toml").write_text("[tool.splent\nfeatures = [")
+        result = _get_product_features(tmp_path)
+        assert "broken" not in result
 
     def test_parses_versioned_features(self, tmp_path):
         self._make_product(tmp_path, "myapp", ["ns/feat_a@v1.0.0"])
@@ -95,9 +134,8 @@ class TestGetProductFeatures:
     def test_skips_hidden_dirs(self, tmp_path):
         hidden = tmp_path / ".hidden"
         hidden.mkdir()
-        entries = '"ns/feat"'
         (hidden / "pyproject.toml").write_text(
-            f"[project.optional-dependencies]\nfeatures = [{entries}]\n"
+            '[tool.splent]\nfeatures = ["ns/feat"]\n'
         )
         result = _get_product_features(tmp_path)
         assert ".hidden" not in result

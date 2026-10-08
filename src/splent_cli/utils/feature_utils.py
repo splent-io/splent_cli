@@ -448,6 +448,51 @@ def read_features_from_data(data: dict, env: str | None = None) -> list[str]:
     return base
 
 
+def read_all_feature_entries(data: dict) -> list[str]:
+    """Every feature entry a product declares, whatever the environment.
+
+    Merges ``[tool.splent]`` ``features``, ``features_dev`` and
+    ``features_prod`` (legacy ``[project.optional-dependencies].features``
+    included through ``_read_list``), deduplicated in declaration order. For
+    cache bookkeeping a feature only used in prod is still in use.
+    """
+    merged: list[str] = []
+    seen: set[str] = set()
+    for key in FEATURE_LIST_KEYS:
+        for entry in _read_list(data, key):
+            if entry not in seen:
+                merged.append(entry)
+                seen.add(entry)
+    return merged
+
+
+def workspace_feature_entries(workspace: str | os.PathLike) -> dict[str, list[str]]:
+    """``{product_name: entries}`` for every product directory in the workspace.
+
+    A product is a non-hidden directory holding a pyproject.toml; one that
+    cannot be parsed is skipped. Products that declare no feature are left
+    out, so the cache commands can treat an empty dict as "nothing declared".
+    """
+    import tomllib
+
+    products: dict[str, list[str]] = {}
+    try:
+        children = sorted(os.scandir(workspace), key=lambda e: e.name)
+    except OSError:
+        return products
+    for child in children:
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        try:
+            data = load_product_pyproject(child.path)
+        except (FileNotFoundError, OSError, tomllib.TOMLDecodeError):
+            continue
+        entries = read_all_feature_entries(data)
+        if entries:
+            products[child.name] = entries
+    return products
+
+
 def write_features_to_data(
     data: dict,
     features: list[str],

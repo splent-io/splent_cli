@@ -97,12 +97,33 @@ class TestCheckEnvCommand:
     def test_pypi_token_set_shows_ok(self, runner, product_workspace, monkeypatch):
         monkeypatch.setenv("TWINE_PASSWORD", "pypi-token")
         result = runner.invoke(check_env)
-        assert "PyPI" in result.output
+        assert "PyPI token set" in result.output
+
+    def test_pypi_password_alias_counts_as_set(
+        self, runner, product_workspace, monkeypatch
+    ):
+        """check:pypi accepts PYPI_PASSWORD too, so check:env must agree."""
+        monkeypatch.delenv("TWINE_PASSWORD", raising=False)
+        monkeypatch.setenv("PYPI_PASSWORD", "pypi-token")
+        result = runner.invoke(check_env)
+        assert "PyPI token set" in result.output
 
     def test_pypi_token_not_set_shows_warning(
         self, runner, product_workspace, monkeypatch
     ):
         monkeypatch.delenv("TWINE_PASSWORD", raising=False)
-        monkeypatch.delenv("PYPI_TOKEN", raising=False)
+        monkeypatch.delenv("PYPI_PASSWORD", raising=False)
         result = runner.invoke(check_env)
-        assert "PyPI" in result.output
+        assert "PyPI token not set" in result.output
+        assert "splent env:set pypi" in result.output
+
+    def test_legacy_pypi_token_variable_is_not_a_token(
+        self, runner, product_workspace, monkeypatch
+    ):
+        """PYPI_TOKEN is read by nothing in the release pipeline, so it must
+        not make check:env report a token that check:pypi will not find."""
+        monkeypatch.delenv("TWINE_PASSWORD", raising=False)
+        monkeypatch.delenv("PYPI_PASSWORD", raising=False)
+        monkeypatch.setenv("PYPI_TOKEN", "pypi-token")
+        result = runner.invoke(check_env)
+        assert "PyPI token not set" in result.output

@@ -17,6 +17,7 @@ import click
 
 from splent_cli.services import context, marketplace, marketplace_api, registry
 from splent_cli.services.marketplace_url import InvalidRegistryURL, resolve_registry
+from splent_cli.utils import forge
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -42,7 +43,7 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     "--org",
     "orgs",
     multiple=True,
-    help="GitHub organisation to index (repeatable). Default: splent-io.",
+    help="Forge organisation to index (repeatable). Default: splent-io.",
 )
 @click.option(
     "--repo",
@@ -59,7 +60,7 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
 @click.option(
     "--local",
     is_flag=True,
-    help="Index the editable features in the workspace instead of GitHub (no network).",
+    help="Index the editable features in the workspace instead of the forge (no network).",
 )
 @click.option(
     "--output",
@@ -87,7 +88,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
 
     \b
     Examples:
-      splent marketplace:index                     # index splent-io from GitHub
+      splent marketplace:index                     # index splent-io from the forge
       splent marketplace:index --local             # index the workspace (offline)
       splent marketplace:index --org my-org --repo other-org/splent_feature_x
       splent marketplace:index --registry registry.toml --output ./index.json
@@ -114,12 +115,13 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     else:
         if not org_list:
             org_list = [os.getenv("SPLENT_DEFAULT_ORG", "splent-io")]
-        click.echo(f"  source   GitHub: {', '.join(org_list)}")
+        click.echo(f"  source   {forge.host()}: {', '.join(org_list)}")
         if repo_list:
             click.echo(f"  extra    {', '.join(repo_list)}")
         if not token:
             click.secho(
-                "  💡 No GITHUB_TOKEN set — rate limits may apply.", fg="yellow"
+                f"  💡 No {forge.token_env_name()} set. Rate limits may apply.",
+                fg="yellow",
             )
 
         def _progress(msg: str):
@@ -137,15 +139,15 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             # Abort BEFORE writing anything: a partial build must never
             # overwrite a good index.
             if e.rate_limited:
-                click.secho("  ❌ GitHub API rate limit exceeded.", fg="red")
+                click.secho("  ❌ Forge API rate limit exceeded.", fg="red")
             elif e.status == 403:
-                click.secho("  ❌ GitHub API access forbidden (HTTP 403).", fg="red")
+                click.secho("  ❌ Forge API access forbidden (HTTP 403).", fg="red")
             else:
                 click.secho(f"  ❌ {e}.", fg="red")
             if not token:
                 click.secho(
-                    "  💡 Set GITHUB_TOKEN to raise your rate limit and access "
-                    "private repos.",
+                    f"  💡 Set {forge.token_env_name()} to raise your rate limit "
+                    "and access private repos.",
                     fg="yellow",
                 )
             click.secho("  Index NOT written.", fg="red")

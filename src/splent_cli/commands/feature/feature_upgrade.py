@@ -7,6 +7,7 @@ import tomli_w
 from packaging.version import Version, InvalidVersion
 
 from splent_cli.services import context, registry
+from splent_cli.utils import forge
 from splent_cli.utils.feature_utils import (
     find_feature_entries,
     normalize_namespace,
@@ -29,8 +30,8 @@ def _latest_remote_version(org: str, repo: str, token: str | None) -> str | None
         if e.status == 403 or e.rate_limited:
             # Most commonly GitHub rate-limiting an unauthenticated request.
             click.secho(
-                f"  ⚠  GitHub rate limit hit for {repo} (HTTP {e.status or 403}); skipping. "
-                "Set GITHUB_TOKEN to raise the limit.",
+                f"  ⚠  Forge rate limit hit for {repo} (HTTP {e.status or 403}); skipping. "
+                f"Set {forge.token_env_name()} to raise the limit.",
                 fg="yellow",
             )
             return None
@@ -144,21 +145,21 @@ def _update_symlink(
 
 @click.command(
     "feature:upgrade",
-    short_help="Upgrade declared features to the latest version on GitHub.",
+    short_help="Upgrade declared features to the latest version on the forge.",
 )
 @click.argument("feature_ref", required=False)
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
 def feature_upgrade(feature_ref, yes):
     """
     Upgrade one or all features declared in the active product to the latest
-    version available on GitHub. Clones the new version if not already cached,
+    version available on the forge. Clones the new version if not already cached,
     then updates pyproject.toml and the feature symlink.
 
     \b
     With no arguments, checks all declared features.
     With <feature_name> (e.g. splent_feature_auth), upgrades only that one.
     """
-    token = os.getenv("GITHUB_TOKEN")
+    token = registry.github_token()
     workspace = context.workspace()
     product = context.require_app()
 
@@ -180,7 +181,7 @@ def feature_upgrade(feature_ref, yes):
 
     # ── Resolve latest remote version for each feature ────────────────────────
     click.echo()
-    click.secho("  Checking latest versions on GitHub...", fg="bright_black")
+    click.secho("  Checking latest versions on the forge...", fg="bright_black")
 
     upgrades = []
     unchecked = []
@@ -285,7 +286,9 @@ def feature_upgrade(feature_ref, yes):
     click.echo()
 
     if not token:
-        click.secho("  💡 Set GITHUB_TOKEN to avoid rate limits.", fg="yellow")
+        click.secho(
+            f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
+        )
         click.echo()
 
 

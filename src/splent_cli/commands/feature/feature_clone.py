@@ -5,6 +5,11 @@ import click
 from splent_cli.services import context, registry
 from splent_cli.utils.cache_utils import make_feature_readonly
 from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.git_url import (
+    CLONE_REF_NOT_FOUND,
+    CLONE_SUCCESS,
+    clone as git_clone,
+)
 from splent_cli.utils.proc import require_tool
 
 
@@ -52,13 +57,18 @@ def _validate_identifier_part(value: str, label: str):
     help="Clone a feature into the local cache namespace.",
 )
 @click.argument("full_name", required=True)
-def feature_clone(full_name):
+def feature_clone(full_name, allow_default_branch=True):
     """
     Clone <namespace>/<repo> into:
       .splent_cache/features/<namespace>/<repo>@<version>
 
     - If version is omitted, fetches the latest tag or 'main'.
     """
+    # ``allow_default_branch`` is not a CLI option. A caller that needs the
+    # exact version (feature:attach, which is about to pin it) passes False
+    # through the callback, and then a missing tag answers CLONE_REF_NOT_FOUND
+    # instead of a checkout of the default branch filed under that tag's name.
+    # The command returns CLONE_SUCCESS otherwise; click ignores the value.
 
     namespace, repo, version = _parse_full_name(full_name)
 
@@ -89,19 +99,13 @@ def feature_clone(full_name):
 
     if os.path.exists(local_path):
         click.secho(f"⚠️ Folder already exists: {local_path}", fg="yellow")
-        return
+        return CLONE_SUCCESS
 
     # Fail early with an actionable message if git is missing, instead of
     # surfacing a raw FileNotFoundError traceback.
     require_tool(
         "git",
         "Install Git from https://git-scm.com/downloads and make sure it is on your PATH.",
-    )
-
-    from splent_cli.utils.git_url import (
-        clone as git_clone,
-        CLONE_SUCCESS,
-        CLONE_REF_NOT_FOUND,
     )
 
     click.secho(f"⬇️ Cloning {namespace}/{repo}@{version}", fg="cyan")
@@ -115,6 +119,11 @@ def feature_clone(full_name):
     # A genuinely missing tag/branch is the ONLY case where falling back to the
     # default branch is correct (the repo itself was reachable).
     if outcome == CLONE_REF_NOT_FOUND:
+        if not allow_default_branch:
+            # git_url.clone removed the partial checkout; make sure nothing
+            # named after a version that does not exist is left in the cache.
+            shutil.rmtree(local_path, ignore_errors=True)
+            return CLONE_REF_NOT_FOUND
         click.secho(
             f"⚠️ Version '{version}' not found. Cloning default branch instead.",
             fg="yellow",
@@ -146,3 +155,4 @@ def feature_clone(full_name):
         fg="green",
     )
     click.secho(f"🔒 Cached (read-only) at: {local_path}", fg="blue")
+    return CLONE_SUCCESS

@@ -8,6 +8,7 @@ import sys
 import click
 import importlib.metadata
 
+from splent_cli.services.release_gate import pypi_credentials
 from splent_cli.utils import forge
 
 
@@ -97,10 +98,13 @@ def check_env():
     else:
         _warn(f"{forge.token_env_name()} not set ({forge.host()})")
 
-    if os.getenv("TWINE_PASSWORD") or os.getenv("PYPI_TOKEN"):
-        _ok("PyPI token set")
+    # Same resolution as check:pypi and the release pipeline, so the two
+    # commands never disagree about whether a token is configured.
+    _, pypi_password = pypi_credentials()
+    if pypi_password:
+        _ok("PyPI token set (TWINE_PASSWORD)")
     else:
-        _warn("PyPI token not set")
+        _warn("PyPI token not set (set it with splent env:set pypi)")
 
     click.echo()
     if fail:

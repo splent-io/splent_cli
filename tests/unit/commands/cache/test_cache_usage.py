@@ -13,13 +13,31 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
-def _make_product(workspace, name, features=None):
+def _toml_list(items):
+    return "\n".join(f'  "{f}",' for f in (items or []))
+
+
+def _make_product(
+    workspace, name, features=None, features_dev=None, features_prod=None
+):
+    """A product declaring its features where products declare them today."""
     product_dir = workspace / name
     product_dir.mkdir(parents=True, exist_ok=True)
-    features_list = "\n".join(f'  "{f}",' for f in (features or []))
     (product_dir / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "1.0.0"\n\n'
-        f"[project.optional-dependencies]\nfeatures = [\n{features_list}\n]\n"
+        f"[tool.splent]\nfeatures = [\n{_toml_list(features)}\n]\n"
+        f"features_dev = [\n{_toml_list(features_dev)}\n]\n"
+        f"features_prod = [\n{_toml_list(features_prod)}\n]\n"
+    )
+
+
+def _make_legacy_product(workspace, name, features=None):
+    """The pre-[tool.splent] layout, still read through the legacy fallback."""
+    product_dir = workspace / name
+    product_dir.mkdir(parents=True, exist_ok=True)
+    (product_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "1.0.0"\n\n'
+        f"[project.optional-dependencies]\nfeatures = [\n{_toml_list(features)}\n]\n"
     )
 
 
@@ -53,6 +71,32 @@ class TestGetFeatureUsage:
         _make_product(tmp_path, ".splent_cache", ["ns/auth@v1"])
         usage = _get_feature_usage(tmp_path)
         assert "auth@v1" not in usage
+
+    def test_reads_every_environment_list(self, tmp_path):
+        _make_product(
+            tmp_path,
+            "app",
+            features=["ns/auth@v1"],
+            features_dev=["ns/debug@v2"],
+            features_prod=["ns/monitor@v3"],
+        )
+        usage = _get_feature_usage(tmp_path)
+        assert usage["auth@v1"] == ["app"]
+        assert usage["debug@v2"] == ["app"]
+        assert usage["monitor@v3"] == ["app"]
+
+    def test_reads_legacy_layout(self, tmp_path):
+        _make_legacy_product(tmp_path, "app", ["ns/auth@v1"])
+        usage = _get_feature_usage(tmp_path)
+        assert usage["auth@v1"] == ["app"]
+
+    def test_skips_malformed_pyproject(self, tmp_path):
+        broken = tmp_path / "broken"
+        broken.mkdir()
+        (broken / "pyproject.toml").write_text("[tool.splent\nfeatures = [")
+        _make_product(tmp_path, "app", ["ns/auth@v1"])
+        usage = _get_feature_usage(tmp_path)
+        assert dict(usage) == {"auth@v1": ["app"]}
 
 
 # ---------------------------------------------------------------------------

@@ -1,32 +1,25 @@
 from splent_cli.services import context
-import re
 import click
 from pathlib import Path
 from collections import defaultdict
 
+from splent_cli.utils.feature_utils import (
+    parse_feature_entry,
+    workspace_feature_entries,
+)
+
 
 def _get_feature_usage(workspace: Path) -> dict:
-    """Returns {feature_ref: [product_name, ...]} from all products' pyproject.toml."""
+    """Returns {feature_ref: [product_name, ...]} from all products' pyproject.toml.
+
+    Every environment list counts (features, features_dev, features_prod);
+    the ref is ``name[@version]`` without the namespace, like the cache.
+    """
     usage = defaultdict(list)
-    for product_dir in sorted(workspace.iterdir()):
-        if not product_dir.is_dir() or product_dir.name.startswith("."):
-            continue
-        pyproject = product_dir / "pyproject.toml"
-        if not pyproject.exists():
-            continue
-        content = pyproject.read_text()
-        m = re.search(
-            r"\[project\.optional-dependencies\].*?features\s*=\s*\[(.*?)\]",
-            content,
-            re.DOTALL,
-        )
-        if not m:
-            continue
-        for raw in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)):
-            ref = raw[0] or raw[1]
-            if "/" in ref:
-                ref = ref.split("/", 1)[1]
-            usage[ref].append(product_dir.name)
+    for product, entries in workspace_feature_entries(workspace).items():
+        for entry in entries:
+            _, name, version = parse_feature_entry(entry)
+            usage[f"{name}@{version}" if version else name].append(product)
     return usage
 
 

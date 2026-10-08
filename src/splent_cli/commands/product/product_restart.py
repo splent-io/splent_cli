@@ -153,6 +153,20 @@ def _install_features(container_id, to_install, workspace, product):
     return failed
 
 
+# The product template numbers the start scripts, so the prod one is not the
+# dev one with the env swapped (see templates/product/).
+START_SCRIPTS = {
+    "dev": "05_0_start_app_dev.sh",
+    "prod": "05_1_start_app_prod.sh",
+}
+
+
+def _start_script(product: str, env: str) -> str:
+    """Container path of the script that starts the app in *env*."""
+    name = START_SCRIPTS["prod"] if env == "prod" else START_SCRIPTS["dev"]
+    return f"/workspace/{product}/scripts/{name}"
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
@@ -281,7 +295,7 @@ def product_restart(env_dev, env_prod, full):
         source_cmd = f"set -a && . /workspace/{product}/docker/.env && set +a && bash {container_entrypoint}"
     else:
         click.echo(click.style("  restarting ", dim=True) + f"{product} ({env})")
-        start_script = f"/workspace/{product}/scripts/05_0_start_app_{env}.sh"
+        start_script = _start_script(product, env)
         source_cmd = f"set -a && . /workspace/{product}/docker/.env && set +a && bash {start_script}"
 
     # ``-d`` detaches, so this returncode reflects whether the app could be

@@ -1,9 +1,13 @@
 from splent_cli.services import context
-import re
 import click
 from pathlib import Path
 from collections import defaultdict
 from packaging.version import Version, InvalidVersion
+
+from splent_cli.utils.feature_utils import (
+    parse_feature_entry,
+    workspace_feature_entries,
+)
 
 
 def _get_cache_versions(cache_root: Path) -> dict:
@@ -35,34 +39,17 @@ def _latest(versions: list) -> str:
 
 
 def _get_product_features(workspace: Path) -> dict:
-    """Returns {product_name: {feature_name: version_or_None}}."""
+    """Returns {product_name: {feature_name: version_or_None}}.
+
+    Every environment list counts (features, features_dev, features_prod).
+    """
     products = {}
-    for product_dir in sorted(workspace.iterdir()):
-        if not product_dir.is_dir() or product_dir.name.startswith("."):
-            continue
-        pyproject = product_dir / "pyproject.toml"
-        if not pyproject.exists():
-            continue
-        content = pyproject.read_text()
-        m = re.search(
-            r"\[project\.optional-dependencies\].*?features\s*=\s*\[(.*?)\]",
-            content,
-            re.DOTALL,
-        )
-        if not m:
-            continue
+    for product, entries in workspace_feature_entries(workspace).items():
         features = {}
-        for raw in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)):
-            ref = raw[0] or raw[1]
-            if "/" in ref:
-                ref = ref.split("/", 1)[1]
-            if "@" in ref:
-                name, version = ref.split("@", 1)
-                features[name] = version
-            else:
-                features[ref] = None
-        if features:
-            products[product_dir.name] = features
+        for entry in entries:
+            _, name, version = parse_feature_entry(entry)
+            features[name] = version
+        products[product] = features
     return products
 
 

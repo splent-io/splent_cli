@@ -1,8 +1,12 @@
 from splent_cli.services import context, compose
-import re
 import shutil
 import click
 from pathlib import Path
+
+from splent_cli.utils.feature_utils import (
+    parse_feature_entry,
+    workspace_feature_entries,
+)
 
 
 def _get_cache_entries(cache_root: Path) -> list:
@@ -41,26 +45,15 @@ def _get_cache_entries(cache_root: Path) -> list:
 
 
 def _get_all_product_refs(workspace: Path) -> set:
+    """Every ``name[@version]`` any product declares, in any environment list.
+
+    Cache directories carry no namespace, so the comparison key drops it.
+    """
     refs = set()
-    for product_dir in sorted(workspace.iterdir()):
-        if not product_dir.is_dir() or product_dir.name.startswith("."):
-            continue
-        pyproject = product_dir / "pyproject.toml"
-        if not pyproject.exists():
-            continue
-        content = pyproject.read_text()
-        m = re.search(
-            r"\[project\.optional-dependencies\].*?features\s*=\s*\[(.*?)\]",
-            content,
-            re.DOTALL,
-        )
-        if not m:
-            continue
-        for raw in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)):
-            ref = raw[0] or raw[1]
-            if "/" in ref:
-                ref = ref.split("/", 1)[1]
-            refs.add(ref)
+    for entries in workspace_feature_entries(workspace).values():
+        for entry in entries:
+            _, name, version = parse_feature_entry(entry)
+            refs.add(f"{name}@{version}" if version else name)
     return refs
 
 

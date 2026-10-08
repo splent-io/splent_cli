@@ -3,6 +3,7 @@ import os
 import click
 
 from splent_cli.services import compose, registry
+from splent_cli.utils import forge
 from splent_cli.utils.feature_utils import load_product_features
 
 
@@ -15,9 +16,9 @@ def _github_versions(org: str, repo: str, token: str | None) -> list[str]:
         return registry.list_tags(org, repo, token)
     except registry.RegistryError as e:
         if e.rate_limited or e.status in (403, 429):
-            hint = "" if token else " Set GITHUB_TOKEN to raise the limit."
+            hint = "" if token else f" Set {forge.token_env_name()} to raise the limit."
             click.secho(
-                f"⚠️  GitHub API rate limit or access denied (HTTP {e.status}).{hint}",
+                f"⚠️  Forge API rate limit or access denied (HTTP {e.status}).{hint}",
                 fg="yellow",
             )
             return []
@@ -128,7 +129,7 @@ def _print_diff_table(
     click.echo()
     click.echo(
         click.style(f"  {'Version':<{COL_VER}}", bold=True)
-        + click.style(f"  {'GitHub':<{COL_SRC}}", bold=True, fg="cyan")
+        + click.style(f"  {'Forge':<{COL_SRC}}", bold=True, fg="cyan")
         + click.style("     ")
         + click.style(f"{'PyPI':<{COL_SRC}}", bold=True, fg="magenta")
     )
@@ -177,10 +178,10 @@ def _print_diff_table(
 
     click.echo()
     if all_in_sync:
-        click.secho("  ✔  GitHub and PyPI are in sync.", fg="green", bold=True)
+        click.secho("  ✔  Forge and PyPI are in sync.", fg="green", bold=True)
     else:
         click.secho(
-            "  ↔  in sync   →  only on GitHub   ←  only on PyPI",
+            "  ↔  in sync   →  only on the forge   ←  only on PyPI",
             fg="bright_black",
         )
 
@@ -190,15 +191,16 @@ def _print_diff_table(
 
 @click.command(
     "feature:versions",
-    short_help="List all available versions of a feature on GitHub and PyPI.",
+    short_help="List all available versions of a feature on the forge and PyPI.",
 )
 @click.argument("feature_identifier", required=False, default=None)
 @click.option(
+    "--forge",
     "--github",
     "only_github",
     is_flag=True,
     default=False,
-    help="Show only GitHub tags.",
+    help="Show only forge tags.",
 )
 @click.option(
     "--pypi", "only_pypi", is_flag=True, default=False, help="Show only PyPI releases."
@@ -222,7 +224,7 @@ def _print_diff_table(
     "show_status",
     is_flag=True,
     default=False,
-    help="Compare declared version in pyproject against the latest on GitHub.",
+    help="Compare declared version in pyproject against the latest on the forge.",
 )
 @click.option(
     "--all",
@@ -241,7 +243,7 @@ def feature_versions(
     show_all,
 ):
     """
-    List all released versions of a feature from GitHub tags and PyPI.
+    List all released versions of a feature from forge tags and PyPI.
 
     \b
     Examples:
@@ -249,12 +251,12 @@ def feature_versions(
         splent feature:versions splent_feature_auth --latest
         splent feature:versions splent_feature_auth --status
         splent feature:versions splent_feature_auth --diff
-        splent feature:versions splent_feature_auth --github
+        splent feature:versions splent_feature_auth --forge
         splent feature:versions splent_feature_auth --pypi
         splent feature:versions --all
         splent feature:versions --all --status
     """
-    token = os.getenv("GITHUB_TOKEN")
+    token = registry.github_token()
 
     if show_all:
         if feature_identifier:
@@ -294,7 +296,7 @@ def feature_versions(
         latest_pypi = pypi_versions[0] if pypi_versions else "(none)"
         click.echo()
         if show_github or (not only_github and not only_pypi):
-            click.echo(f"  {'GitHub:':10} {click.style(latest_gh, fg='cyan')}")
+            click.echo(f"  {'Forge:':10} {click.style(latest_gh, fg='cyan')}")
         if show_pypi or (not only_github and not only_pypi):
             click.echo(f"  {'PyPI:':10} {click.style(latest_pypi, fg='cyan')}")
         click.echo()
@@ -316,7 +318,9 @@ def feature_versions(
         click.echo(f"  {'Status:':12} {click.style(label, fg=color)}")
         click.echo()
         if not token:
-            click.secho("  💡 Set GITHUB_TOKEN to avoid rate limits.", fg="yellow")
+            click.secho(
+                f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
+            )
             click.echo()
         return
 
@@ -324,13 +328,15 @@ def feature_versions(
     if show_diff:
         _print_diff_table(gh_versions, pypi_versions, feature_name)
         if not token:
-            click.secho("  💡 Set GITHUB_TOKEN to avoid rate limits.", fg="yellow")
+            click.secho(
+                f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
+            )
             click.echo()
         return
 
     # ── GitHub ────────────────────────────────────────────────────────────────
     if show_github:
-        click.echo(click.style("\n  GitHub tags", fg="cyan"))
+        click.echo(click.style("\n  Forge tags", fg="cyan"))
         if gh_versions:
             for v in gh_versions:
                 click.echo(f"    {v}")
@@ -348,7 +354,9 @@ def feature_versions(
 
     click.echo()
     if show_github and not token:
-        click.secho("  💡 Set GITHUB_TOKEN to avoid rate limits.", fg="yellow")
+        click.secho(
+            f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
+        )
         click.echo()
 
 
@@ -403,7 +411,9 @@ def _cmd_all(token: str | None, show_status: bool) -> None:
 
     click.echo()
     if not token:
-        click.secho("  💡 Set GITHUB_TOKEN to avoid rate limits.", fg="yellow")
+        click.secho(
+            f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
+        )
         click.echo()
 
 

@@ -45,7 +45,7 @@ class TestCacheNotFound:
         import splent_cli.commands.feature.feature_attach as attach_module
         from splent_cli.commands.feature import feature_clone
 
-        def fake_callback(full_name):
+        def fake_callback(full_name, **kwargs):
             if on_call:
                 on_call(full_name)
 
@@ -89,6 +89,61 @@ class TestCacheNotFound:
         self._no_network(monkeypatch, on_call=populate)
         result = runner.invoke(feature_attach, ["splent_io/auth", "v1.0.0"])
         assert "nothing to attach" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# The version does not exist
+# ---------------------------------------------------------------------------
+
+
+class TestVersionDoesNotExist:
+    """A tag the forge does not have must never be pinned.
+
+    feature:clone on its own falls back to the default branch when a tag is
+    missing and files that checkout under the tag's name. Attaching it would
+    write a pin that names a version nobody can reproduce, so attach asks the
+    clone for the exact version and refuses when it is not there.
+    """
+
+    def _no_such_tag(self, monkeypatch, record=None):
+        from splent_cli.commands.feature import feature_clone
+        from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+
+        def fake_callback(full_name, **kwargs):
+            if record is not None:
+                record.append(kwargs)
+            return CLONE_REF_NOT_FOUND
+
+        monkeypatch.setattr(feature_clone.feature_clone, "callback", fake_callback)
+
+    def test_it_asks_the_clone_for_the_exact_version(
+        self, runner, product_workspace, monkeypatch
+    ):
+        record = []
+        self._no_such_tag(monkeypatch, record)
+        runner.invoke(feature_attach, ["splent_io/auth", "v9.9.9"])
+        assert record == [{"allow_default_branch": False}]
+
+    def test_it_refuses_and_names_the_version(
+        self, runner, product_workspace, monkeypatch
+    ):
+        self._no_such_tag(monkeypatch)
+        result = runner.invoke(feature_attach, ["splent_io/auth", "v9.9.9"])
+        assert result.exit_code == 1
+        assert "auth has no version v9.9.9" in result.output
+        assert "splent feature:versions auth" in result.output
+        assert "done." not in result.output
+
+    def test_nothing_is_written(self, runner, product_workspace, monkeypatch):
+        self._no_such_tag(monkeypatch)
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        before = pyproject.read_text()
+
+        runner.invoke(feature_attach, ["splent_io/auth", "v9.9.9"])
+
+        assert pyproject.read_text() == before
+        assert not (product_workspace / "test_app" / "features").exists()
+        assert not (product_workspace / ".splent_cache").exists()
 
 
 # ---------------------------------------------------------------------------

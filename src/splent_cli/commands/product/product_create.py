@@ -1,4 +1,6 @@
+import keyword
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -17,6 +19,24 @@ try:
     _CLI_VERSION = _pkg_version("splent_cli")
 except Exception:
     _CLI_VERSION = "dev"
+
+
+PRODUCT_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def validate_product_name(name: str) -> None:
+    """Refuse a name that cannot be a Python package.
+
+    The product name is the import package under src/, the compose project
+    name and the default database name, so anything but a lowercase Python
+    identifier breaks one of them later, with a far less clear message.
+    """
+    if not PRODUCT_NAME_RE.fullmatch(name) or keyword.iskeyword(name):
+        raise click.ClickException(
+            f"'{name}' is not a valid product name. Use lowercase letters, "
+            "digits and underscores, starting with a letter or underscore, "
+            "for example my_shop."
+        )
 
 
 def pascalcase(s):
@@ -61,6 +81,7 @@ def copy_raw_file(template_name, filename):
 )
 @context.requires_detached
 def make_product(name, spl_name, spl_doi, features_file, force):
+    validate_product_name(name)
     workspace_path = context.workspace()
 
     if not spl_name:

@@ -81,7 +81,8 @@ def product_missing(pyproject, fail):
     click.echo()
 
     if fail:
-        raise click.ClickException("Missing dependencies found")
+        click.secho("Missing dependencies found", fg="red", err=True)
+        raise SystemExit(2)
 
 
 cli_command = product_missing

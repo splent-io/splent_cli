@@ -146,6 +146,9 @@ class TestCascadePartialRollbackRecovery:
         # The already-rolled-back dependent must be named so the user can recover
         assert dep_b in combined
         assert "recover" in combined.lower() or "re-apply" in combined.lower()
+        # The hint names the CLI command, not the flask one it wraps.
+        assert "'splent db:migrate'" in combined
+        assert "flask db:migrate" not in combined
         # No raw exception plumbing leaked to the user.
         assert "Traceback" not in combined
         assert "RuntimeError" not in combined
@@ -194,6 +197,8 @@ class TestCascadePartialRollbackRecovery:
         combined = result.output + result.stderr
         assert "Partial rollback" in combined
         assert "mixed state" in combined.lower()
+        assert "splent db:migrate" in combined
+        assert "flask db:migrate" not in combined
         assert "Traceback" not in combined
         assert "RuntimeError" not in combined
 

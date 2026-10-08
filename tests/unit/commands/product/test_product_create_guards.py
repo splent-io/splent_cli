@@ -157,6 +157,40 @@ class TestAlreadyExistsGuard:
 
 
 # ---------------------------------------------------------------------------
+# Hardened: the name has to be a lowercase Python identifier
+# ---------------------------------------------------------------------------
+
+
+class TestNameValidation:
+    """The name becomes the import package under src/, so it is validated
+    before anything is created rather than failing later in Python, compose
+    or MySQL with a message that does not say why."""
+
+    @pytest.mark.parametrize(
+        "name", ["My-Shop", "my-shop", "1shop", "shop.app", "my shop", "class"]
+    )
+    def test_an_invalid_name_is_refused_before_anything_is_created(
+        self, runner, workspace, name
+    ):
+        spl = _make_spl(workspace)
+        result, chown = _invoke_create(runner, name, spl)
+
+        assert result.exit_code != 0
+        _assert_clean_stderr(result)
+        assert "not a valid product name" in result.stderr
+        assert "my_shop" in result.stderr
+        assert not (workspace / name).exists()
+        assert not chown.called
+
+    def test_a_lowercase_identifier_is_accepted(self, runner, workspace):
+        spl = _make_spl(workspace)
+        result, _ = _invoke_create(runner, "shop_2", spl)
+
+        assert result.exit_code == 0, result.stderr
+        assert (workspace / "shop_2" / "pyproject.toml").is_file()
+
+
+# ---------------------------------------------------------------------------
 # Core happy path
 # ---------------------------------------------------------------------------
 

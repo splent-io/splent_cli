@@ -19,7 +19,10 @@ import pytest
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
-from splent_cli.commands.product.product_restart import product_restart
+from splent_cli.commands.product.product_restart import (
+    _start_script,
+    product_restart,
+)
 
 
 @pytest.fixture
@@ -320,6 +323,70 @@ class TestHappyPath:
         assert result.exit_code == 0
         assert "done." in result.output
         assert detect.call_count == 0, "--full must skip feature change detection"
+
+
+# ---------------------------------------------------------------------------
+# The start script per environment
+# ---------------------------------------------------------------------------
+
+
+class TestStartScriptPerEnv:
+    """The template ships 05_0_start_app_dev.sh and 05_1_start_app_prod.sh.
+
+    The prod script used to be derived from the dev name with the env swapped
+    in, which named a file no product has, so product:restart --prod started
+    nothing.
+    """
+
+    def test_dev_script(self):
+        assert _start_script("shop", "dev") == (
+            "/workspace/shop/scripts/05_0_start_app_dev.sh"
+        )
+
+    def test_prod_script(self):
+        assert _start_script("shop", "prod") == (
+            "/workspace/shop/scripts/05_1_start_app_prod.sh"
+        )
+
+    def _started(self, runner, args):
+        starts = []
+
+        def fake_run(cmd, *a, **k):
+            if "-d" in cmd:
+                starts.append(cmd[-1])
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        patchers = _patch_boundaries([])
+        for p in patchers:
+            p.start()
+        try:
+            with (
+                patch(
+                    "splent_cli.commands.product.product_restart.run",
+                    side_effect=fake_run,
+                ),
+                patch(
+                    "splent_cli.commands.product.product_restart.subprocess.run",
+                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                ),
+            ):
+                result = runner.invoke(product_restart, args)
+        finally:
+            for p in patchers:
+                p.stop()
+
+        assert result.exit_code == 0, result.output
+        assert len(starts) == 1
+        return starts[0]
+
+    def test_dev_restart_runs_the_dev_start_script(self, runner, product_workspace):
+        cmd = self._started(runner, ["--dev"])
+        assert "/workspace/test_app/scripts/05_0_start_app_dev.sh" in cmd
+
+    def test_prod_restart_runs_the_prod_start_script(self, runner, product_workspace):
+        cmd = self._started(runner, ["--prod"])
+        assert "/workspace/test_app/scripts/05_1_start_app_prod.sh" in cmd
+        assert "05_0_start_app_prod.sh" not in cmd
 
 
 # ---------------------------------------------------------------------------

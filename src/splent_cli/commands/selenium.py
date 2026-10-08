@@ -14,6 +14,17 @@ def selenium(module):
     working_dir = str(context.workspace())
     modules_dir = PathUtils.get_modules_dir()
 
+    # A product composed from features has no modules/ directory. Its
+    # end-to-end tests live inside each feature and feature:test runs them.
+    if not os.path.isdir(modules_dir):
+        click.secho(
+            f"{context.require_app()} has no modules/ directory. Composed products "
+            "keep their end-to-end tests inside each feature.\n"
+            "Run them with splent feature:test --e2e",
+            fg="yellow",
+        )
+        raise SystemExit(1)
+
     def validate_module(module):
         """Check if the module exists."""
         if module:
@@ -69,8 +80,9 @@ def selenium(module):
                 fg="red",
             )
         )
+        raise SystemExit(1)
 
-    elif working_dir == "/vagrant":
+    if working_dir == "/vagrant":
         click.echo(
             click.style(
                 "Currently it is not possible to run this "
@@ -78,6 +90,6 @@ def selenium(module):
                 fg="red",
             )
         )
+        raise SystemExit(1)
 
-    else:
-        run_selenium_tests_in_local(module)
+    run_selenium_tests_in_local(module)

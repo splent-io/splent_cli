@@ -9,7 +9,7 @@ from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
     normalize_namespace,
 )
-from splent_framework.seeders.BaseSeeder import BaseSeeder
+from splent_framework.seeders.BaseSeeder import BaseSeeder, SeederError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
@@ -142,6 +142,36 @@ def get_installed_seeders(specific_module=None):
     return seeders + product_seeders
 
 
+def _caused_by_integrity_error(exc: BaseException) -> bool:
+    """True when an IntegrityError sits anywhere in the exception chain.
+
+    BaseSeeder.seed() wraps the IntegrityError it catches in a SeederError,
+    so the duplicate-data hint has to look through ``__cause__`` and
+    ``__context__`` instead of only at the exception that reached us.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, IntegrityError):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _report_duplicate_data(seeder) -> None:
+    click.echo(
+        click.style(
+            f"❌ {seeder.__class__.__name__}: duplicate data detected.\n"
+            f"   The database already contains seeded data.\n"
+            f"   Run: splent db:seed --reset",
+            fg="red",
+        )
+    )
+
+
 def _truncate_data():
     """Delete all row data from feature tables, preserving schema and migrations."""
     from splent_framework.db import db
@@ -216,14 +246,20 @@ def db_seed(reset, yes, module):
                 click.style(f"✔ {seeder.__class__.__name__} completed.", fg="blue")
             )
         except IntegrityError:
-            click.echo(
-                click.style(
-                    f"❌ {seeder.__class__.__name__}: duplicate data detected.\n"
-                    f"   The database already contains seeded data.\n"
-                    f"   Run: splent db:seed --reset",
-                    fg="red",
+            _report_duplicate_data(seeder)
+            success = False
+            break
+        except SeederError as e:
+            # The recommended pattern (self.seed([...])) raises SeederError
+            # with the IntegrityError as its cause.
+            if _caused_by_integrity_error(e):
+                _report_duplicate_data(seeder)
+            else:
+                click.echo(
+                    click.style(
+                        f"❌ Error in {seeder.__class__.__name__}: {e}", fg="red"
+                    )
                 )
-            )
             success = False
             break
         except Exception as e:

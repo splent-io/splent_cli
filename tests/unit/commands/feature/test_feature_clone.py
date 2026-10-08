@@ -1,12 +1,23 @@
 """Tests for feature:clone — path traversal validation and error handling."""
 
+import os
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 from splent_cli.commands.feature.feature_clone import (
     feature_clone,
     _validate_identifier_part,
 )
-from splent_cli.utils.git_url import https_url, ssh_url, candidate_urls
+from splent_cli.utils.git_url import (
+    CLONE_REF_NOT_FOUND,
+    CLONE_SUCCESS,
+    https_url,
+    ssh_url,
+    candidate_urls,
+)
+
+_RUN = "splent_cli.utils.git_url.run"
+_REQUIRE_TOOL = "splent_cli.commands.feature.feature_clone.require_tool"
+_READONLY = "splent_cli.commands.feature.feature_clone.make_feature_readonly"
 
 
 class TestPathTraversalValidation:
@@ -67,6 +78,82 @@ class TestTokenNotExposedInURL:
         # HTTPS candidate: token only in the real URL, never in display.
         assert "secret_token_abc" in cands[1][0]
         assert "secret_token_abc" not in cands[1][1]
+
+
+class TestMissingVersion:
+    """The repo exists, the tag does not.
+
+    The command keeps its historical fallback to the default branch, with a
+    warning. A caller that is about to pin the version (feature:attach) asks
+    for the exact one and gets CLONE_REF_NOT_FOUND back instead, with nothing
+    left in the cache under that version's name.
+    """
+
+    def _git(self, calls):
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if "--branch" in cmd:
+                return MagicMock(
+                    returncode=128,
+                    stderr="fatal: Remote branch v9.9.9 not found in upstream origin",
+                    stdout="",
+                )
+            os.makedirs(cmd[-1], exist_ok=True)
+            return MagicMock(returncode=0, stderr="", stdout="")
+
+        return run
+
+    def test_the_command_falls_back_to_the_default_branch(self, workspace):
+        calls = []
+        with (
+            patch(_REQUIRE_TOOL),
+            patch(_READONLY),
+            patch(_RUN, side_effect=self._git(calls)),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(
+                feature_clone, ["testns/myrepo@v9.9.9"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "not found" in result.output
+        assert any("--branch" not in cmd for cmd in calls)
+        assert (
+            workspace / ".splent_cache" / "features" / "testns" / "myrepo@v9.9.9"
+        ).is_dir()
+
+    def test_a_caller_that_needs_the_exact_version_is_told_it_is_missing(
+        self, workspace
+    ):
+        calls = []
+        with (
+            patch(_REQUIRE_TOOL),
+            patch(_READONLY),
+            patch(_RUN, side_effect=self._git(calls)),
+        ):
+            outcome = feature_clone.callback(
+                full_name="testns/myrepo@v9.9.9", allow_default_branch=False
+            )
+
+        assert outcome == CLONE_REF_NOT_FOUND
+        # Never retried without the tag.
+        assert calls and all("--branch" in cmd for cmd in calls)
+        cache = workspace / ".splent_cache" / "features" / "testns"
+        assert not (cache / "myrepo@v9.9.9").exists()
+
+    def test_a_clone_that_finds_the_version_reports_success(self, workspace):
+        def git(cmd, **kwargs):
+            os.makedirs(cmd[-1], exist_ok=True)
+            return MagicMock(returncode=0, stderr="", stdout="")
+
+        with patch(_REQUIRE_TOOL), patch(_READONLY), patch(_RUN, side_effect=git):
+            outcome = feature_clone.callback(
+                full_name="testns/myrepo@v1.0.0", allow_default_branch=False
+            )
+
+        assert outcome == CLONE_SUCCESS
+        assert (
+            workspace / ".splent_cache" / "features" / "testns" / "myrepo@v1.0.0"
+        ).is_dir()
 
 
 class TestRepoNotFound:

@@ -491,7 +491,7 @@ def product_build(no_image, skip_preflight):
             f"  image quietly ships a different version of the feature.\n\n"
             f"  Your local code only reaches a container in dev, where\n"
             f"  scripts/00_install_features.sh runs pip install -e against\n"
-            f"  {product}/features/, which product:resolve fills from GitHub.\n\n"
+            f"  {product}/features/, which product:resolve fills from the forge.\n\n"
             f"  Release them first (splent feature:release) or remove them\n"
             f"  from the product (splent feature:remove).",
             fg="yellow",

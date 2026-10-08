@@ -56,17 +56,6 @@ def remind_source():
 # -------------------------
 
 
-def set_mode_interactive():
-    click.echo("Select execution mode for SPLENT:")
-    mode = click.prompt(
-        "Enter 'dev' or 'prod'",
-        type=click.Choice(["dev", "prod"], case_sensitive=False),
-    )
-    set_var("SPLENT_MODE", mode)
-    click.secho(f"✔ SPLENT_MODE set to {mode}", fg="green")
-    remind_source()
-
-
 def set_github_interactive():
     """Ask for the forge user and token and store them under the variables
     this forge reads (SPLENT_FORGE_* on git.splent.io, GITHUB_* on github.com)."""
@@ -85,15 +74,23 @@ def set_github_interactive():
 
 
 def set_pypi_interactive():
+    """Store the PyPI token under the variables twine reads.
+
+    feature:release and check:pypi resolve the upload credentials through
+    release_gate.pypi_credentials(), which reads TWINE_USERNAME and
+    TWINE_PASSWORD, so those are the names written here.
+    """
     username = "__token__"
     token = click.prompt("PyPI token", hide_input=True)
 
     token = _validate_env_value(token, "PyPI token")
 
-    set_var("PYPI_USERNAME", username)
-    set_var("PYPI_TOKEN", token)
+    set_var("TWINE_USERNAME", username)
+    set_var("TWINE_PASSWORD", token)
 
-    click.secho("✔ PyPI credentials updated.", fg="green")
+    click.secho(
+        "✔ PyPI credentials updated (TWINE_USERNAME, TWINE_PASSWORD).", fg="green"
+    )
     remind_source()
 
 
@@ -104,7 +101,7 @@ def set_pypi_interactive():
 
 @click.group(
     "env:set",
-    short_help="Set environment variables interactively",
+    short_help="Set workspace credentials interactively",
     invoke_without_command=True,
 )
 @click.option(
@@ -112,7 +109,12 @@ def set_pypi_interactive():
 )
 @click.pass_context
 def env_set_group(ctx, wizard):
-    """Base command for environment configuration."""
+    """Store credentials in the workspace .env.
+
+    Subcommands write the git forge user and token (forge) and the PyPI
+    token (pypi). The product environment (dev or prod) is not set here,
+    product:up and product:deploy write SPLENT_ENV themselves.
+    """
     if wizard:
         run_wizard()
         ctx.exit()
@@ -121,11 +123,6 @@ def env_set_group(ctx, wizard):
 # -------------------------
 # SUBCOMMANDS (simple wrappers)
 # -------------------------
-
-
-@env_set_group.command("mode")
-def env_set_mode():
-    set_mode_interactive()
 
 
 @env_set_group.command("forge")
@@ -142,6 +139,10 @@ def env_set_github():
 
 @env_set_group.command("pypi")
 def env_set_pypi():
+    """Set the PyPI token used by feature:release and check:pypi.
+
+    Writes TWINE_USERNAME and TWINE_PASSWORD to the workspace .env.
+    """
     set_pypi_interactive()
 
 
@@ -153,21 +154,18 @@ def env_set_pypi():
 def run_wizard():
     while True:
         click.echo("\n=== SPLENT ENV CONFIG WIZARD ===")
-        click.echo("1. Set mode (dev/prod)")
-        click.echo("2. Configure git forge credentials")
-        click.echo("3. Configure PyPI token")
-        click.echo("4. Exit")
+        click.echo("1. Configure git forge credentials")
+        click.echo("2. Configure PyPI token")
+        click.echo("3. Exit")
         click.echo("--------------------------------")
 
         choice = click.prompt("Choose an option", type=int)
 
         if choice == 1:
-            set_mode_interactive()
-        elif choice == 2:
             set_github_interactive()
-        elif choice == 3:
+        elif choice == 2:
             set_pypi_interactive()
-        elif choice == 4:
+        elif choice == 3:
             click.echo("Leaving wizard.")
             break
         else:

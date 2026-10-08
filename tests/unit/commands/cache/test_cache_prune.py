@@ -20,13 +20,32 @@ def _make_cache(workspace, namespace, name, version=None):
     return path
 
 
-def _make_product(workspace, name, features=None):
+def _toml_list(items):
+    return "\n".join(f'  "{f}",' for f in (items or []))
+
+
+def _make_product(
+    workspace, name, features=None, features_dev=None, features_prod=None
+):
+    """A product declaring its features where products declare them today."""
     product_dir = workspace / name
     product_dir.mkdir(parents=True, exist_ok=True)
-    features_list = "\n".join(f'  "{f}",' for f in (features or []))
     (product_dir / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "1.0.0"\n\n'
-        f"[project.optional-dependencies]\nfeatures = [\n{features_list}\n]\n"
+        f"[tool.splent]\nfeatures = [\n{_toml_list(features)}\n]\n"
+        f"features_dev = [\n{_toml_list(features_dev)}\n]\n"
+        f"features_prod = [\n{_toml_list(features_prod)}\n]\n"
+    )
+    return product_dir
+
+
+def _make_legacy_product(workspace, name, features=None):
+    """The pre-[tool.splent] layout, still read through the legacy fallback."""
+    product_dir = workspace / name
+    product_dir.mkdir(parents=True, exist_ok=True)
+    (product_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "1.0.0"\n\n'
+        f"[project.optional-dependencies]\nfeatures = [\n{_toml_list(features)}\n]\n"
     )
     return product_dir
 
@@ -137,3 +156,55 @@ class TestBrokenSymlinks:
         result = runner.invoke(cache_prune, ["--yes"])
         assert result.exit_code == 0
         assert "No broken symlinks" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Where the feature lists are read from
+# ---------------------------------------------------------------------------
+
+
+class TestFeatureListsAreRead:
+    def test_feature_only_in_features_prod_is_kept(self, runner, workspace):
+        entry = _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        _make_product(
+            workspace,
+            "test_app",
+            features_prod=["splent_io/splent_feature_auth@v1.0.0"],
+        )
+
+        result = runner.invoke(cache_prune, ["--yes"])
+        assert result.exit_code == 0
+        assert "Nothing to prune" in result.output
+        assert entry.exists()
+
+    def test_feature_only_in_features_dev_is_kept(self, runner, workspace):
+        entry = _make_cache(workspace, "splent_io", "splent_feature_debug", "v0.1.0")
+        _make_product(
+            workspace,
+            "test_app",
+            features_dev=["splent_io/splent_feature_debug@v0.1.0"],
+        )
+
+        result = runner.invoke(cache_prune, ["--yes"])
+        assert result.exit_code == 0
+        assert entry.exists()
+
+    def test_legacy_layout_is_still_read(self, runner, workspace):
+        entry = _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        _make_legacy_product(
+            workspace, "test_app", ["splent_io/splent_feature_auth@v1.0.0"]
+        )
+
+        result = runner.invoke(cache_prune, ["--yes"])
+        assert result.exit_code == 0
+        assert entry.exists()
+
+    def test_malformed_pyproject_is_skipped(self, runner, workspace):
+        entry = _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        broken = workspace / "broken_app"
+        broken.mkdir()
+        (broken / "pyproject.toml").write_text("[tool.splent\nfeatures = [")
+
+        result = runner.invoke(cache_prune, ["--yes"])
+        assert result.exit_code == 0
+        assert not entry.exists()

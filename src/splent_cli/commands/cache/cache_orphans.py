@@ -2,6 +2,11 @@ from splent_cli.services import context
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_utils import (
+    parse_feature_entry,
+    workspace_feature_entries,
+)
+
 
 def _get_cache_entries(cache_root: Path) -> list:
     """Returns list of {namespace, name, version, is_versioned} dicts."""
@@ -38,28 +43,15 @@ def _get_cache_entries(cache_root: Path) -> list:
 
 
 def _get_all_product_refs(workspace: Path) -> set:
-    """Returns set of 'name' and 'name@version' (no namespace) from all products' pyproject.toml."""
-    import tomllib
+    """Every ``name[@version]`` any product declares, in any environment list.
 
+    Cache directories carry no namespace, so the comparison key drops it.
+    """
     refs = set()
-    for product_dir in sorted(workspace.iterdir()):
-        if not product_dir.is_dir() or product_dir.name.startswith("."):
-            continue
-        pyproject = product_dir / "pyproject.toml"
-        if not pyproject.exists():
-            continue
-        try:
-            with open(pyproject, "rb") as f:
-                data = tomllib.load(f)
-            splent = data.get("tool", {}).get("splent", {})
-            feats = list(splent.get("features", []))
-            feats += list(splent.get("features_dev", []))
-            feats += list(splent.get("features_prod", []))
-            for entry in feats:
-                ref = entry.split("/", 1)[1] if "/" in entry else entry
-                refs.add(ref)
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
+    for entries in workspace_feature_entries(workspace).values():
+        for entry in entries:
+            _, name, version = parse_feature_entry(entry)
+            refs.add(f"{name}@{version}" if version else name)
     return refs
 
 
