@@ -115,38 +115,29 @@ def product_runc(env_dev, env_prod):
         raise SystemExit(result.returncode)
     container_ids = [c.strip() for c in result.stdout.splitlines() if c.strip()]
 
+    # The web container, picked by its compose service (or the /workspace
+    # mount), never "the first one listed": that could be the database.
     target_id = None
-    for cid in container_ids:
-        mounts = (
-            subprocess.run(
-                [
-                    "docker",
-                    "inspect",
-                    "-f",
-                    "{{ range .Mounts }}{{ .Destination }} {{ end }}",
-                    cid,
-                ],
-                capture_output=True,
-                text=True,
+    if container_ids:
+        target_id = compose.find_main_container(project_name, compose_used, docker_dir)
+        if not target_id:
+            click.secho(
+                f"  No web container found for {product} ({env}) among its "
+                "running containers.",
+                fg="red",
             )
-            .stdout.strip()
-            .split()
-        )
-        if "/workspace" in mounts:
-            target_id = cid
-            break
-
-    if not target_id and container_ids:
-        target_id = container_ids[0]
+            click.secho(f"  Run: splent product:up --{env}", fg="yellow")
+            raise SystemExit(1)
 
     # -------------------------------------------------------------
     # 5. EXEC ENTRYPOINT
     # -------------------------------------------------------------
     if target_id:
-        run(
+        result = run(
             ["docker", "exec", "-i", target_id, "bash", "-lc", f"bash {entrypoint}"],
             check=False,
         )
+        _exit_on_entrypoint_failure(result.returncode)
         if env == "dev" and not wait_for_dev_server(target_id):
             # Flask writes to this file, not to the container's stdout, so
             # product:logs would not show why it is not answering.
@@ -158,9 +149,22 @@ def product_runc(env_dev, env_prod):
             click.secho(
                 f"  The web server did not answer within {DEV_SERVER_TIMEOUT}s. "
                 f"Last lines of {DEV_SERVER_LOG}:",
-                fg="yellow",
+                fg="red",
             )
             click.echo((tail.stdout or tail.stderr or "").rstrip())
+            raise SystemExit(1)
     else:
         click.secho(f"  No containers found, running locally ({env})", fg="yellow")
-        run(["bash", entrypoint], cwd=docker_dir, check=False)
+        result = run(["bash", entrypoint], cwd=docker_dir, check=False)
+        _exit_on_entrypoint_failure(result.returncode)
+
+
+def _exit_on_entrypoint_failure(returncode: int) -> None:
+    """Stop with the entrypoint's own exit code when it failed.
+
+    product:derive runs this command and reports success when it returns, so
+    a failed migration has to end here, before the wait for the dev server.
+    """
+    if returncode != 0:
+        click.secho(f"  Entrypoint failed (exit {returncode}).", fg="red")
+        raise SystemExit(returncode)

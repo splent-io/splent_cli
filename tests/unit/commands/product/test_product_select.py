@@ -4,6 +4,14 @@ from click.testing import CliRunner
 from splent_cli.commands.product.product_select import select_app
 
 
+def _make_product(path):
+    """A folder product:select accepts: pyproject.toml with [tool.splent]."""
+    path.mkdir()
+    (path / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n[tool.splent]\nfeatures = []\n'
+    )
+
+
 class TestProductSelect:
     def test_exits_when_product_not_found(self, workspace):
         runner = CliRunner(mix_stderr=True)
@@ -14,7 +22,7 @@ class TestProductSelect:
         )
 
     def test_creates_env_entry_when_product_exists(self, workspace):
-        (workspace / "myapp").mkdir()
+        _make_product(workspace / "myapp")
         runner = CliRunner(mix_stderr=False)
         result = runner.invoke(select_app, ["myapp"])
         assert result.exit_code == 0
@@ -22,8 +30,8 @@ class TestProductSelect:
         assert "SPLENT_APP=myapp" in env_content
 
     def test_updates_existing_env_entry(self, workspace):
-        (workspace / "myapp").mkdir()
-        (workspace / "otherapp").mkdir()
+        _make_product(workspace / "myapp")
+        _make_product(workspace / "otherapp")
         (workspace / ".env").write_text("SPLENT_APP=otherapp\n")
         runner = CliRunner(mix_stderr=False)
         result = runner.invoke(select_app, ["myapp"])

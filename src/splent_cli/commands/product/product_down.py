@@ -5,6 +5,7 @@ import tomllib
 from splent_cli.services import compose, context
 from splent_cli.commands.product.product_build import host_docker_dir_env
 from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.proc import require_docker
 
 
 @click.command(
@@ -19,7 +20,8 @@ def product_down(dev, prod, v):
 
     \b
     --dev   stops the development containers (features + product).
-    --prod  stops the production deployment (docker-compose.deploy.yml).
+    --prod  stops the production deployment (docker-compose.deploy.yml) and
+            the stacks product:up --prod started (<product>_prod).
 
     If neither flag is given, stops whichever is currently running.
     """
@@ -32,63 +34,112 @@ def product_down(dev, prod, v):
     product_path = compose.product_path(product, workspace)
     docker_dir = os.path.join(product_path, "docker")
 
+    require_docker()
+
     # The deployment runs under its own project and env file (product:deploy).
     # Without them Compose named the project after the directory, "docker",
     # found nothing to stop, and this still reported the deployment stopped.
     deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
     deploy_env = os.path.join(docker_dir, ".env.deploy")
-    deploy_cmd = ["docker", "compose", "-p", compose.deploy_project_name(product)]
+    deploy_project = compose.deploy_project_name(product)
+    deploy_cmd = ["docker", "compose", "-p", deploy_project]
     if os.path.isfile(deploy_env):
         deploy_cmd += ["--env-file", deploy_env]
     deploy_cmd += ["-f", deploy_compose]
+    has_deploy = os.path.isfile(deploy_compose)
+
+    # product:up --prod starts another stack, <product>_prod, from
+    # docker-compose.prod.yml. It is production too, and nothing else stops it.
+    prod_compose = compose.resolve_file(product_path, "prod")
+    prod_cmd = (
+        compose.product_compose_args(product_path, "prod", prod_compose)
+        if prod_compose
+        else None
+    )
 
     # Auto-detect if no flag given
+    detected = None
     if not dev and not prod:
-        if os.path.isfile(deploy_compose):
-            result = subprocess.run(
-                deploy_cmd + ["ps", "-q"],
-                capture_output=True,
-                text=True,
-                cwd=docker_dir,
-            )
-            if result.stdout.strip():
+        probes = []
+        if has_deploy:
+            probes.append((deploy_project, deploy_cmd))
+        if prod_cmd:
+            probes.append((compose.project_name(product, "prod"), prod_cmd))
+        for project, base_cmd in probes:
+            try:
+                result = subprocess.run(
+                    base_cmd + ["ps", "-q"],
+                    capture_output=True,
+                    text=True,
+                    cwd=docker_dir,
+                    timeout=compose.PROBE_TIMEOUT,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if result.returncode == 0 and result.stdout.strip():
                 prod = True
+                detected = project
+                break
 
         if not prod:
             dev = True
 
-    # Volume removal confirmation
+    env = "prod" if prod else "dev"
+    prod_projects = []
+    if prod:
+        if has_deploy:
+            prod_projects.append(deploy_project)
+        if prod_cmd:
+            prod_projects.append(compose.project_name(product, "prod"))
+        if not prod_projects:
+            click.secho(
+                f"  No production stack found for {product}: neither "
+                "docker-compose.deploy.yml nor docker-compose.prod.yml exists.",
+                fg="yellow",
+            )
+            return
+
+    # Volume removal confirmation. It names what is about to be wiped: the
+    # autodetection may have picked production on its own.
     remove_volumes = False
     if v:
-        if not click.confirm(
-            "⚠️  This will remove ALL Docker volumes. Continue?",
-            default=False,
-        ):
+        if detected:
+            click.secho(
+                f"  Production is running ({detected}), so this stops production. "
+                "Use --dev to stop development instead.",
+                fg="yellow",
+            )
+        if prod:
+            question = (
+                "Remove the volumes of the PRODUCTION deployment "
+                f"{' and '.join(prod_projects)} (database, uploads)?"
+            )
+        else:
+            question = (
+                "Remove the volumes of the development stack "
+                f"{compose.project_name(product, 'dev')} and its feature stacks "
+                "(database, uploads)?"
+            )
+        if not click.confirm(question, default=False):
             click.echo("❎ Operation cancelled.")
             return
         remove_volumes = True
         click.echo("🧹 Volumes will be removed.")
 
-    # --prod: stop deployment
-    if prod:
-        if not os.path.isfile(deploy_compose):
-            click.secho("⚠️  No docker-compose.deploy.yml found.", fg="yellow")
-            return
+    failures = []
 
-        args = deploy_cmd + ["down"]
+    def _down(name, args, **kwargs):
         if remove_volumes:
-            args += ["-v"]
-        subprocess.run(
-            args,
-            check=False,
-            cwd=docker_dir,
-            env={**os.environ, **host_docker_dir_env(workspace, product)},
-        )
-        click.secho("🛑 Production deployment stopped.", fg="green")
-        return
-
-    # --dev: stop development containers
-    env = "dev"
+            args = args + ["-v"]
+        result = subprocess.run(args, check=False, **kwargs)
+        if result.returncode != 0:
+            failures.append(name)
+            click.secho(
+                f"  {name}: 'docker compose down' failed (exit {result.returncode}).",
+                fg="red",
+            )
+            return False
+        return True
 
     def shutdown(name, base_path, feature=False):
         compose_file = compose.resolve_file(base_path, env)
@@ -103,13 +154,9 @@ def product_down(dev, prod, v):
                 project_name, compose_file, product_path, env
             )
         else:
-            project_name = compose.project_name(name, env)
-            base_cmd = ["docker", "compose", "-p", project_name, "-f", compose_file]
-        args = base_cmd + ["down"]
-        if remove_volumes:
-            args += ["-v"]
-        subprocess.run(args, check=False)
-        click.echo(f"🛑  {name}: stopped successfully")
+            base_cmd = compose.product_compose_args(product_path, env, compose_file)
+        if _down(name, base_cmd + ["down"]):
+            click.echo(f"🛑  {name}: stopped successfully")
 
         # Whatever this feature left behind under the old shared name keeps
         # running after this command; point at it instead of hiding it.
@@ -118,23 +165,47 @@ def product_down(dev, prod, v):
             if notice:
                 click.secho(notice, fg="yellow")
 
-    shutdown(product, product_path)
+    def shutdown_features():
+        py = os.path.join(product_path, "pyproject.toml")
+        if not os.path.exists(py):
+            click.echo("⚠️ pyproject.toml not found.")
+            return
+        with open(py, "rb") as f:
+            data = tomllib.load(f)
+        for feat in read_features_from_data(data, env):
+            clean = compose.normalize_feature_ref(feat)
+            feat_docker = compose.feature_docker_dir(workspace, clean)
+            shutdown(clean, os.path.dirname(feat_docker), feature=True)
 
-    py = os.path.join(product_path, "pyproject.toml")
-    if not os.path.exists(py):
-        click.echo("⚠️ pyproject.toml not found.")
+    def finish(success_message):
+        if failures:
+            click.secho(
+                f"  {len(failures)} stack(s) did not stop: {', '.join(failures)}.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        click.secho(success_message, fg="green")
+
+    # --prod: stop the deployment, then what product:up --prod started
+    if prod:
+        if has_deploy:
+            if _down(
+                deploy_project,
+                deploy_cmd + ["down"],
+                cwd=docker_dir,
+                env={**os.environ, **host_docker_dir_env(workspace, product)},
+            ):
+                click.echo(f"🛑  {deploy_project}: stopped successfully")
+        if prod_cmd:
+            shutdown(product, product_path)
+            shutdown_features()
+        finish("🛑 Production deployment stopped.")
         return
 
-    with open(py, "rb") as f:
-        data = tomllib.load(f)
-    features = read_features_from_data(data, env)
-
-    for feat in features:
-        clean = compose.normalize_feature_ref(feat)
-        feat_docker = compose.feature_docker_dir(workspace, clean)
-        shutdown(clean, os.path.dirname(feat_docker), feature=True)
-
-    click.secho("🛑 Development environment stopped.", fg="green")
+    # --dev: stop development containers
+    shutdown(product, product_path)
+    shutdown_features()
+    finish("🛑 Development environment stopped.")
 
 
 cli_command = product_down

@@ -1,8 +1,9 @@
 """
-product:restart — Restart the active product's Flask app inside the container.
+product:restart: restart the active product's app inside its container.
 
-Detects feature changes in pyproject.toml (added, removed, or mode changes)
-and reinstalls affected features before restarting Flask.
+In development it detects feature changes in pyproject.toml (added, removed,
+or mode changes) and reinstalls affected features before restarting Flask.
+In production it restarts the web container, whose command is the entrypoint.
 """
 
 import os
@@ -14,7 +15,8 @@ import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import parse_feature_entry, read_features_from_data
 from splent_cli.commands.product.product_up import _get_feature_order
-from splent_cli.utils.proc import run
+from splent_cli.commands.product.product_shell import _running_container
+from splent_cli.utils.proc import require_docker, run
 
 
 # ── Feature change detection ─────────────────────────────────────────
@@ -48,8 +50,12 @@ def _installed_features(container_id: str) -> dict[str, str]:
     return installed
 
 
-def _declared_features(workspace: str, product: str) -> list[dict]:
-    """Read features from pyproject.toml with their mode (editable vs pinned)."""
+def _declared_features(workspace: str, product: str, env: str) -> list[dict]:
+    """Read the features of *env* from pyproject.toml with their mode.
+
+    *env* is the environment the command resolved from --dev/--prod, so the
+    list compared with the container is the one that environment installs.
+    """
     pyproject_path = os.path.join(workspace, product, "pyproject.toml")
     if not os.path.isfile(pyproject_path):
         return []
@@ -57,7 +63,6 @@ def _declared_features(workspace: str, product: str) -> list[dict]:
     with open(pyproject_path, "rb") as f:
         data = tomllib.load(f)
 
-    env = os.getenv("SPLENT_ENV", "dev")
     entries = read_features_from_data(data, env)
 
     result = []
@@ -75,10 +80,10 @@ def _declared_features(workspace: str, product: str) -> list[dict]:
     return result
 
 
-def _detect_changes(container_id, workspace, product):
+def _detect_changes(container_id, workspace, product, env):
     """Compare declared features with installed ones. Returns lists of features to install."""
     installed = _installed_features(container_id)
-    declared = _declared_features(workspace, product)
+    declared = _declared_features(workspace, product, env)
 
     to_install = []  # (name, path_or_entry, editable)
 
@@ -167,6 +172,13 @@ def _start_script(product: str, env: str) -> str:
     return f"/workspace/{product}/scripts/{name}"
 
 
+# Each pattern brackets one letter so it cannot match the 'bash -c' command
+# line that carries it: 'pkill -f "flask run"' killed its own shell first.
+KILL_DEV_SERVER = (
+    "pkill -f '[f]lask run' ; pkill -f '[w]atchmedo' ; pkill -f '[g]unicorn' ; sleep 1"
+)
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
@@ -193,11 +205,16 @@ def product_restart(env_dev, env_prod, full):
     \b
     Use --full to re-run the entire entrypoint (reinstall all deps,
     migrations, etc.).
+
+    \b
+    With --prod the web container itself is restarted: gunicorn is its main
+    process, so killing it would stop the container.
     """
     product = context.require_app()
     workspace = str(context.workspace())
     env = context.resolve_env(env_dev, env_prod)
     product_path = os.path.join(workspace, product)
+    require_docker()
 
     compose_file = compose.resolve_file(product_path, env)
     if not compose_file:
@@ -208,19 +225,24 @@ def product_restart(env_dev, env_prod, full):
     project_name = compose.project_name(product, env)
 
     container_id = compose.find_main_container(project_name, compose_file, docker_dir)
+    # In prod the product usually runs as the deployment product:deploy
+    # started, under its own project, as product:shell also expects.
+    if not container_id and env == "prod":
+        container_id = _running_container(f"{product}_web_deploy")
     if not container_id:
         click.secho(f"  No running container found for {product} ({env})", fg="red")
         raise SystemExit(1)
 
     # ── Resolve symlinks + detect and install changed features ──
-    if not full:
+    # Not in prod: the image carries its features, installed when it was built.
+    if not full and env != "prod":
         # Always resolve symlinks — catches pinned→editable switches
         from splent_cli.commands.product.product_resolve import product_sync
 
         ctx = click.get_current_context()
         ctx.invoke(product_sync, force=False)
 
-        to_install = _detect_changes(container_id, workspace, product)
+        to_install = _detect_changes(container_id, workspace, product, env)
         if to_install:
             click.echo(
                 click.style("  detected ", dim=True)
@@ -273,23 +295,38 @@ def product_restart(env_dev, env_prod, full):
         else:
             click.echo(click.style(" ✗", fg="red"))
 
+    # ── Production: restart the web container ─────────────────────
+    # Its command is the entrypoint, which ends by running gunicorn in the
+    # foreground. Killing gunicorn ends the container's main process and the
+    # container stops; restarting the container runs the entrypoint again.
+    if env == "prod":
+        click.echo(
+            click.style("  restarting ", dim=True) + f"{product} ({env}) container"
+        )
+        result = run(
+            ["docker", "restart", container_id],
+            check=False,
+            capture=True,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            click.secho(f"  Failed to restart {product} ({env}).", fg="red")
+            if detail:
+                click.secho(f"    {detail}", fg="red")
+            raise SystemExit(1)
+        click.secho("  done.", fg="green")
+        return
+
     # ── Kill existing processes ───────────────────────────────────
     subprocess.run(
-        [
-            "docker",
-            "exec",
-            container_id,
-            "bash",
-            "-c",
-            "pkill -f 'flask run' ; pkill -f watchmedo ; pkill -f gunicorn ; sleep 1",
-        ],
+        ["docker", "exec", container_id, "bash", "-c", KILL_DEV_SERVER],
         capture_output=True,
     )
 
     if full:
         click.echo(
             click.style("  restarting ", dim=True)
-            + f"{product} ({env}) — full entrypoint"
+            + f"{product} ({env}), full entrypoint"
         )
         container_entrypoint = f"/workspace/{product}/entrypoints/entrypoint.{env}.sh"
         source_cmd = f"set -a && . /workspace/{product}/docker/.env && set +a && bash {container_entrypoint}"

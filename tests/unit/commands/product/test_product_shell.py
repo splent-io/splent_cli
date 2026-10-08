@@ -32,7 +32,10 @@ class TestFindMainContainer:
             result = _find_main_container("proj", "file.yml", str(tmp_path))
         assert result == "abc123"
 
-    def test_falls_back_to_first_container(self, tmp_path):
+    def test_never_falls_back_to_the_first_container(self, tmp_path):
+        """No web service label and no /workspace mount: the first container
+        listed could be the database, so nothing is returned."""
+
         def fake_run(cmd, **kwargs):
             if "ps" in cmd:
                 return MagicMock(returncode=0, stdout="abc123\ndef456\n")
@@ -41,7 +44,7 @@ class TestFindMainContainer:
 
         with patch("subprocess.run", side_effect=fake_run):
             result = _find_main_container("proj", "file.yml", str(tmp_path))
-        assert result == "abc123"
+        assert result is None
 
     def test_returns_none_when_no_containers(self, tmp_path):
         with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="")):

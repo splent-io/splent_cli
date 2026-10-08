@@ -67,6 +67,7 @@ def _patch_boundaries(detect_return):
             "splent_cli.commands.product.product_restart._detect_changes",
             return_value=detect_return,
         ),
+        patch("splent_cli.commands.product.product_restart.require_docker"),
     ]
     return patchers
 
@@ -383,10 +384,40 @@ class TestStartScriptPerEnv:
         cmd = self._started(runner, ["--dev"])
         assert "/workspace/test_app/scripts/05_0_start_app_dev.sh" in cmd
 
-    def test_prod_restart_runs_the_prod_start_script(self, runner, product_workspace):
-        cmd = self._started(runner, ["--prod"])
-        assert "/workspace/test_app/scripts/05_1_start_app_prod.sh" in cmd
-        assert "05_0_start_app_prod.sh" not in cmd
+    def test_prod_restart_restarts_the_container_instead(
+        self, runner, product_workspace
+    ):
+        """gunicorn is the prod container's main process: killing it and
+        exec'ing the start script stopped the container. --prod restarts the
+        container, whose command runs the prod entrypoint again."""
+        calls = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(list(cmd))
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        patchers = _patch_boundaries([])
+        for p in patchers:
+            p.start()
+        try:
+            with (
+                patch(
+                    "splent_cli.commands.product.product_restart.run",
+                    side_effect=fake_run,
+                ),
+                patch(
+                    "splent_cli.commands.product.product_restart.subprocess.run",
+                    side_effect=fake_run,
+                ),
+            ):
+                result = runner.invoke(product_restart, ["--prod"])
+        finally:
+            for p in patchers:
+                p.stop()
+
+        assert result.exit_code == 0, result.output
+        assert ["docker", "restart", "fake_container_id"] in calls
+        assert not [c for c in calls if "-d" in c]
 
 
 # ---------------------------------------------------------------------------
@@ -396,9 +427,12 @@ class TestStartScriptPerEnv:
 
 class TestNoContainer:
     def test_no_running_container_exits_1(self, runner, product_workspace):
-        with patch(
-            "splent_cli.commands.product.product_restart.compose.find_main_container",
-            return_value=None,
+        with (
+            patch(
+                "splent_cli.commands.product.product_restart.compose.find_main_container",
+                return_value=None,
+            ),
+            patch("splent_cli.commands.product.product_restart.require_docker"),
         ):
             result = runner.invoke(product_restart, ["--dev"])
         assert result.exit_code == 1

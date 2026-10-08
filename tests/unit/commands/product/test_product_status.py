@@ -18,6 +18,14 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+@pytest.fixture(autouse=True)
+def docker_is_available():
+    """The command checks docker up front; these tests are about what it
+    prints, so the check passes without running docker."""
+    with patch("splent_cli.commands.product.product_containers.require_docker"):
+        yield
+
+
 def _mock_run(containers: list[dict], returncode: int = 0):
     """Build a mock subprocess.run return value that looks like `docker compose ps --format json`."""
     stdout = "\n".join(json.dumps(c) for c in containers)

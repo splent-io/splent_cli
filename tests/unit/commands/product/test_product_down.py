@@ -74,7 +74,8 @@ class TestVolumeRemoval:
             result = runner.invoke(product_down, ["--v"], input="n\n")
         assert result.exit_code == 0
         assert "cancelled" in result.output.lower()
-        assert mock_run.call_count == 0
+        # Only probes (docker info, ps -q) ran; nothing was stopped.
+        assert not [c for c in mock_run.call_args_list if "down" in c[0][0]]
 
     def test_confirm_adds_v_flag(self, runner, product_workspace):
         with patch("subprocess.run", side_effect=_success_run) as mock_run:
@@ -116,18 +117,19 @@ class TestFeatureShutdown:
         feat_docker.mkdir(parents=True)
         (feat_docker / "docker-compose.dev.yml").write_text("services: {}")
 
-        call_count = {"n": 0}
-
-        def track_run(cmd, **kwargs):
-            call_count["n"] += 1
-            return MagicMock(returncode=0)
-
-        with patch("subprocess.run", side_effect=track_run):
+        with patch("subprocess.run", side_effect=_success_run) as mock_run:
             result = runner.invoke(product_down, [])
 
         assert result.exit_code == 0
-        # Both product and feature docker compose down calls expected
-        assert call_count["n"] >= 1
+        # Both the product and the feature stack are stopped, each under its
+        # own project.
+        projects = [
+            c[0][0][c[0][0].index("-p") + 1]
+            for c in mock_run.call_args_list
+            if "down" in c[0][0]
+        ]
+        assert "test_app_dev" in projects
+        assert "test_app_splent_io_splent_feature_auth_dev" in projects
 
     def test_stops_the_stack_this_product_started(
         self, runner, product_workspace, tmp_path

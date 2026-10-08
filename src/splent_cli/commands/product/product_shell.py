@@ -4,6 +4,12 @@ import sys
 
 import click
 from splent_cli.services import compose, context
+from splent_cli.utils.proc import require_docker
+
+# docker exec answers 126 (cannot execute) or 127 (not found) when the image
+# has no bash. Only the interactive shell falls back to sh on them: for --cmd
+# they are the user's own command failing, and its exit code is the answer.
+NO_SHELL_CODES = (126, 127)
 
 
 @click.command(
@@ -39,6 +45,7 @@ def product_shell(env_dev, env_prod, service, cmd):
         click.secho(f"❌ No docker-compose file found for {product} ({env}).", fg="red")
         raise SystemExit(1)
 
+    require_docker()
     project_name = compose.project_name(product, env)
 
     if service:
@@ -57,11 +64,7 @@ def product_shell(env_dev, env_prod, service, cmd):
             exec_cmd += ["sh", "-c", cmd]
         else:
             exec_cmd += ["bash"]
-        try:
-            subprocess.run(exec_cmd, check=False)
-        except FileNotFoundError:
-            exec_cmd[-1] = "sh"
-            subprocess.run(exec_cmd, check=False)
+        _exec_and_exit(exec_cmd, interactive=cmd is None)
         return
 
     container_id = compose.find_main_container(project_name, compose_file, docker_dir)
@@ -90,19 +93,36 @@ def product_shell(env_dev, env_prod, service, cmd):
     else:
         shell_cmd.append("bash")
 
-    result = subprocess.run(shell_cmd, check=False)
-    if result.returncode == 126 or result.returncode == 127:
-        # bash not found, try sh
-        shell_cmd[-1] = "sh"
-        subprocess.run(shell_cmd, check=False)
+    _exec_and_exit(shell_cmd, interactive=cmd is None)
+
+
+def _exec_and_exit(exec_cmd: list[str], interactive: bool) -> None:
+    """Run the exec and leave with its exit code, so scripts see failures.
+
+    The interactive shell is retried with sh when bash is missing; a --cmd is
+    never rewritten.
+    """
+    result = subprocess.run(exec_cmd, check=False)
+    if interactive and result.returncode in NO_SHELL_CODES:
+        exec_cmd = exec_cmd[:-1] + ["sh"]
+        result = subprocess.run(exec_cmd, check=False)
+    if result.returncode != 0:
+        raise SystemExit(result.returncode)
 
 
 def _running_container(name: str) -> str | None:
-    result = subprocess.run(
-        ["docker", "ps", "-q", "-f", f"name=^{name}$"],
-        capture_output=True,
-        text=True,
-    )
+    """Id of the running container called exactly *name*, or None."""
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-q", "-f", f"name=^{name}$"],
+            capture_output=True,
+            text=True,
+            timeout=compose.PROBE_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
     return result.stdout.strip() or None
 
 

@@ -20,10 +20,29 @@ def workspace() -> Path:
 
 
 def require_app() -> str:
-    """Return SPLENT_APP or exit with an error message."""
+    """Return SPLENT_APP or exit with an error message.
+
+    SPLENT_APP names a folder of the workspace. A path ('..', 'a/b', an
+    absolute one) is refused, because every command, the destructive ones
+    included, joins it to the workspace. Only paths are refused, not every
+    name product:create would reject, so a product with an older name still
+    works.
+    """
     product = os.getenv("SPLENT_APP")
     if not product:
         click.secho("❌ SPLENT_APP not set.", fg="red")
+        raise SystemExit(1)
+    if (
+        "/" in product
+        or "\\" in product
+        or product in (".", "..")
+        or os.path.isabs(product)
+    ):
+        click.secho(
+            f"  SPLENT_APP is a path, not a product name: {product!r}.\n"
+            "  Run: splent product:select <name>",
+            fg="red",
+        )
         raise SystemExit(1)
     return product
 
@@ -38,9 +57,49 @@ def is_detached() -> bool:
     return active_app() is None
 
 
+# Long spellings of SPLENT_ENV the framework accepts, and the short form it
+# loads features_<env> with. Kept in step with
+# splent_framework.utils.pyproject_reader.normalize_splent_env, which is used
+# instead whenever the installed framework provides it.
+_ENV_ALIASES = {"development": "dev", "production": "prod", "testing": "test"}
+
+
+def _normalize_env_fallback(value: str | None) -> str | None:
+    if value is None:
+        return None
+    env = value.strip().lower()
+    if not env:
+        return None
+    return _ENV_ALIASES.get(env, env)
+
+
+def normalize_env(value: str | None) -> str | None:
+    """Canonical SPLENT_ENV (``dev``, ``prod``, ``test``), as the framework reads it.
+
+    Stripped and lowercased, with ``development``, ``production`` and
+    ``testing`` mapped to the short form; an empty value is None. The CLI has
+    to read the same ``features_<env>`` list the framework loads.
+    """
+    # Imported here, not at module level: importing the framework package
+    # loads its app factory, which this module is too basic to pay for.
+    try:
+        from splent_framework.utils.pyproject_reader import normalize_splent_env
+    except ImportError:  # an older framework without it
+        return _normalize_env_fallback(value)
+    return normalize_splent_env(value)
+
+
 def resolve_env(env_dev: bool = False, env_prod: bool = False) -> str:
-    """Resolve the target environment from CLI flags or SPLENT_ENV, defaulting to 'dev'."""
-    return "prod" if env_prod else "dev" if env_dev else os.getenv("SPLENT_ENV", "dev")
+    """Resolve the target environment from CLI flags or SPLENT_ENV, defaulting to 'dev'.
+
+    SPLENT_ENV is normalised like the framework does (see ``normalize_env``),
+    so ``production`` is ``prod`` here too.
+    """
+    if env_prod:
+        return "prod"
+    if env_dev:
+        return "dev"
+    return normalize_env(os.getenv("SPLENT_ENV")) or "dev"
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +143,7 @@ def refuses_production(fn):
         # RUN_DB_SEED=true for that deployment, on purpose.
         inside_product_image = os.getenv("SPLENT_CONTAINER") == "product"
         if (
-            os.getenv("SPLENT_ENV", "").strip().lower() == "prod"
+            normalize_env(os.getenv("SPLENT_ENV")) == "prod"
             and not inside_product_image
         ):
             name = click.get_current_context().info_name

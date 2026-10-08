@@ -98,10 +98,12 @@ class TestContainerFound:
         assert exec_calls, "Expected a docker exec call"
         assert "abc123" in exec_calls[0]
 
-    def test_uses_first_container_when_no_workspace_mount(
+    def test_refuses_a_container_that_is_not_the_web_one(
         self, runner, product_workspace
     ):
-        """Falls back to container_ids[0] when no container has /workspace mount."""
+        """No /workspace mount and no web service label: the only running
+        container is not the web one (it could be the database), so the
+        entrypoint is not run in it."""
         call_cmds = []
 
         def fake_run(cmd, **kwargs):
@@ -118,10 +120,9 @@ class TestContainerFound:
         ):
             result = runner.invoke(product_runc, ["--dev"])
 
-        assert result.exit_code == 0
-        exec_calls = [c for c in call_cmds if "exec" in c]
-        assert exec_calls
-        assert "def456" in exec_calls[0]
+        assert result.exit_code == 1
+        assert "No web container found" in result.output
+        assert not [c for c in call_cmds if "exec" in c and "-lc" in c]
 
     def test_execs_entrypoint_in_found_container(self, runner, product_workspace):
         call_cmds = []

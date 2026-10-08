@@ -66,11 +66,13 @@ class TestConfirmation:
 
 
 class TestSubprocessCalls:
-    def test_calls_db_reset(self, runner, product_workspace):
+    def test_does_not_call_db_reset(self, runner, product_workspace):
+        """'down -v' already deleted the database volume; there is nothing
+        left for db:reset to reset."""
         with patch("subprocess.run", side_effect=_success_run) as mock_run:
             runner.invoke(product_clean, ["--dev", "--yes"])
         cmds = [" ".join(c[0][0]) for c in mock_run.call_args_list]
-        assert any("db:reset" in cmd for cmd in cmds)
+        assert not any("db:reset" in cmd for cmd in cmds)
 
     def test_calls_clear_uploads(self, runner, product_workspace):
         with patch("subprocess.run", side_effect=_success_run) as mock_run:
@@ -84,15 +86,16 @@ class TestSubprocessCalls:
         cmds = [" ".join(c[0][0]) for c in mock_run.call_args_list]
         assert any("clear:log" in cmd for cmd in cmds)
 
-    def test_db_reset_failure_shows_warning(self, runner, product_workspace):
+    def test_clear_log_failure_shows_warning(self, runner, product_workspace):
         def mixed_run(cmd, **kwargs):
-            if "db:reset" in cmd:
+            if "clear:log" in cmd:
                 return MagicMock(returncode=1)
             return MagicMock(returncode=0)
 
         with patch("subprocess.run", side_effect=mixed_run):
             result = runner.invoke(product_clean, ["--dev", "--yes"])
-        assert "⚠️" in result.output or "errors" in result.output.lower()
+        assert "clear:log exited with errors" in result.output
+        assert result.exit_code == 1
 
 
 # ---------------------------------------------------------------------------

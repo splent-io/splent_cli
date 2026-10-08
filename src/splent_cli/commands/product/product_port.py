@@ -58,11 +58,12 @@ def resolve_env(user_env: str | None, product_env: dict):
     2. SPLENT_ENV in product .env
     3. default = dev
     """
+    # Normalised like the framework reads SPLENT_ENV ('production' is 'prod').
     if user_env:
-        return user_env.lower()
+        return context.normalize_env(user_env) or "dev"
 
     if "SPLENT_ENV" in product_env:
-        return product_env["SPLENT_ENV"].lower()
+        return context.normalize_env(product_env["SPLENT_ENV"]) or "dev"
 
     return "dev"
 
@@ -107,10 +108,18 @@ def load_compose(compose_path: Path):
 
 def find_app_service(app: str, compose: dict):
     """
-    Find the service whose name contains the product name.
-    Example: product 'prueba' → service 'prueba_web'.
+    Find the product's web service in a compose file.
+
+    The templates name it '<product>_web' (dev) or '<product>_web_deploy'
+    (prod); those win. Otherwise the first service whose name contains the
+    product name: the database service contains it too, so it is only a
+    fallback for products with other names.
     """
-    services = compose.get("services", {})
+    services = compose.get("services") or {}
+
+    for name in (f"{app}_web", f"{app}_web_deploy"):
+        if name in services:
+            return name, services[name]
 
     for name in services:
         if app.lower() in name.lower():
@@ -174,27 +183,31 @@ def get_runtime_ports(container_name: str):
         raise click.ClickException(result.stderr)
 
     for line in result.stdout.splitlines():
-        if line.startswith(container_name):
-            mapping = line[len(container_name) :].strip()
-            pairs = parse_port_mappings(mapping)
+        # The exact name: '<product>_web' is a prefix of '<product>_web_deploy',
+        # whose port is production's.
+        name, _, mapping = line.strip().partition(" ")
+        if name != container_name:
+            continue
+        mapping = mapping.strip()
+        pairs = parse_port_mappings(mapping)
 
-            for external, internal in pairs:
-                if internal == APP_CONTAINER_PORT:
-                    return external, internal
+        for external, internal in pairs:
+            if internal == APP_CONTAINER_PORT:
+                return external, internal
 
-            if len(pairs) == 1:
-                return pairs[0]
+        if len(pairs) == 1:
+            return pairs[0]
 
-            if pairs:
-                published = ", ".join(f"{e}->{i}" for e, i in pairs)
-                raise click.ClickException(
-                    f"Container '{container_name}' publishes {published} but none "
-                    f"maps to the app port {APP_CONTAINER_PORT}."
-                )
-
+        if pairs:
+            published = ", ".join(f"{e}->{i}" for e, i in pairs)
             raise click.ClickException(
-                f"Container '{container_name}' found but port format is unrecognized: {mapping}"
+                f"Container '{container_name}' publishes {published} but none "
+                f"maps to the app port {APP_CONTAINER_PORT}."
             )
+
+        raise click.ClickException(
+            f"Container '{container_name}' found but port format is unrecognized: {mapping}"
+        )
 
     raise click.ClickException(
         f"Container '{container_name}' not running or has no published ports."

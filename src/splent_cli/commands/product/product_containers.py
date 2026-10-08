@@ -6,6 +6,11 @@ import tomllib
 import click
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.proc import require_docker
+
+# Bound on one 'docker compose ps': doctor runs this command, also with
+# --fast, and a wedged daemon must not hang it.
+COMPOSE_PS_TIMEOUT = 30
 
 
 def _status_color(state: str) -> str:
@@ -31,22 +36,33 @@ def _get_containers(
     ``env_args`` carries the product's ``--env-file`` for feature stacks, whose
     compose files interpolate variables that only exist in the product's .env.
     """
-    result = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            project_name,
-            *(env_args or []),
-            "-f",
-            compose_file,
-            "ps",
-            "--format",
-            "json",
-        ],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                project_name,
+                *(env_args or []),
+                "-f",
+                compose_file,
+                "ps",
+                "--format",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=COMPOSE_PS_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise click.ClickException(
+            f"docker did not answer within {COMPOSE_PS_TIMEOUT}s "
+            f"('docker compose ps' for {project_name}). Is the Docker daemon stuck?"
+        )
+    except FileNotFoundError:
+        raise click.ClickException(
+            "docker not found. Install Docker and make sure it is on your PATH."
+        )
     if result.returncode != 0 or not result.stdout.strip():
         return []
 
@@ -121,6 +137,7 @@ def product_docker(env_dev, env_prod):
 
     product = context.require_app()
     workspace = str(context.workspace())
+    require_docker()
 
     # If no flag given, detect SPLENT_ENV from the running web container
     if not env_dev and not env_prod:
@@ -131,7 +148,7 @@ def product_docker(env_dev, env_prod):
                 text=True,
                 timeout=3,
             )
-            detected = result.stdout.strip()
+            detected = context.normalize_env(result.stdout)
             if detected in ("dev", "prod"):
                 env = detected
             else:
