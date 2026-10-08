@@ -63,7 +63,10 @@ class TestTokenNotExposedInURL:
         real_url, display_url = https_url("myorg", "myrepo")
         assert "secret_token_abc" not in display_url
         assert "github.com/myorg/myrepo" in display_url
-        assert "secret_token_abc" in real_url
+        # The token never travels in a URL: git gets it per command as an
+        # HTTP header scoped to the forge host (forge.git_auth_env).
+        assert "secret_token_abc" not in real_url
+        assert real_url == display_url
 
     def test_ssh_url_format(self):
         assert ssh_url("myorg", "myrepo") == "git@github.com:myorg/myrepo.git"
@@ -75,8 +78,9 @@ class TestTokenNotExposedInURL:
         # SSH candidate: real == display, no token.
         assert cands[0][0] == "git@github.com:myorg/myrepo.git"
         assert cands[0][0] == cands[0][1]
-        # HTTPS candidate: token only in the real URL, never in display.
-        assert "secret_token_abc" in cands[1][0]
+        # HTTPS candidate: no token in either URL; it reaches git through
+        # the environment as an extraHeader, never through the URL.
+        assert "secret_token_abc" not in cands[1][0]
         assert "secret_token_abc" not in cands[1][1]
 
 

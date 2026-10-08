@@ -3,6 +3,7 @@ import re
 import shutil
 import click
 from splent_cli.services import context, registry
+from splent_cli.utils import forge
 from splent_cli.utils.cache_utils import make_feature_readonly
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.git_url import (
@@ -110,10 +111,11 @@ def feature_clone(full_name, allow_default_branch=True):
 
     click.secho(f"⬇️ Cloning {namespace}/{repo}@{version}", fg="cyan")
 
-    # Always try SSH first, then HTTPS (GITHUB_TOKEN if set, else anonymous). The
-    # transport is decided per repo from the real clone result (see
-    # git_url.clone), so a working SSH key that simply can't read THIS repo no
-    # longer blocks the HTTPS path.
+    # Always try SSH first, then HTTPS (authenticated with the forge token
+    # named by forge.token_env_name() if set, else anonymous). The transport is
+    # decided per repo from the real clone result (see git_url.clone), so a
+    # working SSH key that simply can't read THIS repo no longer blocks the
+    # HTTPS path.
     outcome, used_url, stderr = git_clone(namespace, repo, local_path, ref=version)
 
     # A genuinely missing tag/branch is the ONLY case where falling back to the
@@ -139,8 +141,8 @@ def feature_clone(full_name, allow_default_branch=True):
         )
         click.secho(
             "Check your network, that the repo exists, and that you have read "
-            "access — an SSH key authorised for the repo, or a GITHUB_TOKEN with "
-            "read scope in your .env.",
+            "access: an SSH key authorised for the repo, or a "
+            f"{forge.token_env_name()} with read scope in your .env.",
             fg="red",
         )
         if stderr:

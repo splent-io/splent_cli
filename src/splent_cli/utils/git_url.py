@@ -10,7 +10,9 @@ Two related concerns live here:
 1. clone()  — preferred for fetching feature code into the workspace
    (feature:clone, and therefore product:resolve / product:sync / feature:fork).
    Always tries SSH first and, if SSH cannot reach the repo, falls back to HTTPS
-   (with the forge token if set, otherwise anonymous). The SSH-vs-HTTPS decision
+   (authenticated with the forge token if set, otherwise anonymous). The token
+   never goes into the URL: it reaches git per command through
+   ``forge.git_auth_env()``, so no ``.git/config`` keeps it. The SSH-vs-HTTPS decision
    is made PER REPO from the actual clone result — NOT from a global probe.
 
    Why per-repo and not a global `ssh -T git@<forge host>` probe: that probe only
@@ -26,11 +28,12 @@ Two related concerns live here:
 import os
 import shutil
 import subprocess
+from urllib.parse import urlsplit, urlunsplit
 
 import click
 
 from splent_cli.utils import forge
-from splent_cli.utils.proc import run
+from splent_cli.utils.proc import CommandTimeout, run
 
 
 # ---------------------------------------------------------------------------
@@ -44,7 +47,7 @@ def ssh_url(namespace: str, repo: str) -> str:
 
 
 def https_url(namespace: str, repo: str) -> tuple[str, str]:
-    """Return (real_url, display_url). display_url never contains the token."""
+    """Return (real_url, display_url). Neither contains the token."""
     return forge.https_url(namespace, repo)
 
 
@@ -119,6 +122,10 @@ CLONE_SUCCESS = "success"  # cloned OK
 CLONE_REF_NOT_FOUND = "ref_not_found"  # repo reachable, ref missing
 CLONE_FAILED = "failed"  # no transport could reach the repo
 
+# Upper bound for one clone attempt. git's own low-speed limit (below) catches
+# a transfer that stalls; this catches a server that never answers at all.
+CLONE_TIMEOUT = 600
+
 
 def _non_interactive_env() -> dict:
     """An environment where git fails instead of asking.
@@ -128,6 +135,9 @@ def _non_interactive_env() -> dict:
     SSH_ASKPASS with a batch-mode command stops the host-key and passphrase
     ones. Trying several candidate URLs only works if a wrong one comes back
     quickly.
+
+    It also carries the forge credential (``forge.git_auth_env()``), so an
+    HTTPS candidate is authenticated without a token in its URL.
     """
     env = dict(os.environ)
     # Read git's own errors, not the user's locale. _is_ref_not_found() and
@@ -144,7 +154,34 @@ def _non_interactive_env() -> dict:
         "GIT_SSH_COMMAND",
         "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10",
     )
+    env.update(forge.git_auth_env(env))
     return env
+
+
+def _remove_partial_clone(dest: str, existed_before: bool) -> None:
+    """Remove what a failed clone attempt left at ``dest``, and nothing else.
+
+    A directory that was there before the call is not ours to delete: git
+    refuses to clone into a non-empty one, and an empty one is left empty.
+    """
+    if os.path.islink(dest):
+        return
+    if not existed_before:
+        shutil.rmtree(dest, ignore_errors=True)
+        return
+    if not os.path.isdir(dest):
+        return
+    # It was an empty directory before the attempt, so whatever is in it now
+    # came from git.
+    for entry in os.listdir(dest):
+        path = os.path.join(dest, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def clone(
@@ -165,11 +202,24 @@ def clone(
                                   (``stderr`` holds the last error).
     """
     last_stderr = ""
+    existed_before = os.path.lexists(dest)
+    if existed_before and (
+        os.path.islink(dest) or not os.path.isdir(dest) or os.listdir(dest)
+    ):
+        # git cannot clone here, and what is there is not ours to clean up.
+        return CLONE_FAILED, "", f"destination path '{dest}' already exists"
     for real_url, display_url, transport in candidate_urls(namespace, repo):
         cmd = [
             "git",
             "-c",
             "advice.detachedHead=false",
+            # Give up on a transfer slower than 1000 bytes/s for 30 s, so a
+            # forge that accepts the connection and then goes silent fails
+            # this candidate instead of hanging the command.
+            "-c",
+            "http.lowSpeedLimit=1000",
+            "-c",
+            "http.lowSpeedTime=30",
             "clone",
             "--depth",
             str(depth),
@@ -184,14 +234,31 @@ def clone(
         # candidate that is simply the wrong spelling would then hang the
         # command instead of failing and letting the next candidate run,
         # which is what happens on a machine with no SSH key.
-        result = run(cmd, check=False, capture=True, env=_non_interactive_env())
+        try:
+            result = run(
+                cmd,
+                check=False,
+                capture=True,
+                timeout=CLONE_TIMEOUT,
+                env=_non_interactive_env(),
+            )
+        except CommandTimeout as exc:
+            # A stalled transport is an unreachable one: clean up and let the
+            # next candidate run.
+            last_stderr = exc.message
+            _remove_partial_clone(dest, existed_before)
+            if transport == "ssh":
+                click.secho(
+                    "  SSH could not reach the repo, trying HTTPS...", fg="yellow"
+                )
+            continue
         if result.returncode == 0:
             return CLONE_SUCCESS, display_url, ""
 
         stderr = (result.stderr or result.stdout or "").strip()
         last_stderr = stderr
         # Remove any partial checkout before retrying with another transport.
-        shutil.rmtree(dest, ignore_errors=True)
+        _remove_partial_clone(dest, existed_before)
 
         stderr_lc = stderr.lower()
         if _is_ref_not_found(stderr_lc) and not _is_access_or_network(stderr_lc):
@@ -201,9 +268,44 @@ def clone(
 
         # Access / network / unknown failure → try the next transport (HTTPS).
         if transport == "ssh":
-            click.secho("  SSH could not reach the repo — trying HTTPS…", fg="yellow")
+            click.secho("  SSH could not reach the repo, trying HTTPS...", fg="yellow")
 
     return CLONE_FAILED, "", last_stderr
+
+
+def scrub_remote_credentials(repo_path: str, remote: str = "origin") -> bool:
+    """Drop any credential from ``remote``'s URL in the checkout at ``repo_path``.
+
+    Checkouts cloned before the token moved out of URLs keep it in
+    ``.git/config``. This rewrites such a remote to the same URL without its
+    userinfo (host, port and path are kept) and returns True when it changed
+    something. SSH remotes and credential-free URLs are left alone, and so is
+    a directory that is not a git checkout.
+    """
+    if not os.path.exists(os.path.join(repo_path, ".git")):
+        return False
+    # The stored value, not `remote get-url`, which applies url.insteadOf
+    # rewrites and would write them into the config.
+    current = run(
+        ["git", "-C", repo_path, "config", "--get", f"remote.{remote}.url"],
+        check=False,
+        capture=True,
+    )
+    url = (current.stdout or "").strip()
+    if current.returncode != 0 or not url:
+        return False
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or "@" not in parts.netloc:
+        return False
+    if forge.parse_remote_url(url) is None:
+        return False
+    clean = urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
+    run(
+        ["git", "-C", repo_path, "remote", "set-url", remote, clean],
+        check=True,
+        capture=True,
+    )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +366,9 @@ def _ssh_available() -> bool:
 def build_git_url(namespace: str, repo: str) -> tuple[str, str]:
     """Build a single Git URL, trying SSH first with HTTPS fallback.
 
-    Returns (real_url, display_url) where display_url never contains tokens.
+    Returns (real_url, display_url); neither contains a token. Over HTTPS
+    the token reaches git through ``proc.run``, which authenticates every git
+    command that inherits the environment (``forge.git_auth_env``).
     Prefer ``clone()`` for fetching feature code; this is kept for callers that
     need a single URL string (release/install/upgrade/unlock).
     """
@@ -273,12 +377,15 @@ def build_git_url(namespace: str, repo: str) -> tuple[str, str]:
         return url, url
 
     if forge.token():
-        click.secho("  SSH not available — using HTTPS with token.", fg="yellow")
+        click.secho(
+            "  SSH not available, using HTTPS authenticated with the forge token.",
+            fg="yellow",
+        )
         return https_url(namespace, repo)
 
     click.secho(
-        f"  SSH not available and no {forge.token_env_name()} found "
-        "— using HTTPS (read-only).",
+        f"  SSH not available and no {forge.token_env_name()} found, "
+        "using HTTPS (read-only).",
         fg="yellow",
     )
     return https_url(namespace, repo)

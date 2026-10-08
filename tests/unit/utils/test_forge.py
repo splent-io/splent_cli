@@ -162,11 +162,11 @@ def test_token_hint_names_the_variable_that_fits_the_forge(monkeypatch, forgejo)
     assert forge.token_env_name() == "GITHUB_TOKEN"
 
 
-def test_https_url_hides_the_token_from_the_display_form(monkeypatch):
+def test_https_url_never_carries_the_token(monkeypatch):
+    """git stores the clone URL in .git/config, so the token stays out of it."""
     monkeypatch.setenv("SPLENT_FORGE_TOKEN", "s3cret")
     real, display = forge.https_url("splent-io", "x")
-    assert real == "https://s3cret@github.com/splent-io/x.git"
-    assert "s3cret" not in display
+    assert real == display == "https://github.com/splent-io/x.git"
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,11 @@ somewhere else (github.com included) with:
     SPLENT_FORGE_KIND=forgejo              # autodetected from the host
     SPLENT_FORGE_TOKEN=...                 # falls back to GITHUB_TOKEN
 
+The token never goes into a URL. git stores the URL it clones from as
+``remote.origin.url``, so a tokened URL left the secret in every cached
+``.git/config`` and on every command line. :func:`git_auth_env` hands it to
+git per command instead, as a host-scoped ``http.extraHeader``.
+
 ``kind`` matters because Forgejo's API is Gitea-compatible rather than
 GitHub-compatible: it is close enough to share call sites but differs in a few
 concrete places (the tag-ref path is plural, raw file content has no vendor
@@ -26,8 +31,10 @@ media type, pagination carries no Link header). Callers branch on
 :func:`is_github` at exactly those points instead of guessing from the host.
 """
 
+import base64
 import os
 import re
+from typing import Mapping
 
 GITHUB_HOST = "github.com"
 GITHUB_API = "https://api.github.com"
@@ -151,12 +158,90 @@ def ssh_url(namespace: str, repo: str) -> str:
 
 
 def https_url(namespace: str, repo: str) -> tuple[str, str]:
-    """Return ``(real_url, display_url)``. ``display_url`` never carries a token."""
-    display = f"https://{host()}/{namespace}/{repo}.git"
+    """Return ``(real_url, display_url)``, both the same credential-free URL.
+
+    The pair is kept for the callers that unpack it. Neither value carries
+    the token any more: git authenticates through :func:`git_auth_env`.
+    """
+    url = f"https://{host()}/{namespace}/{repo}.git"
+    return url, url
+
+
+# ---------------------------------------------------------------------------
+# Credentials for git over HTTPS
+# ---------------------------------------------------------------------------
+
+
+def _basic_credential() -> str | None:
+    """``base64(user:token)`` for HTTP Basic, or ``None`` without a token.
+
+    GitHub and Gitea-compatible forges both read the token from the password
+    half and ignore the user name, so ``x-access-token`` stands in when no
+    forge user is configured.
+    """
     tok = token()
-    if tok:
-        return f"https://{tok}@{host()}/{namespace}/{repo}.git", display
-    return display, display
+    if not tok:
+        return None
+    raw = f"{user() or 'x-access-token'}:{tok}"
+    return base64.b64encode(raw.encode()).decode()
+
+
+def git_auth_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Environment entries that authenticate git to the forge, or ``{}``.
+
+    They set ``http.https://<host>/.extraHeader`` through git's
+    ``GIT_CONFIG_COUNT``/``GIT_CONFIG_KEY_n``/``GIT_CONFIG_VALUE_n`` variables,
+    so the token reaches git for this one process only: it is not written to
+    ``.git/config``, it does not appear in the command line, and git sends it
+    to the forge host and nowhere else. Entries already present in ``base``
+    (``os.environ`` by default) are kept and the new one is appended after
+    them; when ``base`` already sets this header, nothing is added.
+    """
+    credential = _basic_credential()
+    if not credential:
+        return {}
+    base = os.environ if base is None else base
+    try:
+        index = int(base.get("GIT_CONFIG_COUNT") or 0)
+    except ValueError:
+        index = 0
+    key = f"http.https://{host()}/.extraHeader"
+    for i in range(index):
+        if (base.get(f"GIT_CONFIG_KEY_{i}") or "").lower() == key.lower():
+            return {}
+    return {
+        "GIT_CONFIG_COUNT": str(index + 1),
+        f"GIT_CONFIG_KEY_{index}": key,
+        f"GIT_CONFIG_VALUE_{index}": f"Authorization: Basic {credential}",
+    }
+
+
+_URL_USERINFO_RE = re.compile(r"(https?://)[^/\s@]+@", re.IGNORECASE)
+
+
+def redact_credentials(text: str) -> str:
+    """``text`` with every forge secret and any ``https://<cred>@`` masked.
+
+    Masks the token whichever variable holds it (``forge.token()``,
+    ``SPLENT_FORGE_TOKEN`` and ``GITHUB_TOKEN``), its Basic form, and the
+    userinfo of any http(s) URL, so a credential from another source is
+    hidden too.
+    """
+    if not text:
+        return text
+    secrets = {
+        value
+        for value in (
+            token(),
+            os.getenv("SPLENT_FORGE_TOKEN"),
+            os.getenv("GITHUB_TOKEN"),
+            _basic_credential(),
+        )
+        if value
+    }
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "***")
+    return _URL_USERINFO_RE.sub(r"\1***@", text)
 
 
 # ---------------------------------------------------------------------------

@@ -40,3 +40,20 @@ def test_an_existing_ssh_command_is_respected(monkeypatch):
 def test_the_rest_of_the_environment_survives(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "sentinel")
     assert _non_interactive_env()["GITHUB_TOKEN"] == "sentinel"
+
+
+def test_it_carries_the_forge_credential_without_a_url(monkeypatch):
+    """HTTPS candidates are authenticated through GIT_CONFIG_*, not the URL."""
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.setenv("SPLENT_FORGE_TOKEN", "tok")
+    env = _non_interactive_env()
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+
+
+def test_it_adds_no_credential_without_a_token(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    assert "GIT_CONFIG_COUNT" not in _non_interactive_env()

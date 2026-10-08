@@ -4,8 +4,8 @@ Hardened behaviors covered first:
   * The SSH probe (`ssh -T git@github.com`) result is memoized for the lifetime
     of the process: it runs AT MOST ONCE across many build_git_url calls.
   * SSH available -> ssh url (real == display).
-  * SSH unavailable + GITHUB_TOKEN -> https with token in real_url, while the
-    display_url NEVER leaks the token.
+  * SSH unavailable + GITHUB_TOKEN -> plain https; the token reaches git per
+    command (forge.git_auth_env), never through either URL.
   * SSH unavailable + no token -> plain https (real == display, no token).
 
 The module `import subprocess` directly, so we patch git_url.subprocess.run.
@@ -139,19 +139,18 @@ class TestSshAvailable:
 
 
 # --------------------------------------------------------------------------- #
-# Branch: SSH unavailable + GITHUB_TOKEN -> https with token (hidden in display)
+# Branch: SSH unavailable + GITHUB_TOKEN -> https, token kept out of the URL
 # --------------------------------------------------------------------------- #
 class TestHttpsWithToken:
-    def test_token_used_in_real_url_only(self, monkeypatch):
+    def test_token_never_in_either_url(self, monkeypatch):
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_TOKEN123")
         monkeypatch.setattr(
             git_url.subprocess, "run", lambda *a, **k: _fake_ssh_failure()
         )
         real, display = git_url.build_git_url("acme", "widgets")
-        assert real == "https://ghp_TOKEN123@github.com/acme/widgets.git"
-        assert display == "https://github.com/acme/widgets.git"
-        # The token must never appear in the display URL.
-        assert "ghp_TOKEN123" not in display
+        # git would store a tokened URL in .git/config; the credential goes
+        # through forge.git_auth_env() instead.
+        assert real == display == "https://github.com/acme/widgets.git"
 
 
 # --------------------------------------------------------------------------- #

@@ -45,6 +45,7 @@ import click
 import tomllib
 
 from splent_cli.services import context
+from splent_cli.utils import forge
 from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.git_url import https_url, namespace_spellings
 from splent_cli.utils.proc import run
@@ -112,7 +113,8 @@ def _git_candidates(
 
     The entry carries the Python namespace (``splent_io``) while the repo
     lives under the hosting org (``splent-io``); both are tried, as written
-    first. The display form never contains the token.
+    first. Neither form contains the token: pip runs git with the forge
+    credential in its environment (see ``_pip_install``).
     """
     candidates = []
     for spelling in namespace_spellings(namespace):
@@ -124,16 +126,24 @@ def _git_candidates(
 
 
 def _redacted(text: str) -> str:
-    """Never echo the token back, whatever pip decided to print."""
-    token = os.getenv("GITHUB_TOKEN")
-    return text.replace(token, "***") if token else text
+    """Never echo a credential back, whatever pip decided to print.
+
+    Masks the forge token whichever variable holds it (SPLENT_FORGE_TOKEN or
+    GITHUB_TOKEN) and the userinfo of any https URL.
+    """
+    return forge.redact_credentials(text)
 
 
 def _pip_install(spec: str) -> tuple[bool, str]:
+    # pip clones a git+https requirement with the environment it inherits, so
+    # the forge credential travels there (GIT_CONFIG_* entries) and never in
+    # the requirement URL, which pip may print.
+    auth = forge.git_auth_env()
     result = run(
         [sys.executable, "-m", "pip", "install", "--no-cache-dir", spec],
         check=False,
         capture=True,
+        env={**os.environ, **auth} if auth else None,
     )
     output = (result.stderr or result.stdout or "").strip()
     return result.returncode == 0, output
