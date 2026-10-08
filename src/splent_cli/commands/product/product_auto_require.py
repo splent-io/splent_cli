@@ -6,11 +6,11 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.commands.uvl.uvl_utils import (
     read_splent_app as _read_splent_app,
     load_pyproject as _load_pyproject,
     resolve_uvl_path as _resolve_uvl_path,
-    get_feature_deps as _get_feature_deps,
     normalize_feature_name as _normalize_feature_name,
     list_all_features_from_uvl as _list_all_features_from_uvl,
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
@@ -108,6 +108,30 @@ def _dep_spec_from_meta(
     return pkg
 
 
+def _declared_names(data: dict) -> dict[str, str]:
+    """Map each declared feature's short name to the list that declares it.
+
+    All three lists count, pinned or not. A required feature already declared
+    in features_dev or features_prod must not be added to the base list too:
+    pre-flight rejects the same feature in two lists as a duplicate.
+    """
+    splent = data.get("tool", {}).get("splent", {})
+    lists = {"features": read_features_from_data(data)}
+    for key in ("features_dev", "features_prod"):
+        raw = splent.get(key)
+        lists[key] = (
+            [e for e in raw if isinstance(e, str) and e.strip()]
+            if isinstance(raw, list)
+            else []
+        )
+
+    declared: dict[str, str] = {}
+    for key, entries in lists.items():
+        for entry in entries:
+            declared.setdefault(_normalize_feature_name(entry), key)
+    return declared
+
+
 # -------------------------
 # Patch pyproject.toml (surgical update)
 # -------------------------
@@ -144,8 +168,9 @@ def product_complete(pyproject, default_org, yes, dry_run):
     universe, root_name = _list_all_features_from_uvl(local_uvl)
     universe_set = set(universe)
 
-    # current selection from pyproject
-    deps = _get_feature_deps(data)
+    # current selection from pyproject: the one product:validate checks, the
+    # base list plus the list of the current environment (dev when unset)
+    deps = read_features_from_data(data, context.resolve_env())
     selected_names = {_normalize_feature_name(d) for d in deps}
     selected_names.add(root_name)  # root always selected
 
@@ -172,11 +197,16 @@ def product_complete(pyproject, default_org, yes, dry_run):
         click.echo()
         return
 
+    # A missing feature already declared in another list is not added again.
+    declared = _declared_names(data)
+    declared_elsewhere = [f for f in missing_names if f in declared]
+    addable = [f for f in missing_names if f not in declared]
+
     # map missing feature names -> dep specs using UVL metadata
     meta = _parse_feature_metadata_from_uvl_text(uvl_text)
 
     to_add_specs = []
-    for fname in missing_names:
+    for fname in addable:
         spec = _dep_spec_from_meta(fname, meta, default_org=default_org)
         to_add_specs.append(spec)
 
@@ -185,6 +215,19 @@ def product_complete(pyproject, default_org, yes, dry_run):
     for f in missing_names:
         click.echo(f"- {f}")
     click.echo()
+
+    for f in declared_elsewhere:
+        click.secho(
+            f"Not added: {f} is already declared in {declared[f]}.", fg="yellow"
+        )
+    if declared_elsewhere:
+        click.echo()
+
+    if not to_add_specs:
+        click.echo("No changes needed (entries already present).")
+        click.echo()
+        return
+
     click.echo("Will add to pyproject [tool.splent].features")
     for s in to_add_specs:
         click.echo(f"- {s}")
@@ -216,14 +259,17 @@ def product_complete(pyproject, default_org, yes, dry_run):
     )
 
     current_data = load_toml(pyproject_path, what="pyproject.toml")
-    current_features = _get_feature_deps(current_data)
+    current_features = read_features_from_data(current_data)
 
-    existing = set(current_features)
+    # Compared by short name across all three lists, so a pinned entry and
+    # an unversioned spec of the same feature never both land.
+    existing = set(_declared_names(current_data))
     new_features = list(current_features)
     for spec in to_add_specs:
-        if spec not in existing:
+        name = _normalize_feature_name(spec)
+        if name not in existing:
             new_features.append(spec)
-            existing.add(spec)
+            existing.add(name)
 
     # If nothing changes (already present), say so
     if new_features == current_features:

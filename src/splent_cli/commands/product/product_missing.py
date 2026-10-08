@@ -4,11 +4,11 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.commands.uvl.uvl_utils import (
     read_splent_app as _read_splent_app,
     load_pyproject as _load_pyproject,
     resolve_uvl_path as _resolve_uvl_path,
-    get_feature_deps as _get_feature_deps,
     normalize_feature_name as _normalize_feature_name,
     list_all_features_from_uvl as _list_all_features_from_uvl,
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
@@ -38,8 +38,9 @@ def product_missing(pyproject, fail):
     # universe + root
     universe, root_name = _list_all_features_from_uvl(local_uvl)
 
-    # selection from pyproject
-    deps = _get_feature_deps(data)
+    # selection from pyproject: the one product:validate checks, the base list
+    # plus the list of the current environment (dev when SPLENT_ENV is unset)
+    deps = read_features_from_data(data, context.resolve_env())
     selected = {_normalize_feature_name(d) for d in deps}
     selected.add(root_name)  # always selected
 

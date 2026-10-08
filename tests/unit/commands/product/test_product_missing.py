@@ -79,3 +79,71 @@ class TestFailFlag:
 
         assert result.exit_code == 0
         assert "no missing dependencies" in result.output
+
+
+def _setup_lists(product_workspace, monkeypatch, *, base, dev=(), prod=()):
+    uvl = product_workspace / "model.uvl"
+    uvl.write_text(UVL)
+
+    def arr(items):
+        return "[" + ", ".join(f'"{i}"' for i in items) + "]"
+
+    (product_workspace / "test_app" / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+        f"[tool.splent]\nfeatures = {arr(base)}\n"
+        f"features_dev = {arr(dev)}\nfeatures_prod = {arr(prod)}\n"
+    )
+    monkeypatch.setattr(pm, "_resolve_uvl_path", lambda ws, app, data: str(uvl))
+    monkeypatch.setattr(
+        pm, "_list_all_features_from_uvl", lambda path: (["Root", "a", "b"], "Root")
+    )
+
+
+class TestEnvironmentLists:
+    """The selection is the one product:validate checks: base plus the
+    features_<SPLENT_ENV> list, dev when SPLENT_ENV is unset."""
+
+    def test_missing_counts_features_dev(self, runner, product_workspace, monkeypatch):
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        _setup_lists(
+            product_workspace,
+            monkeypatch,
+            base=["splent-io/splent_feature_a"],
+            dev=["splent-io/splent_feature_b@v1.0.0"],
+        )
+
+        result = runner.invoke(pm.product_missing, ["--fail"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert "no missing dependencies" in result.output
+
+    def test_missing_counts_features_prod_under_prod(
+        self, runner, product_workspace, monkeypatch
+    ):
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        _setup_lists(
+            product_workspace,
+            monkeypatch,
+            base=["splent-io/splent_feature_a"],
+            prod=["splent-io/splent_feature_b@v1.0.0"],
+        )
+
+        result = runner.invoke(pm.product_missing, ["--fail"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+
+    def test_dev_selection_does_not_borrow_the_prod_list(
+        self, runner, product_workspace, monkeypatch
+    ):
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        _setup_lists(
+            product_workspace,
+            monkeypatch,
+            base=["splent-io/splent_feature_a"],
+            prod=["splent-io/splent_feature_b@v1.0.0"],
+        )
+
+        result = runner.invoke(pm.product_missing, ["--fail"])
+
+        assert result.exit_code == 2
+        assert "a requires b" in result.output

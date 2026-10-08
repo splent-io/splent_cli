@@ -230,10 +230,11 @@ def test_duplicate_features_fail_before_checkers(env, tmp_path):
     mcompat.assert_not_called()
 
 
-def test_build_mode_checks_feature_readiness(env):
-    """build_mode=True runs the extra feature-readiness phase.
+def test_build_mode_with_no_prod_features_passes(env):
+    """With a clean SAT/contract and no prod features, build mode passes.
 
-    With a clean SAT/contract and no prod features, build mode still passes.
+    Phase 3 has nothing to check here; TestFeatureReadiness below covers each
+    of its branches.
     """
     run_preflight = _import_preflight()
 
@@ -243,3 +244,240 @@ def test_build_mode_checks_feature_readiness(env):
     ):
         # No features_prod in pyproject -> _check_features_ready returns True.
         assert run_preflight(interactive=False, build_mode=True) is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 checks the selection of the environment being built.
+# ---------------------------------------------------------------------------
+
+# base and prodfeat cannot go together, so the prod selection (base plus
+# features_prod) is unsatisfiable while the dev one (base plus features_dev)
+# is fine. The model is read by the real SAT check, with flamapy.
+_ENV_UVL = """features
+    Root
+        optional
+            base
+            devfeat
+            prodfeat
+
+constraints
+    !(base & prodfeat)
+"""
+
+
+@pytest.fixture
+def env_lists(tmp_path, monkeypatch):
+    product_dir = tmp_path / "test_app"
+    (product_dir / "uvl").mkdir(parents=True)
+    (product_dir / "uvl" / "model.uvl").write_text(_ENV_UVL)
+    (product_dir / "pyproject.toml").write_text(
+        "[tool.splent]\n"
+        'features = ["splent-io/splent_feature_base@v1.0.0"]\n'
+        'features_dev = ["splent-io/splent_feature_devfeat@v1.0.0"]\n'
+        'features_prod = ["splent-io/splent_feature_prodfeat@v1.0.0"]\n'
+        "[tool.splent.uvl]\n"
+        'file = "model.uvl"\n'
+    )
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", "test_app")
+    return tmp_path
+
+
+READY = "splent_cli.services.preflight._check_features_ready"
+
+
+class TestSatCheckFollowsTheTargetEnvironment:
+    def test_build_mode_checks_the_prod_selection(self, env_lists, monkeypatch):
+        # A dev workspace: SPLENT_ENV says dev, the image is built from prod.
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        run_preflight = _import_preflight()
+
+        with patch(COMPAT, return_value=([], [], [])), patch(READY, return_value=True):
+            assert run_preflight(interactive=False, build_mode=True) is False
+
+    def test_explicit_dev_checks_the_dev_selection(self, env_lists, monkeypatch):
+        # A SPLENT_ENV=prod left behind by a deploy, then derive --dev.
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        run_preflight = _import_preflight()
+
+        with patch(COMPAT, return_value=([], [], [])):
+            assert run_preflight(interactive=False, env="dev") is True
+
+    def test_explicit_prod_checks_the_prod_selection(self, env_lists, monkeypatch):
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        run_preflight = _import_preflight()
+
+        with patch(COMPAT, return_value=([], [], [])):
+            assert run_preflight(interactive=False, env="prod") is False
+
+    def test_splent_env_is_left_as_it_was(self, env_lists, monkeypatch):
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        run_preflight = _import_preflight()
+
+        with patch(COMPAT, return_value=([], [], [])), patch(READY, return_value=True):
+            run_preflight(interactive=False, build_mode=True)
+
+        import os
+
+        assert os.environ["SPLENT_ENV"] == "dev"
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: feature readiness, one test per branch.
+# ---------------------------------------------------------------------------
+
+PYPI = "splent_cli.services.preflight._check_pypi_exists"
+TAG = "splent_cli.services.preflight._check_tag_exists"
+
+
+def _prod_features(tmp_path, *entries):
+    feats = ", ".join(f'"{e}"' for e in entries)
+    (tmp_path / "test_app" / "pyproject.toml").write_text(
+        f"[tool.splent]\nfeatures = []\nfeatures_prod = [{feats}]\n"
+    )
+
+
+def _run_build_preflight(cli_runner=None):
+    import click
+    from click.testing import CliRunner
+
+    run_preflight = _import_preflight()
+
+    @click.command()
+    def cmd():
+        raise SystemExit(0 if run_preflight(interactive=True, build_mode=True) else 2)
+
+    return (cli_runner or CliRunner(mix_stderr=False)).invoke(cmd)
+
+
+class TestFeatureReadiness:
+    def test_build_mode_refuses_unversioned_prod_feature(self, env, tmp_path):
+        _prod_features(tmp_path, "splent-io/splent_feature_mail")
+
+        with (
+            patch(SAT, return_value=(True, [], None, None)),
+            patch(COMPAT, return_value=([], [], [])),
+            patch(PYPI) as pypi,
+            patch(TAG) as tag,
+        ):
+            res = _run_build_preflight()
+
+        assert res.exit_code == 2, res.output
+        assert "mail: no version" in res.output
+        pypi.assert_not_called()
+        tag.assert_not_called()
+
+    def test_build_mode_accepts_tag_fallback_with_warning(self, env, tmp_path):
+        _prod_features(tmp_path, "splent-io/splent_feature_mail@v1.2.0")
+
+        with (
+            patch(SAT, return_value=(True, [], None, None)),
+            patch(COMPAT, return_value=([], [], [])),
+            patch(PYPI, return_value=False),
+            patch(TAG, return_value=True) as tag,
+        ):
+            res = _run_build_preflight()
+
+        assert res.exit_code == 0, res.output
+        tag.assert_called_once_with("splent-io", "splent_feature_mail", "v1.2.0")
+        assert "not on PyPI, the image will install its git tag v1.2.0" in res.output
+        assert "all 1 feature(s) versioned and on PyPI or tagged" in res.output
+
+    def test_build_mode_refuses_feature_on_neither_channel(self, env, tmp_path):
+        _prod_features(tmp_path, "splent-io/splent_feature_mail@v1.2.0")
+
+        with (
+            patch(SAT, return_value=(True, [], None, None)),
+            patch(COMPAT, return_value=([], [], [])),
+            patch(PYPI, return_value=False),
+            patch(TAG, return_value=False),
+        ):
+            res = _run_build_preflight()
+
+        assert res.exit_code == 2, res.output
+        assert "@v1.2.0 is on neither channel" in res.output
+
+    def test_build_mode_accepts_feature_on_pypi(self, env, tmp_path):
+        _prod_features(tmp_path, "splent-io/splent_feature_mail@v1.2.0")
+
+        with (
+            patch(SAT, return_value=(True, [], None, None)),
+            patch(COMPAT, return_value=([], [], [])),
+            patch(PYPI, return_value=True),
+            patch(TAG) as tag,
+        ):
+            res = _run_build_preflight()
+
+        assert res.exit_code == 0, res.output
+        tag.assert_not_called()
+        assert "versioned and on PyPI" in res.output
+
+    def test_dev_preflight_skips_readiness(self, env, tmp_path):
+        _prod_features(tmp_path, "splent-io/splent_feature_mail")
+        run_preflight = _import_preflight()
+
+        with (
+            patch(SAT, return_value=(True, [], None, None)),
+            patch(COMPAT, return_value=([], [], [])),
+            patch(READY) as ready,
+        ):
+            assert run_preflight(interactive=False) is True
+
+        ready.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# The tag probe is bounded and a stalled transport is not the final answer.
+# ---------------------------------------------------------------------------
+
+
+class TestTagProbe:
+    def test_tag_probe_is_bounded(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import splent_cli.utils.proc as proc
+        from splent_cli.services.preflight import _check_tag_exists
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs.get("timeout")))
+            return SimpleNamespace(returncode=0, stdout="abc\trefs/tags/v1\n")
+
+        monkeypatch.setattr(proc, "run", fake_run)
+
+        assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is True
+        assert calls
+        for _, timeout in calls:
+            assert timeout is not None and timeout <= 20
+
+    def test_a_stalled_transport_moves_on_to_the_next(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import splent_cli.utils.proc as proc
+        from splent_cli.services.preflight import _check_tag_exists
+
+        urls = []
+
+        def fake_run(cmd, **kwargs):
+            url = cmd[3]
+            urls.append(url)
+            if url.startswith("https://"):
+                return SimpleNamespace(returncode=0, stdout="abc\trefs/tags/v1\n")
+            raise proc.CommandTimeout("git", kwargs.get("timeout"))
+
+        monkeypatch.setattr(proc, "run", fake_run)
+
+        assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is True
+        assert any(u.startswith("https://") for u in urls)
+
+    def test_every_transport_stalled_is_not_tagged(self, monkeypatch):
+        import splent_cli.utils.proc as proc
+        from splent_cli.services.preflight import _check_tag_exists
+
+        def fake_run(cmd, **kwargs):
+            raise proc.CommandTimeout("git", kwargs.get("timeout"))
+
+        monkeypatch.setattr(proc, "run", fake_run)
+
+        assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is False

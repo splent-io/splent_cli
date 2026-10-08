@@ -5,6 +5,7 @@ Returns True if all checks pass, False otherwise.
 """
 
 import os
+from contextlib import contextmanager
 
 import click
 
@@ -31,6 +32,10 @@ def _check_pypi_exists(package: str, version: str) -> bool:
         return False
 
 
+# Seconds one ``git ls-remote`` may take before the probe gives up on it.
+TAG_PROBE_TIMEOUT = 20
+
+
 def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     """Is the pinned version tagged on the hosting side?
 
@@ -46,17 +51,23 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     of them.
     """
     from splent_cli.utils.git_url import _non_interactive_env, namespace_spellings
-    from splent_cli.utils.proc import run
+    from splent_cli.utils.proc import CommandTimeout, run
 
     for spelling in namespace_spellings(namespace):
         https_real, _ = forge.https_url(spelling, repo)
         for url in (forge.ssh_url(spelling, repo), https_real):
-            result = run(
-                ["git", "ls-remote", "--tags", url, f"refs/tags/{tag}"],
-                check=False,
-                capture=True,
-                env=_non_interactive_env(),
-            )
+            try:
+                result = run(
+                    ["git", "ls-remote", "--tags", url, f"refs/tags/{tag}"],
+                    check=False,
+                    capture=True,
+                    env=_non_interactive_env(),
+                    timeout=TAG_PROBE_TIMEOUT,
+                )
+            except CommandTimeout:
+                # A stalled forge must not hang the build. Treat it as a
+                # transport that could not reach the repo.
+                continue
             if result.returncode != 0:
                 # This transport could not reach the repo, so try the next
                 # one before writing the spelling off.
@@ -156,7 +167,30 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
     return False
 
 
-def run_preflight(*, interactive: bool = True, build_mode: bool = False) -> bool:
+@contextmanager
+def _splent_env(env: str):
+    """Set SPLENT_ENV to *env* for the duration of the block, then restore it.
+
+    product:validate's SAT check picks the feature list from SPLENT_ENV, and
+    pre-flight has to check the list of the environment being derived or
+    built, which is not always the one SPLENT_ENV names: a dev workspace
+    building the production image, or a SPLENT_ENV=prod left by a deploy
+    followed by derive --dev.
+    """
+    previous = os.environ.get("SPLENT_ENV")
+    os.environ["SPLENT_ENV"] = env
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SPLENT_ENV", None)
+        else:
+            os.environ["SPLENT_ENV"] = previous
+
+
+def run_preflight(
+    *, interactive: bool = True, build_mode: bool = False, env: str | None = None
+) -> bool:
     """
     Run product:validate as pre-flight check.
 
@@ -167,9 +201,17 @@ def run_preflight(*, interactive: bool = True, build_mode: bool = False) -> bool
     build_mode : bool
         When True, additionally checks that all prod features are versioned
         and available (for product:build / product:deploy).
+    env : str, optional
+        The environment whose feature selection the SAT check validates
+        (base list plus ``features_<env>``). Defaults to ``"prod"`` in build
+        mode, since the image is built from the prod list, and to ``"dev"``
+        otherwise.
 
     Returns True if all checks pass.
     """
+    if env is None:
+        env = "prod" if build_mode else "dev"
+
     workspace = str(context.workspace())
     product = context.require_app()
     product_dir = os.path.join(workspace, product)
@@ -247,7 +289,10 @@ def run_preflight(*, interactive: bool = True, build_mode: bool = False) -> bool
 
     # Phase 1: SAT
     try:
-        sat_ok, selected, _, _ = _run_sat_check(workspace, app_name, data, None, False)
+        with _splent_env(env):
+            sat_ok, selected, _, _ = _run_sat_check(
+                workspace, app_name, data, None, False
+            )
     except Exception as exc:
         # A crash in the SAT checker is NOT a clean "not satisfiable" result —
         # surface it so a broken checker is never reported as a normal failure.
@@ -288,7 +333,7 @@ def run_preflight(*, interactive: bool = True, build_mode: bool = False) -> bool
             if interactive:
                 if warnings:
                     click.echo(
-                        f"  contract no conflicts — {len(warnings)} warning(s), "
+                        f"  contract no conflicts, {len(warnings)} warning(s), "
                         "run 'splent product:validate' to review"
                     )
                 else:

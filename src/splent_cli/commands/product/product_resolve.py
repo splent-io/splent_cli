@@ -52,7 +52,24 @@ def _feature_env_tag(entry: str, dev_set: set[str], prod_set: set[str]) -> str:
     is_flag=True,
     help="Skip confirmation prompts (e.g. when deleting cache folders with --force).",
 )
-def product_sync(ctx, force, yes):
+@click.option(
+    "--dev",
+    "mode",
+    flag_value="dev",
+    help="Resolve the base list plus features_dev.",
+)
+@click.option(
+    "--prod",
+    "mode",
+    flag_value="prod",
+    help="Resolve the base list plus features_prod.",
+)
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Exit with code 1 when any feature could not be synced.",
+)
+def product_sync(ctx, force, yes, mode=None, strict=False):
     workspace = str(context.workspace())
     product = context.require_app()
 
@@ -69,7 +86,11 @@ def product_sync(ctx, force, yes):
         click.secho(f"   File: {pyproject_path}", fg="red", dim=True)
         raise SystemExit(1)
 
-    env = os.getenv("SPLENT_ENV")
+    # The list of the mode being resolved. Without a flag, SPLENT_ENV, and dev
+    # when that is unset: on a first derive there is no docker/.env yet, and
+    # reading "no environment" as "base list only" deleted the features_dev
+    # links as stale.
+    env = mode or context.resolve_env()
     features = read_features_from_data(data, env)
 
     if not features:
@@ -94,6 +115,10 @@ def product_sync(ctx, force, yes):
     click.echo(f"  {product}")
     click.echo()
 
+    # Every feature that could not be linked. The loop goes on so the rest
+    # are linked and every failure is listed, and the count decides the exit.
+    failed = 0
+
     # ── Editable features ──────────────────────────────────
     click.secho(f"  Editable features ({len(local_features)})", bold=True)
     if not local_features:
@@ -117,6 +142,7 @@ def product_sync(ctx, force, yes):
                 label = click.style(f"  {short:<{max_w}}", fg="red")
                 tag = click.style("  not found", fg="red", dim=True)
                 click.echo(f"  {marker}{label}{tag}")
+                failed += 1
                 continue
 
             _create_symlink(feature_root, product_features_dir, link_path)
@@ -165,6 +191,7 @@ def product_sync(ctx, force, yes):
                         label = click.style(f"  {short:<{max_w_r}}", fg="red")
                         ver = click.style(f"  {version}", fg="red", dim=True)
                         click.echo(f"  {marker}{label}{ver}  clone failed")
+                        failed += 1
                         continue
 
             _create_symlink(cache_dir, product_features_dir, link_path)
@@ -206,8 +233,19 @@ def product_sync(ctx, force, yes):
             )
 
     total = len(local_features) + len(remote_features)
-    click.secho(f"  Synced {total} features.", fg="green", bold=True)
+    if not failed:
+        click.secho(f"  Synced {total} features.", fg="green", bold=True)
+        click.echo()
+        return
+
+    click.secho(
+        f"  {total - failed} of {total} features synced, {failed} failed.",
+        fg="red",
+        bold=True,
+    )
     click.echo()
+    if strict:
+        raise SystemExit(1)
 
 
 def _clean_stale_symlinks(features_dir: str, declared: list[str]) -> None:
