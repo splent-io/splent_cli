@@ -1,6 +1,8 @@
 import os
 import subprocess
 import tomllib
+from urllib.parse import urlsplit, urlunsplit
+
 import click
 import requests
 from splent_cli.services import context, compose
@@ -61,8 +63,45 @@ def _git_out(path: str, *args) -> subprocess.CompletedProcess:
 # =====================================================================
 # GIT → ensure main branch editable
 # =====================================================================
+def _require_own_repo(path: str) -> None:
+    """Refuse *path* unless it is the top of a git repository of its own.
+
+    ``git -C`` on a directory without ``.git`` walks up and acts on whatever
+    repository encloses it (a workspace versioned in its own repo, say), and
+    every step below would then rewrite that repository's origin and branch.
+    """
+    r = _git_out(path, "rev-parse", "--show-toplevel")
+    top = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if not top or os.path.realpath(top) != os.path.realpath(path):
+        raise click.ClickException(
+            f"{path} is not a git repository of its own, so its remote and "
+            "branch were left alone. Move it aside and run the command again."
+        )
+
+
+def _url_namespace(url: str) -> str:
+    """The owner part of a git remote URL (``alice`` in ``.../alice/repo.git``)."""
+    parts = url.rstrip("/").removesuffix(".git").replace(":", "/").split("/")
+    return parts[-2] if len(parts) >= 2 else ""
+
+
+def _without_userinfo(url: str) -> str:
+    """*url* with any ``user:token@`` dropped, for printing.
+
+    Checkouts made by older CLIs may keep the forge token in an HTTPS origin.
+    SSH and scp-style URLs are returned as they are.
+    """
+    parts = urlsplit(url)
+    if not parts.scheme or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
+
+
 def ensure_git_main(path: str, ns_git: str, name: str):
+    from splent_cli.utils.feature_utils import normalize_namespace
     from splent_cli.utils.git_url import build_git_url
+
+    _require_own_repo(path)
 
     # build_git_url() resolves the host and transport through the forge module,
     # so rewriting origin here is also what repoints a checkout cloned from a
@@ -70,6 +109,20 @@ def ensure_git_main(path: str, ns_git: str, name: str):
     remote_url, _ = build_git_url(ns_git, name)
     r = _git_out(path, "remote", "get-url", "origin")
     if r.returncode == 0:
+        old_url = (r.stdout or "").strip()
+        old_ns = _url_namespace(old_url)
+        if old_ns and normalize_namespace(old_ns).lower() != (
+            normalize_namespace(ns_git).lower()
+        ):
+            # A fork, most likely. Repointing is what unlock does, but the
+            # user should know the old remote is no longer origin.
+            click.secho(
+                f"    origin pointed at {_without_userinfo(old_url)} and now "
+                f"points at {_without_userinfo(remote_url)}. Add the old one "
+                "back with 'git remote add' "
+                "if you still need it.",
+                fg="yellow",
+            )
         _git_check(path, "remote", "set-url", "origin", remote_url)
     else:
         _git_check(path, "remote", "add", "origin", remote_url)
@@ -82,7 +135,19 @@ def ensure_git_main(path: str, ns_git: str, name: str):
         path, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"
     )
 
-    _git_check(path, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
+    # Snapshots and fresh clones are shallow (depth 1). A shallow history
+    # cannot be released from, so fetch the whole of it.
+    shallow = _git_out(path, "rev-parse", "--is-shallow-repository")
+    if (shallow.stdout or "").strip() == "true":
+        _git_check(
+            path,
+            "fetch",
+            "--unshallow",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+        )
+    else:
+        _git_check(path, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
 
     r = _git_out(path, "branch", "--list", "main")
     if not r.stdout.strip():
@@ -398,8 +463,12 @@ def feature_edit(feature_name, edit_all, force):
             raise SystemExit(1)
 
         click.echo()
-        _edit_one(workspace, product_path, pyproject_path, match, force=force)
+        converted = _edit_one(
+            workspace, product_path, pyproject_path, match, force=force
+        )
         click.echo()
+        if not converted:
+            raise SystemExit(1)
         return
 
     # ── All features ──────────────────────────────────────────────────
@@ -444,3 +513,5 @@ def feature_edit(feature_name, edit_all, force):
         ctx.invoke(product_restart, env_dev=False, env_prod=False, full=False)
 
     click.echo()
+    if ok < len(versioned):
+        raise SystemExit(1)

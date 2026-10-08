@@ -13,6 +13,15 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+@pytest.fixture(autouse=True)
+def no_web_container(monkeypatch):
+    """No running web container, so hot_reinstall never runs the host's
+    docker (``docker compose ps``)."""
+    from splent_cli.services import compose
+
+    monkeypatch.setattr(compose, "find_main_container", lambda *a, **k: None)
+
+
 # ---------------------------------------------------------------------------
 # Missing pyproject.toml
 # ---------------------------------------------------------------------------
@@ -281,7 +290,14 @@ class TestNamespaceSpelling:
         lists = self._lists(pyproject)
         assert lists["features"] == ["splent-io/theme@v0.2.1"]
 
-    def test_replaces_entry_declared_in_another_list(self, runner, product_workspace):
+    def test_a_new_version_stays_in_the_list_it_was_declared_in(
+        self, runner, product_workspace
+    ):
+        """Without --dev or --prod a version bump keeps the feature's list.
+
+        It used to move a features_dev entry into features, so releasing a
+        dev-only feature shipped it in the production image.
+        """
         pyproject = self._write_pyproject(
             product_workspace, features=[], dev=["splent-io/theme@v0.1.0"]
         )
@@ -291,8 +307,23 @@ class TestNamespaceSpelling:
         assert result.exit_code == 0
 
         lists = self._lists(pyproject)
-        assert lists["features"] == ["splent-io/theme@v0.2.1"]
-        assert lists["features_dev"] == []
+        assert lists["features"] == []
+        assert lists["features_dev"] == ["splent-io/theme@v0.2.1"]
+
+    def test_a_flag_replaces_the_entry_declared_in_another_list(
+        self, runner, product_workspace
+    ):
+        pyproject = self._write_pyproject(
+            product_workspace, features=[], prod=["splent-io/theme@v0.1.0"]
+        )
+        self._setup_cache(product_workspace)
+
+        result = runner.invoke(feature_attach, ["splent_io/theme", "v0.2.1", "--dev"])
+        assert result.exit_code == 0
+
+        lists = self._lists(pyproject)
+        assert lists["features_prod"] == []
+        assert lists["features_dev"] == ["splent-io/theme@v0.2.1"]
 
     def test_a_product_with_no_entry_yet_keeps_what_was_typed(
         self, runner, product_workspace

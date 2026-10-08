@@ -1,7 +1,12 @@
 import os
 import click
 from splent_cli.services import context, compose, registry
-from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.feature_utils import (
+    editable_feature_dirs,
+    parse_feature_entry,
+    read_all_feature_entries,
+    workspace_feature_entries,
+)
 from splent_cli.utils.proc import run, require_docker
 from splent_cli.utils.io_utils import load_toml
 
@@ -20,15 +25,18 @@ def _get_required_features(feature_pyproject: str) -> list[str]:
     )
 
 
-def _get_product_feature_shorts(
-    workspace: str, product: str, env_name: str
-) -> set[str]:
-    """Return short names of all features currently in the product."""
+def _get_product_feature_shorts(workspace: str, product: str) -> set[str]:
+    """Return short names of all features currently in the product.
+
+    Every list counts (features, features_dev, features_prod): a dependency
+    declared for one environment is declared, and installing it again would
+    move it out of that list.
+    """
     py_path = os.path.join(workspace, product, "pyproject.toml")
     if not os.path.isfile(py_path):
         return set()
     data = load_toml(py_path, what=f"{product} pyproject.toml")
-    entries = read_features_from_data(data, env_name)
+    entries = read_all_feature_entries(data)
     shorts = set()
     for entry in entries:
         name = entry.split("/")[-1] if "/" in entry else entry
@@ -72,14 +80,86 @@ def _get_contract_env(feature_pyproject: str) -> str | None:
     return data.get("tool", {}).get("splent", {}).get("contract", {}).get("env")
 
 
-def _check_dependencies(workspace, product, env_name, feature_pyproject, short):
+def _check_dependencies(workspace, product, feature_pyproject):
     """Check if required features are present in the product. Returns list of missing."""
     required = _get_required_features(feature_pyproject)
     if not required:
         return []
-    installed = _get_product_feature_shorts(workspace, product, env_name)
+    installed = _get_product_feature_shorts(workspace, product)
     missing = [r for r in required if r not in installed]
     return missing
+
+
+def _dependency_namespace(workspace: str, feature_name: str) -> str:
+    """The forge namespace to install a missing dependency from.
+
+    A dependency is named by its short name only, so its namespace is not the
+    dependent's: a third-party feature requiring auth means the core auth.
+    The first of these that knows the feature wins: a declaration in a
+    product of the workspace, the cache, an editable copy at the workspace
+    root. Otherwise it is splent-io.
+
+    The namespace is returned as found, never hyphenated here: the clone
+    tries that spelling first and the hyphenated one after it, so an org
+    whose real name has underscores is still reached.
+    """
+    for entries in workspace_feature_entries(workspace).values():
+        for entry in entries:
+            _ns_fs, name, _ = parse_feature_entry(entry)
+            if name == feature_name:
+                base = entry.strip().partition("@")[0]
+                return base.split("/", 1)[0] if "/" in base else "splent-io"
+
+    cache = os.path.join(workspace, ".splent_cache", "features")
+    try:
+        namespaces = sorted(os.listdir(cache))
+    except OSError:
+        namespaces = []
+    for ns_fs in namespaces:
+        try:
+            leaves = os.listdir(os.path.join(cache, ns_fs))
+        except OSError:
+            continue
+        if any(leaf.split("@", 1)[0] == feature_name for leaf in leaves):
+            return ns_fs
+
+    for ns_fs, name, _path in editable_feature_dirs(workspace):
+        if name == feature_name:
+            return ns_fs
+
+    return "splent-io"
+
+
+def _install_dependencies(workspace, product, feature_pyproject, short):
+    """Offer to install the features *short* requires and the product lacks.
+
+    Declining, or a dependency that fails to install, stops the install.
+    """
+    missing = _check_dependencies(workspace, product, feature_pyproject)
+    if not missing:
+        return
+    click.echo()
+    click.secho(
+        f"  {short} requires features not installed in {product}:",
+        fg="yellow",
+    )
+    for m in missing:
+        click.echo(f"    - {m}")
+    click.echo()
+    if not click.confirm("  Install them first?", default=True):
+        click.secho("  Aborted.", fg="red")
+        raise SystemExit(1)
+    for m in missing:
+        click.echo()
+        dep_name = f"splent_feature_{m}"
+        dep_ns = _dependency_namespace(workspace, dep_name)
+        dep = run(
+            ["splent", "feature:install", f"{dep_ns}/{dep_name}"],
+            check=False,
+        )
+        if dep.returncode != 0:
+            click.secho(f"  Installing dependency {m} failed.", fg="red")
+            raise SystemExit(1)
 
 
 def _get_available_versions(namespace: str, repo: str, limit: int = 10) -> list[str]:
@@ -204,7 +284,11 @@ def feature_install(feature_identifier, env_scope, mode, version):
             version = versions[choice - 1]
             click.echo(click.style("  version  ", dim=True) + f"selected {version}")
 
-        # Clone to cache if not present
+        # Fetch exactly that version into the cache if it is not there. The
+        # clone runs in process with allow_default_branch=False, as
+        # feature:attach does: on its own, feature:clone falls back to the
+        # default branch when a tag does not exist, and that checkout would
+        # then be cached and pinned under the tag's name.
         cache_dir = os.path.join(
             workspace,
             ".splent_cache",
@@ -213,19 +297,29 @@ def feature_install(feature_identifier, env_scope, mode, version):
             f"{feature_name}@{version}",
         )
         if not os.path.isdir(cache_dir):
+            from splent_cli.commands.feature.feature_clone import feature_clone
+            from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+
             click.echo(click.style("  clone    ", dim=True) + f"{short}@{version}")
-            result = run(
-                [
-                    "splent",
-                    "feature:clone",
-                    f"{namespace_github}/{feature_name}@{version}",
-                ],
-                check=False,
-                capture=True,
+            outcome = feature_clone.callback(
+                full_name=f"{namespace_github}/{feature_name}@{version}",
+                allow_default_branch=False,
             )
-            if result.returncode != 0:
+            if outcome == CLONE_REF_NOT_FOUND:
                 click.secho(
-                    f"  Clone failed: {(result.stderr or '').strip()}",
+                    f"  {feature_name} has no version {version} on the forge, "
+                    "so nothing was installed.",
+                    fg="red",
+                )
+                click.echo(
+                    f"  Run 'splent feature:versions {feature_name}' to see the "
+                    "versions that exist."
+                )
+                raise SystemExit(1)
+            if not os.path.isdir(cache_dir):
+                click.secho(
+                    f"  {feature_name}@{version} could not be fetched, so nothing "
+                    "was installed.",
                     fg="red",
                 )
                 raise SystemExit(1)
@@ -250,34 +344,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
                         + f"contract declares env={contract_env} → features_{contract_env}"
                     )
 
-            missing = _check_dependencies(
-                workspace, product, env_name, feat_pyproject, short
-            )
-            if missing:
-                click.echo()
-                click.secho(
-                    f"  {short} requires features not installed in {product}:",
-                    fg="yellow",
-                )
-                for m in missing:
-                    click.echo(f"    - {m}")
-                click.echo()
-                if not click.confirm("  Install them first?", default=True):
-                    click.secho("  Aborted.", fg="red")
-                    raise SystemExit(1)
-                for m in missing:
-                    click.echo()
-                    dep = run(
-                        [
-                            "splent",
-                            "feature:install",
-                            f"{namespace_github}/splent_feature_{m}",
-                        ],
-                        check=False,
-                    )
-                    if dep.returncode != 0:
-                        click.secho(f"  Installing dependency {m} failed.", fg="red")
-                        raise SystemExit(1)
+            _install_dependencies(workspace, product, feat_pyproject, short)
 
         # Attach to product
         click.echo(click.style("  attach   ", dim=True) + f"{short}@{version}")
@@ -320,6 +387,26 @@ def feature_install(feature_identifier, env_scope, mode, version):
                 )
                 raise SystemExit(1)
 
+            # The clone is shallow and detached at the tag, which cannot be
+            # committed on or released from. Leave a working copy on main
+            # with its full history, as feature:unlock does.
+            from splent_cli.commands.feature import feature_unlock
+
+            try:
+                feature_unlock.ensure_git_main(
+                    feature_dir, namespace_github, feature_name
+                )
+            except click.ClickException as e:
+                click.secho(
+                    f"  Could not switch {short} to its main branch.", fg="yellow"
+                )
+                click.secho(f"  {e.format_message()}", dim=True)
+                click.secho(
+                    "  The working copy stays at the release it was cloned "
+                    "from. Check out main before you commit or release.",
+                    fg="yellow",
+                )
+
         # Check contract env and dependencies before adding
         feat_pyproject = _find_feature_pyproject(
             workspace, feature_name, namespace_fs, None
@@ -335,34 +422,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
                         + f"contract declares env={contract_env} → features_{contract_env}"
                     )
 
-            missing = _check_dependencies(
-                workspace, product, env_name, feat_pyproject, short
-            )
-            if missing:
-                click.echo()
-                click.secho(
-                    f"  {short} requires features not installed in {product}:",
-                    fg="yellow",
-                )
-                for m in missing:
-                    click.echo(f"    - {m}")
-                click.echo()
-                if not click.confirm("  Install them first?", default=True):
-                    click.secho("  Aborted.", fg="red")
-                    raise SystemExit(1)
-                for m in missing:
-                    click.echo()
-                    dep = run(
-                        [
-                            "splent",
-                            "feature:install",
-                            f"{namespace_github}/splent_feature_{m}",
-                        ],
-                        check=False,
-                    )
-                    if dep.returncode != 0:
-                        click.secho(f"  Installing dependency {m} failed.", fg="red")
-                        raise SystemExit(1)
+            _install_dependencies(workspace, product, feat_pyproject, short)
 
         # Add to product
         click.echo(click.style("  add      ", dim=True) + f"{short}")

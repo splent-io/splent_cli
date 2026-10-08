@@ -24,6 +24,8 @@ Usage from any CLI command:
     advance_state(product_path, product, key, to="migrated", **feature_info)
 """
 
+import os
+
 import click
 
 from splent_cli.utils.feature_utils import normalize_namespace
@@ -62,7 +64,11 @@ def state_rank(state: str | None) -> int:
 REQUIRED_MIN_STATE: dict[str, str | None] = {
     "declared": None,  # feature:add / feature:attach
     "installed": "declared",  # pip install
-    "migrated": "installed",  # db:upgrade / db:migrate
+    # A feature added to a running product is pip-installed in the web
+    # container without the manifest ever recording 'installed', and a
+    # successful db:upgrade proves the package imports, so 'declared' is
+    # enough to record applied migrations.
+    "migrated": "declared",  # db:upgrade / db:migrate
     "active": "migrated",  # Flask startup
     "disabled": "installed",  # can disable if at least installed
 }
@@ -74,7 +80,10 @@ BLOCKED_STATES: dict[str, set[str]] = {
     "feature:remove": {"migrated", "active"},  # must rollback first
     "feature:detach": {"migrated", "active"},  # must rollback first
     "feature:unlock": {"migrated", "active"},  # must rollback first
-    "feature:upgrade": {"migrated", "active"},  # the new version has its own migrations
+    # Only applied migrations block an upgrade, as for feature:remove. Every
+    # feature of a started product is 'active', whether or not it ever had a
+    # migration, so blocking on 'active' blocked every upgrade.
+    "feature:upgrade": {"migrated"},
     "feature:rename": {"migrated", "active"},  # must rollback first
     "db:migrate": set(),  # needs "installed" min (handled by require_state)
     "db:upgrade": set(),  # needs "installed" min
@@ -149,6 +158,53 @@ def require_state(
     return current
 
 
+# Targets advance_state may also move a feature back to (rollback, disable).
+_REGRESSION_TARGETS = ("declared", "installed", "disabled")
+
+
+def _ships_migrations(
+    product_path: str, namespace: str, name: str, version: str | None
+) -> bool:
+    """True if the feature linked into the product has a migrations/ directory.
+
+    The package is looked up through the product's own link,
+    ``features/<ns>/<name>[@<version>]/src/<ns>/<name>``. When it cannot be
+    found the answer is True, so a requirement on 'migrated' is kept rather
+    than skipped.
+    """
+    ns = normalize_namespace(namespace)
+    leaf = f"{name}@{version}" if version else name
+    package = os.path.join(product_path, "features", ns, leaf, "src", ns, name)
+    if not os.path.isdir(package):
+        return True
+    return os.path.isdir(os.path.join(package, "migrations"))
+
+
+def _meets_min_state(
+    product_path: str,
+    current: str | None,
+    to: str,
+    namespace: str,
+    name: str,
+    version: str | None,
+) -> bool:
+    """Whether *current* allows moving forward to *to* (REQUIRED_MIN_STATE).
+
+    An untracked feature counts as 'declared': every caller reads it from the
+    product's pyproject. A requirement on 'migrated' is met by a feature that
+    ships no migrations, since there is nothing to migrate.
+    """
+    min_state = REQUIRED_MIN_STATE.get(to)
+    if min_state is None:
+        return True
+    effective = current if current is not None else "declared"
+    if state_rank(effective) >= state_rank(min_state):
+        return True
+    if min_state == "migrated":
+        return not _ships_migrations(product_path, namespace, name, version)
+    return False
+
+
 def advance_state(
     product_path: str,
     product_name: str,
@@ -159,17 +215,30 @@ def advance_state(
     name: str,
     version: str | None = None,
     mode: str | None = None,
-) -> None:
+) -> bool:
     """Advance a feature to a new lifecycle state in the manifest.
 
-    Only advances forward — will not regress state unless explicitly
-    moving to "declared" (rollback) or "disabled".
+    Only advances forward, and only from the state REQUIRED_MIN_STATE asks
+    for: 'active' needs 'migrated' (or a feature without migrations),
+    'disabled' needs 'installed'. It will not regress state unless explicitly
+    moving to "declared" or "installed" (rollback) or "disabled".
 
     Args:
         to: Target state.
         Other args: passed through to set_feature_state().
+
+    Returns:
+        True if the manifest was written, False if the move was refused.
     """
     current = get_feature_state(product_path, key)
+
+    forward = current is None or state_rank(to) > state_rank(current)
+    if not forward and to not in _REGRESSION_TARGETS:
+        return False
+    if forward and not _meets_min_state(
+        product_path, current, to, namespace, name, version
+    ):
+        return False
 
     # Determine mode from existing entry if not provided
     if mode is None:
@@ -177,22 +246,17 @@ def advance_state(
         entry = manifest.get("features", {}).get(key, {})
         mode = entry.get("mode", "pinned" if version else "editable")
 
-    # Only advance forward (higher rank), or allow explicit regression for rollback/disable
-    if (
-        to in ("declared", "installed", "disabled")
-        or current is None
-        or state_rank(to) > state_rank(current)
-    ):
-        set_feature_state(
-            product_path,
-            product_name,
-            key,
-            to,
-            namespace=namespace,
-            name=name,
-            version=version,
-            mode=mode,
-        )
+    set_feature_state(
+        product_path,
+        product_name,
+        key,
+        to,
+        namespace=namespace,
+        name=name,
+        version=version,
+        mode=mode,
+    )
+    return True
 
 
 def resolve_feature_key_from_entry(entry: str) -> tuple[str, str, str, str | None]:

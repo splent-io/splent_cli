@@ -12,8 +12,10 @@ from splent_cli.utils.feature_utils import (
     find_feature_entries,
     normalize_namespace,
     prune_feature_links,
+    read_all_feature_entries,
     read_feature_list,
-    read_features_from_data,
+    read_project_name,
+    set_feature_distribution,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import atomic_write, load_toml
@@ -47,13 +49,19 @@ def _latest_remote_version(org: str, repo: str, token: str | None) -> str | None
 
 
 def _read_features(pyproject_path: Path) -> list[dict]:
-    """Return list of {name, version, ns_github, ns_fs} from the product's pyproject."""
+    """Return list of {name, version, ns_github, ns_fs} from the product's pyproject.
+
+    Every list counts (features, features_dev, features_prod): a pin used only
+    in one environment is still a pin to keep current. A feature declared in
+    more than one list is listed once; _update_pyproject moves all of them.
+    """
     if not pyproject_path.exists():
         return []
     with open(pyproject_path, "rb") as f:
         data = tomllib.load(f)
-    refs = read_features_from_data(data)
+    refs = read_all_feature_entries(data)
     result = []
+    seen: set[tuple[str, str]] = set()
     for ref in refs:
         if "/" in ref:
             ns_part, rest = ref.split("/", 1)
@@ -72,6 +80,9 @@ def _read_features(pyproject_path: Path) -> list[dict]:
             name, version = rest.split("@", 1)
         else:
             name, version = rest, None
+        if (ns_fs, name) in seen:
+            continue
+        seen.add((ns_fs, name))
         result.append(
             {
                 "name": name,
@@ -83,8 +94,14 @@ def _read_features(pyproject_path: Path) -> list[dict]:
     return result
 
 
-def _update_pyproject(pyproject_path: Path, ns_fs: str, name: str, new_ver: str):
+def _update_pyproject(
+    pyproject_path: Path, ns_fs: str, name: str, new_ver: str, cache_root: Path
+):
     """Move every declaration of the feature to *new_ver*, in place.
+
+    The PyPI name the new version is published under is recorded in the same
+    write, as feature:attach does, so the production image installs the
+    right distribution and no stale name is left behind.
 
     The entry is rewritten where it is declared, with the namespace spelled
     the way it already is. This used to be a text replace that spelled the
@@ -98,6 +115,8 @@ def _update_pyproject(pyproject_path: Path, ns_fs: str, name: str, new_ver: str)
         entries = read_feature_list(data, key)
         entries[entries.index(entry)] = f"{base}@{new_ver}"
         write_features_to_data(data, entries, key=key)
+    distribution = read_project_name(str(cache_root / ns_fs / f"{name}@{new_ver}"))
+    set_feature_distribution(data, name, distribution)
     atomic_write(pyproject_path, tomli_w.dumps(data))
 
 
@@ -176,8 +195,8 @@ def feature_upgrade(feature_ref, yes):
         name = feature_ref.split("/", 1)[1] if "/" in feature_ref else feature_ref
         features = [f for f in features if f["name"] == name]
         if not features:
-            click.secho(f"⚠️  '{name}' not declared in this product.", fg="yellow")
-            return
+            click.secho(f"  '{name}' is not declared in this product.", fg="red")
+            raise SystemExit(1)
 
     # ── Resolve latest remote version for each feature ────────────────────────
     click.echo()
@@ -247,17 +266,23 @@ def feature_upgrade(feature_ref, yes):
     from splent_cli.utils.lifecycle import require_state
     from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
+    # Upgrades that did not go through. They make the command exit 1, so
+    # scripts and feature:outdated --upgrade do not count them as done.
+    failed: list[str] = []
     for u in upgrades:
         # Guard: cannot upgrade a feature with applied migrations
         key = feature_key(u["ns_fs"], u["name"], u["version"])
         try:
             require_state(str(product_path), key, command="feature:upgrade")
         except SystemExit:
+            failed.append(u["name"])
             continue
 
         try:
             _clone_if_missing(u["ns_fs"], u["name"], u["latest"], cache_root)
-            _update_pyproject(pyproject_path, u["ns_fs"], u["name"], u["latest"])
+            _update_pyproject(
+                pyproject_path, u["ns_fs"], u["name"], u["latest"], cache_root
+            )
             _update_symlink(
                 product_path, u["ns_fs"], u["name"], u["latest"], cache_root
             )
@@ -277,12 +302,25 @@ def feature_upgrade(feature_ref, yes):
             click.secho(f"  ✔  {u['ns_fs']}/{u['name']} → {u['latest']}", fg="green")
         except Exception as e:
             click.secho(f"  ✖  {u['ns_fs']}/{u['name']}: {e}", fg="red")
+            failed.append(u["name"])
 
     click.echo()
-    click.secho(
-        "  Done. Run 'splent product:resolve' to reinstall pip dependencies.",
-        fg="cyan",
-    )
+    if failed:
+        click.secho(
+            f"  {len(failed)} upgrade(s) did not go through ({', '.join(failed)}).",
+            fg="red",
+        )
+        if len(failed) < len(upgrades):
+            click.secho(
+                "  Run 'splent product:resolve' to reinstall pip dependencies "
+                "for the others.",
+                fg="cyan",
+            )
+    else:
+        click.secho(
+            "  Done. Run 'splent product:resolve' to reinstall pip dependencies.",
+            fg="cyan",
+        )
     click.echo()
 
     if not token:
@@ -290,6 +328,9 @@ def feature_upgrade(feature_ref, yes):
             f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
         )
         click.echo()
+
+    if failed:
+        raise SystemExit(1)
 
 
 cli_command = feature_upgrade

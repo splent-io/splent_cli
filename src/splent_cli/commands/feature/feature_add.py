@@ -41,7 +41,8 @@ def feature_add(full_name, env_scope):
     The feature name must be in the format <namespace>/<feature_name>.
 
     \b
-    By default, adds to [tool.splent].features (all environments).
+    By default, adds to [tool.splent].features (all environments), or keeps
+    the list(s) the feature is already declared in.
     Use --dev or --prod to add to features_dev or features_prod.
 
     \b
@@ -102,7 +103,6 @@ def feature_add(full_name, env_scope):
         f"{product_namespace_spelling(data, org_safe, namespace)}/{feature_name}"
     )
 
-    features_key = f"features_{env_scope}" if env_scope else "features"
     short = feature_name.replace("splent_feature_", "")
 
     product_path = os.path.join(workspace, product)
@@ -110,15 +110,25 @@ def feature_add(full_name, env_scope):
     # Every previous declaration of this feature, wherever it lives and however
     # its namespace is spelled (splent-io and splent_io are the same namespace).
     declared = find_feature_entries(data, feature_name, namespace=org_safe)
-    stale = [pair for pair in declared if pair != (features_key, full_name)]
 
-    if declared and not stale:
-        click.echo(f"  {short} already in {features_key}.")
+    # --dev, --prod or the contract's env decide when given. Otherwise the
+    # feature keeps the list(s) it is already declared in, so unlocking a
+    # dev-only feature keeps it dev-only; a new one goes to features.
+    if env_scope:
+        target_keys = [f"features_{env_scope}"]
+    else:
+        target_keys = list(dict.fromkeys(key for key, _ in declared)) or ["features"]
+    wanted = [(key, full_name) for key in target_keys]
+    stale = [pair for pair in declared if pair not in wanted]
+    where = ", ".join(target_keys)
+
+    if sorted(declared) == sorted(wanted):
+        click.echo(f"  {short} already in {where}.")
         return
 
     # Drop the stale declarations (other list, pinned version, other spelling of
     # the namespace) together with what each one created, so the feature ends up
-    # declared exactly once and with a single symlink.
+    # declared once per list and with a single symlink.
     for stale_key, stale_entry in stale:
         _, stale_name, stale_version = parse_feature_entry(stale_entry)
         remove_feature_link(product_path, org_safe, stale_name, stale_version)
@@ -128,13 +138,14 @@ def feature_add(full_name, env_scope):
         click.echo(click.style(f"  replacing {stale_entry} in {stale_key}", dim=True))
 
     drop_feature_entries(data, feature_name, namespace=org_safe)
-    features = read_feature_list(data, features_key)
-    features.append(full_name)
-    write_features_to_data(data, features, key=features_key)
+    for key in target_keys:
+        features = read_feature_list(data, key)
+        features.append(full_name)
+        write_features_to_data(data, features, key=key)
     atomic_write(pyproject_path, tomli_w.dumps(data))
 
     scope_label = f" ({env_scope} only)" if env_scope else ""
-    click.echo(f"  {short} added to {features_key}{scope_label}")
+    click.echo(f"  {short} added to {where}{scope_label}")
 
     # ── Create symlink ────────────────────────────────────────────────
     product_features_dir = os.path.join(workspace, product, "features", org_safe)

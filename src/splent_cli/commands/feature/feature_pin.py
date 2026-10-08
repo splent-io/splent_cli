@@ -13,17 +13,25 @@ import re
 
 import click
 import tomli_w
+from packaging.version import InvalidVersion, Version
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     parse_feature_entry,
+    read_project_name,
+    set_feature_distribution,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml, atomic_write
 
 
 def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
-    """Find the highest semver tag for *feature_name* in the cache directory."""
+    """Find the highest semver tag for *feature_name* in the cache directory.
+
+    Ordered as versions, so v1.10.0 beats v1.9.0 and a final release beats
+    its own pre-release (v1.2.3 over v1.2.3-rc1). Folders whose suffix is not
+    a version (a branch checkout, say) are ignored.
+    """
     if not os.path.isdir(cache_base):
         return None
 
@@ -32,17 +40,18 @@ def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
     for entry in os.listdir(cache_base):
         if entry.startswith(prefix):
             tag = entry[len(prefix) :]
-            m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", tag)
-            if m:
-                versions.append(
-                    (int(m.group(1)), int(m.group(2)), int(m.group(3)), tag)
-                )
+            if not re.match(r"v?\d+\.\d+\.\d+", tag):
+                continue
+            try:
+                versions.append((Version(tag.removeprefix("v")), tag))
+            except InvalidVersion:
+                continue
 
     if not versions:
         return None
 
     versions.sort(reverse=True)
-    return versions[0][3]  # tag string of highest version
+    return versions[0][1]  # tag string of highest version
 
 
 @click.command(
@@ -109,6 +118,14 @@ def feature_pin(dry_run):
             ns_raw = entry.split("/", 1)[0] if "/" in entry else "splent-io"
             new_entry = f"{ns_raw}/{name}@{latest}"
             updated.append(new_entry)
+
+            # The PyPI name this version was published under, recorded in the
+            # same write as the pin, as feature:attach does.
+            set_feature_distribution(
+                data,
+                name,
+                read_project_name(os.path.join(cache_base, f"{name}@{latest}")),
+            )
 
             short = name.removeprefix("splent_feature_")
             click.secho(f"  ✓  {short:<20} → {latest}", fg="green")

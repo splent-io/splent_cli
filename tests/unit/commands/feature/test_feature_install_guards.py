@@ -393,3 +393,366 @@ class TestHappyPath:
         assert result.exit_code != 0
         assert "SPLENT_APP" in result.output
         assert "Traceback" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# Dependencies (contract.requires.features) and contract env scoping
+# ---------------------------------------------------------------------------
+
+
+def _feature_pyproject(fdir, requires=(), contract_env=None):
+    text = f'[project]\nname = "{fdir.name}"\nversion = "1.0.0"\n\n'
+    text += "[tool.splent.contract]\n"
+    if contract_env:
+        text += f'env = "{contract_env}"\n'
+    text += "\n[tool.splent.contract.requires]\n"
+    text += "features = [" + ", ".join(f'"{r}"' for r in requires) + "]\n"
+    (fdir / "pyproject.toml").write_text(text)
+
+
+def _product(workspace, body="features = []\n"):
+    product = workspace / "test_app"
+    product.mkdir(exist_ok=True)
+    (product / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n\n[tool.splent]\n' + body
+    )
+
+
+def _recording_run(calls):
+    def fake_run(cmd, *a, **k):
+        calls.append(list(cmd))
+        return _ok()
+
+    return fake_run
+
+
+def _installs(calls):
+    return [c for c in calls if c[:2] == ["splent", "feature:install"]]
+
+
+class TestDependencies:
+    def test_missing_dependency_triggers_recursive_install(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), requires=["auth"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "requires features not installed" in result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "splent-io/splent_feature_auth"]
+        ]
+        # The dependency goes first, the feature itself after.
+        adds = [i for i, c in enumerate(calls) if "feature:add" in c]
+        assert calls.index(_installs(calls)[0]) < adds[0]
+
+    def test_declining_dependency_aborts_exit_1(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), requires=["auth"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="n\n",
+            )
+
+        assert result.exit_code == 1
+        assert "Aborted." in result.output
+        assert _installs(calls) == []
+        assert not any("feature:add" in c for c in calls)
+
+    def test_a_failed_dependency_install_aborts(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), requires=["auth"])
+
+        def fake_run(cmd, *a, **k):
+            if cmd[:2] == ["splent", "feature:install"]:
+                return _fail()
+            return _ok()
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run", side_effect=fake_run
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 1
+        assert "Installing dependency auth failed" in result.output
+
+    @pytest.mark.parametrize("key", ["features", "features_dev", "features_prod"])
+    def test_a_dependency_in_any_list_is_not_missing(self, env, key):
+        """SPLENT_ENV=dev must not make a features_prod declaration missing."""
+        _product(env, f'{key} = ["splent-io/splent_feature_auth@v1.0.0"]\n')
+        _feature_pyproject(_make_editable_feature(env), requires=["auth"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install, ["splent-io/splent_feature_nginx", "--editable"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "requires features not installed" not in result.output
+        assert _installs(calls) == []
+
+    def test_a_dependency_of_a_third_party_feature_defaults_to_splent_io(self, env):
+        """drorganvidez/fake_users requiring auth means the core auth."""
+        _product(env)
+        _feature_pyproject(
+            _make_editable_feature(env, "splent_feature_fake_users"),
+            requires=["auth"],
+        )
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["drorganvidez/splent_feature_fake_users", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "splent-io/splent_feature_auth"]
+        ]
+
+    def test_a_dependency_namespace_comes_from_the_cache(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), requires=["notes"])
+        cached = env / ".splent_cache" / "features" / "drorganvidez"
+        (cached / "splent_feature_notes@v1.0.0").mkdir(parents=True)
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "drorganvidez/splent_feature_notes"]
+        ]
+
+    def test_a_dependency_namespace_comes_from_another_product(self, env):
+        _product(env)
+        other = env / "other_app"
+        other.mkdir()
+        (other / "pyproject.toml").write_text(
+            '[project]\nname = "other_app"\nversion = "1.0.0"\n\n[tool.splent]\n'
+            'features = ["drorganvidez/splent_feature_notes@v1.0.0"]\n'
+        )
+        _feature_pyproject(_make_editable_feature(env), requires=["notes"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "drorganvidez/splent_feature_notes"]
+        ]
+
+    def test_a_dependency_namespace_keeps_the_declared_spelling(self, env):
+        """An org whose name has underscores must not be hyphenated: the clone
+        tries the spelling as given, then the hyphenated one."""
+        _product(env)
+        other = env / "other_app"
+        other.mkdir()
+        (other / "pyproject.toml").write_text(
+            '[project]\nname = "other_app"\nversion = "1.0.0"\n\n[tool.splent]\n'
+            'features = ["my_org/splent_feature_notes@v1.0.0"]\n'
+        )
+        _feature_pyproject(_make_editable_feature(env), requires=["notes"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "my_org/splent_feature_notes"]
+        ]
+
+    def test_a_cached_dependency_namespace_is_not_hyphenated(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), requires=["notes"])
+        cached = env / ".splent_cache" / "features" / "my_org"
+        (cached / "splent_feature_notes@v1.0.0").mkdir(parents=True)
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        assert _installs(calls) == [
+            ["splent", "feature:install", "my_org/splent_feature_notes"]
+        ]
+
+    def test_pinned_mode_checks_dependencies_before_attaching(self, env):
+        _product(env)
+        cache_dir = (
+            env
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / "splent_feature_nginx@v1.0.0"
+        )
+        cache_dir.mkdir(parents=True)
+        _feature_pyproject(cache_dir, requires=["auth"])
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--pinned", "--version", "v1.0.0"],
+                input="y\n",
+            )
+
+        assert result.exit_code == 0, result.output
+        installs = _installs(calls)
+        assert installs == [
+            ["splent", "feature:install", "splent-io/splent_feature_auth"]
+        ]
+        attach = [c for c in calls if "feature:attach" in c][0]
+        assert calls.index(installs[0]) < calls.index(attach)
+
+
+class TestContractEnv:
+    def test_contract_env_dev_passes_dev_flag(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), contract_env="dev")
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install, ["splent-io/splent_feature_nginx", "--editable"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert [
+            "splent",
+            "feature:add",
+            "splent-io/splent_feature_nginx",
+            "--dev",
+        ] in calls
+
+    def test_contract_env_prod_passes_prod_flag_to_attach(self, env):
+        _product(env)
+        cache_dir = (
+            env
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / "splent_feature_nginx@v1.0.0"
+        )
+        cache_dir.mkdir(parents=True)
+        _feature_pyproject(cache_dir, contract_env="prod")
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--pinned", "--version", "v1.0.0"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert [
+            "splent",
+            "feature:attach",
+            "splent-io/splent_feature_nginx",
+            "v1.0.0",
+            "--prod",
+        ] in calls
+
+    def test_an_explicit_flag_beats_the_contract(self, env):
+        _product(env)
+        _feature_pyproject(_make_editable_feature(env), contract_env="dev")
+        calls = []
+
+        runner = CliRunner(mix_stderr=False)
+        with patch(
+            "splent_cli.commands.feature.feature_install.run",
+            side_effect=_recording_run(calls),
+        ):
+            result = runner.invoke(
+                feature_install,
+                ["splent-io/splent_feature_nginx", "--editable", "--prod"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert [
+            "splent",
+            "feature:add",
+            "splent-io/splent_feature_nginx",
+            "--prod",
+        ] in calls

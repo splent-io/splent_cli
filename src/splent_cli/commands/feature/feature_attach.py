@@ -19,6 +19,19 @@ from splent_cli.utils.io_utils import load_toml, atomic_write
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
 
+def _target_lists(env_scope, declared):
+    """The lists the feature is declared in once attached.
+
+    --dev, --prod or the contract's env decide when given. Otherwise the
+    feature keeps the list(s) it is already declared in, so a new version of
+    a dev-only feature stays dev-only; a feature not declared yet goes to
+    ``features``.
+    """
+    if env_scope:
+        return [f"features_{env_scope}"]
+    return list(dict.fromkeys(key for key, _ in declared)) or ["features"]
+
+
 @click.command(
     "feature:attach",
     short_help="Register a cached versioned feature in the active product.",
@@ -41,9 +54,9 @@ def feature_attach(feature_identifier, version, env_scope):
     """
     Attach a cached feature version to the current product.
 
-    - Requires the feature to already be in the local cache.
-      If not, run: splent feature:clone <namespace>/<feature>@<version>
-    - Updates pyproject.toml referencing feature@version.
+    - Fetches that version into the local cache if it is not there yet.
+    - Updates pyproject.toml referencing feature@version. Without --dev or
+      --prod (or a contract env), a feature already declared keeps its list.
     - Creates/updates the versioned symlink in features/<namespace>/.
     - Reinstalls the feature in the web container for hot reload.
     """
@@ -135,19 +148,20 @@ def feature_attach(feature_identifier, version, env_scope):
     spelling = product_namespace_spelling(data, namespace_fs, namespace)
     full_name = f"{spelling}/{feature_name}@{version}"
 
-    features_key = f"features_{env_scope}" if env_scope else "features"
-
     # Every previous declaration of this feature, wherever it lives and however
     # its namespace is spelled (splent-io and splent_io are the same namespace).
     declared = find_feature_entries(data, feature_name, namespace=namespace_fs)
-    stale = [pair for pair in declared if pair != (features_key, full_name)]
+    target_keys = _target_lists(env_scope, declared)
+    wanted = [(key, full_name) for key in target_keys]
+    stale = [pair for pair in declared if pair not in wanted]
+    where = ", ".join(target_keys)
 
-    if declared and not stale:
-        click.echo(f"  {short}@{version} already in {features_key}.")
+    if sorted(declared) == sorted(wanted):
+        click.echo(f"  {short}@{version} already in {where}.")
     else:
         # Drop the stale declarations (other list, other version, other spelling
         # of the namespace) together with what each one created, so the feature
-        # ends up declared exactly once and with a single symlink.
+        # ends up declared once per list and with a single symlink.
         for stale_key, stale_entry in stale:
             _, stale_name, stale_version = parse_feature_entry(stale_entry)
             remove_feature_link(product_path, namespace_fs, stale_name, stale_version)
@@ -161,11 +175,17 @@ def feature_attach(feature_identifier, version, env_scope):
             )
 
         drop_feature_entries(data, feature_name, namespace=namespace_fs)
-        features = read_feature_list(data, features_key)
-        features.append(full_name)
-        write_features_to_data(data, features, key=features_key)
+        for key in target_keys:
+            features = read_feature_list(data, key)
+            features.append(full_name)
+            write_features_to_data(data, features, key=key)
         atomic_write(pyproject_path, tomli_w.dumps(data))
-        scope_label = f" ({env_scope} only)" if env_scope else ""
+        if env_scope:
+            scope_label = f" ({env_scope} only)"
+        elif target_keys != ["features"]:
+            scope_label = f" (kept in {where})"
+        else:
+            scope_label = ""
         click.echo(f"  {short}@{version} attached{scope_label}")
 
     # ── PyPI name, when it is not the feature's own ──────────────────
