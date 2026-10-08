@@ -93,9 +93,15 @@ def _scan_feature_imports(
     python_imports: set[str] = set()
     template_deps: set[str] = set()
 
+    # A feature directory without src/ (an interrupted clone, say) has no
+    # code to scan; the command reports it as skipped instead of crashing.
+    src_root = os.path.join(feature_path, "src")
+    if not os.path.isdir(src_root):
+        return python_imports, template_deps
+
     src_dir = None
-    for org_dir in os.listdir(os.path.join(feature_path, "src")):
-        candidate = os.path.join(feature_path, "src", org_dir, feature_name)
+    for org_dir in os.listdir(src_root):
+        candidate = os.path.join(src_root, org_dir, feature_name)
         if os.path.isdir(candidate):
             src_dir = candidate
             break
@@ -250,6 +256,13 @@ def check_deps():
             click.echo(
                 click.style(f"  {short}", bold=True)
                 + click.style("  (not in cache, skipped)", fg="bright_black")
+            )
+            continue
+
+        if not os.path.isdir(os.path.join(fpath, "src")):
+            click.echo(
+                click.style(f"  {short}", bold=True)
+                + click.style("  (no src/, skipped)", fg="bright_black")
             )
             continue
 

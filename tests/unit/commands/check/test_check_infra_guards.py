@@ -278,3 +278,289 @@ class TestHappyPaths:
         assert "8080" in result.stdout
         assert "feat_a/web" in result.stdout
         assert "test_app/web" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Unreadable files and failed docker queries are never a green report
+# ---------------------------------------------------------------------------
+
+
+def _section_run(configs=None, *, ps=None, networks=None, config_error=None):
+    """A fake ``subprocess.run`` that answers per docker command.
+
+    ``configs`` maps a substring of the compose file path to the dict that
+    ``docker compose config`` returns for it; ``config_error`` maps one to the
+    stderr of a failed read. ``ps`` and ``networks`` are the stdout of
+    ``docker ps`` and ``docker network ls``, or an exception / ``(rc, stderr)``
+    tuple to make that query fail.
+    """
+    configs = configs or {}
+    config_error = config_error or {}
+
+    def _answer(cmd, value):
+        if isinstance(value, BaseException):
+            raise value
+        if isinstance(value, tuple):
+            return subprocess.CompletedProcess(
+                cmd, value[0], stdout="", stderr=value[1]
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout=value or "", stderr="")
+
+    def fake_run(cmd, **kwargs):
+        if "config" in cmd:
+            path = cmd[cmd.index("-f") + 1]
+            for key, err in config_error.items():
+                if key in path:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=err)
+            for key, cfg in configs.items():
+                if key in path:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout=json.dumps(cfg), stderr=""
+                    )
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"services": {}}), stderr=""
+            )
+        if cmd[:2] == ["docker", "ps"]:
+            return _answer(cmd, ps)
+        if cmd[:3] == ["docker", "network", "ls"]:
+            return _answer(cmd, networks)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    return fake_run
+
+
+def _invoke(runner, fake_run):
+    with patch(
+        "splent_cli.commands.check.check_infra.subprocess.run",
+        side_effect=fake_run,
+    ):
+        return runner.invoke(check_infra, [])
+
+
+def _with_feature(tmp_path, name="feat_a", compose="services: {}\n"):
+    feat_docker = tmp_path / name / "docker"
+    feat_docker.mkdir(parents=True)
+    (feat_docker / "docker-compose.yml").write_text(compose)
+    return feat_docker
+
+
+class TestUnreadableComposeAndDocker:
+    def test_unreadable_compose_file_is_a_fail_not_a_green_report(
+        self, tmp_path, monkeypatch, runner
+    ):
+        """A compose file compose cannot read is one FAIL naming the file and
+        compose's error, not a skipped file and 'All checks passed'."""
+        _make_product(tmp_path, monkeypatch, features=["splent_io/feat_a"])
+        _with_feature(tmp_path)
+        port = {"services": {"redis": {"ports": [{"published": "6379"}]}}}
+        result = _invoke(
+            runner,
+            _section_run(
+                {"test_app": port},
+                config_error={
+                    "feat_a": "required variable FEAT_A_HOST_PORT is missing a value"
+                },
+            ),
+        )
+
+        assert result.exit_code == 1
+        _no_traceback(result.output)
+        out = result.stdout
+        cf = str(tmp_path / "feat_a" / "docker" / "docker-compose.yml")
+        expected = (
+            f"[FAIL] feat_a: docker compose could not read {cf}: "
+            "required variable FEAT_A_HOST_PORT is missing a value"
+        )
+        assert expected in out
+        # Reported once, not once per section that reads compose files.
+        assert out.count("docker compose could not read") == 1
+        assert "checks passed" not in out
+
+    def test_nothing_read_never_says_no_port_conflicts(
+        self, tmp_path, monkeypatch, runner
+    ):
+        """docker missing: every compose file is unreadable, so no section may
+        claim it found nothing wrong in files it never read."""
+        _make_product(tmp_path, monkeypatch)
+        with patch(
+            "splent_cli.commands.check.check_infra.subprocess.run",
+            side_effect=FileNotFoundError,
+        ):
+            result = runner.invoke(check_infra, [])
+
+        assert result.exit_code == 1
+        out = result.stdout
+        assert "docker compose could not read" in out
+        assert "command not found" in out
+        assert "No port conflicts" not in out
+        assert "No conflicts with running containers" not in out
+        assert "No service name collisions" not in out
+        assert "No volume name conflicts" not in out
+        assert "checks passed" not in out
+
+    def test_failed_docker_ps_is_a_warning_not_ok(self, tmp_path, monkeypatch, runner):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {"services": {"web": {"ports": [{"published": "8000"}]}}}
+        result = _invoke(
+            runner,
+            _section_run(
+                {"test_app": cfg},
+                ps=(1, "Cannot connect to the Docker daemon"),
+            ),
+        )
+        out = result.stdout
+        assert result.exit_code == 0
+        assert (
+            "[WARN] Could not query docker for running containers: "
+            "Cannot connect to the Docker daemon"
+        ) in out
+        assert "No conflicts with running containers" not in out
+
+    def test_failed_network_ls_is_a_warning_not_a_missing_network(
+        self, tmp_path, monkeypatch, runner
+    ):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {
+            "services": {},
+            "networks": {"default": {"external": True, "name": "test_app_net"}},
+        }
+        result = _invoke(
+            runner,
+            _section_run({"test_app": cfg}, networks=(1, "permission denied")),
+        )
+        out = result.stdout
+        assert result.exit_code == 0
+        assert ("[WARN] Could not query docker for networks: permission denied") in out
+        assert "does not exist" not in out
+
+
+# ---------------------------------------------------------------------------
+# Every section, pinned at command level
+# ---------------------------------------------------------------------------
+
+
+class TestSections:
+    def test_missing_external_network_fails_with_create_hint(
+        self, tmp_path, monkeypatch, runner
+    ):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {
+            "services": {},
+            "networks": {
+                "splent_network": {"external": True, "name": "test_app_net"},
+                "other": {"external": True, "name": "present_net"},
+            },
+        }
+        result = _invoke(
+            runner, _section_run({"test_app": cfg}, networks="present_net\n")
+        )
+        out = result.stdout
+        assert result.exit_code == 1
+        assert "[OK] Network 'present_net' exists" in out
+        assert (
+            "[FAIL] External network 'test_app_net' does not exist "
+            "(run: docker network create test_app_net)"
+        ) in out
+
+    def test_build_without_dockerfile_fails(self, tmp_path, monkeypatch, runner):
+        prod = _make_product(tmp_path, monkeypatch)
+        (prod / "docker" / "api").mkdir()
+        (prod / "docker" / "api" / "Dockerfile").write_text("FROM scratch\n")
+        cfg = {
+            "services": {
+                "api": {"build": {"context": "api"}},
+                "web": {"build": {"context": "web", "dockerfile": "Dockerfile.dev"}},
+            }
+        }
+        result = _invoke(runner, _section_run({"test_app": cfg}))
+        out = result.stdout
+        assert result.exit_code == 1
+        assert "[OK] test_app/api: Dockerfile found" in out
+        missing = str(prod / "docker" / "web" / "Dockerfile.dev")
+        assert f"[FAIL] test_app/web: Dockerfile not found at {missing}" in out
+
+    def test_healthy_dependency_without_healthcheck_fails(
+        self, tmp_path, monkeypatch, runner
+    ):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {
+            "services": {
+                "web": {"depends_on": {"db": {"condition": "service_healthy"}}},
+                "db": {},
+            }
+        }
+        result = _invoke(runner, _section_run({"test_app": cfg}))
+        assert result.exit_code == 1
+        assert (
+            "[FAIL] 'web' depends on 'db' being healthy, but 'db' has no healthcheck"
+        ) in result.stdout
+
+    def test_duplicate_named_volume_warns_but_passes(
+        self, tmp_path, monkeypatch, runner
+    ):
+        _make_product(tmp_path, monkeypatch, features=["splent_io/feat_a"])
+        _with_feature(tmp_path)
+        result = _invoke(
+            runner,
+            _section_run(
+                {
+                    "feat_a": {"services": {}, "volumes": {"redis_data": {}}},
+                    "test_app": {"services": {}, "volumes": {"redis_data": {}}},
+                }
+            ),
+        )
+        out = result.stdout
+        assert result.exit_code == 0
+        assert (
+            "[WARN] Volume 'redis_data' declared by multiple features: feat_a, test_app"
+        ) in out
+        assert "All passed with 1 warning(s)" in out
+
+    def test_container_name_collision_fails(self, tmp_path, monkeypatch, runner):
+        _make_product(tmp_path, monkeypatch, features=["splent_io/feat_a"])
+        _with_feature(tmp_path)
+        named = {"services": {"cache": {"container_name": "cache"}}}
+        result = _invoke(runner, _section_run({"feat_a": named, "test_app": named}))
+        out = result.stdout
+        assert result.exit_code == 1
+        assert (
+            "[FAIL] Container name 'cache' used by multiple features: feat_a, test_app"
+        ) in out
+        assert "[WARN] Service 'cache' defined by multiple features" in out
+
+    def test_port_held_by_own_stack_is_not_a_conflict(
+        self, tmp_path, monkeypatch, runner
+    ):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {"services": {"web": {"ports": [{"published": "8000"}]}}}
+        ps = "abc\ttest_app_web_1\ttest_app_dev\t0.0.0.0:8000->80/tcp\n"
+        result = _invoke(runner, _section_run({"test_app": cfg}, ps=ps))
+        out = result.stdout
+        assert result.exit_code == 0
+        assert "[OK] No conflicts with running containers" in out
+
+    def test_port_held_by_another_stack_warns(self, tmp_path, monkeypatch, runner):
+        _make_product(tmp_path, monkeypatch)
+        cfg = {"services": {"web": {"ports": [{"published": "8000"}]}}}
+        ps = "abc\tother_web_1\tother_app_dev\t0.0.0.0:8000->80/tcp\n"
+        result = _invoke(runner, _section_run({"test_app": cfg}, ps=ps))
+        out = result.stdout
+        assert result.exit_code == 0
+        assert (
+            "[WARN] Port 8000 already in use by running container: other_web_1"
+        ) in out
+
+    def test_isolation_findings_reach_the_report(self, tmp_path, monkeypatch, runner):
+        _make_product(tmp_path, monkeypatch, features=["splent_io/feat_a"])
+        _with_feature(
+            tmp_path,
+            compose=(
+                "services:\n  redis:\n    image: redis\n    ports:\n"
+                '      - "6379:6379"\n'
+            ),
+        )
+        result = _invoke(runner, _section_run())
+        out = result.stdout
+        assert result.exit_code == 1
+        assert "[FAIL] feat_a/redis publishes host port 6379 literally." in out
+        assert "${FEAT_A_HOST_PORT}" in out

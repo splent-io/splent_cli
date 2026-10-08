@@ -3,25 +3,49 @@ check:pyproject — Validate the active product's pyproject.toml.
 """
 
 import os
-import re
 
 import click
 import tomllib
+from packaging.requirements import InvalidRequirement, Requirement
 
 from splent_cli.services import context
+from splent_cli.utils.feature_utils import normalize_namespace
+
+
+def _requirement_names(deps: list) -> tuple[list[str], list[str]]:
+    """Split PEP 508 dependency strings into (names to check, invalid strings).
+
+    The distribution name is what gets looked up, never the raw string: a
+    marker (``click ; python_version >= "3.8"``) or a direct URL
+    (``click @ https://...``) is not part of it. A dependency whose marker
+    excludes this interpreter or platform is not needed here, so it is not
+    checked at all. Empty strings are ignored.
+    """
+    names: list[str] = []
+    invalid: list[str] = []
+    for dep in deps:
+        if not isinstance(dep, str) or not dep.strip():
+            continue
+        try:
+            req = Requirement(dep)
+        except InvalidRequirement:
+            invalid.append(dep)
+            continue
+        if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+            continue
+        names.append(req.name)
+    return names, invalid
 
 
 def _find_missing_pkgs(deps: list) -> list:
     import importlib.metadata
 
     missing = []
-    for dep in deps:
-        pkg = re.split(r"[=<>!~\[]", dep)[0].strip()
-        if pkg:
-            try:
-                importlib.metadata.version(pkg)
-            except Exception:
-                missing.append(pkg)
+    for pkg in _requirement_names(deps)[0]:
+        try:
+            importlib.metadata.version(pkg)
+        except Exception:
+            missing.append(pkg)
     return missing
 
 
@@ -80,11 +104,14 @@ def check_pyproject():
 
     # Dependencies
     deps = data.get("project", {}).get("dependencies", [])
+    names, invalid = _requirement_names(deps)
+    for dep in invalid:
+        _fail(f"Invalid dependency '{dep}' (not a PEP 508 requirement)")
     missing = _find_missing_pkgs(deps)
     if missing:
         _fail(f"Missing dependencies: {', '.join(missing)}")
-    else:
-        _ok(f"All {len(deps)} dependencies satisfied")
+    elif not invalid:
+        _ok(f"All {len(names)} dependencies satisfied")
 
     # Features
     splent = data.get("tool", {}).get("splent", {})
@@ -114,16 +141,19 @@ def check_pyproject():
             short = bare.replace("splent_feature_", "")
             _fail(f"Duplicate feature '{short}': {', '.join(entries)}")
 
-    # Check for inconsistent namespaces
-    namespaces = set()
+    # Check for inconsistent namespaces: one org spelled more than one way
+    # (splent_io and splent-io). Features from different orgs are fine.
+    spellings: dict[str, set[str]] = {}
     for entry in all_entries:
         if "/" in entry:
             ns = entry.split("/")[0]
-            namespaces.add(ns)
-    if len(namespaces) > 1:
-        _warn(
-            f"Inconsistent namespaces: {', '.join(sorted(namespaces))} — use one format consistently"
-        )
+            spellings.setdefault(normalize_namespace(ns), set()).add(ns)
+    for org in sorted(spellings):
+        if len(spellings[org]) > 1:
+            _warn(
+                f"Inconsistent namespaces: {', '.join(sorted(spellings[org]))}. "
+                f"Use one spelling consistently"
+            )
 
     # SPL / UVL
     spl_name = splent.get("spl")

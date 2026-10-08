@@ -205,3 +205,25 @@ def test_the_host_side_is_read_from_the_right_end(entry, expected):
     """A ${VAR:-default} contains colons of its own, and the host may be an
     address, so the pieces are counted from the right."""
     assert _published(entry) == expected
+
+
+def test_the_hint_is_valid_for_a_pinned_label(tmp_path):
+    """A pinned feature's label carries '@version'. The variable the hint
+    names must not: product:env only offsets ${<SHORT>_HOST_PORT}."""
+    path = write(
+        tmp_path,
+        """
+        services:
+          es:
+            image: elasticsearch:8
+            ports:
+              - "9200:9200"
+        """,
+    )
+    findings = _isolation_findings("splent_feature_elasticsearch@v1.2.3", path)
+    messages = [m for _, m in findings]
+    hint = next(m for m in messages if "literally" in m)
+    assert "${ELASTICSEARCH_HOST_PORT}" in hint
+    assert "@" not in hint.split("Use ", 1)[1]
+    # The label itself still says which checkout is meant.
+    assert hint.startswith("splent_feature_elasticsearch@v1.2.3/es ")

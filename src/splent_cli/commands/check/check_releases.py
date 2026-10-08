@@ -177,6 +177,18 @@ def check_releases(only, include_core, include_products, divergent_only):
         only=only,
         include_products=include_products,
     )
+    if not packages and only:
+        # A name that matches nothing was not checked, and a release script
+        # must not read a typo as "in sync".
+        where = (
+            "in the workspace"
+            if only.startswith("splent_")
+            else f"(looked for splent_feature_{only} too)"
+        )
+        click.echo()
+        click.secho(f"  No package named {only} {where}.", fg="red")
+        click.echo()
+        raise SystemExit(1)
     if not packages:
         click.echo()
         click.secho("  No releasable packages found in the workspace.", fg="yellow")
