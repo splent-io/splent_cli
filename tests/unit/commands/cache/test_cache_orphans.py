@@ -74,17 +74,28 @@ class TestGetAllProductRefs:
     def test_extracts_versioned_ref(self, tmp_path):
         _make_product(tmp_path, "myapp", ["splent_io/auth@v1.0.0"])
         refs = _get_all_product_refs(tmp_path)
-        assert "auth@v1.0.0" in refs
+        assert ("splent_io", "auth", "v1.0.0") in refs
 
-    def test_extracts_bare_ref(self, tmp_path):
+    def test_extracts_bare_ref_in_default_namespace(self, tmp_path):
         _make_product(tmp_path, "myapp", ["auth"])
         refs = _get_all_product_refs(tmp_path)
-        assert "auth" in refs
+        assert ("splent_io", "auth", None) in refs
+
+    def test_dash_namespace_is_normalised(self, tmp_path):
+        _make_product(tmp_path, "myapp", ["splent-io/auth@v1.0.0"])
+        refs = _get_all_product_refs(tmp_path)
+        assert ("splent_io", "auth", "v1.0.0") in refs
+
+    def test_keeps_the_namespace(self, tmp_path):
+        _make_product(tmp_path, "myapp", ["alice/auth@v1.0.0"])
+        refs = _get_all_product_refs(tmp_path)
+        assert ("alice", "auth", "v1.0.0") in refs
+        assert ("splent_io", "auth", "v1.0.0") not in refs
 
     def test_ignores_hidden_dirs(self, tmp_path):
         _make_product(tmp_path, ".splent_cache", ["auth@v1"])
         refs = _get_all_product_refs(tmp_path)
-        assert "auth@v1" not in refs
+        assert ("splent_io", "auth", "v1") not in refs
 
 
 # ---------------------------------------------------------------------------
@@ -128,3 +139,21 @@ class TestCacheOrphansCommand:
             if "Orphaned" in result.output
             else True
         )
+
+    def test_same_name_in_other_namespace_is_orphan(self, runner, workspace):
+        _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        _make_cache(workspace, "alice", "splent_feature_auth", "v1.0.0")
+        _make_product(workspace, "test_app", ["splent-io/splent_feature_auth@v1.0.0"])
+
+        result = runner.invoke(cache_orphans, [])
+        assert result.exit_code == 0
+        assert "alice/splent_feature_auth@v1.0.0" in result.output
+        assert "splent_io/splent_feature_auth@v1.0.0" not in result.output
+
+    def test_bare_reference_matches_default_namespace_entry(self, runner, workspace):
+        _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        _make_product(workspace, "test_app", ["splent_feature_auth@v1.0.0"])
+
+        result = runner.invoke(cache_orphans, [])
+        assert result.exit_code == 0
+        assert "No orphaned" in result.output

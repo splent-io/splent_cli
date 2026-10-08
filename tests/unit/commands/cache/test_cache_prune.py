@@ -199,12 +199,15 @@ class TestFeatureListsAreRead:
         assert result.exit_code == 0
         assert entry.exists()
 
-    def test_malformed_pyproject_is_skipped(self, runner, workspace):
+    def test_malformed_pyproject_aborts_prune(self, runner, workspace):
+        """An unreadable product could pin anything: prune must stop instead
+        of treating every entry it pins as orphaned."""
         entry = _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
         broken = workspace / "broken_app"
         broken.mkdir()
         (broken / "pyproject.toml").write_text("[tool.splent\nfeatures = [")
 
         result = runner.invoke(cache_prune, ["--yes"])
-        assert result.exit_code == 0
-        assert not entry.exists()
+        assert result.exit_code == 1
+        assert "broken_app" in result.output + result.stderr
+        assert entry.exists()

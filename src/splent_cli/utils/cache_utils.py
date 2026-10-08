@@ -2,21 +2,50 @@
 Utilities for managing the .splent_cache directory.
 
 Provides helpers to protect versioned (pinned) features from accidental
-modification by setting filesystem permissions to read-only.
+modification by removing their write permissions, to delete cached trees
+safely, and to compare cache entries with the features products declare.
+
+Symlinks are never followed: a feature may ship a link pointing outside its
+own tree, and changing the permissions of (or deleting) that target would
+touch files the cache does not own. ``os.lchmod`` is not available on Linux,
+so links are simply skipped.
 """
 
 import os
 import shutil
 import stat
 import sys
+from pathlib import Path
+
+from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
+
+_WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
+
+
+def _chmod(path: str, mode_fn) -> None:
+    """chmod a non-symlink entry to ``mode_fn(current_mode)``; ignore errors."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        return
+    try:
+        os.chmod(path, mode_fn(stat.S_IMODE(st.st_mode)))
+    except OSError:
+        pass
 
 
 def make_feature_readonly(path: str) -> None:
     """Remove write permissions from all files in a cached feature.
 
-    Skips the .git directory so that git internals remain functional.
-    Directories keep their execute bit so they remain traversable.
+    Only the write bits are cleared, so executable scripts stay executable.
+    Skips the .git directory so that git internals remain functional, and
+    skips symlinks so nothing outside the feature tree is touched.
+    Directories keep their permissions so they remain traversable.
     """
+    if os.path.islink(path):
+        return
     for root, dirs, files in os.walk(path):
         # Skip .git internals
         if ".git" in root.split(os.sep):
@@ -26,11 +55,7 @@ def make_feature_readonly(path: str) -> None:
             dirs.remove(".git")
 
         for name in files:
-            fp = os.path.join(root, name)
-            try:
-                os.chmod(fp, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
-            except OSError:
-                pass
+            _chmod(os.path.join(root, name), lambda m: m & ~_WRITE_BITS)
 
 
 def make_feature_writable(path: str) -> None:
@@ -43,35 +68,25 @@ def make_feature_writable(path: str) -> None:
     Unlike :func:`make_feature_readonly`, this does NOT skip the ``.git``
     directory: git writes read-only pack files under ``.git/objects`` and a
     subsequent ``rmtree`` would otherwise die with ``PermissionError`` on
-    them. Directories are made writable+traversable so their entries can be
-    unlinked during deletion.
+    them. Directories are made writable+traversable for the owner so their
+    entries can be unlinked during deletion. Existing bits (exec, group,
+    other) are kept, and symlinks (including ``path`` itself) are skipped.
     """
-    if not os.path.exists(path):
+    if os.path.islink(path) or not os.path.exists(path):
         return
 
     # Make the top-level dir writable too (rmtree must unlink entries in it).
-    try:
-        os.chmod(path, stat.S_IRWXU)
-    except OSError:
-        pass
+    _chmod(path, lambda m: m | stat.S_IRWXU)
 
     for root, dirs, files in os.walk(path):
         for name in dirs:
-            dp = os.path.join(root, name)
-            try:
-                os.chmod(dp, stat.S_IRWXU)
-            except OSError:
-                pass
+            _chmod(os.path.join(root, name), lambda m: m | stat.S_IRWXU)
 
         for name in files:
-            fp = os.path.join(root, name)
-            try:
-                os.chmod(
-                    fp,
-                    stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH,
-                )
-            except OSError:
-                pass
+            _chmod(
+                os.path.join(root, name),
+                lambda m: m | stat.S_IRUSR | stat.S_IWUSR,
+            )
 
 
 def _force_writable_onerror(func, path, exc_info):
@@ -82,11 +97,20 @@ def _force_writable_onerror(func, path, exc_info):
     signature (Python >= 3.12, ``exc_info`` is the exception instance).
     Without this, the first read-only file/dir aborts the whole deletion and
     leaves the cache folder in a partial state.
+
+    ``shutil.rmtree`` refuses to delete through a symlink and reports it with
+    ``func=os.path.islink``; that error is re-raised instead of being
+    swallowed. A symlink is never chmodded (that would change its target):
+    its parent directory is made writable instead.
     """
+    exc = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+    if func is os.path.islink:
+        raise exc
+    target = os.path.dirname(path) if os.path.islink(path) else path
     try:
-        os.chmod(path, stat.S_IRWXU)
+        os.chmod(target, stat.S_IRWXU)
     except OSError:
-        raise
+        raise exc
     func(path)
 
 
@@ -98,10 +122,16 @@ def rmtree_force(path) -> None:
     tree writable up front and installs a chmod-and-retry error handler so
     cleanup never dies with ``PermissionError`` leaving partial state.
 
-    Missing paths are a no-op. Use this from any command that needs to remove
-    a cached feature so cleanup logic is not re-implemented per call site.
+    A symlink (dangling or not) is unlinked without touching its target.
+    Missing paths are a no-op. Errors that chmod cannot fix (for example
+    root-owned files written by a container) raise ``OSError``. Use this from
+    any command that needs to remove a cached feature so cleanup logic is not
+    re-implemented per call site.
     """
-    if not os.path.exists(path) and not os.path.islink(path):
+    if os.path.islink(path):
+        os.unlink(path)
+        return
+    if not os.path.exists(path):
         return
 
     make_feature_writable(str(path))
@@ -113,3 +143,61 @@ def rmtree_force(path) -> None:
         shutil.rmtree(path, onexc=_force_writable_onerror)
     else:
         shutil.rmtree(path, onerror=_force_writable_onerror)
+
+
+# ── Cache entries versus product references ──────────────────────────────
+#
+# cache:orphans and cache:prune must agree on what an orphan is, so both
+# build their comparison keys here. A key is ``(namespace, name, version)``
+# with the namespace normalised (``splent-io`` and ``splent_io`` are the
+# same) and ``version`` None for an editable entry.
+
+
+def cache_entries(cache_root: Path) -> list[dict]:
+    """Every ``<namespace>/<name>[@<version>]`` directory under ``cache_root``.
+
+    Returns dicts with ``namespace`` (the directory name), ``name``,
+    ``version`` (None for editable entries), ``is_versioned`` and ``path``.
+    Files and symlinks are ignored.
+    """
+    entries: list[dict] = []
+    cache_root = Path(cache_root)
+    if not cache_root.is_dir():
+        return entries
+    for ns_dir in sorted(cache_root.iterdir()):
+        if ns_dir.is_symlink() or not ns_dir.is_dir():
+            continue
+        for feat_dir in sorted(ns_dir.iterdir()):
+            if feat_dir.is_symlink() or not feat_dir.is_dir():
+                continue
+            name, sep, version = feat_dir.name.partition("@")
+            entries.append(
+                {
+                    "namespace": ns_dir.name,
+                    "name": name,
+                    "version": version if sep else None,
+                    "is_versioned": bool(sep),
+                    "path": feat_dir,
+                }
+            )
+    return entries
+
+
+def cache_entry_key(entry: dict) -> tuple[str, str, str | None]:
+    """Comparison key of a :func:`cache_entries` item."""
+    return (normalize_namespace(entry["namespace"]), entry["name"], entry["version"])
+
+
+def product_ref_keys(
+    entries_by_product: dict[str, list[str]],
+) -> set[tuple[str, str, str | None]]:
+    """Comparison keys of every feature entry the products declare.
+
+    A bare entry (no ``namespace/``) belongs to the default namespace, as
+    :func:`parse_feature_entry` decides everywhere else.
+    """
+    return {
+        parse_feature_entry(entry)
+        for entries in entries_by_product.values()
+        for entry in entries
+    }
