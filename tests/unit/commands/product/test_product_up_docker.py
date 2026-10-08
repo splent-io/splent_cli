@@ -2,7 +2,17 @@
 
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
+import pytest
+
 from splent_cli.commands.product.product_up import product_up, _check_docker_running
+
+
+@pytest.fixture(autouse=True)
+def docker_on_path(monkeypatch):
+    """require_docker looks docker up on PATH first; keep these hermetic."""
+    monkeypatch.setattr(
+        "splent_cli.utils.proc.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
 
 
 class TestDockerDaemonCheck:
@@ -54,29 +64,34 @@ class TestFeatureFailurePropagation:
     def test_product_not_launched_when_feature_fails(self, product_workspace):
         """If a feature service fails to start, the product itself must not be launched."""
         runner = CliRunner(mix_stderr=False)
+        feature = "splent_io/splent_feature_redis@v1.0.0"
+        (product_workspace / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+            f'[tool.splent]\nfeatures = ["{feature}"]\n'
+        )
+        feat_docker = (
+            product_workspace / ".splent_cache" / "features" / feature / "docker"
+        )
+        feat_docker.mkdir(parents=True)
+        (feat_docker / "docker-compose.dev.yml").write_text(
+            "services:\n  redis:\n    image: redis\n"
+        )
 
-        call_count = {"n": 0}
+        ups = []
 
         # Every docker call goes through the same ``subprocess.run`` singleton:
         # the daemon probe, the network the stacks join, and the compose ups.
         # Matching on the command rather than counting calls keeps this test
-        # about what it is for, and stops it breaking whenever the command
-        # gains or loses an unrelated docker call.
+        # about what it is for. Only the feature's own 'up' fails.
         def mock_run(cmd, **kwargs):
-            result = MagicMock()
-            result.returncode = 0
-            if not (len(cmd) > 1 and cmd[0] == "docker" and cmd[1] == "compose"):
-                return result
-            if "up" not in cmd:
-                return result
-            # First compose up (feature) → fail, second (product) → should never reach
-            call_count["n"] += 1
-            result.returncode = 1 if call_count["n"] == 1 else 0
+            result = MagicMock(returncode=0, stdout="", stderr="")
+            if cmd[:2] == ["docker", "compose"] and "up" in cmd:
+                project = cmd[cmd.index("-p") + 1]
+                ups.append(project)
+                if project == "test_app_splent_io_splent_feature_redis_dev":
+                    result.returncode = 1
+                    result.stderr = "redis failed"
             return result
-
-        (
-            product_workspace / "test_app" / "docker" / "docker-compose.dev.yml"
-        ).write_text("services:\n  web:\n    image: alpine\n")
 
         with patch(
             "splent_cli.commands.product.product_up.subprocess.run",
@@ -86,8 +101,9 @@ class TestFeatureFailurePropagation:
 
         assert result.exit_code == 1
         assert "✗" in result.output
-        # Product was not launched (only 1 compose call, not 2)
-        assert call_count["n"] == 1
+        assert "The product was not launched" in result.output
+        assert ups == ["test_app_splent_io_splent_feature_redis_dev"]
+        assert "test_app_dev" not in ups
 
     def test_exit_code_1_when_any_service_fails(self, product_workspace):
         runner = CliRunner(mix_stderr=False)

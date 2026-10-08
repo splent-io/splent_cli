@@ -3,10 +3,17 @@ Docker Compose helpers shared across all product commands.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
+import click
+
 from splent_cli.utils.feature_utils import normalize_namespace
+
+# Bounded wait for a docker probe that only reads state. Interactive and
+# streaming calls (exec -it, logs -f, compose up) are never given one.
+PROBE_TIMEOUT = 30
 
 
 def project_name(name: str, env: str) -> str:
@@ -299,10 +306,11 @@ def missing_env_file_notice(product_path: str, env: str = "dev") -> str | None:
     if product_env_file(product_path, env) is not None:
         return None
     name = ".env.deploy" if env == "prod" else ".env"
-    flag = " --prod" if env == "prod" else ""
+    flag = " --prod" if env == "prod" else " --dev"
     return (
-        f"  docker/{name} does not exist, so feature stacks start without this "
-        f"product's values: host ports fall back to whatever is free.\n"
+        f"  docker/{name} does not exist, so the product and its feature stacks "
+        f"start without this product's values: host ports fall back to "
+        f"whatever is free.\n"
         f"  Run: splent product:env --merge{flag}"
     )
 
@@ -326,6 +334,38 @@ def feature_compose_cmd(
         "-f",
         compose_file,
     ]
+
+
+def product_compose_args(
+    product_path: str, env: str = "dev", compose_file: str | None = None
+) -> list[str]:
+    """The ``docker compose`` prefix that addresses the product's own stack.
+
+    The counterpart of ``feature_compose_cmd`` for the product: project
+    ``<product>_<env>``, the product's merged env file for that environment
+    and its compose file (``resolve_file`` unless one is given). Compose
+    interpolates the compose file from the env file it is handed, and without
+    ``--env-file`` it reads ``docker/.env``, the development values. In prod
+    that meant the bind hosts and paths set in ``.env.deploy`` never applied,
+    so the web and database ports were published on every interface.
+
+    Every command that starts, stops or enters the product stack should
+    build its invocation from here, so none of them addresses it with
+    different values than the one that started it.
+    """
+    product = os.path.basename(os.path.normpath(product_path))
+    if compose_file is None:
+        compose_file = resolve_file(product_path, env)
+    cmd = [
+        "docker",
+        "compose",
+        "-p",
+        project_name(product, env),
+        *env_file_args(product_path, env),
+    ]
+    if compose_file:
+        cmd += ["-f", compose_file]
+    return cmd
 
 
 def legacy_feature_stack_notice(
@@ -391,6 +431,10 @@ def superseded_version_notice(feature_ref: str, product: str, env: str) -> str |
     current = feature_project_name(feature_ref, product, env)
     without_version = feature_ref.split("@")[0]
     prefix = project_name(f"{product}/{without_version}", "").rstrip("_")
+    # Only the old versioned name, '<prefix>_v1_5_6_<env>'. A plain prefix
+    # match also caught a sibling feature such as redis_insight next to
+    # redis, and the notice then said to bring down a live stack.
+    leftover = re.compile(rf"{re.escape(prefix)}_v\d[\w]*_{re.escape(env)}")
 
     try:
         result = subprocess.run(
@@ -414,9 +458,7 @@ def superseded_version_notice(feature_ref: str, product: str, env: str) -> str |
         {
             line.strip()
             for line in result.stdout.splitlines()
-            if line.strip().startswith(prefix)
-            and line.strip().endswith(f"_{env}")
-            and line.strip() != current
+            if leftover.fullmatch(line.strip()) and line.strip() != current
         }
     )
     if not stale:
@@ -447,30 +489,50 @@ def resolve_file(product_path: str, env: str) -> str | None:
     return None
 
 
+_PIN_FALLBACK_WARNED: set[str] = set()
+
+
 def feature_dir(workspace: str, feature: str) -> str:
     """Return the root directory of a feature: where its pyproject lives.
 
     Accepts refs like 'splent_io/splent_feature_redis@v1.5.4' or bare
-    'splent_feature_redis'. Checks the workspace root first (editable
-    features), then falls back to the .splent_cache (pinned features).
+    'splent_feature_redis'.
 
-    Resolution is by the feature's own directory rather than by any file
-    inside it, so a feature that ships no docker/ still resolves to its
-    editable copy. Keying on docker/ meant a feature with no container
+    A ref without a version is editable and resolves to its checkout at the
+    workspace root. Resolution is by the feature's own directory rather than
+    by any file inside it, so a feature that ships no docker/ still resolves
+    to its editable copy. Keying on docker/ meant a feature with no container
     silently resolved to a stale pinned copy in the cache, and read that
     copy's settings instead of the ones being edited.
+
+    A ref with a version is pinned and resolves to its copy in .splent_cache,
+    which is also where the product's features/<org>/<name>@<version> link
+    points. A checkout of the same feature at the workspace root is not that
+    version: it may be ahead of the pin, and taking its compose file, env or
+    config would run unreleased code in a product that pinned a release. Only
+    when the cache entry is missing does the checkout stand in, with a warning.
     """
-    # Extract bare name (strip org prefix and version)
     name = feature.split("/")[-1] if "/" in feature else feature
     bare_name = name.split("@")[0]
-
-    # Editable feature at workspace root
     root = os.path.join(workspace, bare_name)
-    if os.path.isdir(root):
-        return root
+    cached = os.path.join(workspace, ".splent_cache", "features", feature)
 
-    # Pinned feature in cache (needs full ref with org and version)
-    return os.path.join(workspace, ".splent_cache", "features", feature)
+    if "@" not in name:
+        return root if os.path.isdir(root) else cached
+
+    if os.path.isdir(cached) or not os.path.isdir(root):
+        return cached
+
+    if feature not in _PIN_FALLBACK_WARNED:
+        _PIN_FALLBACK_WARNED.add(feature)
+        click.secho(
+            f"  {name} is not in .splent_cache, so the workspace checkout "
+            f"{bare_name} is used instead and may not match that version.\n"
+            f"  Run: splent product:resolve",
+            fg="yellow",
+            err=True,
+        )
+    return root
 
 
 def feature_docker_dir(workspace: str, feature: str) -> str:
@@ -531,35 +593,60 @@ def parse_feature_identifier(identifier: str) -> tuple[str, str, str, str]:
 def find_main_container(
     project_name: str, compose_file: str, docker_dir: str
 ) -> str | None:
-    """Find the main container for a product — the one with /workspace mounted."""
-    result = subprocess.run(
-        ["docker", "compose", "-p", project_name, "-f", compose_file, "ps", "-q"],
-        cwd=docker_dir,
-        capture_output=True,
-        text=True,
-    )
-    container_ids = [c.strip() for c in result.stdout.splitlines() if c.strip()]
+    """Find the product's web container in a product stack, or None.
 
-    for cid in container_ids:
-        mounts = (
-            subprocess.run(
-                [
-                    "docker",
-                    "inspect",
-                    "-f",
-                    "{{ range .Mounts }}{{ .Destination }} {{ end }}",
-                    cid,
-                ],
+    ``project_name`` is the product's ``<product>_<env>``. The web service is
+    ``<product>_web`` in dev and ``<product>_web_deploy`` in prod, and Compose
+    labels each container with its service, so that label decides first. A
+    product whose web service has another name is still found in dev by the
+    workspace bind mount at ``/workspace``.
+
+    Anything else is None, never "the first container": in prod no container
+    mounts ``/workspace`` itself, and the first one listed could be the
+    database, which shell, run and restart would then act on. None is also
+    the answer when docker is missing, fails or does not answer in time, so
+    callers take their own "not running" path instead of a traceback.
+    """
+    product = project_name.rsplit("_", 1)[0]
+    web_services = {f"{product}_web", f"{product}_web_deploy"}
+
+    def _probe(args: list[str], **kwargs) -> str | None:
+        try:
+            result = subprocess.run(
+                args,
                 capture_output=True,
                 text=True,
+                timeout=PROBE_TIMEOUT,
+                **kwargs,
             )
-            .stdout.strip()
-            .split()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return result.stdout if result.returncode == 0 else None
+
+    listed = _probe(
+        ["docker", "compose", "-p", project_name, "-f", compose_file, "ps", "-q"],
+        cwd=docker_dir,
+    )
+    if not listed:
+        return None
+    container_ids = [c.strip() for c in listed.splitlines() if c.strip()]
+
+    def _inspect(cid: str, fmt: str) -> str:
+        return _probe(["docker", "inspect", "-f", fmt, cid]) or ""
+
+    for cid in container_ids:
+        service = _inspect(
+            cid, '{{ index .Config.Labels "com.docker.compose.service" }}'
         )
-        if "/workspace" in mounts:
+        if service.strip() in web_services:
             return cid
 
-    return container_ids[0] if container_ids else None
+    for cid in container_ids:
+        mounts = _inspect(cid, "{{ range .Mounts }}{{ .Destination }} {{ end }}")
+        if "/workspace" in mounts.split():
+            return cid
+
+    return None
 
 
 def remove_broken_symlinks(workspace: Path) -> int:

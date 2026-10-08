@@ -423,7 +423,7 @@ class TestMissingEnvFileNotice:
         (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
         notice = compose.missing_env_file_notice(str(tmp_path / "egc_wiki"))
         assert notice is not None
-        assert "product:env --merge" in notice
+        assert "product:env --merge --dev" in notice
 
     def test_it_names_the_prod_command_in_prod(self, tmp_path):
         (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)

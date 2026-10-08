@@ -17,6 +17,14 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+@pytest.fixture(autouse=True)
+def docker_on_path(monkeypatch):
+    """require_docker looks docker up on PATH first; keep these hermetic."""
+    monkeypatch.setattr(
+        "splent_cli.utils.proc.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+
+
 def _success_run(*args, **kwargs):
     """Always succeed subprocess.run mock."""
     return MagicMock(returncode=0, stdout="", stderr="")

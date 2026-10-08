@@ -8,7 +8,14 @@ import yaml
 
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_docker
+
+ENVIRONMENTS = ("dev", "prod")
+
+# Per poll of 'docker compose ps' while waiting for health checks, so a hung
+# daemon cannot hold the wait past its deadline.
+HEALTH_POLL_TIMEOUT = 10
 
 
 def _check_docker_running() -> None:
@@ -30,6 +37,11 @@ def _sync_splent_env(product_path: str, env: str) -> None:
     product that was previously deployed (which sets ``SPLENT_ENV=prod``) can return
     to development with ``product:up --dev`` / ``product:derive --dev``. The container
     is (re)created right after this, so it picks up the updated value.
+
+    Called only once everything was validated and the feature stacks are up,
+    right before the product starts: ``SPLENT_ENV=prod`` is what marks a
+    product as deployed, so a run that failed must not leave it behind. The
+    file holds secrets, so it is replaced atomically, never truncated first.
     """
     env_path = os.path.join(product_path, "docker", ".env")
     if not os.path.isfile(env_path):
@@ -44,9 +56,10 @@ def _sync_splent_env(product_path: str, env: str) -> None:
             else:
                 lines.append(line)
     if not found:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
         lines.append(f"SPLENT_ENV={env}\n")
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.writelines(lines)
+    atomic_write(env_path, "".join(lines))
 
 
 def _get_feature_order(workspace, product_path, env):
@@ -93,6 +106,17 @@ def _get_feature_order(workspace, product_path, env):
     return features
 
 
+def _services(data) -> dict:
+    """The ``services`` mapping of a parsed compose file, or {}.
+
+    ``services:`` with nothing under it parses as None, and a list is not a
+    mapping either. A malformed file still fails later in ``docker compose
+    up`` with Compose's own message, which is the right place for it.
+    """
+    services = data.get("services") if isinstance(data, dict) else None
+    return services if isinstance(services, dict) else {}
+
+
 def _has_healthcheck(docker_dir, env):
     """Check if a feature's compose file declares a healthcheck on any service."""
     compose_file = compose.resolve_file(os.path.dirname(docker_dir), env)
@@ -110,8 +134,8 @@ def _has_healthcheck(docker_dir, env):
             fg="yellow",
         )
         return False
-    for svc_def in data.get("services", {}).values():
-        if "healthcheck" in svc_def:
+    for svc_def in _services(data).values():
+        if isinstance(svc_def, dict) and "healthcheck" in svc_def:
             return True
     return False
 
@@ -133,8 +157,8 @@ def _has_build(docker_dir, env):
             fg="yellow",
         )
         return False
-    for svc_def in data.get("services", {}).values():
-        if "build" in svc_def:
+    for svc_def in _services(data).values():
+        if isinstance(svc_def, dict) and "build" in svc_def:
             return True
     return False
 
@@ -154,7 +178,7 @@ def _get_service_names(docker_dir, env):
             fg="yellow",
         )
         return []
-    return list(data.get("services", {}).keys())
+    return list(_services(data).keys())
 
 
 def _wait_for_healthy(base_cmd, docker_dir, timeout=60):
@@ -170,12 +194,16 @@ def _wait_for_healthy(base_cmd, docker_dir, timeout=60):
     deadline = time.time() + timeout
 
     while time.time() < deadline:
-        result = subprocess.run(
-            base_cmd + ["ps", "--format", "json"],
-            cwd=docker_dir,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            result = subprocess.run(
+                base_cmd + ["ps", "--format", "json"],
+                cwd=docker_dir,
+                capture_output=True,
+                text=True,
+                timeout=max(1, min(HEALTH_POLL_TIMEOUT, deadline - time.time())),
+            )
+        except subprocess.TimeoutExpired:
+            continue
         if result.returncode != 0:
             time.sleep(2)
             continue
@@ -225,16 +253,29 @@ def product_up(dev, prod):
         )
         raise SystemExit(1)
 
+    env = context.resolve_env(dev, prod)
+    if env not in ENVIRONMENTS:
+        click.secho(
+            f"  Unknown environment '{env}'. Use --dev or --prod, "
+            "or set SPLENT_ENV to dev or prod.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     _check_docker_running()
 
-    env = context.resolve_env(dev, prod)
     product = context.require_app()
     workspace = str(context.workspace())
     product_path = compose.product_path(product, workspace)
 
-    # Persist the resolved environment so a previously deployed (prod) product can
-    # cleanly return to dev — the container is recreated below with the new value.
-    _sync_splent_env(product_path, env)
+    if compose.resolve_file(product_path, env) is None:
+        click.secho(
+            f"  No Docker Compose file found for {product} ({env}). Expected "
+            f"{product}/docker/docker-compose.{env}.yml or "
+            f"{product}/docker/docker-compose.yml.",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     failed: list[str] = []
     started: list[str] = []
@@ -253,8 +294,7 @@ def product_up(dev, prod):
                 project, compose_file, product_path, env
             )
         else:
-            project = compose.project_name(name, env)
-            base_cmd = ["docker", "compose", "-p", project, "-f", compose_file]
+            base_cmd = compose.product_compose_args(product_path, env, compose_file)
         docker_dir = os.path.join(base_path, "docker")
 
         # Build if needed (dev mode — compose handles it natively with up --build)
@@ -348,6 +388,12 @@ def product_up(dev, prod):
             fg="red",
         )
         raise SystemExit(1)
+
+    # Persist the resolved environment so a previously deployed (prod) product can
+    # cleanly return to dev. Only now: SPLENT_ENV=prod marks the product as
+    # deployed, so a run that failed above must not leave it behind. The
+    # product container is recreated next, with the new value.
+    _sync_splent_env(product_path, env)
 
     # Launch product last
     launch(product, product_path)
