@@ -1,15 +1,16 @@
 """
 Tests for the env:show command.
 
-env:show reads .env and compares each variable against the live shell
-via `bash -c "echo $VAR"`. We mock subprocess.run to control the shell output.
+env:show reads .env and compares each variable against the environment the
+CLI was started with (splent_cli.SHELL_ENV, taken before any .env is loaded).
+The tests set that snapshot directly; no subprocess is involved.
 """
 
 import pytest
-from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
-from splent_cli.commands.env.env_show import env_show, _mask
+import splent_cli
+from splent_cli.commands.env.env_show import env_show
 
 
 @pytest.fixture
@@ -17,33 +18,46 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+def _run(runner, workspace, monkeypatch, env_content, shell_values: dict):
+    (workspace / ".env").write_text(env_content)
+    monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(shell_values))
+    return runner.invoke(env_show, [])
+
+
 # ---------------------------------------------------------------------------
-# _mask() helper — pure logic
+# Masking, the shared rule in utils/redact.py
 # ---------------------------------------------------------------------------
 
 
 class TestMask:
-    def test_long_sensitive_value_is_masked(self):
-        result = _mask("my_secret_value_123", "API_KEY")
-        assert "my_sec" in result
-        assert "..." in result
-        assert "123" in result
+    def test_long_sensitive_value_is_masked(self, runner, workspace, monkeypatch):
+        value = "my_secret_value_123_abcdefghijklm"  # 33 characters
+        result = _run(
+            runner, workspace, monkeypatch, f"API_KEY={value}\n", {"API_KEY": value}
+        )
+        assert "✅ API_KEY = my_s****jklm" in result.output
+        assert value not in result.output
 
-    def test_short_sensitive_value_is_asterisks(self):
-        result = _mask("short", "TOKEN")
-        assert result == "********"
+    def test_short_sensitive_value_is_stars(self, runner, workspace, monkeypatch):
+        result = _run(runner, workspace, monkeypatch, "TOKEN=s3cr3t\n", {})
+        assert "   .env: ****" in result.output
+        assert "s3cr3t" not in result.output
 
-    def test_non_sensitive_value_unchanged(self):
-        result = _mask("hello_world", "APP_NAME")
-        assert result == "hello_world"
+    def test_eleven_characters_show_nothing(self, runner, workspace, monkeypatch):
+        """The old rule kept six and four characters, ten of eleven."""
+        result = _run(runner, workspace, monkeypatch, "DB_PASSWORD=Hunter2Hunt\n", {})
+        assert "   .env: ****" in result.output
+        assert "Hunt" not in result.output
 
-    def test_password_key_is_masked(self):
-        result = _mask("supersecret12345", "DB_PASSWORD")
-        assert "..." in result
-
-    def test_secret_key_is_masked(self):
-        result = _mask("my_secret_abcdefg", "SECRET_KEY")
-        assert "..." in result
+    def test_non_sensitive_value_unchanged(self, runner, workspace, monkeypatch):
+        result = _run(
+            runner,
+            workspace,
+            monkeypatch,
+            "APP_NAME=hello_world\n",
+            {"APP_NAME": "hello_world"},
+        )
+        assert "✅ APP_NAME = hello_world" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -64,19 +78,13 @@ class TestNoEnvFile:
 
 
 class TestVariableComparison:
+    @pytest.fixture(autouse=True)
+    def _monkeypatch(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+
     def _invoke_with_env(self, runner, workspace, env_content, shell_values: dict):
-        """Helper: write .env and mock bash output per-variable."""
-        (workspace / ".env").write_text(env_content)
-
-        def fake_run(cmd, **kwargs):
-            # cmd is ["bash", "-c", "echo $VAR"]
-            var_name = cmd[2].replace("echo $", "")
-            value = shell_values.get(var_name, "")
-            return MagicMock(returncode=0, stdout=value + "\n", stderr="")
-
-        with patch("subprocess.run", side_effect=fake_run):
-            result = runner.invoke(env_show, [])
-        return result
+        """Helper: write .env and set what the shell exported."""
+        return _run(runner, workspace, self.monkeypatch, env_content, shell_values)
 
     def test_loaded_and_matching_shows_checkmark(self, runner, workspace):
         result = self._invoke_with_env(
@@ -142,12 +150,9 @@ class TestVariableComparison:
         assert result.exit_code == 0
         assert "NOEQUALS" not in result.output
 
-    def test_subprocess_exception_treated_as_empty(self, runner, workspace):
-        """If bash fails (e.g. not found), variable treated as not loaded."""
-        (workspace / ".env").write_text("MY_VAR=value\n")
-
-        with patch("subprocess.run", side_effect=FileNotFoundError("bash not found")):
-            result = runner.invoke(env_show, [])
-
+    def test_empty_shell_value_treated_as_not_loaded(self, runner, workspace):
+        result = self._invoke_with_env(
+            runner, workspace, "MY_VAR=value\n", {"MY_VAR": ""}
+        )
         assert result.exit_code == 0
-        assert "not loaded" in result.output
+        assert "MY_VAR not loaded" in result.output

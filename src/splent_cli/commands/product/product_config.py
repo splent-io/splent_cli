@@ -3,6 +3,7 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.redact import MASK, is_secret_key, mask_value, redact_uri
 
 
 # Keys that Flask sets internally and are not interesting to show by default
@@ -38,12 +39,30 @@ _FLASK_INTERNAL_KEYS = frozenset(
 )
 
 
-def _short_value(value, max_len: int = 50) -> str:
-    """Return a display-friendly representation of a config value."""
-    text = repr(value)
+def _truncate(text: str, max_len: int) -> str:
     if len(text) > max_len:
         return text[: max_len - 1] + "\u2026"
     return text
+
+
+def _short_value(value, max_len: int = 50) -> str:
+    """Return a display-friendly representation of a config value."""
+    return _truncate(repr(value), max_len)
+
+
+def _redacted(key: str, value) -> tuple[str, bool]:
+    """repr(*value*) as it may be printed, and whether anything was hidden.
+
+    A secret-looking key's string is masked, and the password of any URI is
+    dropped, also inside a dict or a list such as SQLALCHEMY_BINDS.
+    """
+    masked = False
+    if is_secret_key(key) and isinstance(value, (str, bytes)) and value:
+        value = mask_value(value) if isinstance(value, str) else MASK.encode()
+        masked = True
+    text = repr(value)
+    clean = redact_uri(text)
+    return clean, masked or clean != text
 
 
 def _source_label(info: dict) -> str:
@@ -79,15 +98,36 @@ def _source_color(label: str) -> str:
 @click.option(
     "--key", "filter_key", default=None, help="Filter by config key (substring match)."
 )
+@click.option(
+    "--show-secrets",
+    "--no-mask",
+    "show_secrets",
+    is_flag=True,
+    help="Show passwords, keys, tokens and URI passwords in plain text.",
+)
 @context.requires_product
-def product_config(show_all, filter_feature, filter_key):
+def product_config(show_all, filter_feature, filter_key, show_secrets):
     """Show the final resolved configuration of the active product.
 
     For each config key, displays its current value and which layer set it
     (product config, feature inject_config, or service init_app).
 
     Warns about keys that were overwritten by a later layer.
+
+    Values of keys that look secret (SECRET, PASSWORD, TOKEN, KEY,
+    CREDENTIAL...) and passwords inside URIs are masked unless
+    --show-secrets is given.
     """
+    masked_any = False
+
+    def shown(key, value, max_len=50):
+        nonlocal masked_any
+        if show_secrets:
+            return _short_value(value, max_len)
+        text, changed = _redacted(key, value)
+        masked_any = masked_any or changed
+        return _truncate(text, max_len)
+
     product = context.require_app()
 
     # Boot the app to trigger all config loading with tracing
@@ -123,7 +163,7 @@ def product_config(show_all, filter_feature, filter_key):
         if filter_key and filter_key.upper() not in key:
             continue
 
-        rows.append((key, _short_value(app.config[key]), label))
+        rows.append((key, shown(key, app.config[key]), label))
 
     if not rows:
         click.secho("No config keys matched the filters.", fg="yellow")
@@ -167,13 +207,19 @@ def product_config(show_all, filter_feature, filter_key):
         click.secho("  \u26a0  Overwritten keys:", fg="red", bold=True)
         for key, info in sorted(overwrites.items()):
             prev_src = info.get("prev_source", "?")
-            prev_val = _short_value(info.get("prev_value", "?"), 30)
+            prev_val = shown(key, info.get("prev_value", "?"), 30)
             new_src = _source_label(info)
-            new_val = _short_value(info.get("value", "?"), 30)
+            new_val = shown(key, info.get("value", "?"), 30)
             click.echo(
                 f"     {key}: {prev_val} ({prev_src}) \u2192 {new_val} ({new_src})"
             )
 
+    if masked_any:
+        click.echo()
+        click.secho(
+            "  Secret values are masked, use --show-secrets to reveal them.",
+            fg="bright_black",
+        )
     click.echo()
 
 

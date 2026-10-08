@@ -82,14 +82,26 @@ class TestSuccessfulAuth:
             result = runner.invoke(check_github, [])
         assert "testuser" in result.output
 
-    def test_warns_when_token_user_differs(self, runner, monkeypatch):
+    def test_token_user_mismatch_is_a_warning_not_a_failure(self, runner, monkeypatch):
         monkeypatch.setenv("GITHUB_USER", "myuser")
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
 
         with patch("urllib.request.urlopen", return_value=_mock_response("otheruser")):
             result = runner.invoke(check_github, [])
-        # Should warn about mismatch (but may still exit 0)
-        assert "otheruser" in result.output or "myuser" in result.output
+        assert result.exit_code == 0, result.output
+        assert "Token belongs to 'otheruser', but GITHUB_USER is 'myuser'" in (
+            result.output
+        )
+        assert "Authenticated as" not in result.output
+
+    def test_github_shows_plan_and_rate_limit(self, runner, monkeypatch):
+        monkeypatch.setenv("GITHUB_USER", "testuser")
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
+
+        with patch("urllib.request.urlopen", return_value=_mock_response("testuser")):
+            result = runner.invoke(check_github, [])
+        assert "Plan: free" in result.output
+        assert "Rate limit: 4999/5000 remaining" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +181,55 @@ class TestCheckForge:
         with patch("urllib.request.urlopen", return_value=_mock_response("alice")):
             result = runner.invoke(check_forge, [])
         assert result.exit_code == 0, result.output
+
+    def test_forgejo_uses_full_name_and_hides_github_only_lines(
+        self, runner, monkeypatch
+    ):
+        from splent_cli.commands.check.check_github import check_forge
+
+        self._forge(monkeypatch)
+        monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
+        body = json.dumps({"login": "alice", "full_name": "Alice Doe"}).encode()
+        resp = _mock_response("alice")
+        resp.read.return_value = body
+        seen = []
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            return resp
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0, result.output
+        assert "Name: Alice Doe" in result.output
+        assert "Plan:" not in result.output
+        assert "Rate limit" not in result.output
+        assert seen[0].full_url == "https://git.example.org/api/v1/user"
+        assert seen[0].get_header("Accept") == "application/json"
+        assert seen[0].get_header("X-github-api-version") is None
+        assert "Credentials for git.example.org OK." in result.output
+
+    def test_forgejo_403_names_write_repository_scope(self, runner, monkeypatch):
+        from splent_cli.commands.check.check_github import check_forge
+
+        self._forge(monkeypatch)
+        monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
+        err = urllib.error.HTTPError("url", 403, "Forbidden", {}, None)
+        with patch("urllib.request.urlopen", side_effect=err):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 1
+        assert "403 Forbidden" in result.output
+        assert "the token needs the 'write:repository' scope" in result.output
+
+    def test_github_403_names_repo_scope(self, runner, monkeypatch):
+        monkeypatch.setenv("GITHUB_USER", "testuser")
+        monkeypatch.setenv("GITHUB_TOKEN", "bad_token_value")
+        err = urllib.error.HTTPError("url", 403, "Forbidden", {}, None)
+        with patch("urllib.request.urlopen", side_effect=err):
+            result = runner.invoke(check_github, [])
+        assert "the token needs the 'repo' scope" in result.output
 
     def test_check_github_is_a_hidden_alias(self):
         from splent_cli.commands.check import check_github as mod

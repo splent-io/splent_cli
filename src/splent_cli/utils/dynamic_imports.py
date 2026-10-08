@@ -3,16 +3,24 @@ import sys
 import importlib
 import click
 from dotenv import load_dotenv
-from importlib.metadata import distributions
 from flask import Flask
 
+import splent_cli
 from splent_framework.utils.path_utils import PathUtils
-from splent_cli.utils.io_utils import load_toml
-from splent_cli.utils.proc import run
 
-# What the operator actually exported, captured before any .env is applied.
-# Precedence from here on: shell environment > product .env > workspace .env.
-_shell_env = dict(os.environ)
+# Precedence: shell environment > product .env > workspace .env.
+#
+# "Shell" is splent_cli.SHELL_ENV, taken when the package is imported and
+# before anything reads a .env. A snapshot taken here would be too late:
+# cli.py and the framework have already loaded the workspace .env by the time
+# this module is imported, and its values would pass for the shell's and be
+# put back over the product's docker/.env.
+#
+# These keys are the exception. On the host they often come from the
+# workspace .env alone, and a product .env carries the container's
+# WORKING_DIR=/workspace/, so whatever value they have when the product .env
+# is read is kept, wherever it came from.
+_HOST_KEYS = ("WORKING_DIR", "SPLENT_APP", "SPLENT_HOST_PROJECT_DIR")
 
 load_dotenv()
 
@@ -23,9 +31,19 @@ module_name = os.getenv("SPLENT_APP")
 dotenv_path = None
 
 
+def _kept_over_product_env() -> dict:
+    """The values a product .env must not replace: what the shell exported
+    (as it stands now) and the host keys, wherever they came from."""
+    shell = splent_cli.SHELL_ENV
+    kept = {k: v for k, v in os.environ.items() if k in shell}
+    kept.update({k: os.environ[k] for k in _HOST_KEYS if k in os.environ})
+    return kept
+
+
 def _load_product_env() -> str:
     """Load the product's environment files and return the last one read."""
     path = PathUtils.get_app_env_file()
+    kept = _kept_over_product_env()
     if os.path.exists(path):
         # The product's .env beats the workspace .env, hence override=True.
         # But it must never beat the process environment: a product .env
@@ -33,7 +51,7 @@ def _load_product_env() -> str:
         # overriding made the CLI unusable from the host, because whatever
         # WORKING_DIR the operator exported was clobbered on import.
         load_dotenv(path, override=True)
-        os.environ.update(_shell_env)
+        os.environ.update(kept)
 
     # product:deploy marks the product's docker/.env with SPLENT_ENV=prod.
     # The file to read was chosen above, BEFORE that line was read, so the
@@ -49,7 +67,7 @@ def _load_product_env() -> str:
         and os.path.exists(deploy_env)
     ):
         load_dotenv(deploy_env, override=True)
-        os.environ.update(_shell_env)
+        os.environ.update(kept)
         path = deploy_env
     return path
 
@@ -63,53 +81,6 @@ if module_name:
     dotenv_path = _load_product_env()
 
 
-def install_features_if_needed():
-    """Ensure all features from pyproject.toml are installed and their src paths are in sys.path."""
-    if not module_name:
-        return  # No app defined yet
-
-    base_dir = PathUtils.get_working_dir()
-    pyproject_path = os.path.join(base_dir, module_name, "pyproject.toml")
-    if not os.path.exists(pyproject_path):
-        return
-
-    installed = {dist.metadata["Name"] for dist in distributions()}
-    pyproject = load_toml(pyproject_path, what=f"{module_name}/pyproject.toml")
-
-    features = (
-        pyproject.get("project", {})
-        .get("optional-dependencies", {})
-        .get("features", [])
-    )
-    for feature in features:
-        path = os.path.join(base_dir, feature)
-        pyproject_feature = os.path.join(path, "pyproject.toml")
-        if not os.path.exists(pyproject_feature):
-            continue
-
-        feature_toml = load_toml(pyproject_feature, what=f"{feature}/pyproject.toml")
-        name = feature_toml.get("project", {}).get("name")
-        if not name:
-            click.secho(
-                f"⚠️  Skipping feature '{feature}': no [project].name in "
-                f"{pyproject_feature}",
-                fg="yellow",
-            )
-        elif name not in installed:
-            try:
-                run([sys.executable, "-m", "pip", "install", "-e", path])
-            except click.ClickException as e:
-                click.secho(
-                    f"⚠️  Failed to install feature '{feature}' ({name}): "
-                    f"{e.format_message()}",
-                    fg="yellow",
-                )
-
-        src_path = os.path.join(path, "src")
-        if src_path not in sys.path:
-            sys.path.insert(0, src_path)
-
-
 def get_app_module():
     global _module_cache
     if not module_name:
@@ -119,8 +90,9 @@ def get_app_module():
     if _module_cache:
         return _module_cache
 
-    install_features_if_needed()
-
+    # Nothing is installed here. Features are linked by product:derive and
+    # installed by the product pipeline; a read-only command such as
+    # db:status must never run pip.
     src_path = os.path.join(PathUtils.get_working_dir(), module_name, "src")
     if src_path not in sys.path:
         sys.path.insert(0, src_path)

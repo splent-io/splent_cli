@@ -4,6 +4,7 @@ import json
 import click
 
 from splent_cli.utils import forge
+from splent_cli.utils.redact import mask_value
 
 
 def _check_forge():
@@ -37,14 +38,12 @@ def _check_forge():
         )
         raise SystemExit(1)
 
-    masked = token[:4] + "*" * (len(token) - 8) + token[-4:]
-    click.echo(click.style("[✔] ", fg="green") + f"{token_var} = {masked}")
+    click.echo(click.style("[✔] ", fg="green") + f"{token_var} = {mask_value(token)}")
 
     # --- API call ---
     # Vendor media types are GitHub's own; a Gitea-compatible forge does not
     # know them and answers plain JSON, so they are only sent to GitHub.
     headers = {
-        "Authorization": f"token {token}",
         "Accept": "application/json",
         "User-Agent": "splent-cli",
     }
@@ -53,7 +52,11 @@ def _check_forge():
         headers["X-GitHub-Api-Version"] = "2022-11-28"
 
     click.echo(f"\nContacting the {forge_host} API...")
-    req = urllib.request.Request(f"{forge.api_base()}/user", headers=headers)
+    api_url = f"{forge.api_base()}/user"
+    req = urllib.request.Request(api_url, headers=headers)
+    # Unredirected: urllib copies ordinary headers into a redirected request
+    # whatever its host, and the token must only ever reach the forge.
+    req.add_unredirected_header("Authorization", f"token {token}")
 
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -88,9 +91,18 @@ def _check_forge():
     except urllib.error.URLError as e:
         click.echo(click.style("[✖] ", fg="red") + f"Network error: {e.reason}")
         raise SystemExit(1)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        # A login page, a proxy's error page: SPLENT_FORGE_HOST (or
+        # SPLENT_FORGE_API) most likely points at something that is not a forge.
+        _unusable_answer(api_url, "the answer is not a JSON document")
+    except (TimeoutError, OSError) as e:
+        _unusable_answer(api_url, f"network error: {e or type(e).__name__}")
+
+    if not isinstance(data, dict):
+        _unusable_answer(api_url, "the answer is not a user record")
 
     # --- validate identity ---
-    api_login = data.get("login", "")
+    api_login = data.get("login") or ""
     if api_login.lower() != user.lower():
         click.echo(
             click.style("[⚠] ", fg="yellow")
@@ -117,6 +129,17 @@ def _check_forge():
 
     click.echo()
     click.secho(f"Credentials for {forge_host} OK.", fg="green")
+
+
+def _unusable_answer(api_url: str, reason: str):
+    click.echo(
+        click.style("[✖] ", fg="red") + f"No usable answer from {api_url}, {reason}"
+    )
+    click.secho(
+        "   Check SPLENT_FORGE_HOST (and SPLENT_FORGE_API if set) in .env.",
+        fg="bright_black",
+    )
+    raise SystemExit(1)
 
 
 @click.command(

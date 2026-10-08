@@ -140,3 +140,135 @@ class TestAFeatureTheModelOffersButNobodyWrote:
     def test_a_feature_with_no_org_is_left_alone(self):
         """Nothing to look under, so nothing can be concluded."""
         assert _exists_remotely(None, "splent_feature_x") is True
+
+
+OTHER_UVL = """features
+\tother_spl
+\t\toptional
+\t\t\tnotes {org 'splent-io', package 'splent_feature_notes'}
+\t\t\tbroken {org 'splent-io', package 'splent_feature_broken'}
+"""
+
+
+class TestDocumentedBranches:
+    def test_spl_option_checks_one_model_only(self, tmp_path, monkeypatch):
+        _workspace(
+            tmp_path,
+            monkeypatch,
+            {"auth": [], "team": ["media"], "media": [], "notes": []},
+        )
+        # A second model whose contract disagreement would fail the run.
+        make_spl_working_copy(tmp_path, "other_spl", OTHER_UVL)
+        broken = tmp_path / "splent_feature_broken"
+        broken.mkdir()
+        (broken / "pyproject.toml").write_text(
+            '[tool.splent.contract.requires]\nfeatures = ["notes"]\n'
+        )
+
+        everything = CliRunner().invoke(check_contracts, [])
+        assert everything.exit_code == 1
+        assert "check:contracts  other_spl" in everything.output
+
+        one = CliRunner().invoke(check_contracts, ["--spl", "demo_spl"])
+        assert one.exit_code == 0, one.output
+        assert "check:contracts  demo_spl" in one.output
+        assert "other_spl" not in one.output
+
+    def test_dependency_outside_the_model_is_an_error(self, tmp_path, monkeypatch):
+        _workspace(
+            tmp_path,
+            monkeypatch,
+            {"auth": [], "team": ["media"], "media": [], "notes": ["payments"]},
+        )
+        result = CliRunner().invoke(check_contracts, [])
+        assert result.exit_code == 1
+        assert (
+            "✗ notes requires 'payments' (contract), but 'payments' is not a "
+            "feature of demo_spl"
+        ) in result.output
+
+    def test_uvl_hardening_an_optional_dependency_is_fine(self, tmp_path, monkeypatch):
+        _workspace(tmp_path, monkeypatch, {"auth": [], "media": [], "notes": []})
+        team = tmp_path / "splent_feature_team"
+        team.mkdir()
+        (team / "pyproject.toml").write_text(
+            "[tool.splent.contract.requires]\n"
+            'features = []\nfeatures_optional = ["media"]\n'
+        )
+        result = CliRunner().invoke(check_contracts, [])
+        assert result.exit_code == 0, result.output
+        assert "team => media" not in result.output
+        assert "Contracts and UVL agree." in result.output
+
+    def test_model_not_on_disk_points_at_spl_fetch(self, tmp_path, monkeypatch):
+        copy = make_spl_working_copy(
+            tmp_path, "demo_spl", UVL, doi="10.5281/zenodo.1", version="v1.0.0"
+        )
+        (copy / "demo_spl.uvl").unlink()
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+
+        result = CliRunner().invoke(check_contracts, ["--spl", "demo_spl"])
+        assert result.exit_code == 0, result.output
+        assert "UVL not on disk, run: splent spl:fetch demo_spl" in result.output
+        assert "0 error(s), 1 warning(s)." in result.output
+
+    def test_model_with_no_uvl_and_no_doi(self, tmp_path, monkeypatch):
+        copy = make_spl_working_copy(tmp_path, "demo_spl", UVL)
+        (copy / "demo_spl.uvl").unlink()
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+
+        result = CliRunner().invoke(check_contracts, ["--spl", "demo_spl"])
+        assert "No UVL and no DOI for 'demo_spl', nothing to check against." in (
+            result.output
+        )
+
+
+def _http_error(code):
+    import urllib.error
+
+    return urllib.error.HTTPError("url", code, "msg", {}, None)
+
+
+class TestExistsRemotely:
+    def test_exists_remotely_404_is_false(self):
+        with patch("urllib.request.urlopen", side_effect=_http_error(404)):
+            assert _exists_remotely("splent-io", "splent_feature_ghost") is False
+
+    def test_exists_remotely_403_is_not_a_verdict(self):
+        with patch("urllib.request.urlopen", side_effect=_http_error(403)):
+            assert _exists_remotely("splent-io", "splent_feature_x") is True
+
+    def test_github_uses_an_anonymous_head_on_the_web_url(self, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "never-sent")
+        seen = []
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            raise _http_error(404)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            assert _exists_remotely("splent-io", "splent_feature_x") is False
+        assert seen[0].get_method() == "HEAD"
+        assert seen[0].full_url == "https://github.com/splent-io/splent_feature_x"
+        assert seen[0].get_header("Authorization") is None
+
+    def test_exists_remotely_uses_the_api_with_the_token_on_forgejo(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "forge-token-value")
+        seen = []
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            raise _http_error(404)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            assert _exists_remotely("splent-io", "splent_feature_x") is False
+        req = seen[0]
+        assert req.get_method() == "GET"
+        assert req.full_url == (
+            "https://git.example.org/api/v1/repos/splent-io/splent_feature_x"
+        )
+        assert req.get_header("Authorization") == "token forge-token-value"
+        # Unredirected: urllib never forwards it to another host.
+        assert "Authorization" in req.unredirected_hdrs
+        assert "Authorization" not in req.headers

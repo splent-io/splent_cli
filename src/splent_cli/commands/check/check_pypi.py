@@ -1,6 +1,7 @@
 import click
 
 from splent_cli.services import registry, release_gate
+from splent_cli.utils.redact import mask_value
 
 
 @click.command(
@@ -40,12 +41,9 @@ def check_pypi(test: bool):
         )
         raise SystemExit(1)
 
-    masked = (
-        password[:4] + "*" * (len(password) - 8) + password[-4:]
-        if len(password) > 8
-        else "****"
+    click.echo(
+        click.style("[✔] ", fg="green") + f"TWINE_PASSWORD = {mask_value(password)}"
     )
-    click.echo(click.style("[✔] ", fg="green") + f"TWINE_PASSWORD = {masked}")
 
     if username == "__token__" and not password.startswith("pypi-"):
         click.echo(
@@ -93,12 +91,14 @@ def check_pypi(test: bool):
         )
         raise SystemExit(1)
 
+    # Exactly the answers the release gate accepts (release_gate checks the
+    # same probe for 200 and 400), so the two can never disagree.
     if probe.status == 400:
         click.echo(
             click.style("[✔] ", fg="green")
             + f"Credentials valid ({registry_name} returned 400, expected for an empty upload)"
         )
-    elif 200 <= probe.status < 300:
+    elif probe.status == 200:
         click.echo(
             click.style("[✔] ", fg="green") + f"Credentials accepted by {registry_name}"
         )

@@ -1,13 +1,13 @@
+import re
+
 import click
-import subprocess
+from dotenv import dotenv_values
+
+import splent_cli
 from splent_cli.services import context
+from splent_cli.utils.redact import redact
 
-
-def _mask(value: str, key: str) -> str:
-    sensitive = ("TOKEN", "SECRET", "PASSWORD", "KEY", "API_KEY")
-    if any(k in key.upper() for k in sensitive):
-        return value[:6] + "..." + value[-4:] if len(value) > 10 else "********"
-    return value
+_VALID_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 @click.command(
@@ -15,7 +15,7 @@ def _mask(value: str, key: str) -> str:
     short_help="Compare .env file values against what is loaded in the shell.",
 )
 def env_show():
-    """Check which variables from .env are actually available in the current Bash shell."""
+    """Check which variables from .env the shell actually exported."""
     env_file = context.workspace() / ".env"
 
     if not env_file.exists():
@@ -24,39 +24,29 @@ def env_show():
 
     click.echo(f"📄 Reading variables from {env_file}\n")
 
-    with open(env_file) as f:
-        lines = [
-            line.strip()
-            for line in f.readlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
-
-    for line in lines:
-        if "=" not in line:
+    # Parsed the way load_dotenv reads it (export prefix, single and double
+    # quotes), and compared against the environment the CLI was started with.
+    # os.environ is no use here: the CLI has already loaded this very file
+    # into it, so every key would look loaded.
+    shell_env = splent_cli.SHELL_ENV
+    for key, file_value in dotenv_values(env_file).items():
+        if file_value is None:
+            continue  # a line with no '=' sets nothing
+        if not _VALID_KEY.match(key):
+            click.secho(f"⚠️  Skipping '{key}', not a valid variable name.", fg="yellow")
             continue
 
-        key, file_value = line.split("=", 1)
-        key, file_value = key.strip(), file_value.strip().strip('"')
+        current_value = shell_env.get(key, "")
 
-        # Run `echo $VAR` in bash to read the variable's live value from the shell environment
-        try:
-            result = subprocess.run(
-                ["bash", "-c", f"echo ${key}"], capture_output=True, text=True
-            )
-            current_value = result.stdout.strip()
-        except OSError:
-            current_value = ""
-
-        # Compare file value vs live shell value
         if not current_value:
             click.secho(f"⚠️  {key} not loaded", fg="yellow")
-            click.echo(f"   .env: {_mask(file_value, key)}")
+            click.echo(f"   .env: {redact(key, file_value)}")
         elif current_value == file_value:
-            click.secho(f"✅ {key} = {_mask(current_value, key)}", fg="green")
+            click.secho(f"✅ {key} = {redact(key, current_value)}", fg="green")
         else:
             click.secho(f"🟡 {key} loaded but differs", fg="yellow")
-            click.echo(f"   shell: {_mask(current_value, key)}")
-            click.echo(f"   .env : {_mask(file_value, key)}")
+            click.echo(f"   shell: {redact(key, current_value)}")
+            click.echo(f"   .env : {redact(key, file_value)}")
 
     click.echo("\n💡 Tip: reload environment variables with:")
     click.secho("   source .env", bold=True)

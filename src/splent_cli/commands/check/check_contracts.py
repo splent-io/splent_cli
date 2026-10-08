@@ -92,12 +92,10 @@ def _exists_remotely(org: str | None, package: str) -> bool:
     if token:
         request = urllib.request.Request(
             f"{forge.api_base()}/repos/{org}/{package}",
-            headers={
-                "Authorization": f"token {token}",
-                "Accept": "application/json",
-                "User-Agent": "splent-cli",
-            },
+            headers={"Accept": "application/json", "User-Agent": "splent-cli"},
         )
+        # Never forwarded on a redirect, which would hand it to another host.
+        request.add_unredirected_header("Authorization", f"token {token}")
     else:
         request = urllib.request.Request(forge.web_url(org, package), method="HEAD")
     try:

@@ -12,6 +12,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
+import splent_cli
 from splent_cli.services import context
 from splent_cli.utils import dynamic_imports
 
@@ -26,7 +27,8 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "app")
     for key in KEYS:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(dynamic_imports, "_shell_env", dict(os.environ))
+    # What the shell exported before the CLI read any .env.
+    monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(os.environ))
     yield docker
     for key in KEYS:
         os.environ.pop(key, None)
@@ -60,7 +62,7 @@ def test_prod_reads_the_deploy_env_over_the_dev_one(product):
 
 def test_the_shell_still_wins(product, monkeypatch):
     monkeypatch.setenv("MARIADB_HOSTNAME", "mine")
-    monkeypatch.setattr(dynamic_imports, "_shell_env", dict(os.environ))
+    monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(os.environ))
     (product / ".env").write_text("SPLENT_ENV=prod\n")
     (product / ".env.deploy").write_text("SECRET_KEY=s\nMARIADB_HOSTNAME=deploy\n")
     dynamic_imports._load_product_env()

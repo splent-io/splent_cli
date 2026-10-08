@@ -1,13 +1,15 @@
 """
 Tests for the env:list command.
 
-Pattern: real .env file via tmp_path + monkeypatch os.environ for in-env checks.
-No subprocess needed — this command only reads files and the process environment.
+Pattern: real .env file via tmp_path, and splent_cli.SHELL_ENV (what the shell
+exported before the CLI loaded any .env) set directly for the in-env checks.
+No subprocess needed: this command only reads files and that snapshot.
 """
 
 import pytest
 from click.testing import CliRunner
 
+import splent_cli
 from splent_cli.commands.env.env_list import env_list
 from tests.conftest import make_env_file
 
@@ -15,6 +17,17 @@ from tests.conftest import make_env_file
 @pytest.fixture
 def runner():
     return CliRunner(mix_stderr=False)
+
+
+@pytest.fixture
+def shell(monkeypatch):
+    """Set what the shell exported before the CLI started."""
+
+    def _set(**values):
+        monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(values))
+
+    _set()
+    return _set
 
 
 # ---------------------------------------------------------------------------
@@ -62,7 +75,15 @@ class TestBasicOutput:
         result = runner.invoke(env_list, [])
         assert result.exit_code == 0
         assert "ghp_abc123secretvalue" not in result.output  # masked
-        assert "****" in result.output
+        # 21 characters: two shown at each end, never more than a quarter.
+        assert "gh****ue" in result.output
+
+    def test_eleven_characters_show_nothing(self, runner, workspace):
+        """The old rule kept four and two characters of an 11-character value."""
+        make_env_file(workspace, "DB_PASSWORD=Hunter2Hunt\n")
+        result = runner.invoke(env_list, [])
+        assert "DB_PASSWORD   ****" in result.output
+        assert "Hunt" not in result.output
 
     def test_no_mask_shows_plain_values(self, runner, workspace):
         make_env_file(workspace, ENV_CONTENT)
@@ -137,19 +158,18 @@ class TestFilter:
 
 
 class TestUnset:
-    def test_shows_only_unset_vars(self, runner, workspace, monkeypatch):
+    def test_shows_only_unset_vars(self, runner, workspace, shell):
         make_env_file(workspace, "LOADED_KEY=foo\nMISSING_KEY=bar\n")
-        monkeypatch.setenv("LOADED_KEY", "foo")
-        monkeypatch.delenv("MISSING_KEY", raising=False)
+        shell(LOADED_KEY="foo")
 
         result = runner.invoke(env_list, ["--unset"])
         assert result.exit_code == 0
         assert "MISSING_KEY" in result.output
         assert "LOADED_KEY" not in result.output
 
-    def test_all_set_shows_success(self, runner, workspace, monkeypatch):
+    def test_all_set_shows_success(self, runner, workspace, shell):
         make_env_file(workspace, "MY_VAR=hello\n")
-        monkeypatch.setenv("MY_VAR", "hello")
+        shell(MY_VAR="hello")
 
         result = runner.invoke(env_list, ["--unset"])
         assert result.exit_code == 0
@@ -162,21 +182,23 @@ class TestUnset:
 
 
 class TestStatusIndicators:
-    def test_check_when_var_matches(self, runner, workspace, monkeypatch):
+    def test_check_when_var_matches(self, runner, workspace, shell):
         make_env_file(workspace, "MY_VAR=hello\n")
-        monkeypatch.setenv("MY_VAR", "hello")
+        shell(MY_VAR="hello")
         result = runner.invoke(env_list, [])
         assert "✔" in result.output
 
-    def test_dot_when_var_not_in_env(self, runner, workspace, monkeypatch):
+    def test_dot_when_var_not_in_env(self, runner, workspace, shell, monkeypatch):
         make_env_file(workspace, "MY_VAR=hello\n")
-        monkeypatch.delenv("MY_VAR", raising=False)
+        # The CLI loaded the file into its own environment; the shell did not.
+        monkeypatch.setenv("MY_VAR", "hello")
+        shell()
         result = runner.invoke(env_list, [])
         assert "·" in result.output
 
-    def test_not_equal_when_var_differs(self, runner, workspace, monkeypatch):
+    def test_not_equal_when_var_differs(self, runner, workspace, shell):
         make_env_file(workspace, "MY_VAR=file_value\n")
-        monkeypatch.setenv("MY_VAR", "different_value")
+        shell(MY_VAR="different_value")
         result = runner.invoke(env_list, [])
         assert "≠" in result.output
 
@@ -199,8 +221,11 @@ class TestEnvFileParsing:
         lines = [line.strip() for line in result.output.splitlines() if line.strip()]
         assert lines == ["FOO"]
 
-    def test_quoted_values_unquoted(self, runner, workspace):
-        make_env_file(workspace, 'FOO="hello world"\n')
-        result = runner.invoke(env_list, ["--keys-only", "--no-mask"])
-        # At minimum, the key should show up
-        assert "FOO" in result.output
+    def test_quoted_values_unquoted(self, runner, workspace, shell):
+        make_env_file(workspace, "FOO=\"hello world\"\nBAR='x'\nexport BAZ=1\n")
+        shell(FOO="hello world", BAR="x", BAZ="1")
+        result = runner.invoke(env_list, ["--no-mask"])
+        assert "✔ FOO   hello world" in result.output
+        assert "✔ BAR   x" in result.output
+        assert "✔ BAZ   1" in result.output
+        assert "export" not in result.output

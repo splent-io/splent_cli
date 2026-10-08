@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 
 from splent_cli.utils.command_loader import load_commands
 
+# From here on os.environ holds the workspace .env as well. What the shell
+# itself exported is splent_cli.SHELL_ENV, taken before this line ran.
 load_dotenv()
 
 

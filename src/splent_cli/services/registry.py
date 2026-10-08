@@ -95,9 +95,24 @@ def _status_of(resp, default: int = 200) -> int:
     return status if isinstance(status, int) else default
 
 
+def _forge_request(url: str, headers: dict, **kwargs) -> urllib.request.Request:
+    """A Request to the forge whose Authorization never follows a redirect.
+
+    urllib copies every ordinary header into a redirected request, whatever
+    host it now goes to, so a forge answering 30x elsewhere would hand the
+    token over. An unredirected header stays with the original request.
+    """
+    headers = dict(headers)
+    auth = headers.pop("Authorization", None)
+    req = urllib.request.Request(url, headers=headers, **kwargs)
+    if auth:
+        req.add_unredirected_header("Authorization", auth)
+    return req
+
+
 def _request(url: str, headers: dict, timeout: int = 10) -> bytes | None:
     """GET *url*. Returns the body, ``None`` on 404, raises RegistryError otherwise."""
-    req = urllib.request.Request(url, headers=headers)
+    req = _forge_request(url, headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
@@ -405,7 +420,7 @@ def github_create_release(
     ).encode()
     headers = _github_headers(token)
     headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(
+    req = _forge_request(
         f"{forge.api_base()}/repos/{org}/{repo}/releases",
         data=payload,
         headers=headers,
