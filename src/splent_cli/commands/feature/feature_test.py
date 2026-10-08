@@ -1,13 +1,17 @@
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path
 import click
+from dotenv import dotenv_values
+from sqlalchemy.engine import make_url
 from splent_cli.utils.dynamic_imports import get_current_app_config_value
 from splent_cli.utils.proc import run
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
     get_normalize_feature_name_in_splent_format,
+    parse_feature_entry,
 )
 from splent_cli.services import context
 
@@ -104,26 +108,42 @@ def _passthrough_args(feature_ref, keyword, verbose, levels_flags) -> list[str]:
     return argv
 
 
-def _is_prod_active():
-    """Check if the product is running in prod mode.
+def _is_prod(value) -> bool:
+    """SPLENT_ENV read the way production_active() reads it."""
+    return (value or "").strip().lower() == "prod"
 
-    Checks two sources:
-    1. SPLENT_ENV in the product's .env file
-    2. SPLENT_ENV from the running web container
+
+def _is_prod_active(product: str | None = None) -> bool:
+    """Check if a product is running in prod mode.
+
+    ``product`` defaults to the active one (SPLENT_APP). Checks three sources:
+    1. SPLENT_ENV in this process, when it runs inside that product's web
+       container (the container's own environment is the deployment's)
+    2. SPLENT_ENV in the product's docker/.env, parsed like any .env (quotes,
+       ``export``), so a hand-edited ``SPLENT_ENV="prod"`` still counts
+    3. SPLENT_ENV from the product's running web container
     """
-    product = os.getenv("SPLENT_APP", "")
+    product = product or os.getenv("SPLENT_APP", "")
     if not product:
         return False
+
+    if (
+        _is_product_container()
+        and product == os.getenv("SPLENT_APP")
+        and _is_prod(os.getenv("SPLENT_ENV"))
+    ):
+        return True
 
     # Check .env file
     workspace = os.getenv("WORKING_DIR", "/workspace")
     product_env_path = os.path.join(workspace, product, "docker", ".env")
     if os.path.isfile(product_env_path):
-        with open(product_env_path, "r") as f:
-            for line in f:
-                if line.strip().startswith("SPLENT_ENV="):
-                    if line.strip().split("=", 1)[1] == "prod":
-                        return True
+        try:
+            values = dotenv_values(product_env_path)
+        except Exception:
+            values = {}
+        if _is_prod(values.get("SPLENT_ENV")):
+            return True
 
     # Check running container
     try:
@@ -133,12 +153,36 @@ def _is_prod_active():
             text=True,
             timeout=3,
         )
-        if result.stdout.strip() == "prod":
+        if _is_prod(result.stdout):
             return True
     except Exception:
         pass
 
     return False
+
+
+def _safe_db_url(db_url) -> str:
+    """The database URI with the password masked, fit for a log."""
+    try:
+        return make_url(db_url).render_as_string(hide_password=True)
+    except Exception:
+        return _hide_secrets(str(db_url))
+
+
+def _hide_secrets(text: str) -> str:
+    """Mask passwords in free text, such as a driver error that quotes the URI."""
+    text = re.sub(r"(://[^:/@\s]*:)[^@\s]+@", r"\1***@", text)
+    password = os.getenv("MARIADB_PASSWORD")
+    if password:
+        text = text.replace(password, "***")
+    return text
+
+
+def _database_name(db_url) -> str:
+    try:
+        return make_url(db_url).database or ""
+    except Exception:
+        return ""
 
 
 def _validate_testing_environment():
@@ -159,7 +203,7 @@ def _validate_testing_environment():
     except Exception as e:
         click.secho(
             f"❌ Cannot connect to the test database.\n"
-            f"   {e}\n\n"
+            f"   {_hide_secrets(str(e))}\n\n"
             f"   If a production deployment is running, stop it first:\n"
             f"     splent product:deploy --down\n\n"
             f"   Then start development:\n"
@@ -172,7 +216,7 @@ def _validate_testing_environment():
     if not env:
         click.secho(
             f"❌ TESTING mode is not active.\n"
-            f"   Current DB: {db_url}\n\n"
+            f"   Current DB: {_safe_db_url(db_url)}\n\n"
             f"   Make sure you are running in the development environment.",
             fg="red",
         )
@@ -188,10 +232,17 @@ def _validate_testing_environment():
         )
         raise SystemExit(1)
 
-    if "test" not in db_url.lower():
+    # The database NAME must say test. The URI also carries the user, the
+    # password and the host, and the env template derives all three from the
+    # product name, so any product called *test* passed a check on the URI.
+    database = _database_name(db_url)
+    dev_database = os.getenv("MARIADB_DATABASE")
+    if "test" not in database.lower() or (dev_database and database == dev_database):
         click.secho(
-            f"❌ Non-test database in use: {db_url}\n\n"
-            f"   Tests require a database with 'test' in the name.\n"
+            f"❌ Non-test database in use: {database or '(unknown)'}\n"
+            f"   URI: {_safe_db_url(db_url)}\n\n"
+            f"   Tests require a database with 'test' in its name, other than\n"
+            f"   the development database (MARIADB_DATABASE).\n"
             f"   If a production deployment is running, stop it first:\n"
             f"     splent product:deploy --down",
             fg="red",
@@ -234,6 +285,51 @@ def _find_feature_root(pkg: str, workspace: Path, product: str) -> Path | None:
     return None
 
 
+def _select_declared(feature_ref: str, raw_refs: list[str], product: str) -> list[str]:
+    """The declared ref FEATURE_REF names, or exit.
+
+    FEATURE_REF may be written as the product declares it: short (``auth``),
+    full (``splent_feature_auth``), namespaced and/or versioned. A namespace or
+    version that is given has to match the declaration; it is never ignored.
+    """
+    ns_given = "/" in feature_ref.split("@")[0]
+    namespace, _, version = parse_feature_entry(feature_ref)
+    name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
+
+    matches = [r for r in raw_refs if _pkg_name(r) == name]
+    if not matches:
+        # The app loads only declared features (the framework puts nothing
+        # else on its path), so these tests would run against an app without
+        # the feature, and fail on whatever it should have registered.
+        click.secho(
+            f"❌ Feature '{name}' is not declared in {product}.\n"
+            f"   The app loads only the features its pyproject.toml declares.\n"
+            f"   Declare it first, for example with\n"
+            f"     splent feature:add <namespace>/{name}",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    declared = matches[0]
+    declared_ns, _, declared_version = parse_feature_entry(declared)
+    if ns_given and namespace != declared_ns:
+        click.secho(
+            f"❌ {product} declares {name} under {declared_ns}, not {namespace}.",
+            fg="red",
+        )
+        raise SystemExit(1)
+    if version and version != declared_version:
+        pinned = f"pinned at {declared_version}" if declared_version else "unpinned"
+        click.secho(
+            f"❌ {product} declares {name} {pinned}, not {version}.\n"
+            f"   feature:test runs the declared version. Leave the version out,\n"
+            f"   or change the declaration first.",
+            fg="red",
+        )
+        raise SystemExit(1)
+    return matches
+
+
 def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
     workspace = context.workspace()
     splent_app = context.require_app()
@@ -246,13 +342,7 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
         raise SystemExit(1)
 
     if feature_ref:
-        normalized = get_normalize_feature_name_in_splent_format(feature_ref)
-        raw_refs = [r for r in raw_refs if _pkg_name(r) == normalized]
-        if not raw_refs:
-            click.secho(
-                f"❌ Feature '{normalized}' is not declared in this product.", fg="red"
-            )
-            raise SystemExit(1)
+        raw_refs = _select_declared(feature_ref, raw_refs, splent_app)
 
     workspace_root = workspace.resolve()
     result = []
@@ -356,6 +446,11 @@ def _run_pytest(
             # Check there are actual test files
             test_files = list(level_dir.glob("test_*.py"))
             if not test_files:
+                note = f"     {level}  skipped, no test_*.py files"
+                if level == "load":
+                    short = pkg.removeprefix("splent_feature_")
+                    note += f". Run the Locust file with splent locust {short}"
+                click.secho(note, fg="yellow")
                 continue
 
             env = os.environ.copy()
@@ -405,6 +500,13 @@ def _run_pytest(
                 failed += 1
 
     click.echo()
+    if passed + failed + skipped == 0:
+        click.secho(
+            "⚠️  No tests ran. No test_*.py files at the selected levels.",
+            fg="yellow",
+        )
+        return
+
     # These count pytest runs (one per feature and level), not tests: pytest
     # already printed the test counts, and "1 passed" under "3 passed in
     # 0.06s" reads as if two tests went missing.
@@ -435,7 +537,11 @@ def _run_pytest(
 @click.option("--integration", is_flag=True, help="Run only integration tests.")
 @click.option("--functional", is_flag=True, help="Run only functional tests.")
 @click.option("--e2e", is_flag=True, help="Run only end-to-end (Selenium) tests.")
-@click.option("--load", is_flag=True, help="Run only load (Locust) tests.")
+@click.option(
+    "--load",
+    is_flag=True,
+    help="Run only test_*.py files under tests/load (Locust files run with 'splent locust').",
+)
 def feature_test(
     feature_ref, keyword, verbose, unit, integration, functional, e2e, load
 ):
@@ -466,11 +572,14 @@ def feature_test(
             _passthrough_args(feature_ref, keyword, verbose, levels_flags)
         )
 
+    # Look the feature up first: an undeclared one is refused before the
+    # guard builds an app that could not load it anyway.
+    feature_roots = _get_feature_roots(feature_ref)
+
     _validate_testing_environment()
 
     levels = _resolve_levels(unit, integration, functional, e2e, load)
 
-    feature_roots = _get_feature_roots(feature_ref)
     test_paths = _collect_test_paths(feature_roots)
 
     if not test_paths:

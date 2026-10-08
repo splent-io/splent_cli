@@ -101,13 +101,17 @@ def product_test(products, level_unit, level_integration, level_functional, verb
     if level_functional:
         levels.append("--functional")
 
-    # Check SPLENT_ENV before running any tests
+    # Check SPLENT_ENV of every product of the run before testing any of them.
+    # The products tested are the ones that matter, not the active one: a
+    # prod-marked active product must not block testing another, and a
+    # prod-marked --product must be refused in detached mode too.
     from splent_cli.commands.feature.feature_test import _is_prod_active
 
-    if _is_prod_active():
+    in_prod = [p for p in products if _is_prod_active(p)]
+    if in_prod:
         click.secho(
             "❌ Cannot run tests in production.\n"
-            "   A production deployment is active.\n\n"
+            f"   A production deployment is active for {', '.join(in_prod)}.\n\n"
             "   Stop the deployment and start dev:\n"
             "     splent product:deploy --down\n"
             "     splent product:derive --dev",
