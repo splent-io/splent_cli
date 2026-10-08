@@ -287,6 +287,8 @@ class TestBuildPublishedSpls:
             "name": name,
             "description": "Demo SPL",
             "published": True,
+            # The registry serves the version at the top level of the line.
+            "version": "v2.0.0",
             "uvl": {"mirror": "uvlhub.io", "doi": doi, "file": f"{name}.uvl"},
         }
         line.update(extra)
@@ -316,6 +318,7 @@ class TestBuildPublishedSpls:
 
         assert [s["name"] for s in spls] == ["a_spl", "b_spl"]
         assert [s["uvl"]["doi"] for s in spls] == ["10.1234/a", "10.1234/b"]
+        assert [s["uvl"]["version"] for s in spls] == ["v2.0.0", "v2.0.0"]
         assert calls == [("a_spl", "10.1234/a"), ("b_spl", "10.1234/b")]
         assert spls[0]["description"] == "Demo SPL"
         assert "theme" in spls[0]["model"]["features"]

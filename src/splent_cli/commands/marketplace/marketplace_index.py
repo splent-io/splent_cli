@@ -60,7 +60,9 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
 @click.option(
     "--local",
     is_flag=True,
-    help="Index the editable features in the workspace instead of the forge (no network).",
+    help="Index the editable features and SPL models in the workspace instead of "
+    "the forge and the marketplace. SPL models missing from disk are downloaded by "
+    "DOI when possible and skipped with a warning otherwise.",
 )
 @click.option(
     "--output",
@@ -89,7 +91,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     \b
     Examples:
       splent marketplace:index                     # index splent-io from the forge
-      splent marketplace:index --local             # index the workspace (offline)
+      splent marketplace:index --local             # index the workspace
       splent marketplace:index --org my-org --repo other-org/splent_feature_x
       splent marketplace:index --registry registry.toml --output ./index.json
     """
@@ -150,6 +152,16 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
                     "and access private repos.",
                     fg="yellow",
                 )
+            click.secho("  Index NOT written.", fg="red")
+            raise SystemExit(1)
+        except marketplace.IndexSourceMissing as e:
+            # Same rule: an index without a whole org is a truncated catalog
+            # and must never replace a good one. A typo fails here loudly.
+            click.secho(f"  ❌ {e}.", fg="red")
+            click.secho(
+                "  Check the org name and that your token can see it.",
+                fg="yellow",
+            )
             click.secho("  Index NOT written.", fg="red")
             raise SystemExit(1)
 

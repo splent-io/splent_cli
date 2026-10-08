@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 
 import requests
+from requests.exceptions import ReadTimeout
 
 from splent_cli.services.marketplace_url import normalize_registry_url
 
@@ -61,6 +62,10 @@ CODE_PUBLISHING_DISABLED = "publishing_disabled"
 CODE_SERVER_ERROR = "server_error"
 CODE_BAD_RESPONSE = "bad_response"
 CODE_UNEXPECTED = "unexpected"
+#: A request that changes something was sent but no answer came back in
+#: time, so whether it took effect is unknown. Not "unreachable": the
+#: marketplace was reached, and the release may well have completed.
+CODE_OUTCOME_UNKNOWN = "outcome_unknown"
 
 _SERVER_CODE_ALIASES = {
     "invalid_credentials": CODE_INVALID_CREDENTIALS,
@@ -445,11 +450,15 @@ class MarketplaceClient:
         data: dict | None = None,
         timeout: int | None = None,
         unauthenticated_code: str | None = None,
+        sent_but_unanswered: str | None = None,
     ):
         """Perform the request. Returns parsed JSON, or None for an empty body.
 
         Raises :class:`MarketplaceError` for every non-2xx answer and for every
         transport failure, so callers only ever deal with one exception type.
+        ``sent_but_unanswered`` is the message for a read timeout on a request
+        that changes something, which gets CODE_OUTCOME_UNKNOWN instead of
+        being reported as an unreachable marketplace.
         """
         url = self._url(path)
         try:
@@ -462,7 +471,17 @@ class MarketplaceClient:
                 data=data,
                 timeout=timeout or self.timeout,
             )
-        except requests.Timeout:
+        except requests.Timeout as e:
+            # A connect timeout never reached the marketplace. A read timeout
+            # did, and on a request that changes something the change may
+            # have happened, so it is not reported as unreachable.
+            if sent_but_unanswered and isinstance(e, ReadTimeout):
+                raise MarketplaceError(
+                    sent_but_unanswered,
+                    status=None,
+                    code=CODE_OUTCOME_UNKNOWN,
+                    reason=f"no answer within {timeout or self.timeout} seconds",
+                )
             raise MarketplaceError(
                 f"The marketplace at {self.base_url} did not answer in time.",
                 status=None,
@@ -629,6 +648,12 @@ class MarketplaceClient:
             files=files,
             data={"description": description} if description else None,
             timeout=UPLOAD_TIMEOUT,
+            sent_but_unanswered=(
+                f"The upload of {name} was sent to the marketplace at {self.base_url} "
+                f"but no answer came back within {UPLOAD_TIMEOUT} seconds. The "
+                "release may have completed, so check the product line page on "
+                "the marketplace before publishing again."
+            ),
         )
         if payload is None:
             return {}

@@ -23,6 +23,7 @@ which is exactly why the store is keyed by the normalised URL.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
@@ -76,10 +77,19 @@ def _infer_scheme(raw: str) -> str:
     because those never terminate TLS.
     """
     host = raw.split("/", 1)[0]
-    hostname = host.rsplit(":", 1)[0] if ":" in host else host
+    if host.startswith("["):  # bracketed IPv6, maybe with a port after "]"
+        hostname = host[1:].split("]", 1)[0]
+    elif host.count(":") > 1:  # bare IPv6 literal, no port possible
+        hostname = host
+    else:
+        hostname = host.rsplit(":", 1)[0] if ":" in host else host
     if hostname.lower() in _LOCAL_HOSTS or "." not in hostname:
         return "http"
-    return "https"
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return "https"
+    return "http"
 
 
 def normalize_registry_url(url: str) -> str:
@@ -102,7 +112,16 @@ def normalize_registry_url(url: str) -> str:
     if "://" not in raw:
         raw = f"{_infer_scheme(raw)}://{raw}"
 
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError as e:  # malformed IPv6 brackets, for instance
+        raise InvalidRegistryURL(f"The marketplace URL is malformed ({url!r}, {e}).")
+    host_port = parts.netloc.rsplit("@", 1)[-1]
+    if not host_port.startswith("[") and host_port.count(":") > 1:
+        raise InvalidRegistryURL(
+            f"The marketplace URL has an IPv6 address without brackets ({url!r}). "
+            "Write it in brackets, for example http://[2001:db8::1]:5818."
+        )
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
         raise InvalidRegistryURL(
@@ -115,7 +134,15 @@ def normalize_registry_url(url: str) -> str:
     if ":" in host:  # IPv6 literal, urlsplit strips the brackets
         host = f"[{host}]"
     netloc = host
-    port = parts.port
+    try:
+        port = parts.port
+    except ValueError:  # not a number, or outside 0-65535
+        port = -1
+    if port is not None and not 1 <= port <= 65535:
+        raise InvalidRegistryURL(
+            f"The marketplace URL has an invalid port ({url!r}). "
+            "Use a number between 1 and 65535."
+        )
     if port is not None and str(port) != _DEFAULT_PORTS[scheme]:
         netloc = f"{host}:{port}"
     if parts.username:

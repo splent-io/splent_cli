@@ -28,6 +28,22 @@ from splent_cli.commands.marketplace.marketplace_auth_utils import (
 from splent_cli.services import credentials, marketplace_api
 
 
+def _revoke_unstored(url: str, token: str) -> None:
+    """Best-effort revoke of a token login created but is not going to store.
+
+    Otherwise every failed attempt would leave another live token on the
+    server that nobody knows about.
+    """
+    try:
+        marketplace_api.MarketplaceClient(url, token=token).revoke_current()
+    except marketplace_api.MarketplaceError:
+        click.secho(
+            "  The token created for this login could not be revoked. "
+            f"Revoke it from the marketplace at {url} if it is listed there.",
+            fg="yellow",
+        )
+
+
 def _read_token_from_stdin() -> str:
     """Read a pasted token from stdin, refusing anything that is not one line."""
     data = sys.stdin.read() if not sys.stdin.isatty() else ""
@@ -91,6 +107,7 @@ def login(registry_option, token_stdin, token_name):
     click.echo(click.style(f"  Logging in to {target.url}", bold=True))
     click.echo()
 
+    minted = False
     if token_stdin:
         if token_name:
             click.secho(
@@ -113,6 +130,7 @@ def login(registry_option, token_stdin, token_name):
             handle_error(e, url=target.url)
             raise SystemExit(1)
         token = created["token"]
+        minted = True
 
     # Always validate before writing: a token that cannot answer whoami is
     # worthless, and storing it would only produce confusing failures later.
@@ -122,6 +140,8 @@ def login(registry_option, token_stdin, token_name):
     except marketplace_api.MarketplaceError as e:
         click.echo()
         handle_error(e, url=target.url)
+        if minted:
+            _revoke_unstored(target.url, token)
         click.secho("  Nothing was stored.", fg="yellow")
         raise SystemExit(1)
 
@@ -137,6 +157,8 @@ def login(registry_option, token_stdin, token_name):
     except credentials.CredentialsError as e:
         click.echo()
         click.secho(f"  {e}", fg="red")
+        if minted:
+            _revoke_unstored(target.url, token)
         raise SystemExit(1)
 
     click.echo()

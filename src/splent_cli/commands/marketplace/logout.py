@@ -41,13 +41,53 @@ def logout(registry_option):
     target = resolve_target(registry_option)
     click.echo()
 
+    env_token = (os.getenv(credentials.TOKEN_ENV) or "").strip()
+
     try:
         entry = credentials.get(target.url)
     except credentials.CredentialsError as e:
+        # The store cannot be parsed, so no single entry can be found in it.
+        # The local delete is still guaranteed: credentials.delete starts an
+        # invalid store over, which drops every registry's token at once.
+        path = credentials.store_path()
+        try:
+            path.read_bytes()
+        except OSError:
+            # The file may be valid and only unreadable to this user (written
+            # as root from a container, for instance). Never overwrite it.
+            click.secho(f"  {e}", fg="red")
+            raise SystemExit(1)
         click.secho(f"  {e}", fg="yellow")
+        try:
+            reset = credentials.delete(target.url)
+        except credentials.CredentialsError as e2:
+            click.secho(f"  {e2}", fg="red")
+            raise SystemExit(1)
+        if reset:
+            click.secho(
+                f"  The unreadable credential store at {credentials.store_path()} "
+                "was reset.",
+                fg="green",
+                bold=True,
+            )
+            click.echo(
+                "  This removed the stored token of every registry, not only "
+                f"{target.url}."
+            )
+            click.secho(
+                "  Nothing could be revoked on the server. Revoke any token "
+                "still listed there from the marketplace.",
+                fg="yellow",
+            )
+            if env_token:
+                click.secho(
+                    f"  A token is still coming from {credentials.TOKEN_ENV}. "
+                    f"Unset it to finish logging out.",
+                    fg="yellow",
+                )
+            click.echo()
+            return
         entry = None
-
-    env_token = (os.getenv(credentials.TOKEN_ENV) or "").strip()
 
     if not entry:
         click.secho(f"  Nothing stored for {target.url}", fg="yellow")

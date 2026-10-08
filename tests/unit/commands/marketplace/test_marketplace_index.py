@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from click.testing import CliRunner
 
 from splent_cli.commands.marketplace.marketplace_index import marketplace_index
@@ -314,3 +316,43 @@ class TestIndexRemoteSpls:
         assert result.exit_code == 1
         assert "Index NOT written" in result.output
         assert not marketplace.index_cache_path(str(tmp_path)).exists()
+
+
+class TestMissingOrgAborts:
+    """P12-12: an org that is not there must not replace a good index."""
+
+    def test_index_not_written_when_org_inaccessible(self, tmp_path, monkeypatch):
+        from splent_cli.services import marketplace_api
+
+        _workspace(tmp_path, monkeypatch)
+        good = {"schema": marketplace.INDEX_SCHEMA, "features": [{"short": "x"}]}
+        cache = marketplace.index_cache_path(str(tmp_path))
+        marketplace.save_index(good, cache)
+
+        monkeypatch.setattr(
+            "splent_cli.services.registry.list_org_repos",
+            lambda org, token=None: None,
+        )
+        monkeypatch.setattr(
+            marketplace_api.MarketplaceClient,
+            "list_spls",
+            lambda self: pytest.fail("no SPL lines are read once an org is missing"),
+        )
+
+        result = CliRunner().invoke(marketplace_index, ["--org", "splent_io"])
+
+        assert result.exit_code == 1
+        assert "splent_io" in result.output
+        assert "Index NOT written" in result.output
+        assert "Index written" not in result.output.replace("Index NOT written", "")
+        assert json.loads(cache.read_text()) == good
+
+
+class TestLocalHelp:
+    """D07-18: --local downloads missing SPL models, so it is not 'no network'."""
+
+    def test_local_help_does_not_promise_no_network(self):
+        result = CliRunner().invoke(marketplace_index, ["--help"])
+        assert result.exit_code == 0
+        assert "no network" not in result.output
+        assert "downloaded by DOI" in " ".join(result.output.split())

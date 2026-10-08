@@ -39,6 +39,28 @@ FEATURE_PREFIX = "splent_feature_"
 # Feeds feature:search / feature:info when no explicit path is given.
 INDEX_URL_ENV = "SPLENT_INDEX_URL"
 
+# The name of a published SPL line, the same rule product names follow. It
+# arrives from the network and ends up in a cache path, so anything else
+# (a separator, "..", an absolute path) is refused before it can choose one.
+_SPL_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+class IndexSourceMissing(Exception):
+    """A requested org does not exist or is not visible to this token.
+
+    Raised instead of indexing the rest, because an index built without a
+    whole org would silently replace a good one with a truncated catalog.
+    """
+
+    def __init__(self, orgs: list[str]):
+        self.orgs = list(orgs)
+        names = ", ".join(f"'{o}'" for o in self.orgs)
+        super().__init__(
+            f"Org {names} not found or not accessible"
+            if len(self.orgs) == 1
+            else f"Orgs {names} not found or not accessible"
+        )
+
 
 # ── Paths ─────────────────────────────────────────────────────────────
 
@@ -113,7 +135,8 @@ def build_remote_features(
     ``extra_repos`` are explicit ``org/repo`` references (third-party features
     living outside the indexed orgs). Returns ``(entries, problems)`` where
     problems are human-readable strings for repos that could not be indexed —
-    the index build NEVER fails silently.
+    the index build NEVER fails silently. A requested org that does not
+    answer raises :class:`IndexSourceMissing` before anything is indexed.
     """
     from splent_cli.services import registry
 
@@ -124,11 +147,18 @@ def build_remote_features(
     targets: list[tuple[str, dict | None]] = []
     problems: list[str] = []
 
+    org_repos: list[tuple[str, list[dict]]] = []
+    missing: list[str] = []
     for org in orgs:
         repos = registry.list_org_repos(org, token)
         if repos is None:
-            problems.append(f"org '{org}' not found or not accessible")
+            missing.append(org)
             continue
+        org_repos.append((org, repos))
+    if missing:
+        raise IndexSourceMissing(missing)
+
+    for org, repos in org_repos:
         for r in repos:
             name = r.get("name", "")
             if name.startswith(FEATURE_PREFIX) and not r.get("archived"):
@@ -413,7 +443,10 @@ def published_pin(line: dict):
     """The pin a marketplace SPL line describes, or None when it has no model.
 
     *line* is one item of the marketplace's ``GET /api/v1/spls``. Its ``uvl``
-    block names the DOI of the model the line currently publishes.
+    block names the DOI of the model the line currently publishes, and the
+    line itself carries the version it publishes. A line whose name is not an
+    identifier is skipped with a warning: the name comes from the network and
+    becomes part of a cache path, so it must never be able to choose one.
     """
     from splent_cli.services import spl_store
 
@@ -422,10 +455,19 @@ def published_pin(line: dict):
     doi = str(uvl.get("doi") or "").strip()
     if not name or not doi or line.get("published") is False:
         return None
+    if not _SPL_NAME_RE.fullmatch(name):
+        click.secho(
+            f"  skipped an SPL line with an invalid name {name!r} "
+            "(expected lowercase letters, digits and underscores)",
+            fg="yellow",
+        )
+        return None
+    version = str(line.get("version") or uvl.get("version") or "").strip()
     return spl_store.SplPin(
         name=name,
         doi=doi,
         concept_doi=str(uvl.get("concept_doi") or "").strip() or None,
+        version=version or None,
         mirror=str(uvl.get("mirror") or "").strip() or spl_store.DEFAULT_MIRROR,
         file=str(uvl.get("file") or "").strip() or None,
         description=str(line.get("description") or ""),
@@ -441,9 +483,13 @@ def build_published_spls(workspace: str, lines: list[dict]) -> list[dict]:
     the model is read by that DOI, from the cache or from UVLHub, never from a
     working copy that may hold unpublished edits.
     """
+    from dataclasses import replace
+
     pins = [pin for pin in map(published_pin, lines) if pin is not None]
+    # The version reaches the index entry but not the fetch: the cache path
+    # is keyed on it, and a network-supplied value never chooses a path.
     return [
-        _spl_entry(pin, _fetch_best_effort(workspace, pin))
+        _spl_entry(pin, _fetch_best_effort(workspace, replace(pin, version=None)))
         for pin in sorted(pins, key=lambda p: p.name)
     ]
 
@@ -472,8 +518,15 @@ def assemble_index(features: list[dict], spls: list[dict], sources: dict) -> dic
 
 
 def save_index(index: dict, path: Path) -> None:
+    """Write *index* to *path*, replacing any previous one atomically.
+
+    An interrupted write leaves the previous index readable instead of a
+    truncated file that search and info would read as no index at all.
+    """
+    from splent_cli.utils.io_utils import atomic_write
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+    atomic_write(str(path), json.dumps(index, indent=2, ensure_ascii=False) + "\n")
 
 
 def load_index_file(path: Path) -> dict | None:
@@ -535,13 +588,21 @@ def resolve_index(workspace: str, *, refresh: bool = False) -> tuple[dict | None
 
 
 def find_feature(index: dict, ref: str) -> dict | None:
-    """Locate a feature entry by ``short``, ``repo`` name or ``org/repo``."""
+    """Locate a feature entry by ``short``, ``repo`` name or ``org/repo``.
+
+    The org matches in either spelling, so ``splent_io/...`` as written in a
+    product's pyproject finds the ``splent-io`` entry of the index.
+    """
+    from splent_cli.utils.feature_utils import normalize_namespace
+
     ref = ref.strip()
     ref_short = ref.split("/")[-1].split("@")[0].removeprefix(FEATURE_PREFIX)
     has_org = "/" in ref
-    org = ref.split("/", 1)[0] if has_org else None
+    org = normalize_namespace(ref.split("/", 1)[0]) if has_org else None
     for e in index.get("features", []):
-        if e["short"] == ref_short and (not has_org or e["org"] == org):
+        if e["short"] == ref_short and (
+            not has_org or normalize_namespace(e.get("org") or "") == org
+        ):
             return e
     return None
 
