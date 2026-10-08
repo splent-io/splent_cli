@@ -6,12 +6,14 @@ Hardened behavior under test:
     on STDERR that names the offending module. This must happen ALWAYS (not
     only when SPLENT_DEBUG is set), and the rest of the CLI must still load.
 
-The loader walks PathUtils.get_commands_path() for *.py files, derives a
-module name "splent_cli.commands.<...>", and importlib.import_module()s each.
-We avoid touching the real commands tree (and avoid importing real plugins)
-by pointing get_commands_path() at a tmp dir and stubbing import_module.
+The loader walks the commands package of the running CLI
+(command_loader._commands_root()) for *.py files, derives a module name
+"splent_cli.commands.<...>", and importlib.import_module()s each. We avoid
+touching the real commands tree (and avoid importing real plugins) by
+pointing _commands_root() at a tmp dir and stubbing import_module.
 """
 
+import os
 import types
 
 import click
@@ -43,9 +45,7 @@ def _good_module_with_command(cmd_name):
 
 def _install_loader(monkeypatch, commands_dir, import_side_effect):
     """Point the loader at commands_dir and stub its import_module."""
-    monkeypatch.setattr(
-        command_loader.PathUtils, "get_commands_path", lambda: str(commands_dir)
-    )
+    monkeypatch.setattr(command_loader, "_commands_root", lambda: str(commands_dir))
     monkeypatch.setattr(command_loader.importlib, "import_module", import_side_effect)
 
 
@@ -188,6 +188,74 @@ class TestHappyPath:
         command_loader.load_commands(group)
         assert "explicit" in group.commands
 
+    def test_explicit_cli_command_excludes_other_attributes(
+        self, tmp_path, monkeypatch
+    ):
+        # A module that imports another command (or defines a helper one)
+        # registers only what it declares.
+        cmds = _make_commands_dir(tmp_path, ["good.py"])
+
+        @click.command(name="explicit")
+        def explicit_cmd():
+            pass
+
+        @click.command(name="imported")
+        def imported_cmd():
+            pass
+
+        mod = types.ModuleType("fake_explicit")
+        mod.cli_command = explicit_cmd
+        mod.imported_cmd = imported_cmd
+
+        _install_loader(monkeypatch, cmds, lambda module_name: mod)
+
+        group = click.Group()
+        command_loader.load_commands(group)
+        assert set(group.commands) == {"explicit"}
+
+    def test_cli_commands_list_registers_all_and_only_those(
+        self, tmp_path, monkeypatch
+    ):
+        cmds = _make_commands_dir(tmp_path, ["good.py"])
+
+        @click.command(name="first")
+        def first():
+            pass
+
+        @click.command(name="second")
+        def second():
+            pass
+
+        @click.command(name="stray")
+        def stray():
+            pass
+
+        mod = types.ModuleType("fake_list")
+        mod.cli_commands = [first, second]
+        mod.stray = stray
+
+        _install_loader(monkeypatch, cmds, lambda module_name: mod)
+
+        group = click.Group()
+        command_loader.load_commands(group)
+        assert set(group.commands) == {"first", "second"}
+
+    def test_nested_module_name(self, tmp_path, monkeypatch):
+        cmds = tmp_path / "commands"
+        (cmds / "feature").mkdir(parents=True)
+        (cmds / "feature" / "feature_add.py").write_text("")
+
+        seen = []
+
+        def fake_import(module_name):
+            seen.append(module_name)
+            return _good_module_with_command("feature:add")
+
+        _install_loader(monkeypatch, cmds, fake_import)
+
+        command_loader.load_commands(click.Group())
+        assert seen == ["splent_cli.commands.feature.feature_add"]
+
     def test_ignores_dunder_and_non_py_files(self, tmp_path, monkeypatch):
         cmds = tmp_path / "commands"
         cmds.mkdir()
@@ -209,3 +277,27 @@ class TestHappyPath:
         # Only the real .py module was imported.
         assert seen == ["splent_cli.commands.real"]
         assert "real" in group.commands
+
+
+class TestEnumeratesTheRunningPackage:
+    def test_commands_root_is_the_imported_package(self):
+        import splent_cli.commands
+
+        assert os.path.realpath(command_loader._commands_root()) == os.path.realpath(
+            os.path.dirname(splent_cli.commands.__file__)
+        )
+
+    def test_load_commands_ignores_working_dir_checkout(self, tmp_path, monkeypatch):
+        # A partial or stale checkout in WORKING_DIR must not decide which
+        # commands the installed CLI exposes.
+        stale = tmp_path / "splent_cli" / "src" / "splent_cli" / "commands"
+        stale.mkdir(parents=True)
+        (stale / "lint.py").write_text("")
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+
+        group = click.Group()
+        command_loader.load_commands(group)
+
+        assert "lint" in group.commands
+        assert "export:puml" in group.commands
+        assert "version" in group.commands

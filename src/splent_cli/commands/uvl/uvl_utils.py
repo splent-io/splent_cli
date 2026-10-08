@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 import tomllib
+from dotenv import dotenv_values
 
 from splent_cli.utils.feature_utils import read_features_from_data
 
@@ -42,16 +43,12 @@ def read_splent_app(workspace: str) -> str:
     # Prefer environment variable (set by product:select or passed via -e)
     app_name = os.getenv("SPLENT_APP")
 
-    # Fallback: read from .env file
+    # Fallback: read from .env file, parsed like every other .env reader
+    # (quotes, 'export ' and inline comments).
     if not app_name:
         env_path = os.path.join(workspace, ".env")
         if os.path.exists(env_path):
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.startswith("SPLENT_APP="):
-                        val = line.strip().split("=", 1)[1].strip()
-                        if val:
-                            app_name = val
+            app_name = (dotenv_values(env_path).get("SPLENT_APP") or "").strip()
 
     if not app_name:
         raise click.ClickException(

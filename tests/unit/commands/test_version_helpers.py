@@ -1,5 +1,7 @@
 """Tests for pure helper functions in version.py."""
 
+import tomllib
+
 import pytest
 
 from splent_cli.commands.version import (
@@ -53,13 +55,13 @@ class TestDeclaredFeatures:
         assert "ns/feat_a@v1" in result
         assert "ns/feat_b" in result
 
-    def test_returns_empty_list_when_no_pyproject(self, tmp_path):
+    def test_raises_when_no_pyproject(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_product_features(str(tmp_path / "missing"))
 
-    def test_returns_empty_list_on_malformed_toml(self, tmp_path):
+    def test_raises_on_malformed_toml(self, tmp_path):
         (tmp_path / "pyproject.toml").write_bytes(b"[bad toml\n")
-        with pytest.raises(Exception):
+        with pytest.raises(tomllib.TOMLDecodeError):
             load_product_features(str(tmp_path))
 
     def test_returns_empty_list_when_no_features_key(self, tmp_path):

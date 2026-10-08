@@ -1,6 +1,5 @@
 import os
 import importlib
-from splent_cli.utils.path_utils import PathUtils
 import click
 
 
@@ -20,8 +19,21 @@ def _missing_dependency(exc: Exception) -> str | None:
     return root
 
 
+def _commands_root() -> str:
+    """The commands package of the CLI that is running.
+
+    Modules are imported as ``splent_cli.commands.<...>`` from the installed
+    package, so they must be listed from that same package. A workspace
+    checkout of splent_cli may be older, newer or partial, and walking it
+    would hide commands or warn about modules that do not exist here.
+    """
+    import splent_cli.commands
+
+    return os.path.dirname(os.path.abspath(splent_cli.commands.__file__))
+
+
 def load_commands(cli_group):
-    commands_path = PathUtils.get_commands_path()
+    commands_path = _commands_root()
     # Missing package -> the commands it made unavailable. Several commands
     # import the same package, so reporting each one separately prints the
     # same line over and over on every invocation.

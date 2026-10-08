@@ -201,10 +201,35 @@ class TestReadSplentApp:
         with pytest.raises(click.ClickException, match="SPLENT_APP not set"):
             read_splent_app(str(tmp_path))
 
-    def test_product_dir_missing_raises(self, tmp_path):
+    def test_product_dir_missing_raises(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("SPLENT_APP", raising=False)
         (tmp_path / ".env").write_text("SPLENT_APP=nonexistent\n")
-        with pytest.raises(click.ClickException, match="not found"):
+        with pytest.raises(click.ClickException, match="not found") as exc:
             read_splent_app(str(tmp_path))
+        assert "nonexistent" in exc.value.message
+
+    def test_env_var_wins_over_dotenv(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SPLENT_APP", "from_env")
+        (tmp_path / "from_env").mkdir()
+        (tmp_path / "from_file").mkdir()
+        (tmp_path / ".env").write_text("SPLENT_APP=from_file\n")
+        assert read_splent_app(str(tmp_path)) == "from_env"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'SPLENT_APP="myapp"',
+            "SPLENT_APP='myapp'",
+            "export SPLENT_APP=myapp",
+            'export SPLENT_APP="myapp"',
+            "SPLENT_APP=myapp  # the active product",
+        ],
+    )
+    def test_quoted_dotenv_value(self, tmp_path, monkeypatch, line):
+        monkeypatch.delenv("SPLENT_APP", raising=False)
+        (tmp_path / "myapp").mkdir()
+        (tmp_path / ".env").write_text(f"OTHER=1\n{line}\n")
+        assert read_splent_app(str(tmp_path)) == "myapp"
 
 
 # ---------------------------------------------------------------------------

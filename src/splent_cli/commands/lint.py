@@ -15,7 +15,11 @@ def _resolve_directories(targets: tuple[str, ...]) -> list[str]:
     active = set(targets) if targets else set(_TARGETS)
     dirs = []
     if "cli" in active:
-        dirs.append(PathUtils.get_splent_cli_dir())
+        # The workspace checkout only. get_splent_cli_dir() falls back to the
+        # installed package, and --fix must never rewrite the running CLI.
+        dirs.append(
+            os.path.join(PathUtils.get_working_dir(), "splent_cli", "src", "splent_cli")
+        )
     if "framework" in active:
         dirs.append(PathUtils.get_core_dir())
     if "app" in active:

@@ -112,16 +112,27 @@ def version(as_json: bool) -> None:
     py_v = os.sys.version.split()[0]
 
     app_v = None
+    app_found = False
+    warning = None
     features = []
     feature_status = []
 
     if app_name:
         app_path = os.path.join(workspace, app_name)
-        app_v = _product_version(app_path)
+        app_found = os.path.isdir(app_path)
+        app_v = _product_version(app_path) if app_found else None
         try:
-            features = load_product_features(app_path)
+            features = load_product_features(app_path) if app_found else []
         except (FileNotFoundError, OSError):
             features = []
+        except tomllib.TOMLDecodeError as exc:
+            # A half-edited pyproject must not turn a bug-report snapshot
+            # into a traceback.
+            features = []
+            warning = (
+                f"{os.path.join(app_path, 'pyproject.toml')} is not valid TOML "
+                f"({exc}); features could not be read."
+            )
         for ref in features:
             name, ver = _parse_feature_ref(ref)
             location = _feature_location(workspace, ref)
@@ -151,8 +162,13 @@ def version(as_json: bool) -> None:
             "framework": fw_v,
             "python": py_v,
             "compatible": cli_compat,
-            "product": {"name": app_name, "version": app_v} if app_name else None,
+            "product": (
+                {"name": app_name, "version": app_v, "found": app_found}
+                if app_name
+                else None
+            ),
             "features": feature_status,
+            "warning": warning,
             "fingerprint": fingerprint,
         }
         click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -171,7 +187,11 @@ def version(as_json: bool) -> None:
     click.echo(f"  {'Framework':<14} {fw_v:<10}  {compat_label}")
     click.echo(f"  {'Python':<14} {py_v}")
 
-    if app_name:
+    if app_name and not app_found:
+        click.echo(
+            f"  {'Product':<14} {app_name}  " + click.style("✖ not found", fg="red")
+        )
+    elif app_name:
         app_label = f"{app_name}  {app_v or '(version unknown)'}"
         click.echo(f"  {'Product':<14} {app_label}")
     else:
@@ -182,10 +202,12 @@ def version(as_json: bool) -> None:
         click.echo("  Features declared in pyproject:")
         for i, f in enumerate(feature_status):
             connector = "└──" if i == len(feature_status) - 1 else "├──"
+            # Pad the plain text, then style it: escape codes must not count
+            # toward the column width.
             ver_label = (
-                click.style(f"@{f['version']}", fg="cyan")
+                click.style(f"{'@' + f['version']:<18}", fg="cyan")
                 if f["version"]
-                else click.style("editable", fg="blue")
+                else click.style(f"{'editable':<18}", fg="blue")
             )
             loc = f["location"]
             if loc == "cache":
@@ -194,8 +216,11 @@ def version(as_json: bool) -> None:
                 cache_label = click.style("✔ workspace root", fg="magenta")
             else:
                 cache_label = click.style("✖ not found", fg="red")
-            click.echo(f"  {connector} {f['name']:<32} {ver_label:<18}  {cache_label}")
-    elif app_name:
+            click.echo(f"  {connector} {f['name']:<32} {ver_label}  {cache_label}")
+    elif warning:
+        click.echo()
+        click.echo("  " + click.style(f"⚠ {warning}", fg="yellow"))
+    elif app_name and app_found:
         click.echo()
         click.echo("  " + click.style("No features declared.", fg="yellow"))
 
