@@ -31,13 +31,12 @@ def runner():
 
 
 def _write_pyproject(product_path, features):
+    """A product pyproject in the current layout, [tool.splent].features."""
     import tomli_w
 
     data = {
-        "project": {
-            "name": "test_product",
-            "optional-dependencies": {"features": features},
-        }
+        "project": {"name": "test_product"},
+        "tool": {"splent": {"features": features}},
     }
     with open(product_path / "pyproject.toml", "wb") as f:
         tomli_w.dump(data, f)
@@ -177,8 +176,13 @@ class TestHappyPath:
             result = runner.invoke(feature_status, [])
 
         assert result.exit_code == 0
-        assert "splent_feature_auth" in result.output
-        assert "active" in result.output
+        rows = [
+            line
+            for line in result.output.splitlines()
+            if "splent_io/splent_feature_auth@v1.1.1" in line
+        ]
+        assert len(rows) == 1
+        assert rows[0].rstrip().endswith("active")
         assert "Traceback" not in result.output
 
     def test_json_flag_outputs_valid_json(self, runner, workspace):

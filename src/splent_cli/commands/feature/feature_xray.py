@@ -7,32 +7,29 @@ import os
 import click
 
 from splent_cli.services import context, compose
-from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.feature_utils import parse_feature_entry, read_features_from_data
 from splent_cli.utils.io_utils import load_toml
 
 
-def _read_feature_splent(workspace: str, feature_name: str) -> dict:
-    """Read [tool.splent] from a feature's pyproject.toml."""
-    for candidate_dir in [
-        os.path.join(workspace, feature_name),
-        os.path.join(workspace, ".splent_cache", "features", "splent_io", feature_name),
-    ]:
-        pyproject = os.path.join(candidate_dir, "pyproject.toml")
-        if os.path.isfile(pyproject):
-            data = load_toml(pyproject, what=f"{feature_name} pyproject.toml")
-            return data.get("tool", {}).get("splent", {})
+def _read_feature_splent(workspace: str, product_path: str, entry: str) -> dict:
+    """Read [tool.splent] from the pyproject of the version a product entry names.
 
-    # Try versioned entries in cache
-    cache_dir = os.path.join(workspace, ".splent_cache", "features", "splent_io")
-    if os.path.isdir(cache_dir):
-        for entry in sorted(os.listdir(cache_dir)):
-            if entry.startswith(feature_name + "@"):
-                pyproject = os.path.join(cache_dir, entry, "pyproject.toml")
-                if os.path.isfile(pyproject):
-                    data = load_toml(pyproject, what=f"{feature_name} pyproject.toml")
-                    return data.get("tool", {}).get("splent", {})
+    A pinned entry reads the product's ``features/<ns>/<name>@<version>``
+    symlink or that exact cache snapshot, in the entry's own namespace. The
+    editable checkout at the workspace root is read only for an unversioned
+    entry: for a pinned one it can be several releases ahead.
+    """
+    from splent_cli.commands.feature.feature_compat import product_feature_dir
 
-    return {}
+    ns, name, version = parse_feature_entry(entry)
+    feature_dir = product_feature_dir(workspace, product_path, ns, name, version)
+    if feature_dir is None:
+        return {}
+    pyproject = feature_dir / "pyproject.toml"
+    if not pyproject.is_file():
+        return {}
+    data = load_toml(pyproject, what=f"{name} pyproject.toml")
+    return data.get("tool", {}).get("splent", {})
 
 
 def _bare_name(feature_ref: str) -> str:
@@ -150,7 +147,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     feature_data = {}  # bare_name -> {extensible, refinement, contract}
     for feat in features:
         name = _bare_name(feat)
-        splent = _read_feature_splent(workspace, name)
+        splent = _read_feature_splent(workspace, product_path, feat)
         feature_data[name] = {
             "extensible": splent.get("contract", {}).get("extensible", {}),
             "refinement": splent.get("refinement", {}),

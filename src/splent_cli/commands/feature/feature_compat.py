@@ -71,6 +71,32 @@ def _resolve_feature(
     raise SystemExit(f"❌ Not found: {name}")
 
 
+def product_feature_dir(
+    workspace: str, product_dir: str, ns: str, name: str, version: str | None
+) -> Path | None:
+    """The directory holding the code a product runs for one feature entry.
+
+    A pinned entry (``name@version``) is the product's
+    ``features/<ns>/<name>@<version>`` symlink or the exact cache snapshot,
+    never an editable checkout at the workspace root that shares its name,
+    which can be any number of releases ahead. Only an unversioned entry is
+    the workspace root (or the product symlink to it, or the legacy cache
+    location). None when nothing is there.
+    """
+    ns = normalize_namespace(ns)
+    cache_root = Path(workspace) / ".splent_cache" / "features" / ns
+    links_root = Path(product_dir) / "features" / ns
+    if version:
+        leaf = f"{name}@{version}"
+        candidates = [links_root / leaf, cache_root / leaf]
+    else:
+        candidates = [Path(workspace) / name, links_root / name, cache_root / name]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
 def _read_contract(cache_path: Path) -> dict:
     """Read [tool.splent.contract] from a feature's pyproject.toml."""
     pyproject = cache_path / "pyproject.toml"
@@ -244,13 +270,20 @@ def _resolve_all_product_features(
     for entry in features_raw:
         ns, name, version = _parse_pyproject_entry(entry)
         label = f"{name}@{version}" if version else name
+        if version:
+            # The contract of the version the product pins, not of whatever
+            # checkout of the same feature sits at the workspace root.
+            path = product_feature_dir(workspace, product_dir, ns, name, version)
+            if path is None:
+                click.secho(f"  ⚠️  {label} not found, skipped.", fg="yellow")
+                continue
+            resolved.append((label, path))
+            continue
         try:
-            path, _, _, _ = _resolve_feature(
-                f"{ns}/{name}@{version}" if version else f"{ns}/{name}", workspace
-            )
+            path, _, _, _ = _resolve_feature(f"{ns}/{name}", workspace)
             resolved.append((label, path))
         except SystemExit:
-            click.secho(f"  ⚠️  {label} not found — skipped.", fg="yellow")
+            click.secho(f"  ⚠️  {label} not found, skipped.", fg="yellow")
 
     return resolved
 

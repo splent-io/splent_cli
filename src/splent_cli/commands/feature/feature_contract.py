@@ -86,6 +86,21 @@ def _resolve_feature(feature_ref: str, workspace: str) -> tuple[Path, str, str]:
     return cache_path, ns, name
 
 
+def _in_cache(path: Path, workspace: str) -> bool:
+    """Is ``path`` inside the workspace's .splent_cache?
+
+    Everything there is a copy fetched for products to use: a pinned
+    ``name@version`` snapshot, or a legacy unversioned clone. Neither is
+    where a feature is edited.
+    """
+    cache_root = (Path(workspace) / ".splent_cache").resolve()
+    try:
+        path.resolve().relative_to(cache_root)
+    except ValueError:
+        return False
+    return True
+
+
 def _read_current_contract(pyproject_path: Path) -> dict:
     """Read the contract block currently written in pyproject.toml."""
     if not pyproject_path.exists():
@@ -298,6 +313,16 @@ def feature_contract(feature_ref, write):
     workspace = str(context.workspace())
     cache_path, ns, name = _resolve_feature(feature_ref, workspace)
 
+    if write and _in_cache(cache_path, workspace):
+        click.secho(
+            f"❌ {cache_path.name} is a copy in .splent_cache, which products "
+            "use as fetched and which is not edited in place.\n"
+            f"   Run 'splent feature:unlock {name}' to create an editable copy "
+            "at the workspace root, then write its contract there.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     pyproject_path = cache_path / "pyproject.toml"
 
     click.echo()
@@ -373,7 +398,11 @@ def feature_contract(feature_ref, write):
         return
 
     # Write
-    update_contract(str(cache_path), ns, name)
+    try:
+        update_contract(str(cache_path), ns, name)
+    except OSError as e:
+        click.secho(f"❌ Could not write {pyproject_path}: {e}", fg="red")
+        raise SystemExit(1)
     click.secho("  ✅ Contract written to pyproject.toml.", fg="green")
 
     # Check if config.py needs updating
@@ -460,7 +489,10 @@ def _check_declared_config(feature_path, inferred):
 
 def _check_config_py(feature_path, ns, name, inferred):
     """Warn if config.py is missing or stale relative to the inferred contract."""
-    import re
+    from splent_cli.commands.feature.feature_inject_config import (
+        _is_regenerable,
+        read_config_env_vars,
+    )
 
     env_vars = inferred.get("env_vars", [])
     if not env_vars:
@@ -486,9 +518,8 @@ def _check_config_py(feature_path, ns, name, inferred):
             ctx.invoke(feature_inject_config, feature_ref=name, dry_run=False)
         return
 
-    # Config exists — check for missing vars
-    text = config_path.read_text(encoding="utf-8", errors="replace")
-    existing = set(re.findall(r'"([A-Z][A-Z0-9_]+)":\s*', text))
+    # Config exists: check for missing vars, whatever style it reads them in
+    existing = read_config_env_vars(config_path)
     missing = sorted(set(env_vars) - existing)
 
     if missing:
@@ -497,6 +528,16 @@ def _check_config_py(feature_path, ns, name, inferred):
             f"  ⚠  config.py is missing {len(missing)} env var(s): {', '.join(missing)}",
             fg="yellow",
         )
+        text = config_path.read_text(encoding="utf-8", errors="replace")
+        if not _is_regenerable(text):
+            # Regenerating a hand-written config.py would discard what it
+            # does besides reading variables, so it is not offered.
+            click.secho(
+                "     config.py was written by hand: add them to it, or run "
+                f"'splent feature:inject-config {name} --force' to replace it.",
+                dim=True,
+            )
+            return
         if click.confirm("     Run feature:inject-config to update it?", default=True):
             from splent_cli.commands.feature.feature_inject_config import (
                 feature_inject_config,

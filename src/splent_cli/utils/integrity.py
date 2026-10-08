@@ -147,6 +147,44 @@ def check_feature_integrity(
     return results
 
 
+def _install_source(
+    product_path: str,
+    workspace: str,
+    ns_safe: str,
+    name: str,
+    version: str | None,
+) -> tuple[str | None, str | None]:
+    """The directory to pip install a feature from, or (None, why not).
+
+    A pinned feature is installed from its snapshot,
+    ``.splent_cache/features/<ns>/<name>@<version>`` (or wherever the
+    product's symlink for it points), never from an editable checkout at
+    the workspace root that happens to share its name: that would install
+    code the product does not pin. Only an editable feature uses the root.
+    """
+    if version:
+        leaf = f"{name}@{version}"
+        snapshot = os.path.join(workspace, ".splent_cache", "features", ns_safe, leaf)
+        if os.path.isdir(snapshot):
+            return snapshot, None
+        link = os.path.join(product_path, "features", ns_safe, leaf)
+        if os.path.isdir(link):
+            return os.path.realpath(link), None
+        return None, (
+            f"Pinned snapshot {leaf} not found at {snapshot}. "
+            "Run 'splent product:resolve' to fetch it."
+        )
+
+    feature_dir = os.path.join(workspace, name)
+    if os.path.isdir(feature_dir):
+        return feature_dir, None
+    # Legacy location of editable features
+    legacy = os.path.join(workspace, ".splent_cache", "features", ns_safe, name)
+    if os.path.isdir(legacy):
+        return legacy, None
+    return None, "Cannot find feature directory to install from."
+
+
 def fix_feature(
     product_path: str,
     workspace: str,
@@ -180,15 +218,11 @@ def fix_feature(
                 click.secho("    ✖ Could not fix symlink.", fg="red")
 
         elif check == "pip":
-            feature_dir = os.path.join(workspace, name)
-            if not os.path.isdir(feature_dir):
-                # Try cache
-                dir_name = f"{name}@{version}" if version else name
-                feature_dir = os.path.join(
-                    workspace, ".splent_cache", "features", ns_safe, dir_name
-                )
+            feature_dir, problem = _install_source(
+                product_path, workspace, ns_safe, name, version
+            )
 
-            if os.path.isdir(feature_dir):
+            if feature_dir:
                 click.echo(f"    Fixing pip → installing {name}...")
                 result = run(
                     [sys.executable, "-m", "pip", "install", "-e", feature_dir, "-q"],
@@ -202,8 +236,6 @@ def fix_feature(
                 else:
                     click.secho("    ✖ pip install failed.", fg="red")
             else:
-                click.secho(
-                    "    ✖ Cannot find feature directory to install from.", fg="red"
-                )
+                click.secho(f"    ✖ {problem}", fg="red")
 
     return fixed

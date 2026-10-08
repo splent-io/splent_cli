@@ -6,44 +6,22 @@ Optionally also removes the callback function definition.
 Updates [tool.splent.contract.provides].hooks in pyproject.toml.
 """
 
-import os
+import ast
 import re
-import tomllib
 import click
 from pathlib import Path
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
-
-
-DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
+from splent_cli.commands.feature.feature_hook_add import (
+    resolve_editable,
+    rewrite_provides_hooks,
+)
+from splent_cli.utils.io_utils import atomic_write
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def _resolve_editable(feature_ref: str, workspace: str) -> tuple[Path, str, str]:
-    """Resolve an editable (non-versioned) feature from the cache."""
-    base, _, version = feature_ref.partition("@")
-    if version:
-        raise SystemExit(
-            f"❌ feature:hook:remove only works on editable features.\n"
-            f"   Remove the version suffix: {base}"
-        )
-
-    if "/" in base:
-        ns_raw, name = base.split("/", 1)
-        ns = normalize_namespace(ns_raw)
-    else:
-        ns = DEFAULT_NAMESPACE
-        name = base
-
-    cache_path = Path(workspace) / ".splent_cache" / "features" / ns / name
-    if not cache_path.exists():
-        raise SystemExit(f"❌ Editable feature not found: {cache_path}")
-    return cache_path, ns, name
 
 
 def _parse_hooks(hooks_path: Path) -> list[tuple[str, str]]:
@@ -66,59 +44,44 @@ def _remove_registration_line(text: str, slot: str, func: str) -> str:
     return "".join(line for line in lines if not pattern.search(line))
 
 
-def _remove_function_body(text: str, func: str) -> str:
+def _remove_function_body(text: str, func: str) -> tuple[str, str | None]:
     """
-    Remove the definition of `func` from the source text.
+    Remove the module-level definition of `func`, decorators included.
 
-    Handles:
-      def func_name():
-          ...body...
-      (stops at next top-level def/class or EOF)
+    Returns (new_text, reason_kept). The function is kept, and the reason
+    returned, when hooks.py does not parse, does not define it, or still
+    refers to it somewhere else (another slot registered with the same
+    callback, say), since deleting it would break the import.
     """
-    # Match the def block at module level (0 indentation)
-    pattern = re.compile(
-        rf"(?:^|\n\n)def {re.escape(func)}\s*\([^)]*\):(?:\n(?:[ \t]+.*|\s*))*",
-        re.MULTILINE,
-    )
-    return pattern.sub("", text)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text, "hooks.py is not valid Python"
+
+    defs = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == func
+    ]
+    if not defs:
+        return text, "it is not defined at module level in hooks.py"
+
+    inside = {id(n) for d in defs for n in ast.walk(d)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == func and id(node) not in inside:
+            return text, "it is still used elsewhere in hooks.py"
+
+    lines = text.splitlines(keepends=True)
+    for node in sorted(defs, key=lambda n: n.lineno, reverse=True):
+        start = min([d.lineno for d in node.decorator_list] + [node.lineno])
+        del lines[start - 1 : node.end_lineno]
+    return "".join(lines), None
 
 
 def _remove_trailing_blank_lines(text: str) -> str:
     """Collapse 3+ consecutive blank lines into 2."""
     return re.sub(r"\n{3,}", "\n\n", text)
-
-
-def _update_contract(pyproject_path: Path, slot: str) -> None:
-    """Remove slot from [tool.splent.contract.provides].hooks in pyproject.toml."""
-    if not pyproject_path.exists():
-        return
-
-    text = pyproject_path.read_text()
-    try:
-        with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
-    except Exception:
-        return
-
-    current = (
-        data.get("tool", {})
-        .get("splent", {})
-        .get("contract", {})
-        .get("provides", {})
-        .get("hooks", [])
-    )
-
-    updated = sorted(h for h in current if h != slot)
-    hooks_toml = "[" + ", ".join(f'"{h}"' for h in updated) + "]"
-
-    if re.search(r"^hooks\s*=", text, re.MULTILINE):
-        text = re.sub(
-            r"^hooks\s*=.*$",
-            f"hooks      = {hooks_toml}",
-            text,
-            flags=re.MULTILINE,
-        )
-        pyproject_path.write_text(text)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -148,7 +111,8 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
     SLOT          Hook slot name to remove, e.g.  layout.sidebar
 
     By default only the register_template_hook(...) call is removed.
-    Use --with-function to also delete the callback function body.
+    Use --with-function to also delete the callback function body; it is
+    kept if hooks.py still uses it elsewhere.
 
     \b
     Example:
@@ -156,9 +120,11 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
       splent feature:hook:remove splent_feature_notes layout.sidebar --with-function -y
     """
     workspace = str(context.workspace())
-    cache_path, ns, name = _resolve_editable(feature_ref, workspace)
+    feature_path, ns, name = resolve_editable(
+        feature_ref, workspace, "feature:hook:remove"
+    )
 
-    hooks_path = cache_path / "src" / ns / name / "hooks.py"
+    hooks_path = feature_path / "src" / ns / name / "hooks.py"
     hooks = _parse_hooks(hooks_path)
     matches = [(s, f) for s, f in hooks if s == slot]
 
@@ -180,22 +146,41 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
         )
         click.confirm(action, abort=True)
 
+    # Work out both files before writing either, so a pyproject that cannot
+    # be edited leaves hooks.py as it was.
+    pyproject_path = feature_path / "pyproject.toml"
+    new_pyproject = None
+    if pyproject_path.exists():
+        new_pyproject, changed = rewrite_provides_hooks(
+            pyproject_path.read_text(encoding="utf-8"),
+            lambda current: [h for h in current if h != slot],
+        )
+        if not changed:
+            new_pyproject = None
+
     text = hooks_path.read_text()
 
     # Always remove the register_template_hook(...) line
     text = _remove_registration_line(text, slot, func_name)
 
+    kept_because = None
     if with_function:
-        text = _remove_function_body(text, func_name)
+        text, kept_because = _remove_function_body(text, func_name)
 
     text = _remove_trailing_blank_lines(text)
-    hooks_path.write_text(text)
+    atomic_write(hooks_path, text)
 
     click.secho(f"✅ Hook registration '{slot}' removed from hooks.py.", fg="green")
     if with_function:
-        click.secho(f"✅ Function '{func_name}()' removed.", fg="green")
+        if kept_because:
+            click.secho(
+                f"⚠  Function '{func_name}()' kept: {kept_because}.", fg="yellow"
+            )
+        else:
+            click.secho(f"✅ Function '{func_name}()' removed.", fg="green")
 
-    _update_contract(cache_path / "pyproject.toml", slot)
+    if new_pyproject is not None:
+        atomic_write(pyproject_path, new_pyproject)
     click.secho("✅ Contract updated in pyproject.toml.", fg="green")
     click.echo()
 
