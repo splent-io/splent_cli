@@ -10,6 +10,7 @@ counting it made every freshly written contract look stale.
 """
 
 import os
+import sys
 
 import click
 
@@ -76,29 +77,47 @@ def is_contract_stale(feature_dir: str) -> bool:
     return source_mt > pyproject_mt
 
 
+def _stdin_is_tty() -> bool:
+    """True when someone can answer a prompt."""
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        # Replaced or closed stdin: nobody is there to answer.
+        return False
+
+
 def check_and_refresh_contracts(
     workspace: str,
     features: list[str],
     *,
-    interactive: bool = True,
+    interactive: bool | None = None,
 ) -> list[str]:
     """Check all features for stale contracts. Offer to refresh interactively.
 
     Args:
         workspace: workspace root path
         features: list of feature entries from pyproject.toml
-        interactive: if True, prompt user to update stale contracts
+        interactive: if True, prompt user to update stale contracts. If None
+            (the default), prompt only when stdin is a terminal, so a script
+            or CI run gets the hint instead of an aborted prompt.
 
     Returns:
         List of feature names that were updated.
     """
     from splent_cli.utils.feature_utils import parse_feature_entry
 
+    if interactive is None:
+        interactive = _stdin_is_tty()
+
     stale = []
     for entry in features:
         ns_safe, name, version = parse_feature_entry(entry)
 
-        # Only check editable features (workspace root) — pinned are immutable
+        # Only editable features have their source at the workspace root. A
+        # pinned entry is served from its snapshot, and the checkout at the
+        # root (if any) is a different version that is not ours to rewrite.
+        if version:
+            continue
         feature_dir = os.path.join(workspace, name)
         if not os.path.isdir(feature_dir):
             continue

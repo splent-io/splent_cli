@@ -66,8 +66,8 @@ def check_features():
         _fail(f"Could not read pyproject.toml: {e}")
         raise SystemExit(1)
 
-    env = os.getenv("SPLENT_ENV")
-    features = read_features_from_data(data, env)
+    # An unset SPLENT_ENV means dev, as in check:env and check:infra.
+    features = read_features_from_data(data, context.resolve_env())
 
     if not features:
         _warn("No features declared")

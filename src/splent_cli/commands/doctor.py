@@ -165,8 +165,19 @@ def doctor(fast):
                     failed += 1
                 else:
                     passed += 1
+            except click.ClickException as e:
+                # A deliberate, user-facing failure (bad TOML, missing tool):
+                # the check already says what is wrong.
+                click.secho(f"  {e.format_message()}", fg="red")
+                failed += 1
+            except click.Abort:
+                # A prompt with nobody to answer it (no TTY, stdin at EOF).
+                click.secho("  aborted (no input)", fg="red")
+                failed += 1
             except Exception as e:
-                click.secho(f"  Unexpected error: {e}", fg="red")
+                click.secho(
+                    f"  Unexpected error: {str(e) or type(e).__name__}", fg="red"
+                )
                 failed += 1
 
             click.echo()

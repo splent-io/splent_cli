@@ -20,13 +20,33 @@ from splent_cli.utils.feature_utils import (
 )
 
 
-def _resolve_feature_pyproject(workspace, product_path, ns_safe, name, version):
-    """Find and load a feature's pyproject.toml. Returns dict or None."""
+def _load_feature_toml(path, counters):
+    """Parse one feature pyproject.toml, or report it as a failure."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        reason = f"not valid TOML: {e}"
+    except OSError as e:
+        reason = f"could not be read: {e}"
+    click.echo(click.style(f"  ✖  {path} is {reason}", fg="red"))
+    if counters is not None:
+        counters["fail"] += 1
+    return None
+
+
+def _resolve_feature_pyproject(
+    workspace, product_path, ns_safe, name, version, counters=None
+):
+    """Find and load a feature's pyproject.toml. Returns dict or None.
+
+    A file that is there but cannot be parsed is reported as a failure in
+    ``counters`` and yields None, so the other features are still checked.
+    """
     # 1. Editable at workspace root
     candidate = os.path.join(workspace, name, "pyproject.toml")
     if os.path.isfile(candidate):
-        with open(candidate, "rb") as f:
-            return tomllib.load(f)
+        return _load_feature_toml(candidate, counters)
 
     # 2. Product symlink
     dir_name = f"{name}@{version}" if version else name
@@ -34,16 +54,14 @@ def _resolve_feature_pyproject(workspace, product_path, ns_safe, name, version):
         product_path, "features", ns_safe, dir_name, "pyproject.toml"
     )
     if os.path.isfile(candidate):
-        with open(candidate, "rb") as f:
-            return tomllib.load(f)
+        return _load_feature_toml(candidate, counters)
 
     # 3. Cache
     candidate = os.path.join(
         workspace, ".splent_cache", "features", ns_safe, dir_name, "pyproject.toml"
     )
     if os.path.isfile(candidate):
-        with open(candidate, "rb") as f:
-            return tomllib.load(f)
+        return _load_feature_toml(candidate, counters)
 
     return None
 
@@ -87,7 +105,7 @@ def _check_env_vars(workspace, product_path, features, counters):
     for entry in features:
         ns_safe, name, version = parse_feature_entry(entry)
         data = _resolve_feature_pyproject(
-            workspace, product_path, ns_safe, name, version
+            workspace, product_path, ns_safe, name, version, counters
         )
         if not data:
             continue
@@ -306,7 +324,7 @@ def check_product():
     click.secho(f"  check:product — {product}", bold=True, fg="cyan")
 
     try:
-        features = load_product_features(product_path, os.getenv("SPLENT_ENV"))
+        features = load_product_features(product_path, context.resolve_env())
     except FileNotFoundError:
         click.secho("  pyproject.toml not found", fg="red")
         raise SystemExit(1)
@@ -316,10 +334,12 @@ def check_product():
         click.echo()
         return
 
-    # Check for stale contracts before reading them
+    # Report stale contracts before reading them. A check never rewrites a
+    # feature's pyproject.toml (doctor runs this too), so it only prints the
+    # 'splent feature:contract <feature> --write' hint.
     from splent_cli.utils.contract_freshness import check_and_refresh_contracts
 
-    check_and_refresh_contracts(workspace, features)
+    check_and_refresh_contracts(workspace, features, interactive=False)
 
     _check_env_vars(workspace, product_path, features, counters)
     _check_symlinks(product_path, features, counters)

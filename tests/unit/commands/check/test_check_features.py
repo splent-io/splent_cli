@@ -190,3 +190,152 @@ class TestCheckFeaturesInstallState:
         _add_feature_to_pyproject(product_workspace, "splent_io/auth@v1.0.0")
         result = runner.invoke(check_features)
         assert "Not installed yet (product:derive installs it)" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Current [tool.splent] layout and the environment default
+# ---------------------------------------------------------------------------
+# The helpers above write the legacy [project.optional-dependencies] location,
+# which the reader still accepts. product:create writes [tool.splent], so the
+# tests below use that layout.
+
+
+def _write_tool_splent(product_workspace, features=(), dev=(), prod=()):
+    def lst(items):
+        return "[" + ", ".join(f'"{i}"' for i in items) + "]"
+
+    (product_workspace / "test_app" / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
+        f"[tool.splent]\nfeatures = {lst(features)}\n"
+        f"features_dev = {lst(dev)}\nfeatures_prod = {lst(prod)}\n"
+    )
+
+
+class TestCheckFeaturesToolSplentLayout:
+    def test_base_feature_is_checked(self, runner, product_workspace):
+        _write_tool_splent(product_workspace, features=["splent_io/auth@v1.0.0"])
+        result = runner.invoke(check_features)
+        assert "splent_io/auth@v1.0.0" in result.output
+
+    def test_features_dev_entry_is_checked_in_dev(self, runner, product_workspace):
+        _write_tool_splent(product_workspace, dev=["splent_io/mailhog@v1.0.0"])
+        result = runner.invoke(check_features)
+        assert "splent_io/mailhog@v1.0.0" in result.output
+
+    def test_features_prod_entry_is_ignored_in_dev(self, runner, product_workspace):
+        _write_tool_splent(
+            product_workspace,
+            features=["splent_io/auth@v1.0.0"],
+            prod=["splent_io/sentry@v1.0.0"],
+        )
+        result = runner.invoke(check_features)
+        assert "sentry" not in result.output
+
+    def test_features_prod_entry_is_checked_in_prod(
+        self, runner, product_workspace, monkeypatch
+    ):
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        _write_tool_splent(product_workspace, prod=["splent_io/sentry@v1.0.0"])
+        result = runner.invoke(check_features)
+        assert "splent_io/sentry@v1.0.0" in result.output
+
+    def test_dev_only_feature_is_checked_when_env_is_unset(
+        self, runner, product_workspace, monkeypatch
+    ):
+        """An unset SPLENT_ENV means dev (check:env, context.resolve_env).
+        check:features used to read only the base list and said 'No features
+        declared'."""
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        _write_tool_splent(product_workspace, dev=["splent_io/mailhog@v1.0.0"])
+        result = runner.invoke(check_features)
+        assert "No features declared" not in result.output
+        assert "splent_io/mailhog@v1.0.0" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Symlink branches
+# ---------------------------------------------------------------------------
+
+
+class TestCheckFeaturesSymlinks:
+    def _pinned(self, product_workspace):
+        _make_feature_cache(product_workspace, "splent_io", "auth", "v1.0.0")
+        _write_tool_splent(product_workspace, features=["splent_io/auth@v1.0.0"])
+        link_dir = product_workspace / "test_app" / "features" / "splent_io"
+        link_dir.mkdir(parents=True)
+        cache_entry = (
+            product_workspace / ".splent_cache" / "features" / "splent_io"
+        ) / "auth@v1.0.0"
+        return link_dir / "auth@v1.0.0", cache_entry
+
+    def test_relative_symlink_is_ok(self, runner, product_workspace):
+        link, target = self._pinned(product_workspace)
+        link.symlink_to(os.path.relpath(str(target), str(link.parent)))
+        result = runner.invoke(check_features)
+        assert "Symlink OK (relative)" in result.output
+
+    def test_broken_symlink_fails(self, runner, product_workspace):
+        link, _ = self._pinned(product_workspace)
+        link.symlink_to("../../../.splent_cache/features/splent_io/gone@v9")
+        result = runner.invoke(check_features)
+        assert result.exit_code == 1
+        assert "Broken symlink" in result.output
+
+    def test_absolute_symlink_warns(self, runner, product_workspace):
+        link, target = self._pinned(product_workspace)
+        link.symlink_to(str(target))
+        result = runner.invoke(check_features)
+        assert "Symlink uses absolute path (should be relative)" in result.output
+        assert result.exit_code == 0
+
+    def test_directory_instead_of_symlink_warns(self, runner, product_workspace):
+        link, _ = self._pinned(product_workspace)
+        link.mkdir()
+        result = runner.invoke(check_features)
+        assert "Expected symlink but found directory/file" in result.output
+
+
+# ---------------------------------------------------------------------------
+# Git state of editable features
+# ---------------------------------------------------------------------------
+
+
+class TestCheckFeaturesGitState:
+    @pytest.fixture
+    def editable(self, product_workspace, monkeypatch):
+        # Keep git from finding a repository above the temporary workspace.
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(product_workspace.parent))
+        feat = product_workspace / "notes"
+        (feat / "src" / "splent_io" / "notes").mkdir(parents=True)
+        _write_tool_splent(product_workspace, features=["splent_io/notes"])
+        return feat
+
+    def _git_init(self, path):
+        import subprocess
+
+        subprocess.run(
+            ["git", "init", "-q", str(path)], check=True, capture_output=True
+        )
+
+    def test_not_a_git_repo_warns(self, runner, editable):
+        result = runner.invoke(check_features)
+        assert "Not a git repo" in result.output
+
+    def test_clean_repo_is_ok(self, runner, editable):
+        self._git_init(editable)
+        # Only an empty directory tree: git status has nothing to say.
+        result = runner.invoke(check_features)
+        assert "Git clean" in result.output
+
+    def test_uncommitted_changes_warn(self, runner, editable):
+        self._git_init(editable)
+        (editable / "README.md").write_text("draft\n")
+        result = runner.invoke(check_features)
+        assert "Uncommitted changes" in result.output
+
+    def test_pinned_feature_skips_git_state(self, runner, product_workspace):
+        _make_feature_cache(product_workspace, "splent_io", "auth", "v1.0.0")
+        _write_tool_splent(product_workspace, features=["splent_io/auth@v1.0.0"])
+        result = runner.invoke(check_features)
+        assert "Git clean" not in result.output
+        assert "Not a git repo" not in result.output

@@ -107,3 +107,106 @@ class TestFeatureContractWriteWhenUpToDate:
         feat = product_workspace / "splent_feature_x"
         self._run(feat, monkeypatch, ["x"])
         assert is_contract_stale(str(feat)) is True
+
+
+# ---------------------------------------------------------------------------
+# check_and_refresh_contracts: which entries it looks at and when it prompts
+# ---------------------------------------------------------------------------
+
+
+class TestCheckAndRefreshScope:
+    """A pinned entry is served from its snapshot, never from the editable
+    checkout at the workspace root, so that checkout is none of its business.
+    And without a terminal there is nobody to answer the prompt: click.confirm
+    aborted, and doctor showed a blank 'Unexpected error'."""
+
+    def _stale(self, ws, name):
+        feat = ws / name
+        pkg = _feature(feat)
+        _newer(pkg / "routes.py")
+        return feat / "pyproject.toml"
+
+    def _invoke(self, ws, entries, monkeypatch, *, input=None, **kwargs):
+        import click
+
+        from splent_cli.utils import contract_freshness as cf
+
+        updated = []
+        monkeypatch.setattr(
+            fc,
+            "update_contract",
+            lambda feature_dir, ns, name: updated.append(name),
+        )
+
+        @click.command()
+        def probe():
+            result = cf.check_and_refresh_contracts(str(ws), entries, **kwargs)
+            click.echo(f"RESULT={result}")
+
+        res = CliRunner().invoke(probe, input=input)
+        assert res.exit_code == 0, res.output
+        return res, updated
+
+    def test_a_pinned_entry_never_reaches_the_workspace_checkout(
+        self, tmp_path, monkeypatch
+    ):
+        pyproject = self._stale(tmp_path, "splent_feature_x")
+        before = pyproject.read_bytes()
+        res, updated = self._invoke(
+            tmp_path,
+            ["splent-io/splent_feature_x@v1.0.0"],
+            monkeypatch,
+            input="y\n",
+            interactive=True,
+        )
+        assert updated == []
+        assert "stale" not in res.output
+        assert "Update stale contracts" not in res.output
+        assert pyproject.read_bytes() == before
+
+    def test_an_editable_entry_is_still_reported(self, tmp_path, monkeypatch):
+        pyproject = self._stale(tmp_path, "splent_feature_x")
+        before = pyproject.read_bytes()
+        res, updated = self._invoke(
+            tmp_path,
+            ["splent-io/splent_feature_x"],
+            monkeypatch,
+            input="y\n",
+            interactive=False,
+        )
+        assert "splent_feature_x" in res.output
+        assert "splent feature:contract <feature> --write" in res.output
+        assert "Update stale contracts" not in res.output
+        assert updated == []
+        assert pyproject.read_bytes() == before
+
+    def test_without_a_terminal_the_default_does_not_prompt(
+        self, tmp_path, monkeypatch
+    ):
+        from splent_cli.utils import contract_freshness as cf
+
+        monkeypatch.setattr(cf, "_stdin_is_tty", lambda: False)
+        pyproject = self._stale(tmp_path, "splent_feature_x")
+        before = pyproject.read_bytes()
+        res, updated = self._invoke(
+            tmp_path, ["splent-io/splent_feature_x"], monkeypatch, input=None
+        )
+        assert "Aborted" not in res.output
+        assert "Update stale contracts" not in res.output
+        assert "splent feature:contract <feature> --write" in res.output
+        assert updated == []
+        assert pyproject.read_bytes() == before
+
+    def test_on_a_terminal_the_default_still_offers_the_refresh(
+        self, tmp_path, monkeypatch
+    ):
+        """feature:xray and export:puml rely on the prompt when run by hand."""
+        from splent_cli.utils import contract_freshness as cf
+
+        monkeypatch.setattr(cf, "_stdin_is_tty", lambda: True)
+        self._stale(tmp_path, "splent_feature_x")
+        res, updated = self._invoke(
+            tmp_path, ["splent-io/splent_feature_x"], monkeypatch, input="y\n"
+        )
+        assert "Update stale contracts now?" in res.output
+        assert updated == ["splent_feature_x"]
