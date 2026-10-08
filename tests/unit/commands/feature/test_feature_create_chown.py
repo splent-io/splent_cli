@@ -23,7 +23,9 @@ class TestChownWarning:
         with patch(_ISDIR, return_value=True):
             with patch(_RENDER, side_effect=_mock_render):
                 with patch(_CHOWN, side_effect=PermissionError("no perm")):
-                    result = runner.invoke(make_feature, ["drorganvidez/test_feat"])
+                    result = runner.invoke(
+                        make_feature, ["drorganvidez/splent_feature_test_feat"]
+                    )
 
         assert result.exit_code == 0
         assert "✅" in result.output
@@ -35,7 +37,9 @@ class TestChownWarning:
         with patch(_ISDIR, return_value=True):
             with patch(_RENDER, side_effect=_mock_render):
                 with patch(_CHOWN, return_value=None):
-                    result = runner.invoke(make_feature, ["drorganvidez/test_feat"])
+                    result = runner.invoke(
+                        make_feature, ["drorganvidez/splent_feature_test_feat"]
+                    )
 
         assert result.exit_code == 0
         assert "✅" in result.output

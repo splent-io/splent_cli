@@ -272,12 +272,16 @@ class TestHappyPath:
         # Two docker exec invocations: pip install, then touch.
         assert len(calls) == 2
         pip_call, touch_call = calls
-        assert pip_call[:3] == ["docker", "exec", "cid123"]
-        assert "pip install" in pip_call[-1]
-        assert "/workspace/splent_feature_auth" in pip_call[-1]
+        assert pip_call[:5] == ["docker", "exec", "cid123", "pip", "install"]
+        assert pip_call[-2:] == ["-e", "/workspace/splent_feature_auth"]
         # touch targets the product's __init__.py to trigger reload.
-        assert "touch" in touch_call[-1]
-        assert "/workspace/myproduct/src/myproduct/__init__.py" in touch_call[-1]
+        assert touch_call == [
+            "docker",
+            "exec",
+            "cid123",
+            "touch",
+            "/workspace/myproduct/src/myproduct/__init__.py",
+        ]
 
         out = capsys.readouterr().out
         assert "reinstalling in web container" in out
@@ -298,9 +302,9 @@ class TestHappyPath:
 
         assert len(calls) == 2
         pip_call, touch_call = calls
-        assert "pip uninstall" in pip_call[-1]
-        assert "splent_feature_auth" in pip_call[-1]
-        assert "touch" in touch_call[-1]
+        assert pip_call[3:5] == ["pip", "uninstall"]
+        assert pip_call[-1] == "splent_feature_auth"
+        assert touch_call[3] == "touch"
 
         out = capsys.readouterr().out
         assert "uninstalling from web container" in out

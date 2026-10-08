@@ -3,6 +3,7 @@
 from splent_framework.utils.feature_utils import get_features_from_pyproject  # noqa: F401
 
 import os
+import re
 
 from splent_cli.utils.proc import run
 
@@ -46,11 +47,19 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
         return
 
     click.echo(click.style("    reinstalling in web container...", dim=True))
-    pip_cmd = (
-        f"pip install --no-cache-dir --root-user-action=ignore -q -e {install_path}"
-    )
+    # argv, not "bash -c": the path and the name reach pip as one argument
+    # each, whatever characters they hold.
+    pip_cmd = [
+        "pip",
+        "install",
+        "--no-cache-dir",
+        "--root-user-action=ignore",
+        "-q",
+        "-e",
+        install_path,
+    ]
     result = run(
-        ["docker", "exec", container_id, "bash", "-c", pip_cmd],
+        ["docker", "exec", container_id, *pip_cmd],
         check=False,
         capture=True,
     )
@@ -65,7 +74,7 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
     # Touch the app's __init__.py to trigger watchmedo auto-restart
     init_py = f"/workspace/{product}/src/{product}/__init__.py"
     touch = run(
-        ["docker", "exec", container_id, "bash", "-c", f"touch {init_py}"],
+        ["docker", "exec", container_id, "touch", init_py],
         check=False,
         capture=True,
     )
@@ -117,9 +126,8 @@ def hot_uninstall(product_path: str, name: str):
         return
 
     click.echo(click.style("    uninstalling from web container...", dim=True))
-    pip_cmd = f"pip uninstall -y -q {name}"
     result = run(
-        ["docker", "exec", container_id, "bash", "-c", pip_cmd],
+        ["docker", "exec", container_id, "pip", "uninstall", "-y", "-q", name],
         check=False,
         capture=True,
     )
@@ -134,7 +142,7 @@ def hot_uninstall(product_path: str, name: str):
     # Touch the app's __init__.py to trigger watchmedo auto-restart
     init_py = f"/workspace/{product}/src/{product}/__init__.py"
     touch = run(
-        ["docker", "exec", container_id, "bash", "-c", f"touch {init_py}"],
+        ["docker", "exec", container_id, "touch", init_py],
         check=False,
         capture=True,
     )
@@ -150,6 +158,57 @@ def hot_uninstall(product_path: str, name: str):
 
 
 DEFAULT_NAMESPACE = "splent-io"
+
+# What a namespace, a feature name and a version may look like. Each one
+# becomes a single path component under features/<ns>/ or .splent_cache, and
+# the name a Python package, so anything else ('..', '/', '-', '@') is refused
+# before it reaches the filesystem.
+_NAMESPACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_FEATURE_NAME_RE = re.compile(r"splent_feature_[a-z][a-z0-9_]*")
+_VERSION_RE = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def feature_ref_error(
+    namespace: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
+) -> str | None:
+    """Why a namespace, feature name or version is not acceptable, or None.
+
+    Only the parts passed are checked. Shared by every command that turns
+    them into paths (create, remove, detach, delete).
+    """
+    if namespace is not None and not _NAMESPACE_RE.fullmatch(namespace):
+        return (
+            f"Invalid namespace '{namespace}'. Use letters, digits, '-' and '_', "
+            "starting with a letter or a digit."
+        )
+    if name is not None and not _FEATURE_NAME_RE.fullmatch(name):
+        return (
+            f"Invalid feature name '{name}'. Use splent_feature_<name>, where "
+            "<name> starts with a lowercase letter and holds only lowercase "
+            "letters, digits and '_'."
+        )
+    if version is not None and (not _VERSION_RE.fullmatch(version) or ".." in version):
+        return (
+            f"Invalid version '{version}'. Use letters, digits, '.', '-' and '_' "
+            "only, as in v1.2.0."
+        )
+    return None
+
+
+def require_valid_feature_ref(
+    namespace: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
+) -> None:
+    """Print why the reference is invalid and exit 1, or return quietly."""
+    import click
+
+    error = feature_ref_error(namespace, name, version)
+    if error:
+        click.secho(f"  {error}", fg="red")
+        raise SystemExit(1)
 
 
 def get_normalize_feature_name_in_splent_format(name: str) -> str:
@@ -303,17 +362,20 @@ def remove_feature_link(
 ) -> bool:
     """Remove the product symlink created for one feature declaration.
 
-    Returns True when a symlink was removed.  Real directories are left alone —
-    they are not ours to delete.
+    Returns True when a symlink was removed.  Real directories and regular
+    files are left alone, they are not ours to delete, and so is anything
+    whose parent is not ``<product>/features/<namespace>`` itself (a name
+    holding ``..`` or ``/``).
     """
     leaf = f"{name}@{version}" if version else name
-    link_path = os.path.join(
-        product_path, "features", normalize_namespace(namespace), leaf
-    )
-    if os.path.islink(link_path) or os.path.isfile(link_path):
-        os.unlink(link_path)
-        return True
-    return False
+    links_dir = os.path.join(product_path, "features", normalize_namespace(namespace))
+    link_path = os.path.join(links_dir, leaf)
+    if not os.path.islink(link_path):
+        return False
+    if os.path.realpath(os.path.dirname(link_path)) != os.path.realpath(links_dir):
+        return False
+    os.unlink(link_path)
+    return True
 
 
 def product_namespace_spelling(data: dict, namespace: str, default: str) -> str:

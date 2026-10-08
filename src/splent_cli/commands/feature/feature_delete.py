@@ -2,6 +2,7 @@ import os
 import shutil
 import click
 from splent_cli.services import context, compose
+from splent_cli.utils.feature_utils import require_valid_feature_ref
 
 
 @click.command(
@@ -27,17 +28,33 @@ def feature_delete(feature_identifier, version, force):
         compose.parse_feature_identifier(feature_identifier)
     )
 
+    # Each part becomes one path component of the folder rmtree removes:
+    # '..' or '/' in any of them would point it somewhere else.
+    require_valid_feature_ref(namespace, feature_name, version)
+
     # Path to cached version
-    cache_dir = os.path.join(
-        workspace,
-        ".splent_cache",
-        "features",
-        namespace_fs,
-        f"{feature_name}@{version}",
-    )
+    ns_cache = os.path.join(workspace, ".splent_cache", "features", namespace_fs)
+    leaf = f"{feature_name}@{version}"
+    cache_dir = os.path.join(ns_cache, leaf)
 
     if not os.path.exists(cache_dir):
         click.echo(f"❌ Feature version not found in cache: {cache_dir}")
+        raise SystemExit(1)
+
+    # The folder itself, not a symlink to somewhere else, and directly inside
+    # .splent_cache/features/<namespace>.
+    real_dir = os.path.realpath(cache_dir)
+    if (
+        os.path.islink(cache_dir)
+        or not os.path.isdir(real_dir)
+        or os.path.dirname(real_dir) != os.path.realpath(ns_cache)
+        or os.path.basename(real_dir) != leaf
+    ):
+        click.secho(
+            f"  Refusing to delete {cache_dir}: it is not a cached feature folder "
+            f"inside {ns_cache}.",
+            fg="red",
+        )
         raise SystemExit(1)
 
     click.echo(f"🗂️  Cache directory: {cache_dir}")

@@ -124,64 +124,110 @@ def feature_rename(old_name, new_name, namespace):
         f"🚚 Renaming feature '{old_name}' → '{new_name}' in namespace '{org_safe}'..."
     )
 
-    # The folder move + in-place rewrites below mutate the cache as a unit. If
-    # any step fails mid-way (e.g. a read-only cache file), undo the directory
-    # move so we never leave a half-renamed feature behind. If even the rollback
-    # fails, tell the user exactly what to fix by hand.
+    # Pass 1, before touching anything: read every file to rewrite and
+    # compute its new content. A file that cannot be read (not UTF-8, no
+    # permission) stops the rename here, with nothing changed.
+    old_pkg_rel = os.path.join("src", org_safe, old_name)
+    new_pkg_rel = os.path.join("src", org_safe, new_name)
+    rewrites = []  # (relative path inside the feature, old content, new content)
+    for root, _, files in os.walk(old_dir):
+        for file in sorted(files):
+            if not file.endswith((".py", ".html", ".toml", ".js")):
+                continue
+            path = os.path.join(root, file)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    content = f.read()
+            except (UnicodeDecodeError, OSError) as e:
+                click.echo(
+                    click.style(
+                        f"❌ Cannot rename: {path} could not be read as UTF-8 "
+                        f"text ({e}). Nothing was changed.",
+                        fg="red",
+                    )
+                )
+                raise SystemExit(1)
+            new_content = content.replace(
+                f"{org_safe}.{old_name}", f"{org_safe}.{new_name}"
+            )
+            new_content = new_content.replace(
+                f"templates/{old_name}/", f"templates/{new_name}/"
+            )
+            if new_content != content:
+                rewrites.append((os.path.relpath(path, old_dir), content, new_content))
+
+    def _after_src_rename(rel):
+        """Where a file of the old tree lives once src/<ns>/<old> is renamed."""
+        if rel == old_pkg_rel or rel.startswith(old_pkg_rel + os.sep):
+            return new_pkg_rel + rel[len(old_pkg_rel) :]
+        return rel
+
+    # Pass 2: apply. The folder move, the src rename and the rewrites form
+    # one unit: if any step fails, every step already done is undone, in
+    # reverse order, so the feature is left exactly as it was.
     moved = False
+    src_renamed = False
+    written = []  # (absolute path, original content)
+    old_src = os.path.join(new_dir, old_pkg_rel)
+    new_src = os.path.join(new_dir, new_pkg_rel)
     try:
         shutil.move(old_dir, new_dir)
         moved = True
 
-        old_src = os.path.join(new_dir, "src", org_safe, old_name)
-        new_src = os.path.join(new_dir, "src", org_safe, new_name)
         if os.path.exists(old_src):
             os.rename(old_src, new_src)
+            src_renamed = True
 
         # -----------------------------
         # Update imports & templates
         # -----------------------------
-        modified_files = 0
-        for root, _, files in os.walk(new_dir):
-            for file in files:
-                if not file.endswith((".py", ".html", ".toml", ".js")):
-                    continue
-                path = os.path.join(root, file)
-                with open(path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                new_content = content.replace(
-                    f"{org_safe}.{old_name}", f"{org_safe}.{new_name}"
-                )
-                new_content = new_content.replace(
-                    f"templates/{old_name}/", f"templates/{new_name}/"
-                )
-                if new_content != content:
-                    # Cache files may be read-only; make writable before rewrite.
-                    _ensure_writable(path)
-                    with open(path, "w", encoding="utf-8") as f:
-                        f.write(new_content)
-                    modified_files += 1
+        for rel, content, new_content in rewrites:
+            path = os.path.join(new_dir, _after_src_rename(rel) if src_renamed else rel)
+            # Cache files may be read-only; make writable before rewrite.
+            _ensure_writable(path)
+            written.append((path, content))
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(new_content)
+        modified_files = len(written)
     except Exception as e:
-        if moved and os.path.exists(new_dir) and not os.path.exists(old_dir):
+        rollback_errors = []
+        for path, content in reversed(written):
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(content)
+            except OSError as rb:
+                rollback_errors.append(f"{path}: {rb}")
+        if src_renamed:
+            try:
+                os.rename(new_src, old_src)
+            except OSError as rb:
+                rollback_errors.append(f"{new_src}: {rb}")
+        if moved:
             try:
                 shutil.move(new_dir, old_dir)
-                click.echo(
-                    click.style(
-                        f"❌ Rename failed ({e}); rolled back to '{old_name}'.",
-                        fg="red",
-                    )
-                )
             except Exception as rb:
-                click.echo(
-                    click.style(
-                        f"❌ Rename failed ({e}) and rollback failed ({rb}).\n"
-                        f"   Manual cleanup needed: move '{new_dir}' back to "
-                        f"'{old_dir}'.",
-                        fg="red",
-                    )
-                )
-        else:
+                rollback_errors.append(f"{new_dir}: {rb}")
+
+        if not moved:
             click.echo(click.style(f"❌ Rename failed: {e}", fg="red"))
+        elif rollback_errors:
+            click.echo(
+                click.style(
+                    f"❌ Rename failed ({e}) and rollback failed.\n"
+                    "   Manual cleanup needed:\n"
+                    + "".join(f"     {err}\n" for err in rollback_errors)
+                    + f"   The feature should be back at '{old_dir}' with "
+                    f"src/{org_safe}/{old_name}.",
+                    fg="red",
+                )
+            )
+        else:
+            click.echo(
+                click.style(
+                    f"❌ Rename failed ({e}); rolled back to '{old_name}'.",
+                    fg="red",
+                )
+            )
         raise SystemExit(1)
 
     # -----------------------------

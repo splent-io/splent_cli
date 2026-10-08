@@ -15,6 +15,23 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+@pytest.fixture(autouse=True)
+def no_web_container(monkeypatch):
+    """No running web container, so hot_uninstall never calls the host's
+    docker. Tests of the exec path patch hot_uninstall themselves."""
+    from splent_cli.services import compose
+
+    monkeypatch.setattr(compose, "find_main_container", lambda *a, **k: None)
+
+
+def _declare(product_workspace, features):
+    body = ", ".join(f'"{f}"' for f in features)
+    (product_workspace / "test_app" / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
+        f"[tool.splent]\nfeatures = [{body}]\n"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
@@ -22,7 +39,7 @@ def runner():
 
 class TestValidation:
     def test_requires_splent_app(self, runner, workspace):
-        result = runner.invoke(feature_remove, ["my_feature"])
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
         assert result.exit_code == 1
         assert "SPLENT_APP" in result.output
 
@@ -32,7 +49,7 @@ class TestValidation:
         (tmp_path / "test_app").mkdir()
         # No pyproject.toml
 
-        result = runner.invoke(feature_remove, ["my_feature"])
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
         assert result.exit_code == 1
         assert "pyproject.toml" in result.output
 
@@ -56,32 +73,39 @@ class TestPyprojectUpdate:
 
     def test_removes_existing_feature(self, runner, product_workspace):
         pyproject = product_workspace / "test_app" / "pyproject.toml"
-        self._write_pyproject(pyproject, ["my_feature"])
+        self._write_pyproject(pyproject, ["splent_feature_my"])
 
-        result = runner.invoke(feature_remove, ["my_feature"])
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
         assert result.exit_code == 0
         assert "removed" in result.output.lower()
 
         with open(pyproject, "rb") as f:
             data = tomllib.load(f)
         features = data["tool"]["splent"]["features"]
-        assert "my_feature" not in features
+        assert "splent_feature_my" not in features
 
     def test_feature_not_found_shows_info(self, runner, product_workspace):
         pyproject = product_workspace / "test_app" / "pyproject.toml"
-        self._write_pyproject(pyproject, ["other_feature"])
+        self._write_pyproject(pyproject, ["splent_feature_other"])
 
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
+        assert result.exit_code == 1
+        assert "not found" in result.output.lower()
+
+    def test_invalid_name_is_refused(self, runner, product_workspace):
         result = runner.invoke(feature_remove, ["my_feature"])
-        assert result.exit_code == 0
-        assert "not found" in result.output.lower() or "ℹ️" in result.output
+        assert result.exit_code == 1
+        assert "Invalid feature name 'my_feature'" in result.output
 
     def test_namespaced_feature_removed(self, runner, product_workspace, monkeypatch):
         """With --namespace, entry is ns_safe/feature_name."""
         monkeypatch.delenv("GITHUB_USER", raising=False)
         pyproject = product_workspace / "test_app" / "pyproject.toml"
-        self._write_pyproject(pyproject, ["myorg/my_feature"])
+        self._write_pyproject(pyproject, ["myorg/splent_feature_my"])
 
-        result = runner.invoke(feature_remove, ["my_feature", "--namespace", "myorg"])
+        result = runner.invoke(
+            feature_remove, ["splent_feature_my", "--namespace", "myorg"]
+        )
         assert result.exit_code == 0
         assert "removed" in result.output.lower()
 
@@ -95,14 +119,15 @@ class TestSymlinkRemoval:
     def test_removes_existing_symlink(self, runner, product_workspace, monkeypatch):
         # Ensure predictable org: no GITHUB_USER → org = "splent-io" → org_safe = "splent_io"
         monkeypatch.delenv("GITHUB_USER", raising=False)
+        _declare(product_workspace, ["splent_feature_my"])
         link_dir = product_workspace / "test_app" / "features" / "splent_io"
         link_dir.mkdir(parents=True)
         target = product_workspace / "some_feature"
         target.mkdir()
-        link = link_dir / "my_feature"
+        link = link_dir / "splent_feature_my"
         link.symlink_to(target)
 
-        result = runner.invoke(feature_remove, ["my_feature"])
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
         assert result.exit_code == 0
         assert not link.is_symlink()
 
@@ -110,7 +135,8 @@ class TestSymlinkRemoval:
         self, runner, product_workspace, monkeypatch
     ):
         monkeypatch.delenv("GITHUB_USER", raising=False)
-        result = runner.invoke(feature_remove, ["nonexistent_feature"])
+        _declare(product_workspace, ["splent_feature_nolink"])
+        result = runner.invoke(feature_remove, ["splent_feature_nolink"])
         assert result.exit_code == 0
 
 
@@ -121,7 +147,8 @@ class TestSymlinkRemoval:
 
 class TestSuccessMessage:
     def test_always_shows_success_at_end(self, runner, product_workspace):
-        result = runner.invoke(feature_remove, ["my_feature"])
+        _declare(product_workspace, ["splent_feature_my"])
+        result = runner.invoke(feature_remove, ["splent_feature_my"])
         assert result.exit_code == 0
         assert "done" in result.output.lower()
 

@@ -10,6 +10,7 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
     parse_feature_entry,
     remove_feature_link,
+    require_valid_feature_ref,
     hot_uninstall,
 )
 from splent_cli.utils.io_utils import load_toml, atomic_write
@@ -63,6 +64,9 @@ def feature_remove(feature_name, namespace, env_scope, force):
         namespace, feature_name = feature_name.split("/", 1)
 
     org = namespace or "splent-io"
+    # Both end up in paths under features/<ns>/ and in a pip command: refuse
+    # anything that is not one plain component before touching a file.
+    require_valid_feature_ref(org, feature_name)
     org_safe = normalize_namespace(org)
 
     product_path = os.path.join(workspace, product)
@@ -82,6 +86,23 @@ def feature_remove(feature_name, namespace, env_scope, force):
     # pinned version, so every spelling of the entry is caught.
     keys = (f"features_{env_scope}",) if env_scope else FEATURE_LIST_KEYS
     declared = find_feature_entries(data, feature_name, namespace=org_safe, keys=keys)
+
+    # Not declared in this namespace at all: nothing to remove, and nothing
+    # to uninstall either, since the package may be the one another
+    # namespace's declaration still runs.
+    if not find_feature_entries(data, feature_name, namespace=org_safe):
+        click.secho(f"  {short} not found in pyproject.toml under '{org}'.", fg="red")
+        elsewhere = find_feature_entries(data, feature_name, namespace=None)
+        if elsewhere:
+            entries = sorted({entry for _, entry in elsewhere})
+            first = entries[0]
+            other_ns = first.split("/", 1)[0] if "/" in first else "splent-io"
+            click.secho(
+                f"  It is declared as {', '.join(entries)}. "
+                f"Use --namespace {other_ns}.",
+                fg="yellow",
+            )
+        raise SystemExit(1)
 
     if not force:
         # Guard: dependency check
@@ -126,15 +147,13 @@ def feature_remove(feature_name, namespace, env_scope, force):
         atomic_write(pyproject_path, tomli_w.dumps(data))
         for features_key, _ in removed:
             click.echo(f"  {short} removed from {features_key}")
-    elif remaining:
+    else:
         # Restricted by --dev/--prod but declared in another list.
         lists = ", ".join(sorted({k for k, _ in remaining}))
         click.secho(
             f"  {short} is not in features_{env_scope}, it is declared in {lists}.",
             fg="yellow",
         )
-    else:
-        click.echo(click.style(f"  {short} not found in pyproject.toml", dim=True))
 
     # ── Remove symlinks and manifest entries ──────────────────────────
     # One per removed declaration, unless a surviving declaration points at the

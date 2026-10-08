@@ -5,10 +5,12 @@ from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
     entry_matches_feature,
+    find_feature_entries,
     hot_uninstall,
     parse_feature_entry,
     read_feature_list,
     remove_feature_link,
+    require_valid_feature_ref,
     set_feature_distribution,
     write_features_to_data,
 )
@@ -47,6 +49,8 @@ def feature_detach(feature_identifier, version, force):
     namespace, namespace_github, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )
+    # Each part becomes a path component of the symlink this removes.
+    require_valid_feature_ref(namespace, feature_name, version)
 
     product_path = str(ws / product)
     pyproject_path = os.path.join(product_path, "pyproject.toml")
@@ -54,6 +58,27 @@ def feature_detach(feature_identifier, version, force):
 
     if not os.path.exists(pyproject_path):
         click.secho("  pyproject.toml not found.", fg="red")
+        raise SystemExit(1)
+
+    data = load_toml(pyproject_path, what="pyproject.toml")
+
+    # Only a declared <feature>@<version> is detached. Anything else would
+    # remove the link and uninstall the package the product still runs at
+    # the version it does declare.
+    declared = find_feature_entries(data, feature_name, namespace_fs)
+    if not any(parse_feature_entry(e)[2] == version for _, e in declared):
+        if declared:
+            entries = ", ".join(sorted({e for _, e in declared}))
+            click.secho(
+                f"  {short}@{version} is not attached to this product. "
+                f"Declared: {entries}.",
+                fg="red",
+            )
+        else:
+            click.secho(
+                f"  {short} is not declared in this product under '{namespace}'.",
+                fg="red",
+            )
         raise SystemExit(1)
 
     if not force:
@@ -68,10 +93,12 @@ def feature_detach(feature_identifier, version, force):
             )
             raise SystemExit(1)
 
-        # Guard: migration state
+        # Guard: migration state. "active" is not a blocker, as in
+        # feature:remove: the framework marks every feature active on each
+        # start, so it is the normal state of a feature in use.
         key = feature_key(namespace_fs, feature_name, version)
         state = get_feature_state(product_path, key)
-        if state in ("migrated", "active"):
+        if state == "migrated":
             click.secho(
                 f"  {short} has migrations applied (state: {state}).\n"
                 f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"
@@ -81,8 +108,6 @@ def feature_detach(feature_identifier, version, force):
             raise SystemExit(1)
 
     # ── Remove versioned reference from pyproject ─────────────────────
-    data = load_toml(pyproject_path, what="pyproject.toml")
-
     changed = False
     for features_key in FEATURE_LIST_KEYS:
         features = read_feature_list(data, features_key)

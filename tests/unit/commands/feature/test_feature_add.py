@@ -16,6 +16,16 @@ def runner():
     return CliRunner(mix_stderr=False)
 
 
+@pytest.fixture(autouse=True)
+def no_web_container(monkeypatch):
+    """No running web container, so hot_reinstall never runs the host's
+    docker (``docker compose ps``). Tests of the exec path patch it
+    themselves."""
+    from splent_cli.services import compose
+
+    monkeypatch.setattr(compose, "find_main_container", lambda *a, **k: None)
+
+
 @pytest.fixture
 def product_workspace_with_feature(product_workspace):
     """

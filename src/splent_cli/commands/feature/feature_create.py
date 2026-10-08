@@ -3,7 +3,10 @@ from pathlib import Path
 import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from splent_cli.utils.path_utils import PathUtils
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import (
+    normalize_namespace,
+    require_valid_feature_ref,
+)
 from splent_cli.services import context
 
 try:
@@ -197,6 +200,10 @@ def make_feature(full_name, feature_type, docker):
         raise SystemExit(1)
 
     namespace, feature_name = full_name.split("/", 1)
+    # The name becomes a folder at the workspace root and a Python package,
+    # the namespace a folder under src/: refuse anything that is not a plain
+    # identifier before writing a single file.
+    require_valid_feature_ref(namespace, feature_name)
     org_safe = normalize_namespace(namespace)
 
     # --- Target directory (workspace root for editable features) ---
