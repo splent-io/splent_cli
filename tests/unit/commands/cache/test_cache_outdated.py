@@ -13,26 +13,33 @@ class TestGetCacheVersions:
         (ns / "auth@v1.0.0").mkdir(parents=True)
         (ns / "auth@v1.1.0").mkdir(parents=True)
         result = _get_cache_versions(tmp_path)
-        assert "v1.0.0" in result["auth"]
-        assert "v1.1.0" in result["auth"]
+        assert "v1.0.0" in result[("splent_io", "auth")]
+        assert "v1.1.0" in result[("splent_io", "auth")]
 
     def test_groups_multiple_features(self, tmp_path):
         ns = tmp_path / "splent_io"
         (ns / "auth@v1.0.0").mkdir(parents=True)
         (ns / "profile@v2.0.0").mkdir(parents=True)
         result = _get_cache_versions(tmp_path)
-        assert "auth" in result
-        assert "profile" in result
+        assert ("splent_io", "auth") in result
+        assert ("splent_io", "profile") in result
 
     def test_ignores_unversioned_entries(self, tmp_path):
         ns = tmp_path / "splent_io"
         (ns / "auth").mkdir(parents=True)
         result = _get_cache_versions(tmp_path)
-        assert "auth" not in result
+        assert ("splent_io", "auth") not in result
 
     def test_empty_when_cache_missing(self, tmp_path):
         result = _get_cache_versions(tmp_path / "nonexistent")
         assert dict(result) == {}
+
+    def test_keeps_namespaces_apart(self, tmp_path):
+        (tmp_path / "splent_io" / "auth@v2.0.0").mkdir(parents=True)
+        (tmp_path / "alice" / "auth@v1.0.0").mkdir(parents=True)
+        result = _get_cache_versions(tmp_path)
+        assert result[("splent_io", "auth")] == ["v2.0.0"]
+        assert result[("alice", "auth")] == ["v1.0.0"]
 
     def test_empty_when_namespace_dir_is_empty(self, tmp_path):
         (tmp_path / "splent_io").mkdir()
@@ -89,9 +96,9 @@ class TestGetProductFeatures:
         )
         result = _get_product_features(tmp_path)
         assert result["myapp"] == {
-            "feat_a": "v1.0.0",
-            "feat_dev": None,
-            "feat_prod": "v2.0.0",
+            ("ns", "feat_a"): "v1.0.0",
+            ("ns", "feat_dev"): None,
+            ("ns", "feat_prod"): "v2.0.0",
         }
 
     def test_reads_legacy_layout(self, tmp_path):
@@ -101,7 +108,7 @@ class TestGetProductFeatures:
             '[project.optional-dependencies]\nfeatures = ["ns/feat_a@v1.0.0"]\n'
         )
         result = _get_product_features(tmp_path)
-        assert result["legacy"]["feat_a"] == "v1.0.0"
+        assert result["legacy"][("ns", "feat_a")] == "v1.0.0"
 
     def test_skips_malformed_pyproject(self, tmp_path):
         broken = tmp_path / "broken"
@@ -114,17 +121,17 @@ class TestGetProductFeatures:
         self._make_product(tmp_path, "myapp", ["ns/feat_a@v1.0.0"])
         result = _get_product_features(tmp_path)
         assert "myapp" in result
-        assert result["myapp"]["feat_a"] == "v1.0.0"
+        assert result["myapp"][("ns", "feat_a")] == "v1.0.0"
 
     def test_parses_editable_features(self, tmp_path):
         self._make_product(tmp_path, "myapp", ["ns/feat_b"])
         result = _get_product_features(tmp_path)
-        assert result["myapp"]["feat_b"] is None
+        assert result["myapp"][("ns", "feat_b")] is None
 
-    def test_strips_namespace(self, tmp_path):
+    def test_keys_by_normalised_namespace(self, tmp_path):
         self._make_product(tmp_path, "myapp", ["splent-io/auth@v2.0.0"])
         result = _get_product_features(tmp_path)
-        assert "auth" in result["myapp"]
+        assert result["myapp"] == {("splent_io", "auth"): "v2.0.0"}
 
     def test_skips_dirs_without_pyproject(self, tmp_path):
         (tmp_path / "empty_app").mkdir()

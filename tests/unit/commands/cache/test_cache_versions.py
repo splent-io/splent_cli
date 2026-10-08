@@ -32,8 +32,9 @@ class TestInputValidation:
 
     def test_accepts_slash_format(self, runner, workspace):
         result = runner.invoke(cache_versions, ["splent_io/auth"])
-        # Either finds entries or warns — just shouldn't crash on format
-        assert result.exit_code in (0, 1)
+        # The reference reaches the cache lookup instead of the format error
+        assert result.exit_code == 0
+        assert "namespace/feature_name" not in result.output
 
 
 # ---------------------------------------------------------------------------

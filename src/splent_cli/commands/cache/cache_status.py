@@ -1,4 +1,6 @@
 from splent_cli.services import context
+from splent_cli.commands.cache.cache_versions import sort_versions
+from splent_cli.utils.feature_utils import editable_feature_dirs
 import click
 from pathlib import Path
 from collections import defaultdict
@@ -27,24 +29,8 @@ def _get_cache_grouped(cache_root: Path) -> dict:
 def _get_workspace_root_features(workspace: Path) -> dict:
     """Returns {namespace/name: ['workspace']} for editable features at workspace root."""
     grouped = defaultdict(list)
-    for entry in sorted(workspace.iterdir()):
-        if not entry.is_dir() or not entry.name.startswith("splent_feature_"):
-            continue
-        # Must have pyproject.toml to be a real feature
-        if not (entry / "pyproject.toml").exists():
-            continue
-        src = entry / "src"
-        if not src.is_dir():
-            continue
-        for ns_dir in src.iterdir():
-            if (
-                ns_dir.is_dir()
-                and not ns_dir.name.startswith(("_", "."))
-                and "." not in ns_dir.name
-                and (ns_dir / entry.name).is_dir()
-            ):
-                grouped[f"{ns_dir.name}/{entry.name}"].append("workspace")
-                break
+    for ns, name, _path in editable_feature_dirs(workspace):
+        grouped[f"{ns}/{name}"].append("workspace")
     return grouped
 
 
@@ -73,7 +59,7 @@ def cache_status():
 
     for feature, versions in sorted(grouped.items()):
         click.secho(f"  {feature}", bold=True)
-        sorted_versions = sorted(versions, key=lambda x: (x is not None, x or ""))
+        sorted_versions = sort_versions(versions)
         for i, v in enumerate(sorted_versions):
             connector = "└──" if i == len(sorted_versions) - 1 else "├──"
             if v == "workspace":

@@ -2,16 +2,18 @@ from splent_cli.services import context
 import click
 from pathlib import Path
 from collections import defaultdict
-from packaging.version import Version, InvalidVersion
+from packaging.version import Version
 
+from splent_cli.commands.cache.cache_versions import parse_version, sort_versions
 from splent_cli.utils.feature_utils import (
+    normalize_namespace,
     parse_feature_entry,
     workspace_feature_entries,
 )
 
 
 def _get_cache_versions(cache_root: Path) -> dict:
-    """Returns {name: [version, ...]} with all versioned snapshots in cache."""
+    """Returns {(namespace, name): [version, ...]} with all versioned snapshots in cache."""
     versions = defaultdict(list)
     if not cache_root.exists():
         return versions
@@ -22,24 +24,26 @@ def _get_cache_versions(cache_root: Path) -> dict:
             if not feat_dir.is_dir() or "@" not in feat_dir.name:
                 continue
             name, version = feat_dir.name.split("@", 1)
-            versions[name].append(version)
+            versions[(normalize_namespace(ns_dir.name), name)].append(version)
     return versions
 
 
 def _latest(versions: list) -> str:
-    """Returns the latest version string, using semver if possible."""
+    """Returns the latest version string, using semver if possible.
+
+    Valid versions beat unparseable ones; ties are broken by the raw string,
+    so the result never depends on the order of ``versions``.
+    """
 
     def sort_key(v):
-        try:
-            return Version(v.lstrip("v"))
-        except InvalidVersion:
-            return Version("0")
+        parsed = parse_version(v)
+        return (parsed is not None, parsed or Version("0"), v)
 
     return max(versions, key=sort_key)
 
 
 def _get_product_features(workspace: Path) -> dict:
-    """Returns {product_name: {feature_name: version_or_None}}.
+    """Returns {product_name: {(namespace, feature_name): version_or_None}}.
 
     Every environment list counts (features, features_dev, features_prod).
     """
@@ -47,8 +51,8 @@ def _get_product_features(workspace: Path) -> dict:
     for product, entries in workspace_feature_entries(workspace).items():
         features = {}
         for entry in entries:
-            _, name, version = parse_feature_entry(entry)
-            features[name] = version
+            ns, name, version = parse_feature_entry(entry)
+            features[(ns, name)] = version
         products[product] = features
     return products
 
@@ -77,8 +81,9 @@ def cache_outdated():
 
     outdated = []
     for product, features in sorted(products.items()):
-        for name, current_ver in features.items():
-            available = cache_versions.get(name)
+        for (ns, feat), current_ver in features.items():
+            name = f"{ns}/{feat}"
+            available = cache_versions.get((ns, feat))
             if not available:
                 continue
             if current_ver is None:
@@ -88,9 +93,11 @@ def cache_outdated():
                 )
                 continue
             latest = _latest(available)
-            try:
-                is_old = Version(latest.lstrip("v")) > Version(current_ver.lstrip("v"))
-            except InvalidVersion:
+            latest_parsed = parse_version(latest)
+            current_parsed = parse_version(current_ver)
+            if latest_parsed is not None and current_parsed is not None:
+                is_old = latest_parsed > current_parsed
+            else:
                 is_old = latest != current_ver
             if is_old:
                 outdated.append((product, name, current_ver, latest, available))
@@ -105,7 +112,7 @@ def cache_outdated():
             f"  {click.style(product, bold=True)}  {name}  "
             f"{click.style(current, fg='red')} → {click.style(latest, fg='green')}"
         )
-        others = sorted(set(available) - {latest})
+        others = sort_versions(set(available) - {latest})
         if others:
             click.echo(f"    also cached: {', '.join(others)}")
     click.echo()
