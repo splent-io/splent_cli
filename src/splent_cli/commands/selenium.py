@@ -57,15 +57,25 @@ def selenium(module):
             click.secho("No Selenium tests found to run.", fg="yellow")
             return
 
-        test_command = ["python"] + selenium_test_paths
-        click.echo(f"Running Selenium tests with command: {' '.join(test_command)}")
-        result = run(
-            test_command,
-            check=False,
-            tool_hint="Install Python 3 and make sure 'python' is on your PATH.",
-        )
-        if result.returncode != 0:
-            click.secho("❌ Selenium tests failed.", fg="red")
+        # One python process per file: "python a.py b.py" runs only a.py
+        # and hands the other paths to it as arguments.
+        failed = []
+        for selenium_test_path in selenium_test_paths:
+            test_command = ["python", selenium_test_path]
+            click.echo(f"Running Selenium tests with command: {' '.join(test_command)}")
+            result = run(
+                test_command,
+                check=False,
+                tool_hint="Install Python 3 and make sure 'python' is on your PATH.",
+            )
+            if result.returncode != 0:
+                failed.append(selenium_test_path)
+
+        if failed:
+            click.secho(
+                "Selenium tests failed in: " + ", ".join(failed),
+                fg="red",
+            )
             raise SystemExit(1)
 
     # Validate module if provided

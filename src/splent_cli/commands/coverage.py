@@ -17,11 +17,20 @@ def coverage(module_name, html):
     modules_dir = PathUtils.get_modules_dir()
     test_path = modules_dir
 
+    # A product composed from features has no modules/ directory: its tests
+    # live inside each feature, and feature:test and product:test run them.
+    if not os.path.isdir(modules_dir):
+        raise click.ClickException(
+            f"{context.require_app()} has no modules/ directory, so there is "
+            "nothing for coverage to run. Composed products keep their tests "
+            "inside each feature.\n"
+            "Run them with splent feature:test <feature> or splent product:test"
+        )
+
     if module_name:
         test_path = os.path.join(modules_dir, module_name)
         if not os.path.exists(test_path):
-            click.echo(click.style(f"Module '{module_name}' does not exist.", fg="red"))
-            return
+            raise click.ClickException(f"Module '{module_name}' does not exist.")
         click.echo(f"Running coverage for the '{module_name}' module...")
     else:
         click.echo("Running coverage for all modules...")

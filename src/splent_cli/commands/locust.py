@@ -15,11 +15,13 @@ web service's ports and recreate the container.
 
 import os
 import shlex
+import time
 
 import click
 import yaml
 
 from splent_cli.services import context
+from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.utils.proc import require_docker, run
 
 # Feature locustfile locations, relative to the product directory. Kept in
@@ -36,10 +38,30 @@ FEATURE_LOCUSTFILE_PATTERNS = (
 
 # Resolved inside the container: the framework bootstrap that discovers and
 # re-exports every feature's HttpUser classes.
-BOOTSTRAP_SNIPPET = (
-    "locust -f \"$(python -c 'import splent_framework.bootstraps.locustfile_bootstrap as m; "
-    "print(m.__file__)')\" --web-host 0.0.0.0"
+_BOOTSTRAP_FILE = (
+    "\"$(python -c 'import splent_framework.bootstraps.locustfile_bootstrap as m; "
+    "print(m.__file__)')\""
 )
+
+# Output of the detached Locust run, inside the container. Printed when the
+# process is gone right after the start.
+LOCUST_LOG = "/tmp/locust.log"
+
+BOOTSTRAP_SNIPPET = f"locust -f {_BOOTSTRAP_FILE} --web-host 0.0.0.0 >{LOCUST_LOG} 2>&1"
+
+# Imports the bootstrap and lists the user classes, then exits. Run before the
+# detached start: it fails, with the reason on its output, when no locustfile
+# loads, which the detached run would only report to a log nobody reads.
+PREFLIGHT_SNIPPET = f"locust -f {_BOOTSTRAP_FILE} --list"
+
+# Matches the process splent locust starts (the bootstrap path is on its
+# command line) and nothing else, such as the dev reloader of a product whose
+# name contains "locust".
+PROCESS_PATTERN = "locustfile_bootstrap"
+
+# How long the detached Locust gets to fail (a busy port, for instance)
+# before the command checks that it is still alive.
+START_GRACE_SECONDS = 2
 
 
 def _web_container() -> str:
@@ -60,6 +82,35 @@ def _locust_installed(name: str) -> bool:
         capture=True,
     )
     return result.returncode == 0
+
+
+def _locust_process(name: str) -> int:
+    """pgrep's return code for the Locust process: 0 running, 1 not running."""
+    result = run(
+        ["docker", "exec", name, "pgrep", "-f", PROCESS_PATTERN],
+        check=False,
+        capture=True,
+    )
+    return result.returncode
+
+
+def _feature_name(argument: str) -> str:
+    """The feature package name for a short, package or pyproject-style name.
+
+    'notes', 'splent_feature_notes', 'splent_feature_notes@v1.2.0' and
+    'splent-io/splent_feature_notes' all give 'splent_feature_notes'. The
+    version is dropped because the patterns already try '<feature>@*'.
+    """
+    name = argument.strip().split("/")[-1].split("@")[0]
+    return get_normalize_feature_name_in_splent_format(name)
+
+
+def _output_of(result) -> str:
+    return "\n".join(
+        part.strip()
+        for part in (getattr(result, "stdout", ""), getattr(result, "stderr", ""))
+        if part and part.strip()
+    )
 
 
 def _feature_patterns(feature: str) -> list[str]:
@@ -164,6 +215,7 @@ def locust(feature):
     product_dir = str(context.workspace() / product)
     env_args = ["-e", "WORKING_DIR=/workspace"]
     if feature:
+        feature = _feature_name(feature)
         if not _feature_has_locustfile(product_dir, feature):
             raise click.ClickException(
                 f"No locustfile found for feature '{feature}' in {product}. "
@@ -176,18 +228,37 @@ def locust(feature):
             f"SPLENT_LOCUSTFILES={_container_patterns(product, feature)}",
         ]
 
-    check = run(
-        ["docker", "exec", container, "sh", "-c", "pgrep -f 'locust' >/dev/null"],
+    if _locust_process(container) == 0:
+        click.echo("Locust is already running in the product container.")
+        return
+
+    preflight = run(
+        ["docker", "exec", *env_args, container, "sh", "-c", PREFLIGHT_SNIPPET],
         check=False,
         capture=True,
     )
-    if check.returncode == 0:
-        click.echo("Locust is already running in the product container.")
-        return
+    if preflight.returncode != 0:
+        raise click.ClickException(
+            "Locust could not load the locustfiles, so it was not started.\n"
+            + (_output_of(preflight) or f"exit code {preflight.returncode}")
+        )
 
     cmd = ["docker", "exec", "-d", *env_args, container, "sh", "-c", BOOTSTRAP_SNIPPET]
     click.echo(f"Command: {' '.join(shlex.quote(c) for c in cmd)}")
     run(cmd)
+
+    time.sleep(START_GRACE_SECONDS)
+    if _locust_process(container) == 1:
+        tail = run(
+            ["docker", "exec", container, "tail", "-n", "20", LOCUST_LOG],
+            check=False,
+            capture=True,
+        )
+        raise click.ClickException(
+            f"Locust exited right after it started. Last lines of {LOCUST_LOG} "
+            f"in {container}:\n" + (_output_of(tail) or "(the log is empty)")
+        )
+
     host_port = _locust_host_port(product_dir)
     if host_port is None:
         click.secho(
@@ -217,12 +288,18 @@ def locust_stop():
         click.echo(f"Container '{container}' is not running; nothing to stop.")
         return
 
+    # pkill exits 0 when it signalled a process and 1 when none matched.
     result = run(
-        ["docker", "exec", container, "sh", "-c", "pkill -f 'locust' || true"],
+        ["docker", "exec", container, "pkill", "-f", PROCESS_PATTERN],
         check=False,
         capture=True,
     )
     if result.returncode == 0:
         click.echo("Locust stopped.")
-    else:
+    elif result.returncode == 1:
         click.echo("No Locust process was running.")
+    else:
+        raise click.ClickException(
+            f"Could not stop Locust in '{container}'.\n"
+            + (_output_of(result) or f"pkill exit code {result.returncode}")
+        )

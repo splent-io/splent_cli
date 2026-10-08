@@ -1,4 +1,4 @@
-from locust import HttpUser, TaskSet, task
+from locust import HttpUser, TaskSet, between, task
 from splent_framework.environment.host import get_host_for_locust_testing
 
 
@@ -8,14 +8,19 @@ class {{ feature_name | pascalcase }}Behavior(TaskSet):
 
     @task
     def index(self):
-        response = self.client.get("/{{ feature_name }}")
-
-        if response.status_code != 200:
-            print(f"{{ feature_name | pascalcase }} index failed: {response.status_code}")
+        # 200 when the route is public, 302 when it requires login.
+        with self.client.get(
+            "/{{ short_name }}", allow_redirects=False, catch_response=True
+        ) as response:
+            if response.status_code in (200, 302):
+                response.success()
+            else:
+                response.failure(
+                    f"{{ feature_name | pascalcase }} index returned {response.status_code}"
+                )
 
 
 class {{ feature_name | pascalcase }}User(HttpUser):
     tasks = [{{ feature_name | pascalcase }}Behavior]
-    min_wait = 5000
-    max_wait = 9000
+    wait_time = between(5, 9)
     host = get_host_for_locust_testing()
