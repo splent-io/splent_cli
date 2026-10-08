@@ -227,6 +227,38 @@ def doi_slug(doi: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", doi.strip()).strip("_")
 
 
+def _shown(name) -> str:
+    """*name* quoted for a message, with control characters made visible."""
+    text = str(name or "")
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        return repr(text)
+    return f"'{text}'"
+
+
+def _checked_name(name: str) -> str:
+    """*name* when it can be a single directory and file name, else refuse.
+
+    The name comes from a product's pyproject.toml, a metadata.toml or a
+    marketplace answer, and it is joined onto the cache root and used as the
+    model's file name. A separator or ``..`` would lead the write elsewhere.
+    """
+    text = str(name or "")
+    if (
+        not text.strip()
+        or "/" in text
+        or "\\" in text
+        or ".." in text
+        or text.startswith(".")
+        or any(ord(char) < 32 or ord(char) == 127 for char in text)
+    ):
+        raise click.ClickException(
+            f"{_shown(name)} is not a valid SPL name: it must be a single "
+            "directory name, with no path separators, no '..' and no control "
+            "characters."
+        )
+    return text
+
+
 def cache_dir(
     workspace: str | os.PathLike,
     name: str,
@@ -246,9 +278,15 @@ def cache_dir(
     DOI is what the directory is named after.
 
     Plain ``<name>`` only when neither is known.
+
+    The version is slugged the way the DOI is, so a label such as ``v4`` or
+    ``4`` keeps its name while one carrying ``/`` or ``..`` can never point
+    the directory outside the cache.
     """
-    if version:
-        leaf = f"{name}@{version}"
+    name = _checked_name(name)
+    version_slug = doi_slug(version) if version else ""
+    if version_slug:
+        leaf = f"{name}@{version_slug}"
     elif doi:
         leaf = f"{name}@{doi_slug(doi)}"
     else:
@@ -268,6 +306,30 @@ def cached_doi(directory: str | os.PathLike) -> str | None:
     return recorded or None
 
 
+def _contradicts(directory: str | os.PathLike, doi: str | None) -> bool:
+    """True when *directory* cannot be shown to hold the model of *doi*.
+
+    A ``metadata.toml`` naming another DOI contradicts it. So does one that
+    does not parse: it could have named anything, and reading it as "records
+    nothing" would let it serve any DOI. A directory with no metadata at all
+    was written before DOIs were tracked and is accepted.
+    """
+    if not doi:
+        return False
+    meta = Path(directory) / METADATA_FILENAME
+    if not meta.is_file():
+        return False
+    try:
+        with open(meta, "rb") as handle:
+            tomllib.load(handle)
+    except tomllib.TOMLDecodeError:
+        return True
+    except OSError:
+        return False
+    recorded = cached_doi(directory)
+    return bool(recorded and recorded != doi)
+
+
 def cache_candidates(
     workspace: str | os.PathLike,
     name: str,
@@ -280,7 +342,8 @@ def cache_candidates(
     a candidate. A directory that records nothing is still accepted: it was
     written before DOIs were tracked, and refusing it would strand caches that
     are probably fine. A directory that names a different DOI is refused,
-    because using it would derive a product from a model it does not pin.
+    because using it would derive a product from a model it does not pin, and
+    so is one whose ``metadata.toml`` does not parse.
     """
     dirs = [cache_dir(workspace, name, version)] if version else []
     if doi:
@@ -300,10 +363,8 @@ def cache_candidates(
     for candidate in dirs:
         if candidate in seen:
             continue
-        if doi:
-            recorded = cached_doi(candidate)
-            if recorded and recorded != doi:
-                continue
+        if _contradicts(candidate, doi):
+            continue
         seen.append(candidate)
     return seen
 
@@ -384,8 +445,10 @@ def read_pin(
     name: str,
     *,
     product: str | None = None,
+    include_products: bool = True,
+    doi: str | None = None,
 ) -> SplPin:
-    """Best pin available for *name*, merging every place that knows something.
+    """Best pin available for *name*, from every place that knows something.
 
     Order, most authoritative first:
 
@@ -395,9 +458,20 @@ def read_pin(
        it than anything downstream does;
     3. any product in the workspace that pins this SPL. The commands that most
        need a DOI (spl:fetch, spl:list, spl:info) all run detached, so without
-       this they would have nowhere to read one from;
-    4. the cache, which is whatever a previous fetch happened to record and is
-       therefore the most likely to be stale.
+       this they would have nowhere to read one from. ``include_products=False``
+       leaves them out, for the commands that ask what the workspace itself
+       holds (spl:outdated, spl:pin), where a sibling product's pin is not it;
+    4. the cache: the entry recording the chosen DOI when there is one, else
+       the newest entry. It is whatever a previous fetch happened to record
+       and is therefore the most likely to be stale;
+    5. the pin the CLI ships, for the sample line.
+
+    A pin is one unit. The DOI comes from the first source that records one
+    (or from *doi* when the caller names it), and the concept DOI, version,
+    file and mirror only from sources that record that same DOI or none at
+    all. Merging field by field paired one source's DOI with another's
+    version and file, which downloaded a file that DOI does not have, or
+    cached it under a version it is not.
     """
     sources: list[SplPin] = []
 
@@ -410,37 +484,118 @@ def read_pin(
     if copy is not None:
         sources.append(pin_from_metadata(name, _load_toml(copy / METADATA_FILENAME)))
 
-    for entry in _safe_iterdir(Path(workspace)):
-        if not entry.is_dir() or entry.name.startswith("."):
-            continue
-        if product and entry.name == product:
-            continue
-        candidate_pin = read_product_pin(workspace, entry.name)
-        if candidate_pin and candidate_pin.name == name and candidate_pin.doi:
-            sources.append(candidate_pin)
+    if include_products:
+        for entry in _safe_iterdir(Path(workspace)):
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            if product and entry.name == product:
+                continue
+            candidate_pin = read_product_pin(workspace, entry.name)
+            if candidate_pin and candidate_pin.name == name and candidate_pin.doi:
+                sources.append(candidate_pin)
 
-    for candidate in cache_candidates(workspace, name):
-        meta = candidate / METADATA_FILENAME
-        if meta.is_file():
-            sources.append(pin_from_metadata(name, _load_toml(meta)))
-            break
+    chosen = (doi or "").strip() or next((src.doi for src in sources if src.doi), None)
+
+    cached = _cache_pins(workspace, name)
+    matching = [pin for pin, _ in cached if chosen and pin.doi == chosen]
+    if matching:
+        sources.append(matching[0])
+    elif cached:
+        sources.append(_newest(cached))
 
     builtin = BUILTIN_PINS.get(name)
     if builtin is not None:
         sources.append(builtin)
 
-    merged = SplPin(name=name)
+    if not chosen:
+        chosen = next((src.doi for src in sources if src.doi), None)
+
+    merged = SplPin(name=name, doi=chosen)
     for source in sources:
+        agrees = not source.doi or source.doi == chosen
         merged = SplPin(
             name=name,
-            doi=merged.doi or source.doi,
-            concept_doi=merged.concept_doi or source.concept_doi,
-            version=merged.version or source.version,
-            mirror=merged.mirror if merged.mirror != DEFAULT_MIRROR else source.mirror,
-            file=merged.file or source.file,
+            doi=chosen,
+            concept_doi=merged.concept_doi or (source.concept_doi if agrees else None),
+            version=merged.version or (source.version if agrees else None),
+            mirror=merged.mirror
+            if merged.mirror != DEFAULT_MIRROR or not agrees
+            else source.mirror,
+            file=merged.file or (source.file if agrees else None),
             description=merged.description or source.description,
         )
     return merged
+
+
+def _cache_pins(workspace: str | os.PathLike, name: str) -> list[tuple[SplPin, float]]:
+    """(pin, metadata mtime) for every cache entry of *name* that parses."""
+    found: list[tuple[SplPin, float]] = []
+    for entry in _safe_iterdir(cache_root(workspace)):
+        if not entry.is_dir():
+            continue
+        if entry.name != name and not entry.name.startswith(f"{name}@"):
+            continue
+        meta = entry / METADATA_FILENAME
+        try:
+            with open(meta, "rb") as handle:
+                data = tomllib.load(handle)
+            mtime = meta.stat().st_mtime
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        found.append((pin_from_metadata(name, data), mtime))
+    return found
+
+
+def _newest(cached: list[tuple[SplPin, float]]) -> SplPin:
+    """The newest of several cache entries.
+
+    By version when every entry's label reads as a number (``v2`` < ``v10``),
+    because the fetch time says when it was downloaded, not when it was
+    published. By the time metadata.toml was written otherwise.
+    """
+    keys = [_version_key(pin.version) for pin, _ in cached]
+    if all(key is not None for key in keys):
+        return max(zip(keys, cached), key=lambda item: item[0])[1][0]
+    return max(cached, key=lambda item: item[1])[0]
+
+
+def _version_key(label: str | None) -> tuple[int, ...] | None:
+    """``v4``, ``4`` and ``1.2.0`` as comparable numbers, else None."""
+    text = (label or "").strip().lower()
+    if text.startswith("v"):
+        text = text[1:]
+    parts = text.split(".")
+    if not text or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def compare_versions(left: str | None, right: str | None) -> int | None:
+    """1 when *left* is newer, -1 when older, 0 when equal, None when unknown.
+
+    Version labels are free-form, so only labels that both read as numbers
+    are compared. Anything else is "cannot tell", never a guess.
+    """
+    a, b = _version_key(left), _version_key(right)
+    if a is None or b is None:
+        return None
+    return (a > b) - (a < b)
+
+
+def workspace_model(workspace: str | os.PathLike, name: str) -> SplPin | None:
+    """The model this workspace itself holds for *name*, if it records a DOI.
+
+    The working copy's metadata, else the newest cache entry. Products are
+    never it (a sibling product's pin is not what the workspace holds), and
+    neither is the pin the CLI ships.
+    """
+    copy = working_copy(workspace, name)
+    if copy is not None:
+        pin = pin_from_metadata(name, _load_toml(copy / METADATA_FILENAME))
+        if pin.doi:
+            return pin
+    cached = [(pin, mtime) for pin, mtime in _cache_pins(workspace, name) if pin.doi]
+    return _newest(cached) if cached else None
 
 
 def read_product_pin(workspace: str | os.PathLike, product: str) -> SplPin | None:
@@ -464,6 +619,8 @@ def active_product_pin(workspace: str | os.PathLike) -> SplPin | None:
 # ---------------------------------------------------------------------------
 
 _MODEL_HEADER = "[tool.splent.spl_model]"
+_SPLENT_HEADER = "[tool.splent]"
+_SPL_KEY_RE = re.compile(r"^\s*spl\s*=")
 
 
 def render_pin_block(pin: SplPin) -> str:
@@ -473,29 +630,45 @@ def render_pin_block(pin: SplPin) -> str:
         "# to download anything, so the DOI travels with the product and any",
         "# clone of this repository can resolve the model from UVLHub alone.",
         _MODEL_HEADER,
-        f'mirror = "{pin.mirror or DEFAULT_MIRROR}"',
-        f'doi = "{pin.doi or ""}"',
+        f'mirror = "{_toml_escape(pin.mirror or DEFAULT_MIRROR)}"',
+        f'doi = "{_toml_escape(pin.doi or "")}"',
         "# Same line, every version. Used to report that a newer model exists.",
-        f'concept_doi = "{pin.concept_doi or ""}"',
-        f'version = "{pin.version or ""}"',
+        f'concept_doi = "{_toml_escape(pin.concept_doi or "")}"',
+        f'version = "{_toml_escape(pin.version or "")}"',
     ]
     if pin.file:
-        lines.append(f'file = "{pin.file}"')
+        lines.append(f'file = "{_toml_escape(pin.file)}"')
     return "\n".join(lines)
+
+
+def _table_header(line: str) -> str | None:
+    """The table a line opens, normalised, or None when it opens none.
+
+    A header may carry a trailing comment (``[tool.splent.spl_model]  # ...``)
+    and spaces inside the brackets. Matching the raw line missed those, so a
+    re-pin appended a second block and the file no longer parsed.
+    """
+    stripped = line.strip()
+    if not stripped.startswith("["):
+        return None
+    if "#" in stripped:
+        stripped = stripped.split("#", 1)[0].rstrip()
+    if not stripped.endswith("]"):
+        return None
+    return re.sub(r"\s+", "", stripped)
 
 
 def _block_bounds(lines: list[str]) -> tuple[int, int] | None:
     """Span of an existing spl_model block, comments above it included."""
     for index, line in enumerate(lines):
-        if line.strip() != _MODEL_HEADER:
+        if _table_header(line) != _MODEL_HEADER:
             continue
         start = index
         while start > 0 and lines[start - 1].lstrip().startswith("#"):
             start -= 1
         end = index + 1
         while end < len(lines):
-            stripped = lines[end].strip()
-            if stripped.startswith("[") and stripped.endswith("]"):
+            if _table_header(lines[end]) is not None:
                 break
             end += 1
         # Comments that introduce the NEXT table belong to it, not to this one.
@@ -507,16 +680,58 @@ def _block_bounds(lines: list[str]) -> tuple[int, int] | None:
     return None
 
 
-def write_product_pin(pyproject_path: str | os.PathLike, pin: SplPin) -> None:
+def _with_spl_name(lines: list[str], name: str) -> list[str]:
+    """*lines* with ``[tool.splent].spl`` set to *name*."""
+    entry = f'spl = "{_toml_escape(name)}"'
+    for index, line in enumerate(lines):
+        if _table_header(line) != _SPLENT_HEADER:
+            continue
+        end = index + 1
+        while end < len(lines) and _table_header(lines[end]) is None:
+            if _SPL_KEY_RE.match(lines[end]):
+                return [*lines[:end], entry, *lines[end + 1 :]]
+            end += 1
+        return [*lines[: index + 1], entry, *lines[index + 1 :]]
+    # No [tool.splent] table at all: open one right before the pin block.
+    bounds = _block_bounds(lines)
+    at = bounds[0] if bounds else len(lines)
+    return [*lines[:at], _SPLENT_HEADER, entry, "", *lines[at:]]
+
+
+def write_product_pin(
+    pyproject_path: str | os.PathLike, pin: SplPin, *, allow_switch: bool = False
+) -> None:
     """Record *pin* in a product's pyproject.toml, replacing any older block.
 
     The block is machine-managed, so it is replaced wholesale when present and
     appended at the end of the file when not. It is never inserted into the
     middle of ``[tool.splent]``: opening a sub-table there would silently
     reparent every key that follows it.
+
+    ``[tool.splent].spl`` is written in the same edit when the product does
+    not declare an SPL yet. A product that declares a different one is
+    refused unless *allow_switch*, which moves the declaration too: a pin
+    under one name and a DOI of another line resolves the wrong model.
+
+    The new text is parsed and checked (name and DOI) before anything is
+    written, so a failure leaves the file exactly as it was.
     """
     path = Path(pyproject_path)
     text = path.read_text(encoding="utf-8")
+    try:
+        current = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise click.ClickException(
+            f"{path} is not valid TOML ({exc}). Fix it before recording the SPL "
+            "model pin. Nothing was written."
+        )
+    splent = current.get("tool", {}).get("splent", {})
+    declared = splent.get("spl") if isinstance(splent, dict) else None
+    if declared and declared != pin.name and not allow_switch:
+        raise click.ClickException(
+            f'{path} declares spl = "{declared}", not {pin.name}. Nothing was written.'
+        )
+
     lines = text.splitlines()
     block = render_pin_block(pin).splitlines()
 
@@ -528,38 +743,86 @@ def write_product_pin(pyproject_path: str | os.PathLike, pin: SplPin) -> None:
         if lines and lines[-1].strip():
             lines.append("")
         lines.extend(block)
+    if declared != pin.name:
+        lines = _with_spl_name(lines, pin.name)
 
-    atomic_write(str(path), "\n".join(lines) + "\n")
-
-    written = pin_from_pyproject(_load_toml(path))
-    if written is None or written.doi != pin.doi:
+    new_text = "\n".join(lines) + "\n"
+    try:
+        written = pin_from_pyproject(tomllib.loads(new_text))
+    except tomllib.TOMLDecodeError as exc:
         raise click.ClickException(
-            f"{path} did not validate after recording the SPL model pin"
+            f"{path} would not be valid TOML after recording the SPL model pin "
+            f"({exc}). Nothing was written."
         )
+    expected_doi = (pin.doi or "").strip() or None
+    if written is None or written.name != pin.name or written.doi != expected_doi:
+        raise click.ClickException(
+            f"{path} did not validate after recording the SPL model pin. "
+            "Nothing was written."
+        )
+
+    atomic_write(str(path), new_text)
 
 
 def write_metadata(directory: str | os.PathLike, pin: SplPin) -> Path:
-    """Write a ``metadata.toml`` describing *pin* into *directory*."""
+    """Write a ``metadata.toml`` describing *pin* into *directory*.
+
+    Every value is escaped and the text is parsed before it is written. A
+    broken file reads as "records no DOI", which used to let the cache serve
+    that model for any DOI.
+    """
     target = Path(directory) / METADATA_FILENAME
-    target.parent.mkdir(parents=True, exist_ok=True)
     body = [
         "[spl]",
-        f'name = "{pin.name}"',
+        f'name = "{_toml_escape(pin.name)}"',
         f'description = "{_toml_escape(pin.description)}"',
         "",
         "[spl.uvl]",
-        f'mirror = "{pin.mirror or DEFAULT_MIRROR}"',
-        f'doi = "{pin.doi or ""}"',
-        f'concept_doi = "{pin.concept_doi or ""}"',
-        f'version = "{pin.version or ""}"',
-        f'file = "{pin.remote_file}"',
+        f'mirror = "{_toml_escape(pin.mirror or DEFAULT_MIRROR)}"',
+        f'doi = "{_toml_escape(pin.doi or "")}"',
+        f'concept_doi = "{_toml_escape(pin.concept_doi or "")}"',
+        f'version = "{_toml_escape(pin.version or "")}"',
+        f'file = "{_toml_escape(pin.remote_file)}"',
     ]
-    atomic_write(str(target), "\n".join(body) + "\n")
+    text = "\n".join(body) + "\n"
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise click.ClickException(
+            f"Could not record the metadata of '{pin.name}' in {target}: {exc}"
+        )
+    recorded = data.get("spl", {})
+    if recorded.get("name") != pin.name or recorded.get("uvl", {}).get("doi") != (
+        pin.doi or ""
+    ):
+        raise click.ClickException(
+            f"Could not record the metadata of '{pin.name}' in {target}."
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(str(target), text)
     return target
 
 
-def _toml_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+def _toml_escape(value: str | None) -> str:
+    """*value* as the inside of a TOML basic string."""
+    out: list[str] = []
+    for char in str(value or ""):
+        code = ord(char)
+        if char == "\\":
+            out.append("\\\\")
+        elif char == '"':
+            out.append('\\"')
+        elif char == "\n":
+            out.append("\\n")
+        elif char == "\r":
+            out.append("\\r")
+        elif char == "\t":
+            out.append("\\t")
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(char)
+    return "".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -606,7 +869,14 @@ def fetch_uvl(
     """Download the model named by *pin* into the cache and return its path.
 
     The cache is the only thing written. A working copy belongs to the
-    developer and is never overwritten by a fetch.
+    developer and is never overwritten by a fetch, and a target that would
+    resolve outside ``.splent_cache/spls/`` is refused before anything is
+    downloaded.
+
+    A cached copy is reused only when its ``metadata.toml`` records the
+    pinned DOI or nothing at all. When the version directory holds another
+    DOI's model (two pins sharing a version label), this pin is cached in its
+    DOI-keyed directory instead, so neither overwrites the other.
     """
     from splent_cli.commands.uvl.uvl_utils import resolve_uvlhub_raw_url
 
@@ -619,8 +889,11 @@ def fetch_uvl(
         )
 
     target_dir = cache_dir(workspace, pin.name, pin.version, pin.doi)
+    if _contradicts(target_dir, pin.doi):
+        target_dir = cache_dir(workspace, pin.name, None, pin.doi)
+    _require_inside_cache(workspace, target_dir)
     target = target_dir / uvl_filename(pin.name)
-    if target.is_file() and not force:
+    if target.is_file() and not force and not _contradicts(target_dir, pin.doi):
         return str(target)
 
     url = resolve_uvlhub_raw_url(pin.mirror, pin.doi, pin.remote_file)
@@ -647,6 +920,20 @@ def fetch_uvl(
     if not quiet:
         click.echo(f"  UVL cached at {target}")
     return str(target)
+
+
+def _require_inside_cache(workspace: str | os.PathLike, directory: Path) -> None:
+    """Refuse a cache directory that resolves anywhere but under the cache root.
+
+    Names and versions are checked where the path is built, but a symlink
+    planted in the cache would still lead the write elsewhere.
+    """
+    root = cache_root(workspace).resolve()
+    resolved = directory.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise click.ClickException(
+            f"Refusing to write the SPL model to {resolved}: it is not inside {root}."
+        )
 
 
 def resolve_uvl(
@@ -755,15 +1042,20 @@ def known_spls(workspace: str | os.PathLike) -> list[str]:
             continue
         meta = pin_from_metadata("", _load_toml(entry / METADATA_FILENAME))
         if meta.name:
-            names.add(meta.name)
+            if _NAME_RE.match(meta.name):
+                names.add(meta.name)
             continue
         core = entry.name[len(WORKING_COPY_PREFIX) :]
-        if core:
+        if core and _NAME_RE.match(core):
             names.add(core if core.endswith("_spl") else f"{core}_spl")
 
+    # Only directories that can be an SPL: a stray '.trash' or editor
+    # leftover under the cache is not one, and naming it would make every
+    # command that walks the list refuse it.
     for entry in _safe_iterdir(cache_root(root)):
-        if entry.is_dir():
-            names.add(entry.name.split("@", 1)[0])
+        name = entry.name.split("@", 1)[0]
+        if entry.is_dir() and _NAME_RE.match(name):
+            names.add(name)
 
     for entry in _safe_iterdir(root):
         if not entry.is_dir() or not (entry / "pyproject.toml").is_file():

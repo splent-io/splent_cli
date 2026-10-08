@@ -8,6 +8,9 @@ Two questions, and they are not the same one:
 
   * Local drift. The workspace already holds a newer model than the product
     pins, because someone published from the working copy here. No network.
+    The reference is the working copy, else the newest cache entry. Another
+    product's pin never is, and neither is the pin the CLI ships. A product is
+    "behind" only when the version labels show the reference is newer.
   * Remote drift. The line itself has moved on somewhere else. That needs the
     concept DOI, which is exactly why it is recorded.
 """
@@ -104,65 +107,107 @@ def spl_outdated(remote):
         if not products:
             continue
 
-        available = spl_store.read_pin(workspace, name)
-        latest = None
-        if remote and available.concept_doi:
-            latest = latest_version_doi(available.mirror, available.concept_doi)
+        available = spl_store.workspace_model(workspace, name)
+        pins = {
+            product: spl_store.read_product_pin(workspace, product)
+            for product, _ in products
+        }
+        pinned_dois = {pin.doi for pin in pins.values() if pin and pin.doi}
+        latest_by_line: dict[tuple[str, str], tuple[str, str] | None] = {}
 
         click.secho(f"  {name}", bold=True)
         for product, _ in products:
             checked += 1
-            pin = spl_store.read_product_pin(workspace, product)
+            pin = pins[product]
             if pin is None or not pin.doi:
                 _report(product, pin, "no DOI recorded, run splent spl:pin", "yellow")
                 unknown += 1
                 continue
+            label = pin.version or pin.doi
+
+            concept = pin.concept_doi or (available.concept_doi if available else None)
+            latest = None
+            if remote and concept:
+                key = (pin.mirror, concept)
+                if key not in latest_by_line:
+                    latest_by_line[key] = latest_version_doi(pin.mirror, concept)
+                latest = latest_by_line[key]
 
             if latest and latest[0] != pin.doi:
-                label = latest[1] or latest[0]
                 _report(
                     product,
                     pin,
-                    f"pins {pin.version or pin.doi}, the line is on {label}",
+                    f"pins {label}, the line is on {latest[1] or latest[0]}",
                     "yellow",
                 )
                 behind += 1
                 continue
 
-            if available.doi and available.doi != pin.doi:
-                _report(
-                    product,
-                    pin,
-                    f"pins {pin.version or pin.doi}, this workspace holds "
-                    f"{available.version or available.doi}",
-                    "yellow",
-                )
-                behind += 1
-                continue
+            if available and available.doi != pin.doi and not latest:
+                held = available.version or available.doi
+                order = spl_store.compare_versions(available.version, pin.version)
+                if order == 1:
+                    _report(
+                        product,
+                        pin,
+                        f"pins {label}, this workspace holds {held}",
+                        "yellow",
+                    )
+                    behind += 1
+                    continue
+                if order != -1:
+                    _report(
+                        product,
+                        pin,
+                        f"pins {label}, this workspace holds {held}, could not "
+                        "tell which is newer",
+                        "bright_black",
+                    )
+                    unknown += 1
+                    continue
 
-            if remote and not available.concept_doi:
+            if not available and len(pinned_dois) > 1 and not latest:
+                others = sorted(
+                    {
+                        other.version or other.doi
+                        for other_name, other in pins.items()
+                        if other_name != product
+                        and other
+                        and other.doi
+                        and other.doi != pin.doi
+                    }
+                )
                 _report(
                     product,
                     pin,
-                    f"pins {pin.version or pin.doi}, no concept DOI so the line "
-                    "cannot be checked",
+                    f"pins {label}, other products pin {', '.join(others)}, "
+                    "could not tell which is newer",
                     "bright_black",
                 )
                 unknown += 1
                 continue
 
-            if remote and available.concept_doi and latest is None:
+            if remote and not concept:
                 _report(
                     product,
                     pin,
-                    f"pins {pin.version or pin.doi}, UVLHub did not say what the "
-                    "newest version is",
+                    f"pins {label}, no concept DOI so the line cannot be checked",
                     "bright_black",
                 )
                 unknown += 1
                 continue
 
-            _report(product, pin, f"pins {pin.version or pin.doi}, up to date", "green")
+            if remote and latest is None:
+                _report(
+                    product,
+                    pin,
+                    f"pins {label}, UVLHub did not say what the newest version is",
+                    "bright_black",
+                )
+                unknown += 1
+                continue
+
+            _report(product, pin, f"pins {label}, up to date", "green")
         click.echo()
 
     if not checked:
