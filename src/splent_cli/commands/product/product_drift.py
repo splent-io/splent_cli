@@ -11,6 +11,7 @@ from splent_cli.utils.template_drift import (
     get_stored_cli_version,
     product_ctx,
     render_template,
+    resolve_product_dir,
     resolve_product_rel,
 )
 
@@ -102,10 +103,9 @@ def product_drift(product_name, verbose):
     if not product_name:
         product_name = context.require_app()
 
-    product_path = workspace / product_name
-    if not product_path.exists():
-        click.secho(f"❌ Product '{product_name}' not found.", fg="red")
-        raise SystemExit(1)
+    # Only a product directly under the workspace, never a path that leaves
+    # it or a repository (framework, feature, docs) that is not a product.
+    product_path = resolve_product_dir(workspace, product_name)
 
     stored_ver = get_stored_cli_version(product_path / "pyproject.toml")
     ver_note = (

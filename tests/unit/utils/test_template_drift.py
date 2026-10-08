@@ -228,3 +228,54 @@ class TestResolveFeatureRel:
     def test_only_org_placeholder(self):
         result = resolve_feature_rel("src/{org}/base.py", "splent_io", "auth")
         assert result == "src/splent_io/base.py"
+
+
+# ---------------------------------------------------------------------------
+# Product directory checks (P11-03, P11-13)
+# ---------------------------------------------------------------------------
+
+
+class TestProductDirectoryChecks:
+    def _pyproject(self, tmp_path, text):
+        (tmp_path / "pyproject.toml").write_text(text)
+        return tmp_path
+
+    def test_a_product_pyproject_is_a_product(self, tmp_path):
+        from splent_cli.utils.template_drift import not_a_product_reason
+
+        d = self._pyproject(tmp_path, "[tool.splent]\nfeatures = []\n")
+        assert not_a_product_reason(d) is None
+
+    def test_a_feature_is_not_a_product(self, tmp_path):
+        from splent_cli.utils.template_drift import not_a_product_reason
+
+        d = self._pyproject(
+            tmp_path, "[tool.splent]\n\n[tool.splent.contract]\ndescription = 'x'\n"
+        )
+        assert "feature" in not_a_product_reason(d)
+
+    def test_a_plain_python_project_is_not_a_product(self, tmp_path):
+        from splent_cli.utils.template_drift import not_a_product_reason
+
+        d = self._pyproject(tmp_path, "[project]\nname = 'x'\n")
+        assert "[tool.splent]" in not_a_product_reason(d)
+
+    def test_a_directory_without_pyproject_is_not_a_product(self, tmp_path):
+        from splent_cli.utils.template_drift import not_a_product_reason
+
+        assert "no pyproject.toml" in not_a_product_reason(tmp_path)
+
+    def test_splent_repository_names_are_reserved(self):
+        from splent_cli.utils.template_drift import is_reserved_repo_name
+
+        for name in (
+            "splent_framework",
+            "splent_cli",
+            "splent_docs",
+            "splent_feature_auth",
+            "splent_spl_cms",
+        ):
+            assert is_reserved_repo_name(name), name
+        # A product may still start with splent_ (splent_marketplace_app).
+        assert not is_reserved_repo_name("splent_marketplace_app")
+        assert not is_reserved_repo_name("my_shop")

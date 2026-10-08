@@ -2,12 +2,14 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
+from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.template_drift import (
     PRODUCT_GROUPS,
     count_changed_lines,
     file_diff,
     product_ctx,
     render_template,
+    resolve_product_dir,
     resolve_product_rel,
 )
 
@@ -65,10 +67,9 @@ def product_sync_template(
     if not product_name:
         product_name = context.require_app()
 
-    product_path = workspace / product_name
-    if not product_path.exists():
-        click.secho(f"❌ Product '{product_name}' not found.", fg="red")
-        raise SystemExit(1)
+    # Only a product directly under the workspace, never a path that leaves
+    # it or a repository (framework, feature, docs) that is not a product.
+    product_path = resolve_product_dir(workspace, product_name)
 
     # Select which groups to process
     filter_active = only_scripts or only_entrypoints or only_docker
@@ -124,8 +125,8 @@ def product_sync_template(
 
     click.echo()
     for rel_path, (abs_path, expected, _) in changes.items():
-        abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_text(expected, encoding="utf-8")
+        # Atomic: an interrupted run never leaves a half-written script.
+        atomic_write(abs_path, expected)
         click.secho(f"  ✔  {rel_path}", fg="green")
 
     click.echo()

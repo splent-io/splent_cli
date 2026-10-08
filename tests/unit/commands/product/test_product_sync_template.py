@@ -1,8 +1,18 @@
 """product:sync-template brings a product's SPLENT-owned files up to date."""
 
+import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.product.product_sync_template import product_sync_template
+
+
+@pytest.fixture
+def product_workspace(product_workspace):
+    """The shared test_app, with the [tool.splent] table that makes it a
+    product: sync-template and drift refuse a directory without it."""
+    pyproject = product_workspace / "test_app" / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + "\n[tool.splent]\nfeatures = []\n")
+    return product_workspace
 
 
 def test_it_creates_a_file_a_newer_cli_added(product_workspace):

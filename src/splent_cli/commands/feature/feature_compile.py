@@ -75,10 +75,23 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
                 f"No running container found for {product} ({env}) — run: splent product:up --{env}"
             )
 
-    for feature in features:
-        _compile_in_container(
+    # Every feature is attempted, so one run reports every broken bundle, and
+    # the exit code then says whether any failed: the production Dockerfile
+    # chains `splent feature:compile && ...` and must stop on a failure.
+    failed = [
+        feature
+        for feature in features
+        if not _compile_in_container(
             container_id, feature, watch, production, workspace, product
         )
+    ]
+    if failed and not watch:
+        click.secho(
+            f"Compilation failed for {len(failed)} feature(s): {', '.join(failed)}",
+            fg="red",
+            err=True,
+        )
+        raise SystemExit(1)
 
 
 def _find_webpack(workspace, product, org_safe, base_name, version):
@@ -99,6 +112,9 @@ def _find_webpack(workspace, product, org_safe, base_name, version):
 
 
 def _compile_in_container(container_id, feature, watch, production, workspace, product):
+    """Compile one feature's assets. False only when webpack itself failed;
+    a skipped feature (pinned, or without webpack.config.js) is not a failure.
+    """
     parts = feature.split("/")
     if len(parts) == 2:
         org_raw, name_version = parts
@@ -118,7 +134,7 @@ def _compile_in_container(container_id, feature, watch, production, workspace, p
                 fg="bright_black",
             )
         )
-        return
+        return True
 
     webpack_file = _find_webpack(workspace, product, org_safe, base_name, version)
 
@@ -128,7 +144,7 @@ def _compile_in_container(container_id, feature, watch, production, workspace, p
                 f"⚠ No webpack.config.js found in {feature}, skipping...", fg="yellow"
             )
         )
-        return
+        return True
 
     click.echo(click.style(f"🚀 Compiling {feature}...", fg="cyan"))
 
@@ -167,6 +183,7 @@ def _compile_in_container(container_id, feature, watch, production, workspace, p
                 f"'{run_cmd[0]}' is not installed or not on PATH.\n{tool_hint}"
             )
         click.echo(click.style(f"👀 Watching {feature} in {mode} mode...", fg="blue"))
+        return True
     else:
         result = run(run_cmd, check=False, tool_hint=tool_hint)
         if result.returncode != 0:
@@ -177,9 +194,10 @@ def _compile_in_container(container_id, feature, watch, production, workspace, p
                     fg="red",
                 )
             )
-            return
+            return False
         click.echo(
             click.style(
                 f"✅ Successfully compiled {feature} in {mode} mode!", fg="green"
             )
         )
+        return True

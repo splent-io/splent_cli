@@ -34,3 +34,38 @@ def test_dev_extra_installs_the_test_runtimes():
 def test_dev_image_installs_the_dev_extra():
     dockerfile = (TEMPLATES / "product_Dockerfile.dev.j2").read_text()
     assert '-e "./{{ product_name }}[dev]"' in dockerfile
+
+
+# ---------------------------------------------------------------------------
+# The deploy env example documents the proxy headers switch (FW-3)
+# ---------------------------------------------------------------------------
+# The framework no longer believes X-Forwarded-Prefix/Port unless
+# SPLENT_TRUSTED_PROXY_HEADERS says the proxy sets them. An app mounted under
+# a path behind such a proxy needs the line; nobody else should get it.
+
+
+def _rendered_prod_env_example():
+    env = Environment(loader=FileSystemLoader(str(TEMPLATES)))
+    return env.get_template("product_.env.prod.example.j2").render(
+        product_name="probe_app"
+    )
+
+
+def test_prod_env_example_shows_the_trusted_proxy_headers_switch():
+    lines = _rendered_prod_env_example().splitlines()
+
+    assert "# SPLENT_TRUSTED_PROXY_HEADERS=prefix" in lines
+
+
+def test_the_switch_stays_off_unless_the_operator_uncomments_it(tmp_path):
+    from splent_cli.commands.product.product_build import load_env_file_with_markers
+
+    example = tmp_path / ".env.prod.example"
+    example.write_text(_rendered_prod_env_example())
+
+    values, tunable = load_env_file_with_markers(str(example))
+
+    assert "SPLENT_TRUSTED_PROXY_HEADERS" not in values
+    assert "SPLENT_TRUSTED_PROXY_HEADERS" not in tunable
+    # The comment does not steal the marker of the key that follows it.
+    assert "SPLENT_WEB_BIND_HOST" in tunable

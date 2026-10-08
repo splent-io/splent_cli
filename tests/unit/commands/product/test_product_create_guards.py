@@ -144,6 +144,10 @@ class TestAlreadyExistsGuard:
         """--force replaces the existing product tree and succeeds."""
         spl = _make_spl(workspace)
         (workspace / "myprod").mkdir()
+        # --force only replaces a product: [tool.splent] and no feature contract.
+        (workspace / "myprod" / "pyproject.toml").write_text(
+            '[project]\nname = "myprod"\n\n[tool.splent]\nfeatures = []\n'
+        )
         stale = workspace / "myprod" / "stale.txt"
         stale.write_text("old")
 

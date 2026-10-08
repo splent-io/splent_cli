@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import stat
 import sys
+import tempfile
 import click
 import yaml
 import zlib
@@ -12,6 +13,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context, spl_store
+from splent_cli.utils.template_drift import is_reserved_repo_name, not_a_product_reason
 
 try:
     from importlib.metadata import version as _pkg_version
@@ -36,6 +38,25 @@ def validate_product_name(name: str) -> None:
             f"'{name}' is not a valid product name. Use lowercase letters, "
             "digits and underscores, starting with a letter or underscore, "
             "for example my_shop."
+        )
+
+
+def _check_replaceable(name: str, base_path: str) -> None:
+    """Refuse --force on anything that is not a product.
+
+    The name regex lets splent_framework, splent_cli and every
+    splent_feature_* through, and --force used to rmtree whatever it named.
+    """
+    if is_reserved_repo_name(name):
+        raise click.ClickException(
+            f"'{name}' is the name of a SPLENT repository, not a product. "
+            "--force only replaces an existing product."
+        )
+    reason = not_a_product_reason(Path(base_path))
+    if reason:
+        raise click.ClickException(
+            f"{base_path} is not a SPLENT product: {reason}. "
+            "--force only replaces an existing product, so nothing was changed."
         )
 
 
@@ -108,15 +129,11 @@ def make_product(name, spl_name, spl_doi, features_file, force):
     # Resolve the pin the product will record. Without it, a clone of this
     # product could name the model but never fetch it.
     pin = spl_store.read_pin(str(workspace_path), spl_name)
-    if spl_doi:
-        pin = spl_store.SplPin(
-            name=spl_name,
-            doi=spl_doi,
-            concept_doi=pin.concept_doi,
-            version=pin.version,
-            mirror=pin.mirror,
-            file=pin.file,
-        )
+    if spl_doi and spl_doi != pin.doi:
+        # The version, remote filename and concept DOI read_pin found belong
+        # to the deposit it found. Carried over to another DOI they name a
+        # file UVLHub does not serve, so only the mirror is kept.
+        pin = spl_store.SplPin(name=spl_name, doi=spl_doi, mirror=pin.mirror)
 
     # Make sure the model is readable, downloading it once if it is not.
     try:
@@ -212,14 +229,44 @@ def make_product(name, spl_name, spl_doi, features_file, force):
 
     base_path = str(context.workspace() / name)
 
-    if os.path.exists(base_path):
+    # With --force the old product is moved aside, not deleted, until the new
+    # one has been written: a failure half way puts it back untouched.
+    replaced_dir = None
+    if os.path.lexists(base_path):
         if not force:
             raise click.ClickException(
                 f"The product '{name}' already exists at {base_path}. "
                 f"Use --force to overwrite it."
             )
-        shutil.rmtree(base_path)
+        _check_replaceable(name, base_path)
+        replaced_dir = tempfile.mkdtemp(
+            prefix=f".{name}.replaced-", dir=os.path.dirname(base_path)
+        )
+        os.rename(base_path, os.path.join(replaced_dir, name))
 
+    try:
+        _write_product(env, name, base_path, template_ctx)
+    except BaseException:
+        if replaced_dir:
+            # base_path did not exist before this run wrote it.
+            if os.path.lexists(base_path):
+                shutil.rmtree(base_path, ignore_errors=True)
+            os.rename(os.path.join(replaced_dir, name), base_path)
+            shutil.rmtree(replaced_dir, ignore_errors=True)
+        raise
+
+    if replaced_dir:
+        shutil.rmtree(replaced_dir, ignore_errors=True)
+
+    click.echo(
+        click.style(
+            f"✅ Product '{name}' created successfully in {base_path}", fg="green"
+        )
+    )
+
+
+def _write_product(env, name, base_path, template_ctx):
+    """Render the product tree into base_path, which does not exist yet."""
     for subdir in [
         "docker",
         "entrypoints",
@@ -243,6 +290,7 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         f"docker/Dockerfile.{name}.dev": "product/product_Dockerfile.dev.j2",
         f"docker/Dockerfile.{name}.dev.dockerignore": "product/product_Dockerfile.dev.dockerignore.j2",
         f"docker/Dockerfile.{name}.prod": "product/product_Dockerfile.prod.j2",
+        f"docker/Dockerfile.{name}.prod.dockerignore": "product/product_Dockerfile.prod.dockerignore.j2",
         "entrypoints/entrypoint.dev.sh": "product/product_entrypoint.dev.sh.j2",
         "entrypoints/entrypoint.prod.sh": "product/product_entrypoint.prod.sh.j2",
         "scripts/00_core_requirements_dev.sh": "product/product_00_core_requirements_dev.sh.j2",
@@ -317,9 +365,3 @@ def make_product(name, spl_name, spl_doi, features_file, force):
             file_path = os.path.join(root, f)
             _maybe_chown(file_path)
             os.chmod(file_path, file_mode)
-
-    click.echo(
-        click.style(
-            f"✅ Product '{name}' created successfully in {base_path}", fg="green"
-        )
-    )

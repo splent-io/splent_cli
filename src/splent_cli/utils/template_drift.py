@@ -148,6 +148,77 @@ def get_stored_cli_version(pyproject_path: Path) -> str | None:
         return None
 
 
+# ── Product directory checks ──────────────────────────────────────────────────
+# product:create --force, product:sync-template and product:drift write into or
+# replace <workspace>/<name>. They must only ever touch a product, never the
+# framework, the CLI or a feature that happens to sit in the same workspace.
+
+# Names that belong to SPLENT's own repositories, never to a product.
+RESERVED_REPO_NAMES = frozenset({"splent_framework", "splent_cli", "splent_docs"})
+RESERVED_REPO_PREFIXES = ("splent_feature_", "splent_spl_")
+
+
+def is_reserved_repo_name(name: str) -> bool:
+    """True for the name of a SPLENT repository (framework, CLI, feature, SPL)."""
+    return name in RESERVED_REPO_NAMES or name.startswith(RESERVED_REPO_PREFIXES)
+
+
+def not_a_product_reason(product_dir: Path) -> str | None:
+    """Why ``product_dir`` is not a SPLENT product, or None when it is one.
+
+    A product's pyproject.toml has a [tool.splent] table. A feature's has one
+    too, but it also declares [tool.splent.contract], which no product does.
+    """
+    import tomllib
+
+    pyproject = Path(product_dir) / "pyproject.toml"
+    if not pyproject.is_file():
+        return "it has no pyproject.toml"
+    try:
+        with open(pyproject, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return "its pyproject.toml cannot be read"
+    splent = data.get("tool", {}).get("splent")
+    if not isinstance(splent, dict):
+        return "its pyproject.toml has no [tool.splent] table"
+    if "contract" in splent:
+        return "its pyproject.toml declares [tool.splent.contract], so it is a feature"
+    return None
+
+
+def resolve_product_dir(workspace: Path, product_name: str) -> Path:
+    """Return <workspace>/<product_name> once it is known to be a product.
+
+    Raises ClickException for a name that is not a product name, a path that
+    leaves the workspace, a missing directory or one that is not a product.
+    """
+    import click
+
+    from splent_cli.commands.product.product_create import validate_product_name
+
+    validate_product_name(product_name)
+    workspace = Path(workspace).resolve()
+    product_path = workspace / product_name
+    if not product_path.is_dir():
+        raise click.ClickException(f"Product '{product_name}' not found.")
+    if product_path.resolve().parent != workspace:
+        raise click.ClickException(
+            f"'{product_name}' does not resolve to a directory directly under "
+            f"the workspace ({workspace})."
+        )
+    if is_reserved_repo_name(product_name):
+        raise click.ClickException(
+            f"'{product_name}' is the name of a SPLENT repository, not a product."
+        )
+    reason = not_a_product_reason(product_path)
+    if reason:
+        raise click.ClickException(
+            f"'{product_name}' is not a SPLENT product: {reason}."
+        )
+    return product_path
+
+
 # ── Product file groups ───────────────────────────────────────────────────────
 # Maps relative path (from product root) → Jinja template name.
 # {name} in the key is replaced with the actual product name at runtime.
@@ -173,6 +244,10 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
         "docker/Dockerfile.{name}.dev": "product/product_Dockerfile.dev.j2",
         "docker/Dockerfile.{name}.dev.dockerignore": "product/product_Dockerfile.dev.dockerignore.j2",
         "docker/Dockerfile.{name}.prod": "product/product_Dockerfile.prod.j2",
+        # Keeps docker/.env and .env.deploy (credentials) out of the image
+        # product:release pushes. BuildKit reads it instead of the workspace
+        # .dockerignore, so it repeats that file's exclusions too.
+        "docker/Dockerfile.{name}.prod.dockerignore": "product/product_Dockerfile.prod.dockerignore.j2",
         "docker/.env.dev.example": "product/product_.env.dev.example.j2",
         "docker/.env.prod.example": "product/product_.env.prod.example.j2",
     },
