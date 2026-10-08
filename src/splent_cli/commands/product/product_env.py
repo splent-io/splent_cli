@@ -6,42 +6,17 @@ import shutil
 import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import read_features_from_data
-from splent_cli.utils.io_utils import atomic_write, env_line
+from splent_cli.utils.io_utils import (
+    atomic_write,
+    backup_file,
+    env_line,
+    load_toml,
+    parse_env_line,
+)
 
 
-def _parse_env_line(line: str):
-    """Tolerantly parse a single .env line into a (key, value) pair.
-
-    Returns None for blanks, comments and otherwise invalid lines so callers
-    can skip them instead of writing a malformed env. Handles:
-
-      * leading/trailing whitespace and full-line comments (``# ...``)
-      * an optional ``export `` prefix (``export X=1``)
-      * surrounding single/double quotes around the value (quotes stripped)
-      * empty keys (skipped) and keys with no ``=`` (skipped)
-
-    Note: ``#`` is treated as part of the value, since unquoted ``#`` is not a
-    reliable comment delimiter in real .env files (values often contain ``#``).
-    """
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        return None
-    if "=" not in stripped:
-        return None
-
-    if stripped.startswith("export ") or stripped.startswith("export\t"):
-        stripped = stripped[len("export") :].lstrip()
-
-    key, value = stripped.split("=", 1)
-    key = key.strip()
-    if not key or not all(c.isalnum() or c == "_" for c in key):
-        return None
-
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        value = value[1:-1]
-
-    return key, value
+# Kept under its old name: the merge and its tests use it.
+_parse_env_line = parse_env_line
 
 
 def _declared_config(pyproject_path: str) -> dict:
@@ -202,10 +177,9 @@ def product_env(generate, merge, env_name, process_all):
                 + click.style(".env exists, skipping", dim=True)
             )
         else:
-            selected = (
-                example_specific
-                if os.path.exists(example_specific)
-                else example_generic
+            selected = next(
+                (c for c in (example_specific, example_generic) if os.path.exists(c)),
+                None,
             )
             if selected:
                 shutil.copyfile(selected, env_file)
@@ -222,8 +196,7 @@ def product_env(generate, merge, env_name, process_all):
             return
 
         # Process all declared features
-        with open(py_path, "rb") as f:
-            data = tomllib.load(f)
+        data = load_toml(py_path, what="pyproject.toml")
 
         features = read_features_from_data(data, env_name)
         if not features:
@@ -256,10 +229,21 @@ def product_env(generate, merge, env_name, process_all):
 
         if failed:
             click.secho(f"  {created} created, {failed} failed", fg="red")
+            # The caller (product:derive) must stop here rather than start
+            # containers without the env files they read.
+            raise SystemExit(1)
         return
 
     # ── Merge mode ────────────────────────────────────────────────────────
     if merge:
+        # Imported here: product_build imports this module.
+        from splent_cli.commands.product.product_build import (
+            USER_TUNABLE_COMMENT,
+            collect_feature_defaults,
+            load_env_file_with_markers,
+            port_offset,
+        )
+
         # Locate product base env file
         candidates = [
             os.path.join(docker_dir, f".env.{env_name}.example"),
@@ -280,35 +264,22 @@ def product_env(generate, merge, env_name, process_all):
         target_env = os.path.join(
             docker_dir, ".env.deploy" if env_name == "prod" else ".env"
         )
-        if base_env != target_env:
-            shutil.copyfile(base_env, target_env)
 
-        with open(py_path, "rb") as f:
-            data = tomllib.load(f)
+        # Everything is read and merged in memory before the target is
+        # touched, so a broken pyproject leaves the previous file as it was.
+        data = load_toml(py_path, what="pyproject.toml")
         features = read_features_from_data(data, env_name)
-        if not features:
-            return
 
-        merged = {}
-        with open(target_env, "r", encoding="utf-8") as f:
-            for line in f:
-                parsed = _parse_env_line(line)
-                if parsed is not None:
-                    k, v = parsed
-                    merged[k] = v
+        merged, tunable_keys = load_env_file_with_markers(base_env)
 
         # What the product's own env file states, captured before anything
         # is merged into it. These keys are the product's last word: nothing
         # declared in a pyproject, its own included, may quietly replace one.
         stated_by_the_product = set(merged)
 
-        # Always set SPLENT_ENV to match the current merge target
-        merged["SPLENT_ENV"] = env_name
-
         host_project_dir = os.getenv("SPLENT_HOST_PROJECT_DIR", workspace)
 
-        feature_env_paths = []
-        feature_host_dirs = {}  # env_path → host dir of the feature root
+        feature_env_files = {}  # clean ref → the feature's .env
         for feature in features:
             clean_ref = compose.normalize_feature_ref(feature)
             docker_dir_f = compose.feature_docker_dir(workspace, clean_ref)
@@ -331,7 +302,6 @@ def product_env(generate, merge, env_name, process_all):
             container_feature_root = os.path.dirname(docker_dir_f)
             relative = os.path.relpath(container_feature_root, workspace)
             f_host_dir = os.path.join(host_project_dir, relative)
-            feature_host_dirs[target_f] = f_host_dir
 
             with open(target_f, "r", encoding="utf-8") as fh:
                 content = fh.read()
@@ -340,45 +310,9 @@ def product_env(generate, merge, env_name, process_all):
                 with open(target_f, "w", encoding="utf-8") as fh:
                     fh.write(content)
 
-            feature_env_paths.append(target_f)
+            feature_env_files[clean_ref] = target_f
 
-        # Compute product port offset for feature port adjustment
-        import zlib
-
-        port_offset = zlib.crc32(product.encode("utf-8")) % 1000
-        port_adjusted = []
-
-        for f_env in feature_env_paths:
-            if not os.path.exists(f_env):
-                continue
-            with open(f_env, "r", encoding="utf-8") as f:
-                for line in f:
-                    parsed = _parse_env_line(line)
-                    if parsed is None:
-                        continue
-                    k, v = parsed
-                    if k not in merged and _is_port_var(k, v):
-                        try:
-                            original = int(v)
-                            adjusted = original + port_offset
-                            merged.setdefault(k, str(adjusted))
-                            port_adjusted.append((k, original, adjusted))
-                        except ValueError:
-                            merged.setdefault(k, v)
-                    else:
-                        merged.setdefault(k, v)
-
-        # The network this product's containers meet on. Every compose file
-        # resolves its network through ${SPLENT_NETWORK:-splent_network}, so
-        # this line is what separates one product's containers from another's:
-        # without it they share a bridge, share DNS aliases, and each product's
-        # database answers to a name any sibling product can resolve. Set here
-        # rather than left to each product's .env because it is derived, not a
-        # choice, and a product that got it wrong would look fine until a
-        # second product of the same line came up.
-        merged["SPLENT_NETWORK"] = compose.network_name(product)
-
-        # ── What each side declares in its pyproject ─────────────────────
+        # ── What each side declares ──────────────────────────────────────
         #
         # A feature declares the variables it reads and their defaults; a
         # product declares the ones it decides differently. Same key on both
@@ -391,36 +325,26 @@ def product_env(generate, merge, env_name, process_all):
         # since .env.example lives under docker/.
         #
         # Precedence, weakest first:
-        #   feature docker/.env.example   (already merged above)
-        #   feature [tool.splent.config]
+        #   feature docker/.env           (every feature, later one wins)
+        #   feature [tool.splent.config]  (every feature, later one wins)
         #   product [tool.splent.config]
         #   product .env.<env>.example    (captured in stated_by_the_product)
         #
-        # A feature that states a default in both places is saying the same
-        # thing twice; the pyproject wins because that is where a product's
-        # override sits, so the two can be read side by side.
-        declared_by_features = []
-        for feature in features:
-            clean_ref = compose.normalize_feature_ref(feature)
-            for key, value in _declared_config(
-                _feature_pyproject(workspace, clean_ref)
-            ).items():
-                if key in stated_by_the_product:
-                    continue
-                if _is_port_var(key, value):
-                    # Same offset the container defaults get: a port a
-                    # feature declares is still a port two products would
-                    # otherwise fight over.
-                    try:
-                        merged[key] = str(int(value) + port_offset)
-                        port_adjusted.append(
-                            (key, int(value), int(value) + port_offset)
-                        )
-                    except ValueError:
-                        merged[key] = value
-                else:
-                    merged[key] = value
-                declared_by_features.append(key)
+        # The feature layers come from collect_feature_defaults, which
+        # product:build calls too, so dev and the deploy template agree.
+        defaults = collect_feature_defaults(
+            workspace, features, product, feature_env_files.get
+        )
+        tunable_keys |= defaults.tunable
+        for key, value in defaults.values.items():
+            if key not in stated_by_the_product:
+                merged[key] = value
+        port_adjusted = [
+            p for p in defaults.port_adjusted if p[0] not in stated_by_the_product
+        ]
+        declared_by_features = [
+            k for k in defaults.declared if k not in stated_by_the_product
+        ]
 
         product_declared = _declared_config(py_path)
         for key, value in product_declared.items():
@@ -431,6 +355,19 @@ def product_env(generate, merge, env_name, process_all):
                 continue
             merged[key] = value
 
+        # Always set SPLENT_ENV to match the current merge target
+        merged["SPLENT_ENV"] = env_name
+
+        # The network this product's containers meet on. Every compose file
+        # resolves its network through ${SPLENT_NETWORK:-splent_network}, so
+        # this line is what separates one product's containers from another's:
+        # without it they share a bridge, share DNS aliases, and each product's
+        # database answers to a name any sibling product can resolve. Set here
+        # rather than left to each product's .env because it is derived, not a
+        # choice, and a product that got it wrong would look fine until a
+        # second product of the same line came up.
+        merged["SPLENT_NETWORK"] = compose.network_name(product)
+
         # Replace __PRODUCT__ placeholder with the actual product name
         product_replaced = []
         for k, v in merged.items():
@@ -438,10 +375,36 @@ def product_env(generate, merge, env_name, process_all):
                 merged[k] = v.replace("__PRODUCT__", product)
                 product_replaced.append(k)
 
-        atomic_write(
-            target_env,
-            "".join(env_line(k, v) for k, v in merged.items()),
-        )
+        if env_name == "prod":
+            # .env.deploy is the operator's file: it holds the passwords and
+            # the SECRET_KEY the running database was created with. The same
+            # rule product:deploy uses keeps every <SET> the operator filled
+            # in and every user-tunable value; the rest follows the template.
+            from splent_cli.commands.product.product_deploy import (
+                ENV_DEPLOY_MODE,
+                sync_with_template,
+            )
+
+            if os.path.isfile(target_env):
+                existing, _ = load_env_file_with_markers(target_env)
+                merged, _, _ = sync_with_template(merged, tunable_keys, existing)
+                backup_file(target_env, mode=ENV_DEPLOY_MODE)
+            atomic_write(
+                target_env,
+                "".join(
+                    (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "")
+                    + env_line(k, v)
+                    for k, v in merged.items()
+                ),
+                dir_owner=True,
+                mode=ENV_DEPLOY_MODE,
+                force_mode=True,
+            )
+        else:
+            atomic_write(
+                target_env,
+                "".join(env_line(k, v) for k, v in merged.items()),
+            )
 
         if product_replaced:
             click.echo(
@@ -463,10 +426,10 @@ def product_env(generate, merge, env_name, process_all):
         if port_adjusted:
             click.echo(
                 click.style("  ports    ", dim=True)
-                + f"adjusted {len(port_adjusted)} feature port(s) (+{port_offset})"
+                + f"adjusted {len(port_adjusted)} feature port(s) (+{port_offset(product)})"
             )
 
         click.echo(
             click.style("  merged   ", dim=True)
-            + f"{len(feature_env_paths)} feature .env file(s) into product .env"
+            + f"{len(feature_env_files)} feature .env file(s) into product .env"
         )

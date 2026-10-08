@@ -38,6 +38,61 @@ def suggest_value(key: str, product: str) -> str | None:
     return None
 
 
+# .env.deploy holds the database passwords and the SECRET_KEY, so only its
+# owner may read it. Compose reads it as that owner (or as root in the CLI
+# container), so nothing else needs to.
+ENV_DEPLOY_MODE = 0o600
+
+
+def sync_with_template(
+    example_vars: dict, tunable_keys: set, existing_vars: dict
+) -> tuple[dict, list, set]:
+    """Bring an operator's env file up to date with its template.
+
+    The template is the source of truth for every infrastructure variable.
+    Two kinds of value belong to the operator instead and are never
+    overwritten:
+      * secrets and other keys the template ships as <SET>, once filled in;
+      * keys the template marks with a "# user-tunable" comment, such as the
+        interface a port binds to. A marked key the operator deleted stays
+        deleted, so removing it to fall back to the compose default works.
+
+    Returns ``(env_vars, updated_keys, deleted_tunables)``. product:deploy and
+    product:env --merge --prod both write .env.deploy through this, so one
+    cannot undo what the other kept.
+    """
+    # Keys the operator removed on purpose. Only meaningful for tunables: a
+    # template-owned key that went missing is still restored below.
+    deleted_tunables = {
+        k for k in tunable_keys if k in example_vars and k not in existing_vars
+    }
+
+    env_vars = {}
+    updated = []
+    for k, v in example_vars.items():
+        if k in deleted_tunables:
+            # The operator deleted this tunable. Leave it out and let the
+            # compose default apply.
+            continue
+        elif k in tunable_keys and k in existing_vars:
+            # Operator-owned value — keep it exactly as they wrote it.
+            env_vars[k] = existing_vars[k]
+        elif (
+            v.strip() == "<SET>"
+            and k in existing_vars
+            and existing_vars[k].strip() != "<SET>"
+        ):
+            # User already configured this — keep their value
+            env_vars[k] = existing_vars[k]
+        elif k in existing_vars and existing_vars[k] != v:
+            # Infrastructure value changed in template — update it
+            env_vars[k] = v
+            updated.append(k)
+        else:
+            env_vars[k] = v
+    return env_vars, updated, deleted_tunables
+
+
 # Env vars whose value is a directory the running app writes to. Their contents
 # only survive a redeploy if a volume in the compose file mounts that exact
 # path, so product:deploy warns when one is set without a matching mount.
@@ -196,52 +251,16 @@ def product_deploy(down, ci):
         )
         with open(env_example_path, "r", encoding="utf-8") as src:
             content = src.read()
-        atomic_write(env_path, content, dir_owner=True)
+        atomic_write(env_path, content, dir_owner=True, mode=ENV_DEPLOY_MODE)
 
     # ---------------------------------------------------------
-    # Sync .env.deploy with template
+    # Sync .env.deploy with template (see sync_with_template)
     # ---------------------------------------------------------
-    # Strategy: the template (.env.deploy.example) is the source of truth
-    # for all infrastructure variables. Two kinds of value belong to the
-    # operator instead and are never overwritten:
-    #   * secrets and other keys the template ships as <SET>, once filled in;
-    #   * keys the template marks with a "# user-tunable" comment, such as the
-    #     interface a port binds to. A marked key the operator deleted stays
-    #     deleted, so removing it to fall back to the compose default works.
-    # Everything else is updated from the template on every deploy.
     existing_vars, _ = load_env_file_with_markers(env_path)
     example_vars, tunable_keys = load_env_file_with_markers(env_example_path)
-
-    # Keys the operator removed on purpose. Only meaningful for tunables: a
-    # template-owned key that went missing is still restored below.
-    deleted_tunables = {
-        k for k in tunable_keys if k in example_vars and k not in existing_vars
-    }
-
-    # Build final env: start from template, preserve user-configured values
-    env_vars = {}
-    updated = []
-    for k, v in example_vars.items():
-        if k in deleted_tunables:
-            # The operator deleted this tunable. Leave it out and let the
-            # compose default apply.
-            continue
-        elif k in tunable_keys and k in existing_vars:
-            # Operator-owned value — keep it exactly as they wrote it.
-            env_vars[k] = existing_vars[k]
-        elif (
-            v.strip() == "<SET>"
-            and k in existing_vars
-            and existing_vars[k].strip() != "<SET>"
-        ):
-            # User already configured this — keep their value
-            env_vars[k] = existing_vars[k]
-        elif k in existing_vars and existing_vars[k] != v:
-            # Infrastructure value changed in template — update it
-            env_vars[k] = v
-            updated.append(k)
-        else:
-            env_vars[k] = v
+    env_vars, updated, deleted_tunables = sync_with_template(
+        example_vars, tunable_keys, existing_vars
+    )
 
     if updated:
         click.echo(
@@ -317,6 +336,9 @@ def product_deploy(down, ci):
             for k, v in env_vars.items()
         ),
         dir_owner=True,
+        # Also for a file an earlier version wrote world-readable.
+        mode=ENV_DEPLOY_MODE,
+        force_mode=True,
     )
 
     # ---------------------------------------------------------
@@ -337,9 +359,15 @@ def product_deploy(down, ci):
         _containers_using_port,
     )
 
+    # The ports .env.deploy publishes, and only containers that are not this
+    # product's own deployment: on a redeploy those hold the same ports and
+    # Compose replaces them.
+    own_projects = frozenset({compose.deploy_project_name(product)})
     port_conflicts = []
-    for host_port, svc_name in _extract_host_ports(compose_path):
-        blocking = _containers_using_port(host_port)
+    for host_port, svc_name in _extract_host_ports(
+        compose_path, ["--env-file", env_path]
+    ):
+        blocking = _containers_using_port(host_port, own_projects)
         if blocking:
             port_conflicts.append(
                 {"port": host_port, "service": svc_name, "containers": blocking}
@@ -358,13 +386,35 @@ def product_deploy(down, ci):
                 fg="yellow",
             )
         click.echo()
+        if ci:
+            # Nobody is there to answer, and stopping another stack's
+            # containers is not a decision a pipeline should take alone.
+            click.secho(
+                "  Cannot proceed with conflicts unresolved.\n"
+                "  --ci does not stop other containers. Free the ports, or run "
+                "without --ci to be asked.",
+                fg="red",
+            )
+            raise SystemExit(1)
         if click.confirm(
             "  Stop and remove the conflicting containers?", default=False
         ):
             for cid, cname in all_containers.items():
                 click.echo(f"  stopping {cname}...")
-                subprocess.run(["docker", "stop", cid], capture_output=True)
-                subprocess.run(["docker", "rm", cid], capture_output=True)
+                for action in ("stop", "rm"):
+                    done = subprocess.run(
+                        ["docker", action, cid], capture_output=True, text=True
+                    )
+                    # A container started with --rm is already gone after
+                    # the stop, which is what rm was for.
+                    gone = action == "rm" and "No such container" in (done.stderr or "")
+                    if done.returncode != 0 and not gone:
+                        click.secho(
+                            f"  Could not remove {cname} (docker {action} "
+                            f"failed): {(done.stderr or '').strip()}",
+                            fg="red",
+                        )
+                        raise SystemExit(1)
         else:
             click.secho("  Cannot proceed with conflicts unresolved.", fg="red")
             raise SystemExit(1)
@@ -374,10 +424,14 @@ def product_deploy(down, ci):
     # ---------------------------------------------------------
     # Not before the port conflicts are settled: written earlier, a deploy
     # refused over a conflict left the dev product marked prod.
+    # Created when missing: a fresh clone has no docker/.env (it is not
+    # versioned), and without the mark the CLI does not read .env.deploy, so
+    # commands such as feature:auth create-user would miss the production
+    # database.
     product_env_path = os.path.join(docker_dir, ".env")
+    lines = []
+    found = False
     if os.path.isfile(product_env_path):
-        lines = []
-        found = False
         with open(product_env_path, "r", encoding="utf-8") as f:
             for line in f:
                 if line.strip().startswith("SPLENT_ENV="):
@@ -385,9 +439,11 @@ def product_deploy(down, ci):
                     found = True
                 else:
                     lines.append(line)
-        if not found:
-            lines.append("SPLENT_ENV=prod\n")
-        atomic_write(product_env_path, "".join(lines), dir_owner=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    if not found:
+        lines.append("SPLENT_ENV=prod\n")
+    atomic_write(product_env_path, "".join(lines), dir_owner=True)
 
     # ---------------------------------------------------------
     # Deploy using docker compose

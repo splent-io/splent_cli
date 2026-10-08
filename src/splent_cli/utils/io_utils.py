@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import tempfile
 import tomllib
 from pathlib import Path
 
 import click
+
+# An escaped double quote or backslash inside a double-quoted .env value.
+_ENV_ESCAPE_RE = re.compile(r'\\(["\\])')
 
 
 def load_toml(path: str | os.PathLike, *, what: str | None = None) -> dict:
@@ -53,14 +57,45 @@ def load_json(path: str | os.PathLike, *, what: str | None = None) -> dict:
         raise click.ClickException(f"Could not read {label} ({p}): {e}")
 
 
-def backup_file(path: str | os.PathLike, suffix: str = ".bak") -> Path | None:
+def backup_file(
+    path: str | os.PathLike, suffix: str = ".bak", mode: int | None = None
+) -> Path | None:
     """Copy ``path`` to ``path + suffix`` (preserving content). Returns the
-    backup path, or None if the source does not exist."""
+    backup path, or None if the source does not exist.
+
+    The backup keeps the source's permission bits, capped by ``mode`` when it
+    is given: a backup of a secrets file that is about to be tightened must
+    not stay more readable than the file will be. A symlink in the backup's
+    place is replaced, never written through.
+    """
     p = Path(path)
     if not p.exists():
         return None
     bak = p.with_name(p.name + suffix)
-    bak.write_bytes(p.read_bytes())
+    final_mode = stat.S_IMODE(p.stat().st_mode)
+    if mode is not None:
+        final_mode &= mode
+    if bak.is_symlink():
+        bak.unlink()
+    # Private while the content is written, so the copy is never readable by
+    # others even for a moment, also when an older, looser backup is there.
+    fd = os.open(
+        bak,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        os.write(fd, p.read_bytes())
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(bak, final_mode)
+    except OSError:
+        pass
     # Same owner as the file it backs up: the CLI runs as root in its
     # container, and a root-owned .bak next to the user's file is one they
     # cannot remove from the host.
@@ -73,32 +108,47 @@ def backup_file(path: str | os.PathLike, suffix: str = ".bak") -> Path | None:
     return bak
 
 
-def _match_mode_and_owner(fd: int, target: Path, *, dir_owner: bool = False) -> None:
+def _match_mode_and_owner(
+    fd: int,
+    target: Path,
+    *,
+    dir_owner: bool = False,
+    mode: int | None = None,
+    force_mode: bool = False,
+) -> None:
     """Give the temp file behind ``fd`` the mode and owner ``target`` should
     end up with. Best effort: a filesystem that refuses chmod/chown still
     gets the content written.
 
     With ``dir_owner`` the owner is always the directory's, even when the file
     already exists: that is how a file an earlier run left owned by root goes
-    back to the person whose directory it is."""
+    back to the person whose directory it is.
+
+    ``mode`` is the mode of a new file; ``force_mode`` applies it to an
+    existing one as well."""
+    existed = True
     try:
         st = target.stat()
-        mode = stat.S_IMODE(st.st_mode)
         uid, gid = st.st_uid, st.st_gid
         if dir_owner:
             pst = target.parent.stat()
             uid, gid = pst.st_uid, pst.st_gid
     except OSError:
+        existed = False
         umask = os.umask(0)
         os.umask(umask)
-        mode = 0o666 & ~umask
+        current = 0o666 & ~umask
         try:
             pst = target.parent.stat()
             uid, gid = pst.st_uid, pst.st_gid
         except OSError:
             uid = gid = -1
+    else:
+        current = stat.S_IMODE(st.st_mode)
+    if mode is not None and (force_mode or not existed):
+        current = mode
     try:
-        os.fchmod(fd, mode)
+        os.fchmod(fd, current)
     except OSError:
         pass
     if hasattr(os, "geteuid") and os.geteuid() == 0 and uid != -1:
@@ -114,6 +164,8 @@ def atomic_write(
     *,
     encoding: str = "utf-8",
     dir_owner: bool = False,
+    mode: int | None = None,
+    force_mode: bool = False,
 ) -> None:
     """Write ``content`` to ``path`` atomically (temp file in the same dir +
     ``os.replace``), so a failure never leaves a half-written/truncated file.
@@ -128,12 +180,19 @@ def atomic_write(
     owner of the file it replaces, and a new file gets the umask's mode and
     the owner of the directory it lands in. ``dir_owner`` makes the directory's
     owner win over the existing file's, for files the CLI regenerates.
+
+    ``mode`` replaces the umask's mode for a new file, for files that hold
+    secrets (``.env.deploy`` is 0600). ``force_mode`` applies it to an
+    existing file too, which is how one written before this existed is
+    tightened.
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=f".{p.name}.", suffix=".tmp")
     try:
-        _match_mode_and_owner(fd, p, dir_owner=dir_owner)
+        _match_mode_and_owner(
+            fd, p, dir_owner=dir_owner, mode=mode, force_mode=force_mode
+        )
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(content)
             f.flush()
@@ -147,23 +206,34 @@ def atomic_write(
         raise
 
 
-def give_tree_to_its_owner(root: str | os.PathLike) -> None:
+def give_tree_to_its_owner(
+    root: str | os.PathLike, owner_of: str | os.PathLike | None = None
+) -> None:
     """Hand everything under ``root`` to the owner of ``root`` itself.
 
     For commands that scaffold into a user's feature while running as root in
     the CLI container: a directory they create there is root's, and the user
     cannot add a file to it from the host, which is exactly what the next
     tutorial step asks. Only acts when running as root; best effort.
+
+    With ``owner_of``, the tree (``root`` included) goes to the owner of that
+    path instead, for a directory root has just recreated from scratch.
     """
     if not (hasattr(os, "geteuid") and os.geteuid() == 0):
         return
     try:
-        st = os.stat(root)
+        st = os.stat(root if owner_of is None else owner_of)
     except OSError:
         return
     uid, gid = st.st_uid, st.st_gid
     if uid == 0:
         return
+    if owner_of is not None:
+        try:
+            if os.lstat(root).st_uid != uid:
+                os.lchown(root, uid, gid)
+        except OSError:
+            return
     for dirpath, dirnames, filenames in os.walk(root):
         for name in dirnames + filenames:
             path = os.path.join(dirpath, name)
@@ -181,9 +251,65 @@ def env_line(key: str, value: str) -> str:
     the file stops right there (``LABEL=Quiénes somos`` runs ``somos`` as a
     command), while docker compose and python-dotenv both strip matching
     double quotes. Values without those characters stay bare, so existing
-    files do not churn.
+    files do not churn. A value that starts or ends with a quote is quoted
+    too, or a reader would take its own quotes for the file's.
+
+    Inside the quotes backslashes are escaped before double quotes, so
+    :func:`parse_env_value` (and dotenv) give back exactly ``value``.
     """
-    if any(c.isspace() for c in value) or "#" in value:
-        escaped = value.replace('"', '\\"')
+    if (
+        any(c.isspace() for c in value)
+        or "#" in value
+        or value[:1] in ("'", '"')
+        or value[-1:] in ("'", '"')
+    ):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'{key}="{escaped}"\n'
     return f"{key}={value}\n"
+
+
+def parse_env_value(raw: str) -> str:
+    """The value of a ``KEY=value`` line, as docker compose and dotenv read it.
+
+    The inverse of :func:`env_line`: one layer of double quotes is removed
+    and the ``\\"`` and ``\\\\`` escapes inside it are undone. Single quotes
+    are removed and the text between them is taken literally. A bare value is
+    kept as written, ``#`` included.
+    """
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return _ENV_ESCAPE_RE.sub(r"\1", value[1:-1])
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1]
+    return value
+
+
+def parse_env_line(line: str) -> tuple[str, str] | None:
+    """Tolerantly parse a single .env line into a ``(key, value)`` pair.
+
+    Returns None for blanks, comments and otherwise invalid lines so callers
+    can skip them instead of writing a malformed env. Handles:
+
+      * leading/trailing whitespace and full-line comments (``# ...``)
+      * an optional ``export `` prefix (``export X=1``)
+      * quoted values, through :func:`parse_env_value`
+      * empty keys (skipped) and keys with no ``=`` (skipped)
+
+    Note: ``#`` is treated as part of the value, since unquoted ``#`` is not a
+    reliable comment delimiter in real .env files (values often contain ``#``).
+    """
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    if "=" not in stripped:
+        return None
+
+    if stripped.startswith("export ") or stripped.startswith("export\t"):
+        stripped = stripped[len("export") :].lstrip()
+
+    key, value = stripped.split("=", 1)
+    key = key.strip()
+    if not key or not all(c.isalnum() or c == "_" for c in key):
+        return None
+
+    return key, parse_env_value(value)

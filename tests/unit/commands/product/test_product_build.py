@@ -79,11 +79,16 @@ class TestLoadComposeFile:
 
 
 class TestMergeCompose:
-    def test_product_service_overrides_feature(self):
-        base = {"services": {"web": {"image": "feature-web"}}}
-        override = {"services": {"web": {"image": "product-web"}}}
-        result = merge_compose(base, override)
-        assert result["services"]["web"]["image"] == "product-web"
+    def test_feature_service_overrides_product_service_and_warns(self, capsys):
+        """product:build merges each feature's compose over the product's
+        (merge_compose(product, feature)), so on a name clash the feature's
+        service wins, and product-build.md promises a warning saying so."""
+        product = {"services": {"web": {"image": "product-web"}}}
+        feature = {"services": {"web": {"image": "feature-web"}}}
+        result = merge_compose(product, feature, label="splent_feature_web")
+        assert result["services"]["web"]["image"] == "feature-web"
+        out = capsys.readouterr().out
+        assert "Service 'web' overridden by: splent_feature_web" in out
 
     def test_non_overlapping_services_merged(self):
         base = {"services": {"db": {"image": "postgres"}}}

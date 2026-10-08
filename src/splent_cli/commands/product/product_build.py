@@ -1,13 +1,21 @@
+import json
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
 import yaml
 import click
 from splent_cli.services import context, compose
 from splent_cli.services.preflight import run_preflight
 from splent_cli.utils.feature_utils import read_features_from_data
-from splent_cli.utils.io_utils import atomic_write, load_toml, env_line
+from splent_cli.utils.io_utils import (
+    atomic_write,
+    env_line,
+    give_tree_to_its_owner,
+    load_toml,
+    parse_env_line,
+)
 from splent_cli.commands.product.product_env import (
     _declared_config,
     _feature_pyproject,
@@ -23,6 +31,12 @@ from splent_cli.commands.product.product_env import (
 # edited is kept, and one they deleted is not put back. Without the marker the
 # template stays the source of truth, which is the historical behaviour.
 USER_TUNABLE_MARKER = "user-tunable"
+
+# The product-level snapshot of the features' refinement metadata, read by
+# splent_framework.managers.feature_manager in a built image. Name and format
+# are the framework's (CONTRACTS_SNAPSHOT, CONTRACTS_FORMAT).
+CONTRACTS_SNAPSHOT = "splent.contracts.json"
+CONTRACTS_FORMAT = 1
 
 # Text appended after the marker in generated files, so an operator reading
 # .env.deploy.example or .env.deploy knows what the marker means.
@@ -50,7 +64,13 @@ def _load_yaml_file(path):
 
 
 def load_env_file_with_markers(path):
-    """Parse an .env.example-like file into (values, user_tunable_keys)."""
+    """Parse an .env.example-like file into (values, user_tunable_keys).
+
+    Values come back as docker compose and dotenv read them, quotes removed
+    (see ``parse_env_line``). Keeping the quotes made every write through
+    ``env_line`` add one more layer, so a quoted label or a password with a
+    space grew a pair of literal quotes on each deploy.
+    """
     if not os.path.isfile(path):
         return {}, set()
 
@@ -65,16 +85,17 @@ def load_env_file_with_markers(path):
                 marked_next = True
                 continue
 
-            if not line or line.startswith("#") or "=" not in line:
-                # Blank lines do not break the marker/key pairing, so a marker
-                # may sit above a key with a blank line between them.
+            parsed = parse_env_line(line)
+            if parsed is None:
+                # Blank lines and comments do not break the marker/key
+                # pairing, so a marker may sit above a key with a blank line
+                # between them. Anything else does.
                 if line and not line.startswith("#"):
                     marked_next = False
                 continue
 
-            k, v = line.split("=", 1)
-            key = k.strip()
-            env[key] = v.strip()
+            key, value = parsed
+            env[key] = value
             if marked_next:
                 tunable.add(key)
             marked_next = False
@@ -91,6 +112,80 @@ def merge_env_dicts(base, override):
     """Merge two env dicts. 'override' keys win."""
     result = dict(base)
     result.update(override)
+    return result
+
+
+def port_offset(product: str) -> int:
+    """The offset added to a feature's host ports in this product, so two
+    products sharing a feature default do not fight over the same port."""
+    import zlib
+
+    return zlib.crc32(product.encode("utf-8")) % 1000
+
+
+@dataclass
+class FeatureDefaults:
+    """What a product's features bring before the product has its say."""
+
+    values: dict[str, str] = field(default_factory=dict)
+    # Keys a feature env file marks as user-tunable.
+    tunable: set[str] = field(default_factory=set)
+    # Keys some feature declares in its [tool.splent.config].
+    declared: list[str] = field(default_factory=list)
+    # (key, original, adjusted) for every port that got the offset.
+    port_adjusted: list[tuple[str, int, int]] = field(default_factory=list)
+
+
+def collect_feature_defaults(
+    workspace: str,
+    features: Sequence[str],
+    product: str,
+    env_file_of: Callable[[str], str | None],
+) -> FeatureDefaults:
+    """The feature layers of a product's environment, weakest first.
+
+      1. every feature's env file (``env_file_of(clean_ref)``)
+      2. every feature's ``[tool.splent.config]``
+
+    Within a layer the feature declared later wins, and a feature's
+    pyproject beats every feature's env file. Port variables then get the
+    product's port offset. The product's own layers go on top of this.
+
+    product:env --merge (dev) and product:build (prod) both call this, so a
+    key two features declare comes out the same in both. They used to
+    resolve it differently, and a shared value that worked in dev could
+    change in production.
+    """
+    result = FeatureDefaults()
+    clean_refs: list[str] = []
+    for feat in features:
+        clean = compose.normalize_feature_ref(feat)
+        if clean not in clean_refs:
+            clean_refs.append(clean)
+
+    for clean in clean_refs:
+        env_file = env_file_of(clean)
+        if env_file:
+            values, tunable = load_env_file_with_markers(env_file)
+            result.values.update(values)
+            result.tunable |= tunable
+
+    # Outside any docker/ check on purpose: most features ship no docker/ at
+    # all, and those are the ones with nowhere else to state a default.
+    for clean in clean_refs:
+        declared = _declared_config(_feature_pyproject(workspace, clean))
+        result.values.update(declared)
+        result.declared.extend(k for k in declared if k not in result.declared)
+
+    offset = port_offset(product)
+    for k, v in result.values.items():
+        if _is_port_var(k, v):
+            try:
+                adjusted = int(v) + offset
+            except ValueError:
+                continue
+            result.values[k] = str(adjusted)
+            result.port_adjusted.append((k, int(v), adjusted))
     return result
 
 
@@ -271,6 +366,74 @@ def merge_compose(
             result[key] = value
 
     return result
+
+
+def _reset_features_dir(docker_path: str) -> None:
+    """Empty <product>/docker/features/ before the collectors fill it again.
+
+    The collectors copy a supporting file only when it is not there yet, so
+    without this an upgraded feature kept the templates of its old version
+    and a removed feature left its files behind, both served through the
+    deploy compose's bind mounts. Only that one directory is removed: a
+    symlink in its place is unlinked, never followed.
+    """
+    import shutil
+
+    features_dir = os.path.join(docker_path, "features")
+    if os.path.islink(features_dir):
+        os.unlink(features_dir)
+        return
+    if not os.path.isdir(features_dir):
+        return
+    expected = os.path.join(os.path.realpath(docker_path), "features")
+    if os.path.realpath(features_dir) != expected:
+        raise click.ClickException(
+            f"Refusing to clear {features_dir}, because it does not resolve to {expected}."
+        )
+    shutil.rmtree(features_dir)
+
+
+def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dict:
+    """The refinement metadata of every feature the build uses.
+
+    A production image installs the features with pip, so their
+    pyproject.toml is not in it, and the framework reads
+    [tool.splent.refinement] and [tool.splent.contract.extensible] from
+    <product>/splent.contracts.json instead. The format is the framework's
+    (splent_framework.managers.feature_manager, CONTRACTS_FORMAT).
+
+    A feature that declares neither is still listed, so the framework knows
+    it was looked at. One whose pyproject cannot be found is left out with a
+    warning, and the framework then reports it as missing.
+    """
+    features: dict[str, dict] = {}
+    missing: list[str] = []
+    for feat in declared_features:
+        clean = compose.normalize_feature_ref(feat)
+        name = clean.split("/")[-1].split("@")[0]
+        if name in features or name in missing:
+            continue
+        pyproject = _feature_pyproject(workspace, clean)
+        if not os.path.isfile(pyproject):
+            missing.append(name)
+            continue
+        splent = load_toml(pyproject).get("tool", {}).get("splent", {})
+        item: dict = {"entry": clean}
+        if isinstance(splent, dict):
+            if "refinement" in splent:
+                item["refinement"] = splent["refinement"]
+            contract = splent.get("contract")
+            if isinstance(contract, dict) and "extensible" in contract:
+                item["extensible"] = contract["extensible"]
+        features[name] = item
+    if missing:
+        click.secho(
+            f"  No pyproject.toml found for {', '.join(missing)}, so their "
+            f"refinement metadata is not in {CONTRACTS_SNAPSHOT}.\n"
+            "  Run 'splent product:resolve' and build again.",
+            fg="yellow",
+        )
+    return {"format": CONTRACTS_FORMAT, "features": features}
 
 
 def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env="prod"):
@@ -456,7 +619,6 @@ def product_build(no_image, skip_preflight):
     # and the deploy template came out with it empty, which would have created
     # unnamed courses with no categories in production.
     product_env, tunable_keys = load_env_file_with_markers(product_env_file)
-    feature_defaults: dict[str, str] = {}
 
     # Read declared features from pyproject.toml (not glob)
     pydata = load_toml(pyproject_path, what="pyproject.toml")
@@ -500,47 +662,23 @@ def product_build(no_image, skip_preflight):
             raise SystemExit(1)
         click.echo()
 
-    seen_features: set[str] = set()
-    for feat in declared_features:
-        clean = compose.normalize_feature_ref(feat)
-        if clean in seen_features:
-            continue
-        seen_features.add(clean)
-
+    def prod_env_file(clean: str) -> str | None:
         f_docker = compose.feature_docker_dir(workspace, clean)
-        if os.path.isdir(f_docker):
-            feature_env_file = (
-                os.path.join(f_docker, ".env.prod.example")
-                if os.path.isfile(os.path.join(f_docker, ".env.prod.example"))
-                else os.path.join(f_docker, ".env.example")
-            )
+        if not os.path.isdir(f_docker):
+            return None
+        prod_example = os.path.join(f_docker, ".env.prod.example")
+        if os.path.isfile(prod_example):
+            return prod_example
+        return os.path.join(f_docker, ".env.example")
 
-            feature_env, feature_tunable = load_env_file_with_markers(feature_env_file)
-            feature_defaults = merge_env_dicts(feature_defaults, feature_env)
-            tunable_keys |= feature_tunable
-
-        # What the feature declares in its own pyproject, applied after its
-        # env example so the pyproject wins. Outside the isdir() guard on
-        # purpose: most features ship no docker/ at all, and those are the
-        # ones with nowhere else to state a default. Skipping them would put
-        # a deploy template together out of whatever config.py falls back to.
-        feature_defaults = merge_env_dicts(
-            feature_defaults, _declared_config(_feature_pyproject(workspace, clean))
-        )
-
-    # Apply the product port offset to feature port variables. Only to those:
-    # the offset exists so two products sharing a feature default do not fight
-    # over the same host port, and a port the product wrote itself is already
-    # the port it means.
-    import zlib
-
-    port_offset = zlib.crc32(product.encode("utf-8")) % 1000
-    for k, v in feature_defaults.items():
-        if _is_port_var(k, v):
-            try:
-                feature_defaults[k] = str(int(v) + port_offset)
-            except ValueError:
-                pass
+    # Feature env files, then feature pyprojects, with the product's port
+    # offset on feature port variables. Only on those: a port the product
+    # wrote itself is already the port it means.
+    defaults = collect_feature_defaults(
+        workspace, declared_features, product, prod_env_file
+    )
+    feature_defaults = defaults.values
+    tunable_keys |= defaults.tunable
 
     # And what the product decides about those features, which beats their
     # defaults and loses to the product's own env file, exactly as in
@@ -600,6 +738,9 @@ def product_build(no_image, skip_preflight):
     # ---------------------------------------------------------
     # 2) Copy feature Dockerfiles into product docker/features/
     # ---------------------------------------------------------
+    # Rebuilt from scratch, once, before both collectors: they share the
+    # per-service directories and skip whatever is already there.
+    _reset_features_dir(docker_path)
     build_services = _collect_feature_dockerfiles(
         workspace, declared_features, docker_path, "prod"
     )
@@ -616,6 +757,11 @@ def product_build(no_image, skip_preflight):
         click.echo(
             f"✅ Copied {assets_copied} supporting asset(s) to docker/features/."
         )
+    # The CLI runs as root in its container: the tree it just recreated goes
+    # back to the owner of docker/, or the user can no longer git pull it.
+    features_dir = os.path.join(docker_path, "features")
+    if os.path.isdir(features_dir) and not os.path.islink(features_dir):
+        give_tree_to_its_owner(features_dir, owner_of=docker_path)
 
     # ---------------------------------------------------------
     # 3) docker-compose.deploy.yml (product + features merged)
@@ -676,16 +822,29 @@ def product_build(no_image, skip_preflight):
             )
 
     # Inject .env.deploy volume mount into the web service so the
-    # entrypoint can sync deploy vars over the baked dev .env.
+    # entrypoint can sync deploy vars over the baked dev .env. The prod
+    # template names that service <product>_web_deploy; <product>_web is what
+    # compose files generated before that rename still call it.
     env_deploy_mount = (
         f"${{{HOST_DOCKER_DIR_VAR}:-.}}/.env.deploy"
         f":/workspace/{product}/docker/.env.deploy:ro"
     )
-    for svc_name, svc_def in compose_result.get("services", {}).items():
-        if svc_name == f"{product}_web":
-            svc_def.setdefault("volumes", [])
-            svc_def["volumes"].append(env_deploy_mount)
-            break
+    services = compose_result.get("services") or {}
+    web_name = next(
+        (n for n in (f"{product}_web_deploy", f"{product}_web") if n in services),
+        None,
+    )
+    if web_name is None:
+        click.secho(
+            f"  No {product}_web_deploy service in the deploy compose, so "
+            ".env.deploy is not mounted into the app container.",
+            fg="yellow",
+        )
+    else:
+        web_def = services[web_name]
+        volumes = web_def.get("volumes") or []
+        if env_deploy_mount not in volumes:
+            web_def["volumes"] = [*volumes, env_deploy_mount]
 
     deploy_compose_path = os.path.join(docker_path, "docker-compose.deploy.yml")
     atomic_write(
@@ -697,7 +856,18 @@ def product_build(no_image, skip_preflight):
     click.echo(f"✅ Created: {deploy_compose_path}")
 
     # ---------------------------------------------------------
-    # 3) Docker image build
+    # 4) splent.contracts.json, before the image that ships it
+    # ---------------------------------------------------------
+    contracts_path = os.path.join(product_path, CONTRACTS_SNAPSHOT)
+    atomic_write(
+        contracts_path,
+        json.dumps(_contracts_snapshot(workspace, declared_features), indent=2) + "\n",
+        dir_owner=True,
+    )
+    click.echo(f"✅ Created: {contracts_path}")
+
+    # ---------------------------------------------------------
+    # 5) Docker image build
     # ---------------------------------------------------------
     if no_image:
         click.echo("\n⏩ Skipping Docker image build (--no-image).")
