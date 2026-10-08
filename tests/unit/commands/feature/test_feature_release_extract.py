@@ -2,6 +2,11 @@
 
 from splent_cli.commands.feature.feature_release import (
     _extract_blueprints,
+    _extract_commands,
+    _extract_docker,
+    _extract_docker_contract,
+    _extract_signals,
+    _extract_translations,
     _extract_hooks,
     _extract_models,
     _extract_routes,
@@ -286,3 +291,96 @@ class TestScanDependencies:
         features, env_vars = _scan_dependencies(src, "splent_feature_other")
         assert features == sorted(features)
         assert env_vars == sorted(env_vars)
+
+
+# ---------------------------------------------------------------------------
+# _extract_signals, _extract_commands, _extract_translations, _extract_docker
+# ---------------------------------------------------------------------------
+
+
+class TestExtractSignals:
+    def test_signals_ignore_docstring_examples(self, tmp_path):
+        f = tmp_path / "signals.py"
+        f.write_text(
+            '"""Signals.\n\n'
+            '    item_created = define_signal("item-created", bp)\n'
+            '    connect_signal("user-registered", handler)\n'
+            '"""\n'
+            'note_saved = define_signal("note-saved", bp)\n'
+            "connect_signal('user-registered', on_user)\n"
+            '# define_signal("commented-out", bp)\n'
+        )
+        assert _extract_signals(f) == (["note-saved"], ["user-registered"])
+
+    def test_missing_file(self, tmp_path):
+        assert _extract_signals(tmp_path / "signals.py") == ([], [])
+
+
+class TestExtractCommands:
+    def test_named_click_commands(self, tmp_path):
+        f = tmp_path / "commands.py"
+        f.write_text(
+            "@click.command('notes-export')\ndef a(): pass\n"
+            '@click.command("notes-import")\ndef b(): pass\n'
+        )
+        assert _extract_commands(f) == ["notes-export", "notes-import"]
+
+    def test_missing_file(self, tmp_path):
+        assert _extract_commands(tmp_path / "commands.py") == []
+
+
+class TestExtractTranslations:
+    def test_translations_need_lc_messages(self, tmp_path):
+        tr = tmp_path / "translations"
+        (tr / "es" / "LC_MESSAGES").mkdir(parents=True)
+        (tr / "en" / "LC_MESSAGES").mkdir(parents=True)
+        (tr / "fr").mkdir()
+        (tr / ".hidden" / "LC_MESSAGES").mkdir(parents=True)
+        (tr / "messages.pot").write_text("")
+        assert _extract_translations(tr) == ["en", "es"]
+
+    def test_missing_dir(self, tmp_path):
+        assert _extract_translations(tmp_path / "translations") == []
+
+
+class TestExtractDocker:
+    def _compose(self, tmp_path):
+        d = tmp_path / "docker"
+        d.mkdir()
+        (d / "docker-compose.yml").write_text(
+            "services:\n"
+            "  redis:\n"
+            "    image: redis\n"
+            "    ports: ['6379:6379']\n"
+            "    healthcheck: {test: ['CMD', 'redis-cli', 'ping']}\n"
+            "    networks: [splent_network]\n"
+            "    depends_on: [db]\n"
+            "volumes:\n"
+            "  redis_data: {}\n"
+        )
+        (d / "docker-compose.prod.yaml").write_text(
+            "services:\n  worker:\n    build: .\n    depends_on: [redis]\n"
+        )
+        (d / "notes.txt").write_text("")
+        return tmp_path
+
+    def test_docker_compose_files_listed(self, tmp_path):
+        root = self._compose(tmp_path)
+        assert _extract_docker(root) == [
+            "docker-compose.prod.yaml",
+            "docker-compose.yml",
+        ]
+
+    def test_docker_contract(self, tmp_path):
+        dc = _extract_docker_contract(self._compose(tmp_path))
+        assert dc["services"] == ["redis", "worker"]
+        assert dc["ports"] == ["6379:6379"]
+        assert dc["volumes"] == ["redis_data"]
+        assert dc["networks"] == ["splent_network"]
+        assert dc["build"] is True
+        assert dc["healthcheck"] is True
+        assert dc["depends_on_services"] == ["db"]
+
+    def test_no_docker_dir(self, tmp_path):
+        assert _extract_docker(tmp_path) == []
+        assert _extract_docker_contract(tmp_path)["services"] == []

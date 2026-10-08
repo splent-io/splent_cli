@@ -25,19 +25,43 @@ DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
 # ── Ref parsing ───────────────────────────────────────────────────────
 
 
+# A namespace or a feature name is one path component: letters, digits, '_',
+# '-' and '.', and never '.' or '..' on its own. Anything else would let a
+# reference walk out of the workspace or the cache once it is joined to them.
+_REF_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _valid_ref_part(part: str) -> bool:
+    return bool(_REF_PART.match(part)) and part not in (".", "..")
+
+
 def parse_feature_ref(ref: str, default_ns: str = DEFAULT_NAMESPACE):
-    m = re.match(r"^(?:(?P<ns>[^/@]+)/)?(?P<name>[^@]+?)(?:@(?P<ver>.+))?$", ref)
+    m = re.match(r"^(?:(?P<ns>[^/@]+)/)?(?P<name>[^/@]+)(?:@(?P<ver>.+))?$", ref)
     if not m:
         raise ValueError(f"Invalid feature format: {ref}")
     ns = m.group("ns") or default_ns
     name = m.group("name")
     ver = m.group("ver")
+    if not (_valid_ref_part(ns) and _valid_ref_part(name)):
+        raise ValueError(f"Invalid feature format: {ref}")
     return ns, name, ver
+
+
+def _inside(path: str, root: str) -> bool:
+    """Whether ``path`` resolves (symlinks followed) to ``root`` or below it."""
+    real_root = os.path.realpath(root)
+    return os.path.commonpath([os.path.realpath(path), real_root]) == real_root
 
 
 def resolve_feature_path(feature_ref: str, workspace: str):
     """Locate the editable feature directory at workspace root."""
-    ns, name, ver_in_ref = parse_feature_ref(feature_ref)
+    try:
+        ns, name, ver_in_ref = parse_feature_ref(feature_ref)
+    except ValueError:
+        raise SystemExit(
+            f"  error: '{feature_ref}' is not a valid feature reference.\n"
+            "  Use namespace/name or name, for example splent-io/splent_feature_notes."
+        )
 
     if ver_in_ref:
         raise SystemExit(
@@ -45,16 +69,23 @@ def resolve_feature_path(feature_ref: str, workspace: str):
             f"  Use: {ns}/{name}"
         )
 
-    root_dir = os.path.join(workspace, name)
-    if os.path.exists(root_dir):
-        return root_dir, ns, name
-
     cache_base = os.path.join(
         workspace, ".splent_cache", "features", normalize_namespace(ns)
     )
-    base_dir = os.path.join(cache_base, name)
-    if os.path.exists(base_dir):
-        return base_dir, ns, name
+    for candidate in (
+        os.path.join(workspace, name),
+        os.path.join(cache_base, name),
+    ):
+        if not os.path.exists(candidate):
+            continue
+        if not _inside(candidate, workspace):
+            raise SystemExit(
+                f"  error: {candidate} resolves to {os.path.realpath(candidate)},\n"
+                "  which is outside the workspace. Only features inside it can be released."
+            )
+        return candidate, ns, name
+
+    root_dir = os.path.join(workspace, name)
 
     raise SystemExit(
         f"  error: editable feature not found at:\n"
@@ -336,34 +367,48 @@ def _scan_dependencies(
     required_features: set[str] = set()
     env_vars: set[str] = set()
 
+    import ast
+
     for py_file in src_dir.rglob("*.py"):
         text = py_file.read_text()
-        for line in text.splitlines():
-            stripped = line.lstrip()
-            if not (stripped.startswith("import ") or stripped.startswith("from ")):
-                continue
-            for short_name in re.findall(r"splent_feature_(\w+)", line):
+        # Comments and docstrings are not code: a usage example in a
+        # docstring became a hard dependency that product:validate and
+        # feature:install then demanded.
+        code = _strip_docstrings_and_comments(text)
+
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            imported: list[str] = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.extend(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom):
+                    imported.append(node.module or "")
+                    imported.extend(alias.name for alias in node.names)
+        else:
+            # Unparseable file: the line scan, on the code alone.
+            imported = [
+                line
+                for line in code.splitlines()
+                if line.lstrip().startswith(("import ", "from "))
+            ]
+        for item in imported:
+            for short_name in re.findall(r"splent_feature_(\w+)", item):
                 if f"splent_feature_{short_name}" != own_feature_name:
                     required_features.add(short_name)
 
-        for line in text.splitlines():
-            stripped = line.lstrip()
-            # Skip comments and docstrings
-            if (
-                stripped.startswith("#")
-                or stripped.startswith('"""')
-                or stripped.startswith("'''")
-            ):
-                continue
-            for var in re.findall(
-                r"""os\.(?:getenv|environ\.get)\s*\(\s*['"]([A-Z][A-Z0-9_]+)['"]""",
-                stripped,
-            ):
-                env_vars.add(var)
-            for var in re.findall(
-                r"""os\.environ\s*\[\s*['"]([A-Z][A-Z0-9_]+)['"]""", stripped
-            ):
-                env_vars.add(var)
+        for var in re.findall(
+            r"""os\.(?:getenv|environ\.get)\s*\(\s*['"]([A-Z][A-Z0-9_]+)['"]""",
+            code,
+        ):
+            env_vars.add(var)
+        for var in re.findall(
+            r"""os\.environ\s*\[\s*['"]([A-Z][A-Z0-9_]+)['"]""", code
+        ):
+            env_vars.add(var)
 
     return sorted(required_features), sorted(env_vars)
 
@@ -694,38 +739,62 @@ def _sections_not_owned_by_the_contract(tail: str) -> str:
     return "\n\n".join(kept)
 
 
+def _toml_value(value) -> str:
+    """One value as TOML, escaped: lists inline, everything else via tomli_w.
+
+    Every string the contract writes goes through here. Emitting them with
+    bare f-strings broke the pyproject on the first quote or backslash.
+    """
+    import tomli_w
+
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return (
+            "{ "
+            + ", ".join(
+                f"{_toml_value(str(k))} = {_toml_value(v)}" for k, v in value.items()
+            )
+            + " }"
+            if value
+            else "{}"
+        )
+    return tomli_w.dumps({"v": value})[len("v = ") :].rstrip("\n")
+
+
 def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> None:
     path = Path(pyproject_path)
     text = path.read_text()
 
     existing_description = f"{feature_name} feature"
-    existing_env = None
-    existing_category = None
-    existing_tags: list[str] = []
-    manual_requires: list[str] = []
-    manual_routes: list[str] = []
     try:
         data = tomllib.loads(text)
-        splent_contract = data.get("tool", {}).get("splent", {}).get("contract", {})
-        desc = splent_contract.get("description")
-        if desc:
-            existing_description = desc
-        existing_env = splent_contract.get("env")
-        existing_category = splent_contract.get("category")
-        existing_tags = splent_contract.get("tags", [])
-        # Manually declared feature dependencies live in their own preserved
-        # key (features_manual): some real dependencies are invisible to
-        # static analysis (e.g. team storing photos through the media admin
-        # UI). Keeping them separate lets auto-inferred entries in `features`
-        # expire when the code stops using them.
-        manual_requires = splent_contract.get("requires", {}).get("features_manual", [])
-        # Same idea for routes a feature builds at registration time from
-        # configuration: the rule is assembled from app.config, so a source
-        # scan finds no literal path and the contract would claim the
-        # feature serves nothing.
-        manual_routes = splent_contract.get("provides", {}).get("routes_manual", [])
-    except Exception:
-        pass
+    except tomllib.TOMLDecodeError as exc:
+        # Falling back to defaults here rewrote the contract without the
+        # description, category, tags, env and manual entries it preserves,
+        # and nobody was told.
+        raise click.ClickException(
+            f"{pyproject_path} is not valid TOML ({exc}), so the contract was "
+            "not rewritten. Fix the file and run the command again."
+        )
+    splent_contract = data.get("tool", {}).get("splent", {}).get("contract", {})
+    desc = splent_contract.get("description")
+    if desc:
+        existing_description = desc
+    existing_env = splent_contract.get("env")
+    existing_category = splent_contract.get("category")
+    existing_tags = splent_contract.get("tags", [])
+    # Manually declared feature dependencies live in their own preserved
+    # key (features_manual): some real dependencies are invisible to
+    # static analysis (e.g. team storing photos through the media admin
+    # UI). Keeping them separate lets auto-inferred entries in `features`
+    # expire when the code stops using them.
+    manual_requires = splent_contract.get("requires", {}).get("features_manual", [])
+    # Same idea for routes a feature builds at registration time from
+    # configuration: the rule is assembled from app.config, so a source
+    # scan finds no literal path and the contract would claim the
+    # feature serves nothing.
+    manual_routes = splent_contract.get("provides", {}).get("routes_manual", [])
 
     merged_requires = sorted(
         set(contract.get("requires_features", [])) | set(manual_requires)
@@ -758,20 +827,12 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
     # rewrite produce byte-identical output.
     text = text.rstrip()
 
-    def _toml_list(items: list[str]) -> str:
-        if not items:
-            return "[]"
-        return "[" + ", ".join(f'"{i}"' for i in items) + "]"
-
     # Always use inferred extensible values — they reflect current source code
     ext_services = contract.get("extensible_services", [])
     ext_templates = contract.get("extensible_templates", [])
     ext_models = contract.get("extensible_models", [])
     ext_hooks = contract.get("extensible_hooks", [])
     ext_routes = contract.get("extensible_routes", False)
-
-    def _fmt_tags(tags: list[str]) -> str:
-        return "[" + ", ".join(f'"{t}"' for t in tags) + "]"
 
     contract_block = (
         "\n\n"
@@ -782,52 +843,56 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
         "# and provides.routes_manual (routes built from configuration at\n"
         "# registration time, which have no literal path to find in source).\n"
         "[tool.splent.contract]\n"
-        f'description = "{existing_description}"\n'
+        f"description = {_toml_value(existing_description)}\n"
         + (
-            f'archetype = "{contract["archetype"]}"\n'
+            f"archetype = {_toml_value(contract['archetype'])}\n"
             if contract.get("archetype")
             else ""
         )
-        + (f'category = "{existing_category}"\n' if existing_category else "")
-        + (f"tags = {_fmt_tags(existing_tags)}\n" if existing_tags else "")
-        + (f'env = "{existing_env}"\n' if existing_env else "")
+        + (
+            f"category = {_toml_value(existing_category)}\n"
+            if existing_category
+            else ""
+        )
+        + (f"tags = {_toml_value(existing_tags)}\n" if existing_tags else "")
+        + (f"env = {_toml_value(existing_env)}\n" if existing_env else "")
         + "\n"
         "[tool.splent.contract.provides]\n"
-        f"routes     = {_toml_list(contract['routes'])}\n"
+        f"routes     = {_toml_value(contract['routes'])}\n"
         + (
-            f"routes_manual = {_toml_list(contract['routes_manual'])}\n"
+            f"routes_manual = {_toml_value(contract['routes_manual'])}\n"
             if contract.get("routes_manual")
             else ""
         )
-        + f"blueprints = {_toml_list(contract['blueprints'])}\n"
-        f"models     = {_toml_list(contract['models'])}\n"
-        f"commands   = {_toml_list(contract['commands'])}\n"
-        f"hooks      = {_toml_list(contract['hooks'])}\n"
-        f"services   = {_toml_list(contract['services'])}\n"
-        f"signals    = {_toml_list(contract.get('signals', []))}\n"
-        f"translations = {_toml_list(contract.get('translations', []))}\n"
-        f"docker     = {_toml_list(contract['docker'])}\n"
+        + f"blueprints = {_toml_value(contract['blueprints'])}\n"
+        f"models     = {_toml_value(contract['models'])}\n"
+        f"commands   = {_toml_value(contract['commands'])}\n"
+        f"hooks      = {_toml_value(contract['hooks'])}\n"
+        f"services   = {_toml_value(contract['services'])}\n"
+        f"signals    = {_toml_value(contract.get('signals', []))}\n"
+        f"translations = {_toml_value(contract.get('translations', []))}\n"
+        f"docker     = {_toml_value(contract['docker'])}\n"
         "\n"
         "[tool.splent.contract.requires]\n"
-        f"features = {_toml_list(contract['requires_features'])}\n"
+        f"features = {_toml_value(contract['requires_features'])}\n"
         + (
-            f"features_manual = {_toml_list(contract['requires_features_manual'])}\n"
+            f"features_manual = {_toml_value(contract['requires_features_manual'])}\n"
             if contract.get("requires_features_manual")
             else ""
         )
         + (
-            f"features_optional = {_toml_list(contract['requires_features_optional'])}\n"
+            f"features_optional = {_toml_value(contract['requires_features_optional'])}\n"
             if contract.get("requires_features_optional")
             else ""
         )
-        + f"env_vars = {_toml_list(contract['env_vars'])}\n"
-        f"signals  = {_toml_list(contract.get('requires_signals', []))}\n"
+        + f"env_vars = {_toml_value(contract['env_vars'])}\n"
+        f"signals  = {_toml_value(contract.get('requires_signals', []))}\n"
         "\n"
         "[tool.splent.contract.extensible]\n"
-        f"services  = {_toml_list(ext_services)}\n"
-        f"templates = {_toml_list(ext_templates)}\n"
-        f"models    = {_toml_list(ext_models)}\n"
-        f"hooks     = {_toml_list(ext_hooks)}\n"
+        f"services  = {_toml_value(ext_services)}\n"
+        f"templates = {_toml_value(ext_templates)}\n"
+        f"models    = {_toml_value(ext_models)}\n"
+        f"hooks     = {_toml_value(ext_hooks)}\n"
         f"routes    = {'true' if ext_routes else 'false'}\n"
     )
 
@@ -837,15 +902,15 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
         contract_block += (
             "\n"
             "[tool.splent.contract.docker]\n"
-            f"services   = {_toml_list(dc.get('services', []))}\n"
-            f"ports      = {_toml_list(dc.get('ports', []))}\n"
-            f"volumes    = {_toml_list(dc.get('volumes', []))}\n"
-            f"networks   = {_toml_list(dc.get('networks', []))}\n"
+            f"services   = {_toml_value(dc.get('services', []))}\n"
+            f"ports      = {_toml_value(dc.get('ports', []))}\n"
+            f"volumes    = {_toml_value(dc.get('volumes', []))}\n"
+            f"networks   = {_toml_value(dc.get('networks', []))}\n"
             f"build      = {'true' if dc.get('build') else 'false'}\n"
             f"healthcheck = {'true' if dc.get('healthcheck') else 'false'}\n"
             "\n"
             "[tool.splent.contract.docker.depends_on]\n"
-            f"services = {_toml_list(dc.get('depends_on_services', []))}\n"
+            f"services = {_toml_value(dc.get('depends_on_services', []))}\n"
         )
 
     path.write_text(text + contract_block + refinement_block)
@@ -896,6 +961,22 @@ def _remove_snapshot_dir(path: str) -> None:
     shutil.rmtree(path, onerror=_on_rm_error)
 
 
+def _is_clone_of_tag(path: str, tag: str) -> bool:
+    """Whether ``path`` is a git checkout whose HEAD carries ``tag``."""
+    if not os.path.isdir(os.path.join(path, ".git")):
+        return False
+    try:
+        result = run(
+            ["git", "-C", path, "tag", "--points-at", "HEAD"],
+            check=False,
+            capture=True,
+            timeout=30,
+        )
+    except click.ClickException:
+        return False
+    return result.returncode == 0 and tag in (result.stdout or "").split()
+
+
 def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=None):
     """Clone the released tag into the cache, read-only.
 
@@ -910,7 +991,43 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     )
 
     cache_root = os.path.join(workspace, ".splent_cache", "features", namespace_fs)
-    snapshot_path = os.path.join(cache_root, f"{feature_name}@{version}")
+    leaf = f"{feature_name}@{version}"
+    snapshot_path = os.path.join(cache_root, leaf)
+
+    # The path is created here and removed again if the clone fails, so it
+    # must be a direct child of the cache, whatever the name and tag say.
+    # Checked on the leaf itself, before any normalisation: "v1/../x" would
+    # normalise to a sibling snapshot and the cleanup would remove it.
+    separators = [os.sep] + ([os.altsep] if os.altsep else [])
+    if (
+        any(sep in leaf for sep in separators)
+        or leaf in (".", "..")
+        or os.path.dirname(snapshot_path) != cache_root
+    ):
+        click.secho(
+            f"  error: {feature_name}@{version} is not a valid snapshot name "
+            f"inside {cache_root}",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    if os.path.lexists(snapshot_path):
+        # Never clone over it and never clean it up: this call did not create
+        # it, and a product may be linked to it.
+        if _is_clone_of_tag(snapshot_path, version):
+            click.echo(
+                f"  snapshot {snapshot_path} already exists as a clone of "
+                f"{version}, reusing it"
+            )
+            return
+        click.secho(
+            f"  error: {snapshot_path} already exists and is not a clone of "
+            f"{version}.\n"
+            "  It was left untouched. Move it aside or remove it, then run "
+            f"splent release:resume {feature_name}",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     from splent_cli.utils.git_url import build_git_url
 
@@ -938,7 +1055,9 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     except click.ClickException as exc:
         # run() already translated missing-git / non-zero exit / timeout into an
         # actionable message. Remove any partially-cloned directory so we never
-        # leave a half-baked snapshot behind, then surface the cause.
+        # leave a half-baked snapshot behind, then surface the cause. The path
+        # did not exist before the clone (checked above), so whatever is there
+        # now is this clone's.
         _remove_snapshot_dir(snapshot_path)
         click.secho(
             f"  error: failed to clone snapshot for {feature_name}@{version}\n"
@@ -1003,7 +1122,6 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
-@context.requires_product
 def feature_release(
     feature_ref,
     version,
@@ -1022,6 +1140,15 @@ def feature_release(
 
     if version and bump:
         raise click.UsageError("Pass either a VERSION or --bump, not both.")
+
+    # A real release ends by offering to pin the version in the active
+    # product. The rehearsal changes nothing and works without one.
+    if not dry_run and context.is_detached():
+        click.secho(
+            "  No product selected. Run: splent product:select <name>",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     feature_path, namespace, feature_name = resolve_feature_path(feature_ref, workspace)
     ns_github = namespace.replace("_", "-")
@@ -1082,6 +1209,18 @@ def feature_release(
     normalized = version.lstrip("v")
     tag = f"v{normalized}"
 
+    # Why the forge is off decides the advice: with --no-forge, release:resume
+    # pushes the tag later; a package that does not publish to the forge
+    # never gets its tag there, release:resume included.
+    forge_off_by_flag = release_gate.FORGE not in channels and (
+        release_gate.FORGE in release.resolve_channels(feature_path)
+    )
+    forge_off_reason = (
+        "--no-forge"
+        if forge_off_by_flag
+        else "this package does not publish to the forge"
+    )
+
     def _pre_commit(path, ver):
         click.echo("  contract updating from source code...")
         from splent_cli.commands.feature.feature_contract import update_contract
@@ -1103,7 +1242,8 @@ def feature_release(
             # The snapshot is a clone of the tag from the forge, and with the
             # forge channel off the tag never left this machine.
             click.secho(
-                f"  snapshot SKIPPED, {tag} is local only (--no-forge)", fg="yellow"
+                f"  snapshot SKIPPED, {tag} is local only ({forge_off_reason})",
+                fg="yellow",
             )
 
     release.run_release_pipeline(
@@ -1120,8 +1260,54 @@ def feature_release(
         wait=wait,
     )
 
+    attach_cmd = f"splent feature:attach {feature_ref} {tag}"
+
+    if release_gate.FORGE not in channels:
+        # feature:attach clones the tag from the forge, and this tag never
+        # left the machine, so attaching now could only fail a release that
+        # went through.
+        click.echo()
+        if not forge_off_by_flag:
+            if attach:
+                click.secho(
+                    f"  warning: --attach ignored, {tag} is not on the forge.",
+                    fg="yellow",
+                )
+            click.secho(
+                f"  attach   skipped, {forge_off_reason} and feature:attach "
+                f"needs {tag} there.",
+                fg="yellow",
+            )
+            return
+        if attach:
+            click.secho(
+                f"  warning: --attach ignored, {tag} is not on the forge yet.",
+                fg="yellow",
+            )
+        click.secho(
+            f"  attach   skipped, the forge is off for this release and "
+            f"feature:attach needs {tag} there.",
+            fg="yellow",
+        )
+        click.echo(
+            f"           Once splent release:resume {feature_name} has pushed "
+            "the tag, pin it with\n"
+            f"             {attach_cmd}"
+        )
+        return
+
     if not attach:
         product = context.require_app()
+        if not _interactive():
+            # Nobody to ask (CI, a pipe): the release is done, and a prompt
+            # here turned it into exit 1.
+            click.echo()
+            click.echo(
+                f"  attach   not asked, there is no terminal. To pin {tag} in "
+                f"{product}, run\n"
+                f"             {attach_cmd}"
+            )
+            return
         attach = click.confirm(
             f"\n  Attach {feature_name}@{tag} to {product}?", default=True
         )
@@ -1130,6 +1316,16 @@ def feature_release(
         click.echo("  attach   linking to product...")
         ctx = click.get_current_context()
         ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
+
+
+def _interactive() -> bool:
+    """Whether someone can answer a prompt on stdin."""
+    import sys
+
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
 
 
 def _origin_or(path: str, org: str, repo: str) -> tuple[str, str]:
@@ -1155,8 +1351,6 @@ def _dry_run(
     workspace,
 ):
     """feature:release --dry-run. Changes nothing, exits 1 if a real run would stop."""
-    import sys
-
     from splent_cli.services import release_dry_run
 
     click.echo()
@@ -1189,14 +1383,14 @@ def _dry_run(
             version = release.next_version(
                 org, repo_name, bump, path=feature_path, guard=False
             )
-        elif sys.stdin.isatty():
+        elif _interactive():
+            # package=None leaves out the wizard's early copy of the
+            # unfinished-release check, as guard=False does above: the
+            # rehearsal's gate reports it along with everything else.
             version = release.semver_wizard(
                 org,
                 repo_name,
-                package=release.read_project_name(
-                    os.path.join(feature_path, "pyproject.toml")
-                )
-                or feature_name,
+                package=None,
                 channels=channels,
                 resume_target=feature_name,
                 path=feature_path,
