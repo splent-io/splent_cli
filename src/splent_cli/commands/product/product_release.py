@@ -3,7 +3,13 @@ product:release — Release a product with version bump, tag, GitHub/PyPI/Docker
 """
 
 import os
+import subprocess
+
 import click
+from splent_cli.commands.product.product_build import (
+    build_production_image,
+    production_dockerfile,
+)
 from splent_cli.services import context, release, release_gate
 from splent_cli.utils.proc import run, require_docker
 
@@ -32,12 +38,27 @@ def _guard_all_features_pinned(product_path: str):
 
 
 def release_docker_image(product: str, version: str, docker_dir: str):
-    """Build and push Docker images to Docker Hub.
+    """Build the production image and push it to Docker Hub.
 
     Public because release:resume has to be able to finish this channel too:
-    the image is pushed last, after GitHub and PyPI are already irreversible.
+    the image is pushed last, after the forge and PyPI are already
+    irreversible.
+
+    The image is the one product:build makes, docker/Dockerfile.<product>.prod
+    built with the workspace as context, so what Docker Hub serves is what a
+    deploy runs. Building ``docker_dir`` with no Dockerfile named would look
+    for docker/Dockerfile, which products do not have.
     """
     require_docker()
+
+    dockerfile = production_dockerfile(product, docker_dir)
+    if not os.path.isfile(dockerfile):
+        click.secho(
+            f"  error: production Dockerfile not found: {dockerfile}\n"
+            "  Run 'splent product:sync-template' to generate it.",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     username = os.getenv("DOCKERHUB_USERNAME")
     password = os.getenv("DOCKERHUB_PASSWORD")
@@ -69,17 +90,16 @@ def release_docker_image(product: str, version: str, docker_dir: str):
     )
 
     click.echo("  docker   building image...")
-    run(
-        [
-            "docker",
-            "build",
-            "-t",
-            f"{image_name}:{version}",
-            "-t",
-            f"{image_name}:latest",
+    try:
+        build_production_image(
+            product,
+            str(context.workspace()),
             docker_dir,
-        ]
-    )
+            [f"{image_name}:{version}", f"{image_name}:latest"],
+        )
+    except subprocess.CalledProcessError:
+        click.secho("  error: Docker image build failed.", fg="red")
+        raise SystemExit(1)
 
     click.echo("  docker   pushing images...")
     run(["docker", "push", f"{image_name}:{version}"])

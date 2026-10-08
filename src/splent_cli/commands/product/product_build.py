@@ -1,5 +1,6 @@
 import os
 import subprocess
+from collections.abc import Sequence
 
 import yaml
 import click
@@ -119,6 +120,68 @@ def host_docker_dir_env(workspace: str, product: str) -> dict:
     if not host_project_dir:
         return {}
     return {HOST_DOCKER_DIR_VAR: os.path.join(host_project_dir, product, "docker")}
+
+
+# Build args the production Dockerfile accepts, so a feature that is not on
+# PyPI can be installed from its git tag on the right forge. The build sees
+# none of the workspace environment, so whichever of these is configured is
+# forwarded. The token is deliberately not among them: a build arg is recorded
+# in the image metadata, so the repositories reached this way must be readable
+# anonymously.
+FORGE_BUILD_ARG_VARS = (
+    "SPLENT_FORGE_HOST",
+    "SPLENT_FORGE_SSH_HOST",
+    "SPLENT_FORGE_SSH_PORT",
+    "SPLENT_FORGE_API",
+)
+
+
+def production_dockerfile(product: str, docker_path: str) -> str:
+    """Path of the product's production Dockerfile, docker/Dockerfile.<product>.prod."""
+    return os.path.join(docker_path, f"Dockerfile.{product}.prod")
+
+
+def forge_build_args() -> list[str]:
+    """``--build-arg`` pairs for the forge settings that are set."""
+    args: list[str] = []
+    for var in FORGE_BUILD_ARG_VARS:
+        value = os.getenv(var)
+        if value:
+            args += ["--build-arg", f"{var}={value}"]
+    return args
+
+
+def production_image_build_command(
+    product: str, workspace: str, docker_path: str, tags: Sequence[str]
+) -> list[str]:
+    """The ``docker build`` that produces the product's production image.
+
+    The Dockerfile is docker/Dockerfile.<product>.prod and the build context
+    is the WORKSPACE, not the product: the Dockerfile copies <product>/ and
+    splent_framework/ from there. product:build and product:release share
+    this, so the image a release pushes to Docker Hub is the image a deploy
+    runs.
+    """
+    cmd = ["docker", "build"]
+    for tag in tags:
+        cmd += ["-t", tag]
+    cmd += forge_build_args()
+    cmd += ["-f", production_dockerfile(product, docker_path), workspace]
+    return cmd
+
+
+def build_production_image(
+    product: str, workspace: str, docker_path: str, tags: Sequence[str]
+) -> None:
+    """Build the production image under ``tags``.
+
+    Raises ``subprocess.CalledProcessError`` when the build fails, so each
+    caller reports it in its own voice.
+    """
+    subprocess.run(
+        production_image_build_command(product, workspace, docker_path, tags),
+        check=True,
+    )
 
 
 def merge_compose(
@@ -639,7 +702,7 @@ def product_build(no_image, skip_preflight):
     if no_image:
         click.echo("\n⏩ Skipping Docker image build (--no-image).")
     else:
-        dockerfile = os.path.join(docker_path, f"Dockerfile.{product}.prod")
+        dockerfile = production_dockerfile(product, docker_path)
         if not os.path.isfile(dockerfile):
             click.secho(
                 f"\n⚠️  Dockerfile not found: {dockerfile}\n"
@@ -652,39 +715,12 @@ def product_build(no_image, skip_preflight):
 
             click.echo(f"\n🐳 Building Docker image: {product}:{version}...")
 
-            # A feature that is not published to PyPI is installed from git
-            # inside the builder stage, and the URL for that is built from the
-            # forge settings. The build sees none of the workspace environment,
-            # so forward whichever of them is configured. The token is
-            # deliberately not forwarded: a build arg is recorded in the image
-            # metadata, so the repositories reached this way must be readable
-            # anonymously.
-            forge_args = []
-            for var in (
-                "SPLENT_FORGE_HOST",
-                "SPLENT_FORGE_SSH_HOST",
-                "SPLENT_FORGE_SSH_PORT",
-                "SPLENT_FORGE_API",
-            ):
-                value = os.getenv(var)
-                if value:
-                    forge_args += ["--build-arg", f"{var}={value}"]
-
             try:
-                subprocess.run(
-                    [
-                        "docker",
-                        "build",
-                        "-t",
-                        f"{product}:{version}",
-                        "-t",
-                        f"{product}:latest",
-                        *forge_args,
-                        "-f",
-                        dockerfile,
-                        workspace,
-                    ],
-                    check=True,
+                build_production_image(
+                    product,
+                    workspace,
+                    docker_path,
+                    [f"{product}:{version}", f"{product}:latest"],
                 )
                 click.echo(f"✅ Image built: {product}:{version}")
             except subprocess.CalledProcessError:

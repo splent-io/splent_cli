@@ -16,6 +16,8 @@ from splent_cli.commands.product.product_build import (
     load_compose_file,
     merge_compose,
     host_docker_dir_env,
+    production_dockerfile,
+    production_image_build_command,
 )
 
 
@@ -145,6 +147,56 @@ class TestHostDockerDirEnv:
 # ---------------------------------------------------------------------------
 # Integration: full CLI command
 # ---------------------------------------------------------------------------
+
+
+class TestProductionImageBuildCommand:
+    """The one docker build that product:build and product:release share."""
+
+    def test_builds_the_prod_dockerfile_with_the_workspace_as_context(
+        self, monkeypatch
+    ):
+        for var in (
+            "SPLENT_FORGE_HOST",
+            "SPLENT_FORGE_SSH_HOST",
+            "SPLENT_FORGE_SSH_PORT",
+            "SPLENT_FORGE_API",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
+        cmd = production_image_build_command(
+            "my_app", "/ws", "/ws/my_app/docker", ["my_app:1.2.3", "my_app:latest"]
+        )
+
+        assert cmd == [
+            "docker",
+            "build",
+            "-t",
+            "my_app:1.2.3",
+            "-t",
+            "my_app:latest",
+            "-f",
+            "/ws/my_app/docker/Dockerfile.my_app.prod",
+            "/ws",
+        ]
+        assert production_dockerfile("my_app", "/ws/my_app/docker") == cmd[-2]
+
+    def test_forwards_forge_settings_but_never_the_token(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "2223")
+        monkeypatch.delenv("SPLENT_FORGE_SSH_HOST", raising=False)
+        monkeypatch.delenv("SPLENT_FORGE_API", raising=False)
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "secret")
+
+        cmd = production_image_build_command(
+            "my_app", "/ws", "/ws/my_app/docker", ["my_app:latest"]
+        )
+
+        build_args = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--build-arg"]
+        assert build_args == [
+            "SPLENT_FORGE_HOST=git.example.org",
+            "SPLENT_FORGE_SSH_PORT=2223",
+        ]
+        assert "secret" not in " ".join(cmd)
 
 
 class TestProductBuildCommand:
