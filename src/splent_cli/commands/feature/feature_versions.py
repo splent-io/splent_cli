@@ -4,14 +4,25 @@ import click
 
 from splent_cli.services import compose, registry
 from splent_cli.utils import forge
-from splent_cli.utils.feature_utils import load_product_features
+from splent_cli.utils.feature_utils import (
+    FEATURE_LIST_KEYS,
+    load_product_features,
+    load_product_pyproject,
+    read_feature_list,
+)
 
 
 # ── Source fetchers ───────────────────────────────────────────────────────────
 
 
-def _github_versions(org: str, repo: str, token: str | None) -> list[str]:
-    """Return all tag names from the GitHub repo, newest first."""
+def _github_versions(
+    org: str, repo: str, token: str | None, *, strict: bool = True
+) -> list[str]:
+    """Return all tag names from the forge repo, newest first.
+
+    A rate limit is a warning and ``[]``. Any other failure exits 1, or with
+    ``strict=False`` raises the RegistryError for the caller to report.
+    """
     try:
         return registry.list_tags(org, repo, token)
     except registry.RegistryError as e:
@@ -22,6 +33,8 @@ def _github_versions(org: str, repo: str, token: str | None) -> list[str]:
                 fg="yellow",
             )
             return []
+        if not strict:
+            raise
         click.secho(f"❌ {e}.", fg="red")
         raise SystemExit(1)
 
@@ -32,6 +45,11 @@ def _pypi_versions(package: str) -> list[str]:
 
 
 # ── Version helpers ───────────────────────────────────────────────────────────
+
+
+# The feature is not declared in the active product at all, which is a
+# different fact from an editable entry (declared with no version).
+NOT_DECLARED = object()
 
 
 def _strip_v(v: str) -> str:
@@ -47,8 +65,17 @@ def _versions_behind(declared: str, gh_versions: list[str]) -> int:
     return norm_list.index(norm_declared)
 
 
-def _status_label(declared: str | None, gh_versions: list[str]) -> tuple[str, str]:
+def _declared_label(declared) -> str:
+    """Text for the Declared column."""
+    if declared is NOT_DECLARED:
+        return "(not declared)"
+    return declared or "(editable)"
+
+
+def _status_label(declared, gh_versions: list[str]) -> tuple[str, str]:
     """Return (label, color) for the status column."""
+    if declared is NOT_DECLARED:
+        return "not declared", "bright_black"
     if declared is None:
         return "(editable)", "bright_black"
     if not gh_versions:
@@ -64,8 +91,12 @@ def _status_label(declared: str | None, gh_versions: list[str]) -> tuple[str, st
 # ── Pyproject helpers ─────────────────────────────────────────────────────────
 
 
-def _load_active_product_features() -> list[str]:
-    """Return raw feature entries from the active product's pyproject.toml."""
+def _load_active_product_features(all_lists: bool = False) -> list[str]:
+    """Return raw feature entries from the active product's pyproject.toml.
+
+    Only ``[tool.splent].features`` by default; with ``all_lists`` also
+    ``features_dev`` and ``features_prod``.
+    """
     try:
         from splent_cli.services import context
 
@@ -73,21 +104,29 @@ def _load_active_product_features() -> list[str]:
         product = context.require_app()
     except SystemExit:
         return []
+    product_dir = os.path.join(workspace, product)
     try:
-        return load_product_features(os.path.join(workspace, product))
+        if not all_lists:
+            return load_product_features(product_dir)
+        data = load_product_pyproject(product_dir)
     except FileNotFoundError:
         return []
+    return [e for key in FEATURE_LIST_KEYS for e in read_feature_list(data, key)]
 
 
-def _declared_version(features: list[str], feature_name: str) -> str | None:
-    """Return the declared version for a feature, or None if editable."""
+def _declared_version(features: list[str], feature_name: str):
+    """Return the declared version for a feature.
+
+    None when it is declared editable (no version), NOT_DECLARED when no
+    entry declares it.
+    """
     for entry in features:
         bare = entry.split("@")[0].split("/")[-1]
         if bare == feature_name:
             if "@" in entry:
                 return entry.split("@", 1)[1]
             return None
-    return None
+    return NOT_DECLARED
 
 
 # ── Diff helper ───────────────────────────────────────────────────────────────
@@ -304,13 +343,13 @@ def feature_versions(
 
     # ── Status ────────────────────────────────────────────────────────────────
     if show_status:
-        features = _load_active_product_features()
+        features = _load_active_product_features(all_lists=True)
         declared = _declared_version(features, feature_name)
         latest_gh = gh_versions[0] if gh_versions else None
         label, color = _status_label(declared, gh_versions)
         click.echo()
         click.echo(
-            f"  {'Declared:':12} {click.style(declared or '(editable)', fg='bright_white')}"
+            f"  {'Declared:':12} {click.style(_declared_label(declared), fg='bright_white')}"
         )
         click.echo(
             f"  {'Latest (GH):':12} {click.style(latest_gh or '(none)', fg='cyan')}"
@@ -397,12 +436,20 @@ def _cmd_all(token: str | None, show_status: bool) -> None:
         _, ns_gh, _, _ = compose.parse_feature_identifier(entry.split("@")[0])
         declared = _declared_version(features, bare)
 
-        gh_versions = _github_versions(ns_gh, bare, token)
+        # One repo missing from the forge (an unpushed local feature) must
+        # not hide the rest of the table: report the row and keep going.
+        try:
+            gh_versions = _github_versions(ns_gh, bare, token, strict=False)
+        except registry.RegistryError as e:
+            gh_versions = []
+            label = "(not on forge)" if e.status == 404 else "unknown"
+            color = "bright_black"
+        else:
+            label, color = _status_label(declared, gh_versions)
         latest_gh = gh_versions[0] if gh_versions else None
-        label, color = _status_label(declared, gh_versions)
 
         col_name = f"{bare:<{COL_NAME}}"
-        col_declared = f"{(declared or '(editable)'):<{COL_DECLARED}}"
+        col_declared = f"{_declared_label(declared):<{COL_DECLARED}}"
         col_latest = f"{(latest_gh or '(none)'):<{COL_LATEST}}"
 
         click.echo(

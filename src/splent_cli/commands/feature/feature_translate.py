@@ -15,6 +15,7 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
+    get_normalize_feature_name_in_splent_format,
     load_product_features,
     parse_feature_entry,
 )
@@ -45,6 +46,18 @@ def _resolve_feature_src(workspace, ns_safe, name):
         return cache, src, os.path.join(src, "translations")
 
     return None, None, None
+
+
+def _target_name(feature_ref):
+    """The package name a feature argument names.
+
+    Accepts ``auth``, ``splent_feature_auth``, ``<ns>/splent_feature_auth`` and
+    any of those with ``@<version>``.
+    """
+    ref = feature_ref.split("@", 1)[0]
+    if "/" in ref:
+        ref = ref.split("/", 1)[1]
+    return get_normalize_feature_name_in_splent_format(ref.strip())
 
 
 def _run_pybabel(args, cwd):
@@ -206,38 +219,54 @@ def feature_translate(feature_ref, do_extract, init_locale, do_compile):
     product_dir = os.path.join(workspace, product)
 
     features = load_product_features(product_dir, os.getenv("SPLENT_ENV"))
-    if not features:
+    target = _target_name(feature_ref) if feature_ref else None
+    if not features and not target:
         click.secho("No features declared.", fg="yellow")
         return
 
+    if target:
+        features = [e for e in features if parse_feature_entry(e)[1] == target]
+        if not features:
+            click.secho(
+                f"Feature '{feature_ref}' is not declared in {product}.", fg="red"
+            )
+            raise SystemExit(1)
+
     click.echo()
 
+    failed = 0
     for entry in features:
         ns_safe, name, version = parse_feature_entry(entry)
-
-        if feature_ref:
-            short = feature_ref
-            if short.startswith("splent_feature_"):
-                short = short[len("splent_feature_") :]
-            if short not in name and f"splent_feature_{short}" != name:
-                continue
 
         feature_root, src_dir, translations_dir = _resolve_feature_src(
             workspace, ns_safe, name
         )
         if not feature_root:
+            if target:
+                click.secho(
+                    f"  {name}: no editable source in the workspace, skipped.",
+                    fg="yellow",
+                )
+                failed += 1
             continue
 
         if do_extract:
-            _extract_feature(feature_root, src_dir, translations_dir, name)
+            if not _extract_feature(feature_root, src_dir, translations_dir, name):
+                failed += 1
 
         if init_locale:
-            _init_locale(feature_root, translations_dir, init_locale, name)
+            if not _init_locale(feature_root, translations_dir, init_locale, name):
+                failed += 1
 
         if do_compile:
-            _compile_feature(feature_root, translations_dir, name)
+            if not _compile_feature(feature_root, translations_dir, name):
+                failed += 1
 
     click.echo()
+    if failed:
+        click.secho(f"  {failed} step(s) failed.", fg="red")
+        click.echo()
+        raise SystemExit(1)
 
 
 cli_command = feature_translate

@@ -17,13 +17,16 @@ def feature_list():
 
     try:
         reader = PyprojectReader.for_product(product_dir)
+        base = reader.features
+        dev = reader.features_dev
+        prod = reader.features_prod
     except FileNotFoundError:
         click.secho("❌ pyproject.toml not found in product.", fg="red")
         raise SystemExit(1)
-
-    base = reader.features
-    dev = reader.features_dev
-    prod = reader.features_prod
+    except (ValueError, RuntimeError) as e:
+        # Invalid TOML or a feature list that is not a list; the message
+        # names the file and the key.
+        raise click.ClickException(str(e))
 
     if not base and not dev and not prod:
         click.secho("ℹ️  No features declared in pyproject.toml.", fg="yellow")

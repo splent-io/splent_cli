@@ -1,8 +1,9 @@
 """
 splent feature:order
 
-Shows the topological load order for every feature declared in the active
-product's pyproject.toml, resolved against the product's UVL constraints.
+Shows the topological load order for every feature the active product loads
+(``[tool.splent].features`` plus the ``features_<SPLENT_ENV>`` list, as
+FeatureManager reads them), resolved against the product's UVL constraints.
 
 Each feature is annotated with the features it directly requires, read from
 the UVL constraints (primary source).  Independent features keep their
@@ -20,6 +21,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
@@ -130,26 +132,37 @@ def _parse_entry(entry: str) -> tuple[str, str, str | None]:
     help="Show what breaks if you remove this feature (reverse deps).",
 )
 def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
-    no_namespace = no_namespace or short
-    no_version = no_version or short
     """
     Display the order in which features are loaded (and seeded), resolved by
     UVL dependency constraints.  Features that depend on others always appear
     after their dependencies.
+
+    The features ordered are [tool.splent].features plus the list for the
+    environment in SPLENT_ENV (features_dev or features_prod), the same list
+    FeatureManager loads.
 
     The 'Requires' column shows direct feature dependencies from the UVL constraints.
 
     With --reverse FEATURE, shows the transitive set of features that would
     break if FEATURE were removed (reverse dependency closure).
     """
+    no_namespace = no_namespace or short
+    no_version = no_version or short
     product = context.require_app()
     workspace = str(context.workspace())
     product_dir = os.path.join(workspace, product)
 
     try:
-        features_raw = PyprojectReader.for_product(product_dir).features
+        # The same list FeatureManager loads: no "dev" default, an unset
+        # SPLENT_ENV means the base list only, as in the framework.
+        features_raw = PyprojectReader.for_product(product_dir).features_for_env(
+            os.getenv("SPLENT_ENV")
+        )
     except FileNotFoundError:
         click.secho("❌ pyproject.toml not found in product.", fg="red")
+        raise SystemExit(1)
+    except (ValueError, RuntimeError) as e:
+        click.secho(f"❌ {e}", fg="red")
         raise SystemExit(1)
 
     if not features_raw:
@@ -157,7 +170,15 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         return
 
     uvl = _uvl_path(product_dir, workspace)
-    ordered = FeatureLoadOrderResolver().resolve(features_raw, uvl)
+    try:
+        ordered = FeatureLoadOrderResolver().resolve(features_raw, uvl)
+    except FeatureError as e:
+        # The framework message ends with the hint; show it on its own line.
+        message, sep, hint = str(e).partition(" Review ")
+        click.secho(f"❌ {message}", fg="red")
+        if sep:
+            click.secho(f"   Review {hint}", fg="red")
+        raise SystemExit(1)
     requires_map = _build_requires_map(uvl)
 
     # ── Reverse mode ──────────────────────────────────────────────

@@ -9,7 +9,7 @@ import re
 
 import click
 
-from splent_cli.services import context, registry
+from splent_cli.services import compose, context, registry
 from splent_cli.utils.feature_utils import parse_feature_entry
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.proc import run
@@ -64,8 +64,10 @@ def feature_outdated(upgrade):
     for entry in features:
         ns_safe, name, version = parse_feature_entry(entry)
         if version:
-            ns_raw = entry.split("/", 1)[0] if "/" in entry else "splent-io"
-            pinned.append((ns_raw, ns_safe, name, version, entry))
+            # The forge org is the dash spelling (splent-io), whatever spelling
+            # the product declares (splent_io/...).
+            ns_forge = compose.parse_feature_identifier(entry.split("@")[0])[1]
+            pinned.append((ns_forge, ns_safe, name, version, entry))
 
     if not pinned:
         click.echo()
@@ -91,9 +93,9 @@ def feature_outdated(upgrade):
     click.echo(f"  {'-' * col_name}  {'-' * col_ver}  {'-' * col_ver}  {'-' * 12}")
 
     to_upgrade = []
-    for ns_raw, ns_safe, name, current, entry in pinned:
+    for ns_forge, ns_safe, name, current, entry in pinned:
         short = name.removeprefix("splent_feature_")
-        latest = _fetch_latest_tag(ns_raw, name)
+        latest = _fetch_latest_tag(ns_forge, name)
 
         if not latest:
             status = click.style("? unreachable", fg="yellow")
@@ -105,7 +107,7 @@ def feature_outdated(upgrade):
             if cur_sem and lat_sem and lat_sem > cur_sem:
                 status = click.style("⬆ update", fg="green", bold=True)
                 latest_col = f"{click.style(latest, fg='green'):<{col_ver + 9}}"
-                to_upgrade.append((ns_raw, name, latest))
+                to_upgrade.append((ns_forge, name, latest))
             else:
                 status = click.style("✔ latest", fg="bright_black")
                 latest_col = f"{latest:<{col_ver}}"
@@ -144,11 +146,11 @@ def feature_outdated(upgrade):
     click.secho("  Upgrading...", bold=True)
     click.echo()
     upgraded = 0
-    for ns_raw, name, version in to_upgrade:
+    for ns_forge, name, version in to_upgrade:
         short = name.removeprefix("splent_feature_")
         click.echo(f"  ⬆  {short} → {version}")
         result = run(
-            ["splent", "feature:upgrade", f"{ns_raw}/{name}", "--yes"],
+            ["splent", "feature:upgrade", f"{ns_forge}/{name}", "--yes"],
             check=False,
         )
         if result.returncode == 0:
@@ -161,6 +163,8 @@ def feature_outdated(upgrade):
         click.secho(f"  ✅ Upgraded {upgraded} feature(s).", fg="green")
         click.secho("  Run 'splent product:resolve' to update symlinks.", dim=True)
     click.echo()
+    if upgraded < len(to_upgrade):
+        raise SystemExit(1)
 
 
 cli_command = feature_outdated
