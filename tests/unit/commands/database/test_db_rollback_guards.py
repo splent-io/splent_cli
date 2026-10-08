@@ -60,7 +60,8 @@ def _patched(
         patch(f"{mod}.advance_state"),
         patch(
             f"{mod}.resolve_feature_key_from_entry",
-            side_effect=lambda e: (e, "ns", e, "1.0.0"),
+            # An editable entry: the pinned case has its own tests.
+            side_effect=lambda e: (e, "ns", e, None),
         ),
     ):
         yield
@@ -146,9 +147,11 @@ class TestCascadePartialRollbackRecovery:
         # The already-rolled-back dependent must be named so the user can recover
         assert dep_b in combined
         assert "recover" in combined.lower() or "re-apply" in combined.lower()
-        # The hint names the CLI command, not the flask one it wraps.
-        assert "'splent db:migrate'" in combined
-        assert "flask db:migrate" not in combined
+        # The hint names the command that applies migrations, db:upgrade,
+        # not db:migrate (it only generates them) nor the flask one.
+        assert "'splent db:upgrade splent_feature_b'" in combined
+        assert "db:migrate" not in combined
+        assert "flask db:" not in combined
         # No raw exception plumbing leaked to the user.
         assert "Traceback" not in combined
         assert "RuntimeError" not in combined
@@ -197,8 +200,9 @@ class TestCascadePartialRollbackRecovery:
         combined = result.output + result.stderr
         assert "Partial rollback" in combined
         assert "mixed state" in combined.lower()
-        assert "splent db:migrate" in combined
-        assert "flask db:migrate" not in combined
+        assert "splent db:upgrade splent_feature_a" in combined
+        assert "db:migrate" not in combined
+        assert "flask db:" not in combined
         assert "Traceback" not in combined
         assert "RuntimeError" not in combined
 

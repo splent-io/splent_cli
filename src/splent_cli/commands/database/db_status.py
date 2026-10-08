@@ -1,22 +1,34 @@
 import os
-import re
 
 import click
 from flask import current_app
 
+from splent_cli.commands.database.db_upgrade import (
+    PYPROJECT_ERRORS,
+    _REVISION_RE,
+    down_revisions,
+    pyproject_error,
+)
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_framework.managers.migration_manager import MigrationManager
+from splent_framework.utils.path_utils import PathUtils
 
 
-def _get_filesystem_head(mdir: str) -> str | None:
-    """Walk the migration chain on disk and return the head revision."""
+def _get_filesystem_heads(mdir: str) -> list[str]:
+    """Walk the migration chain on disk and return its heads, sorted.
+
+    The headers are read with the same patterns db:upgrade uses, typed
+    ("revision: str = ...") and merge ("down_revision = ('a', 'b')") forms
+    included. A feature normally has one head; two are returned in a fixed
+    order instead of the order the directory happens to list them.
+    """
     versions_dir = os.path.join(mdir, "versions")
     if not os.path.isdir(versions_dir):
-        return None
+        return []
 
-    # Parse all migration files: revision + down_revision
-    revisions: dict[str, str | None] = {}  # {revision: down_revision}
+    # Parse all migration files: revision + the revisions it follows
+    revisions: dict[str, list[str]] = {}
     for f in os.listdir(versions_dir):
         if not f.endswith(".py"):
             continue
@@ -24,21 +36,20 @@ def _get_filesystem_head(mdir: str) -> str | None:
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 content = fh.read()
-            rev_m = re.search(r"^revision\s*=\s*['\"](\w+)['\"]", content, re.MULTILINE)
-            down_m = re.search(
-                r"^down_revision\s*=\s*['\"](\w+)['\"]", content, re.MULTILINE
-            )
-            if rev_m:
-                revisions[rev_m.group(1)] = down_m.group(1) if down_m else None
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             continue
-
-    if not revisions:
-        return None
+        rev_m = _REVISION_RE.search(content)
+        if rev_m:
+            revisions[rev_m.group(1)] = down_revisions(content)
 
     # Head = revision that is not a down_revision of any other
-    all_down = set(v for v in revisions.values() if v)
-    heads = [r for r in revisions if r not in all_down]
+    all_down = {d for downs in revisions.values() for d in downs}
+    return sorted(r for r in revisions if r not in all_down)
+
+
+def _get_filesystem_head(mdir: str) -> str | None:
+    """The head revision on disk (the first in sorted order if there are two)."""
+    heads = _get_filesystem_heads(mdir)
     return heads[0] if heads else None
 
 
@@ -61,7 +72,10 @@ def db_status():
         raise SystemExit(1)
 
     # Get all feature migration dirs for filesystem cross-check
-    dirs = MigrationManager.get_all_feature_migration_dirs()
+    try:
+        dirs = MigrationManager.get_all_feature_migration_dirs()
+    except PYPROJECT_ERRORS as e:
+        raise pyproject_error(PathUtils.get_app_base_dir(), e)
 
     # Declared feature names (from pyproject.toml) — used to detect orphans
     declared_features = set(dirs.keys())
@@ -102,7 +116,9 @@ def db_status():
     for feat in sorted(all_features):
         db_rev = db_revisions.get(feat)
         mdir = dirs.get(feat)
-        fs_head = _get_filesystem_head(mdir) if mdir else None
+        fs_heads = _get_filesystem_heads(mdir) if mdir else []
+        # With two heads the database may sit on either of them.
+        fs_head = db_rev if db_rev in fs_heads else (fs_heads[0] if fs_heads else None)
 
         # Cut to the column, not to 12: a hex revision is 12 characters but a
         # named one is not, and "auth0002_role" showed as "auth0002_rol".

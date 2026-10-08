@@ -229,6 +229,127 @@ class TestDbMigrateGenerationFailure:
         assert "No migrations directory" in result.output
         assert "Traceback" not in result.output
 
+    def test_generation_sys_exit_does_not_abort_other_features(
+        self, tmp_path, monkeypatch
+    ):
+        """flask_migrate turns alembic's CommandError into sys.exit(1). One
+        failing feature is reported and the next one is still generated."""
+        import logging
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        monkeypatch.delenv("SPLENT_DEBUG", raising=False)
+        dirs = {
+            "splent_feature_a": _make_versions_dir(tmp_path, "splent_feature_a"),
+            "splent_feature_b": _make_versions_dir(tmp_path, "splent_feature_b"),
+        }
+        visited = []
+
+        def fake_migrate(directory=None, message=None):
+            visited.append(message)
+            if message == "splent_feature_a":
+                logging.getLogger("flask_migrate").error(
+                    "Error: Target database is not up to date."
+                )
+                raise SystemExit(1)
+            _write_migration(
+                os.path.join(directory, "versions"), "0001_b.py", empty=False
+            )
+
+        with (
+            patch(
+                "splent_cli.commands.database.db_migrate."
+                "MigrationManager.get_all_feature_migration_dirs",
+                return_value=dirs,
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.get_features_from_pyproject",
+                return_value=[],
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.alembic_migrate",
+                side_effect=fake_migrate,
+            ),
+            patch("splent_cli.commands.database.db_migrate._format_migration"),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_migrate, [])
+
+        assert visited == ["splent_feature_a", "splent_feature_b"]
+        assert (
+            "❌ splent_feature_a: migration generation failed "
+            "(Error: Target database is not up to date.)" in result.output
+        )
+        assert "splent_feature_b: new migration generated" in result.output
+        assert result.exit_code == 1
+        assert "Migration generation failed for: splent_feature_a" in result.stderr
+        assert "Traceback" not in result.output + result.stderr
+
+    def test_silent_sys_exit_still_says_something(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        monkeypatch.delenv("SPLENT_DEBUG", raising=False)
+        mdir = _make_versions_dir(tmp_path, "auth")
+        with (
+            patch(
+                "splent_cli.commands.database.db_migrate."
+                "MigrationManager.get_feature_migration_dir",
+                return_value=mdir,
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.get_features_from_pyproject",
+                return_value=[],
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate.alembic_revision",
+                side_effect=SystemExit(1),
+            ),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_migrate, ["auth", "--empty"])
+
+        assert result.exit_code == 1
+        assert "alembic exited without reporting an error" in result.output
+        assert "up to date" not in result.output
+
+    def test_malformed_pyproject_is_one_clean_line(self, tmp_path, monkeypatch):
+        from splent_framework.managers.feature_loader import FeatureError
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        with (
+            patch(
+                "splent_cli.commands.database.db_migrate.get_features_from_pyproject",
+                return_value=[],
+            ),
+            patch(
+                "splent_cli.commands.database.db_migrate."
+                "MigrationManager.get_all_feature_migration_dirs",
+                side_effect=FeatureError("Failed to parse features: bad list"),
+            ),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_migrate, [])
+
+        combined = result.output + result.stderr
+        assert result.exit_code == 1
+        assert "Cannot read the features of" in combined
+        assert "pyproject.toml" in combined
+        assert "bad list" in combined
+        assert "Traceback" not in combined
+
+    def test_conflicting_versions_are_one_clean_line(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        with patch(
+            "splent_cli.commands.database.db_migrate.get_features_from_pyproject",
+            side_effect=ValueError("splent_feature_auth declared twice"),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_migrate, ["auth"])
+
+        combined = result.output + result.stderr
+        assert result.exit_code == 1
+        assert "Cannot read the features of" in combined
+        assert "declared twice" in combined
+        assert "Traceback" not in combined
+
     def test_no_product_selected_aborts(self, tmp_path, monkeypatch):
         """db:migrate requires a selected product (SPLENT_APP)."""
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
@@ -389,6 +510,47 @@ class TestDbUpgradeFailure:
         assert "No migrations directory" in result.output
         assert "Traceback" not in result.output
 
+    def test_malformed_pyproject_is_one_clean_line(self, tmp_path, monkeypatch):
+        from splent_framework.managers.feature_loader import FeatureError
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        with (
+            patch(
+                "splent_cli.commands.database.db_upgrade.get_features_from_pyproject",
+                return_value=[],
+            ),
+            patch(
+                "splent_cli.commands.database.db_upgrade."
+                "MigrationManager.get_all_feature_migration_dirs",
+                side_effect=FeatureError("Failed to parse features: Invalid TOML"),
+            ),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_upgrade, [])
+
+        combined = result.output + result.stderr
+        assert result.exit_code == 1
+        assert "Cannot read the features of" in combined
+        assert "pyproject.toml" in combined
+        assert "Invalid TOML" in combined
+        assert "Traceback" not in combined
+
+    def test_invalid_toml_in_declared_list_is_one_clean_line(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setenv("SPLENT_APP", "test_app")
+        with patch(
+            "splent_cli.commands.database.db_upgrade.get_features_from_pyproject",
+            side_effect=RuntimeError("Invalid TOML in pyproject.toml"),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(db_upgrade, ["auth"])
+
+        combined = result.output + result.stderr
+        assert result.exit_code == 1
+        assert "Cannot read the features of" in combined
+        assert "Traceback" not in combined
+
     def test_no_product_selected_aborts(self, tmp_path, monkeypatch):
         """db:upgrade requires a selected product (SPLENT_APP)."""
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
@@ -469,7 +631,8 @@ class TestDbUpgradeOutOfSync:
         )
 
         assert "splent feature:unlock splent_feature_auth" in result.output
-        assert "splent db:rollback splent_feature_auth --steps 999" in result.output
+        assert "splent db:rollback splent_feature_auth --to-base" in result.output
+        assert "--steps 999" not in result.output
         assert "splent db:reset" in result.output
 
     def test_locate_revision_error_is_explained_too(self, tmp_path, monkeypatch):

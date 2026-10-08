@@ -9,10 +9,67 @@ from flask_migrate import upgrade as alembic_upgrade
 
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
-from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
+from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
+from splent_cli.utils.lifecycle import (
+    _ships_migrations,
+    advance_state,
+    resolve_feature_key_from_entry,
+)
+from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.utils.feature_utils import get_features_from_pyproject
 from splent_framework.utils.path_utils import PathUtils
+
+
+def pyproject_error(product_path: str, error: Exception) -> click.ClickException:
+    """One clean line naming the product pyproject that could not be read."""
+    pyproject = os.path.join(product_path, "pyproject.toml")
+    return click.ClickException(f"Cannot read the features of {pyproject}: {error}")
+
+
+def normalize_feature_arg(feature: str, declared) -> str:
+    """Reduce a FEATURE argument to the package name it stands for.
+
+    Accepts the pyproject forms ('splent-io/splent_feature_notes@v1.2.0',
+    'splent_feature_notes@v1.2.0'), the package name and the short name
+    ('notes'). A declared package matching exactly wins; otherwise the name
+    gets the splent_feature_ prefix, so an undeclared feature (an orphan in
+    the database) is still named the way splent_migrations names it.
+    """
+    _, _, name, _ = resolve_feature_key_from_entry(feature)
+    declared_names = {resolve_feature_key_from_entry(e)[2] for e in declared or []}
+    prefixed = get_normalize_feature_name_in_splent_format(name)
+    for candidate in (name, prefixed):
+        if candidate in declared_names:
+            return candidate
+    return prefixed
+
+
+def _mark_without_migrations(
+    names, entry_lookup: dict, product_path: str, product_name: str
+) -> None:
+    """Move declared features that ship no migrations to 'migrated'.
+
+    There is nothing for them to apply, so once db:upgrade has run they are
+    as migrated as the rest. Only a feature whose product link exists and has
+    no migrations/ directory counts: one not linked yet is left alone.
+    """
+    for name in names:
+        info = entry_lookup.get(name)
+        if not info:
+            continue
+        key, ns, _, version = info
+        if _ships_migrations(product_path, ns, name, version):
+            continue
+        advance_state(
+            product_path,
+            product_name,
+            key,
+            to="migrated",
+            namespace=ns,
+            name=name,
+            version=version,
+        )
 
 
 def _resolve_product():
@@ -22,8 +79,18 @@ def _resolve_product():
     return product_path, product
 
 
-# Alembic revision ids as declared at the top of every migration script.
-_REVISION_RE = re.compile(r"^revision(?::\s*str)?\s*=\s*['\"]([^'\"]+)['\"]", re.M)
+# Alembic revision ids as declared at the top of every migration script, with
+# or without a type annotation ("revision = 'x'", "revision: str = 'x'").
+# db:status reads the same headers through these.
+_REVISION_RE = re.compile(r"^revision(?:\s*:[^=\n]*)?\s*=\s*['\"]([^'\"]+)['\"]", re.M)
+# The right-hand side of down_revision: None, one id, or a tuple of ids (merge).
+_DOWN_REVISION_RE = re.compile(r"^down_revision(?:\s*:[^=\n]*)?\s*=\s*(.*)$", re.M)
+_QUOTED_ID_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+
+# What reading the product's feature list can raise: FeatureError from the
+# framework, RuntimeError for invalid TOML, ValueError for a feature list that
+# is not a list or one package declared with two versions.
+PYPROJECT_ERRORS = (FeatureError, RuntimeError, ValueError)
 
 # The error alembic raises when the database points at a script it cannot find.
 _MISSING_REVISION_RE = re.compile(r"[Cc]an't locate revision identified by '([^']+)'")
@@ -57,6 +124,12 @@ def _collect_alembic_errors():
     finally:
         for target in loggers:
             target.removeHandler(collector)
+
+
+def down_revisions(script: str) -> list[str]:
+    """The revision ids a migration script's down_revision points at."""
+    match = _DOWN_REVISION_RE.search(script)
+    return _QUOTED_ID_RE.findall(match.group(1)) if match else []
 
 
 def _script_revisions(migrations_dir: str) -> set[str]:
@@ -97,7 +170,7 @@ def _out_of_sync_message(feature: str, db_revision: str, known: set[str]) -> str
         f"     Ways out\n"
         f"       - splent feature:unlock {feature}, to go back to the editable "
         f"version that produced that revision\n"
-        f"       - splent db:rollback {feature} --steps 999, to undo its "
+        f"       - splent db:rollback {feature} --to-base, to undo its "
         f"migrations while the code that created them is still installed\n"
         f"       - splent db:reset, to wipe the development database and migrate "
         f"again from scratch"
@@ -138,10 +211,37 @@ def _diagnose_upgrade_failure(
 def db_upgrade(feature):
     app = current_app
 
+    product_path, product_name = _resolve_product()
+    try:
+        declared = get_features_from_pyproject() or []
+        if not feature:
+            dirs = MigrationManager.get_all_feature_migration_dirs()
+    except PYPROJECT_ERRORS as e:
+        raise pyproject_error(product_path, e)
+
+    # Build entry→key lookup for manifest updates
+    entry_lookup = {}
+    for entry in declared:
+        key, ns, name, version = resolve_feature_key_from_entry(entry)
+        entry_lookup[name] = (key, ns, name, version)
+
     if feature:
+        feature = normalize_feature_arg(feature, declared)
         dirs = {}
         mdir = MigrationManager.get_feature_migration_dir(feature)
         if not mdir:
+            info = entry_lookup.get(feature)
+            if info and not _ships_migrations(product_path, info[1], feature, info[3]):
+                click.echo(
+                    click.style(
+                        f"  {feature} has no migrations, nothing to apply.",
+                        fg="yellow",
+                    )
+                )
+                _mark_without_migrations(
+                    [feature], entry_lookup, product_path, product_name
+                )
+                return
             click.echo(
                 click.style(
                     f"❌ No migrations directory found for '{feature}'.", fg="red"
@@ -150,19 +250,18 @@ def db_upgrade(feature):
             raise SystemExit(1)
         dirs[feature] = mdir
     else:
-        dirs = MigrationManager.get_all_feature_migration_dirs()
+        # Declared features without migrations have nothing to apply.
+        _mark_without_migrations(
+            [name for name in entry_lookup if name not in dirs],
+            entry_lookup,
+            product_path,
+            product_name,
+        )
         if not dirs:
             click.echo(
                 click.style("⚠️  No feature migrations directories found.", fg="yellow")
             )
             return
-
-    # Build entry→key lookup for manifest updates
-    product_path, product_name = _resolve_product()
-    entry_lookup = {}
-    for entry in get_features_from_pyproject() or []:
-        key, ns, name, version = resolve_feature_key_from_entry(entry)
-        entry_lookup[name] = (key, ns, name, version)
 
     # Suppress Alembic's verbose INFO output
     logging.getLogger("alembic").setLevel(logging.WARNING)

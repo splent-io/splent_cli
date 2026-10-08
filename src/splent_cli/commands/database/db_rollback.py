@@ -4,6 +4,13 @@ import click
 from flask import current_app
 from flask_migrate import downgrade as alembic_downgrade
 
+from splent_cli.commands.database.db_migrate import _is_pinned
+from splent_cli.commands.database.db_upgrade import (
+    PYPROJECT_ERRORS,
+    _collect_alembic_errors,
+    normalize_feature_arg,
+    pyproject_error,
+)
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
@@ -58,6 +65,35 @@ def _find_dependents(feature: str, product_dir: str) -> list[str]:
         return []
 
 
+def _target_is_pinned(product_path: str, feature: str, declared) -> bool:
+    """Whether the declared entry for *feature* is a pinned snapshot."""
+    for entry in declared:
+        key, _, name, version = resolve_feature_key_from_entry(entry)
+        if name == feature:
+            return _is_pinned(product_path, key, version)
+    return False
+
+
+class _DowngradeFailed(RuntimeError):
+    """alembic stopped a downgrade; the message is what it logged."""
+
+
+def _downgrade(directory: str, revision: str) -> None:
+    """Run alembic's downgrade, turning flask_migrate's sys.exit into an error.
+
+    flask_migrate logs alembic's CommandError and calls sys.exit(1), which an
+    ``except Exception`` never sees. Raising instead lets the caller report
+    the partial state of a cascade.
+    """
+    with _collect_alembic_errors() as logged:
+        try:
+            alembic_downgrade(directory=directory, revision=revision)
+        except SystemExit:
+            raise _DowngradeFailed(
+                "; ".join(logged) or "alembic exited without reporting an error"
+            ) from None
+
+
 @requires_db
 @click.command(
     "db:rollback",
@@ -67,17 +103,34 @@ def _find_dependents(feature: str, product_dir: str) -> list[str]:
 @click.option(
     "--steps", default=1, show_default=True, help="Number of migrations to roll back."
 )
+@click.option(
+    "--to-base",
+    is_flag=True,
+    help="Roll back every migration of the feature (and of its dependents "
+    "with --cascade). Use instead of --steps.",
+)
 @click.option("--cascade", is_flag=True, help="Also rollback dependent features.")
 @context.requires_product
 @context.refuses_production
-def db_rollback(feature, steps, cascade):
+def db_rollback(feature, steps, to_base, cascade):
     app = current_app
     product_path = PathUtils.get_app_base_dir()
     product_name = os.getenv("SPLENT_APP", "")
 
-    # Verify feature exists in the product
-    declared = [e for e in (get_features_from_pyproject() or [])]
-    feature_found = any(feature in e for e in declared)
+    if to_base:
+        source = click.get_current_context().get_parameter_source("steps")
+        if source == click.core.ParameterSource.COMMANDLINE:
+            raise click.UsageError("Use either --steps or --to-base, not both.")
+    revision_target = "base" if to_base else f"-{steps}"
+
+    # Verify feature exists in the product, by exact package name.
+    try:
+        declared = list(get_features_from_pyproject() or [])
+    except PYPROJECT_ERRORS as e:
+        raise pyproject_error(product_path, e)
+    feature = normalize_feature_arg(feature, declared)
+    declared_names = {resolve_feature_key_from_entry(e)[2] for e in declared}
+    feature_found = feature in declared_names
 
     mdir = MigrationManager.get_feature_migration_dir(feature)
 
@@ -115,6 +168,9 @@ def db_rollback(feature, steps, cascade):
         )
         return
 
+    # Dependents already rolled back, for the partial-state report.
+    rolled_back: list[str] = []
+
     # Check for dependent features
     dependents = _find_dependents(feature, product_path)
     # Filter to only those with applied migrations
@@ -146,7 +202,6 @@ def db_rollback(feature, steps, cascade):
         # NOTE: there is no cross-feature transaction — if a later dependent
         # fails, earlier ones have already been rolled back. Track progress so
         # the failure message can tell the user the partial state to recover.
-        rolled_back: list[str] = []
         for dep in reversed(migrated_dependents):
             dep_mdir = MigrationManager.get_feature_migration_dir(dep)
             if dep_mdir:
@@ -154,7 +209,7 @@ def db_rollback(feature, steps, cascade):
                     click.style(f"  ⬇️  Rolling back {dep} (dependent)...", fg="cyan")
                 )
                 try:
-                    alembic_downgrade(directory=dep_mdir, revision=f"-{steps}")
+                    _downgrade(dep_mdir, revision_target)
                     dep_rev = MigrationManager.get_current_feature_revision(
                         dep, app.extensions["migrate"].db.engine
                     )
@@ -189,19 +244,18 @@ def db_rollback(feature, steps, cascade):
                             fg="yellow",
                         )
                         click.secho(
-                            "     To recover, re-apply migrations with "
-                            "'splent db:migrate' for those features, "
-                            "or fix the error above and re-run db:rollback.",
+                            "     To recover, re-apply their migrations with "
+                            + ", ".join(f"'splent db:upgrade {d}'" for d in rolled_back)
+                            + ", or fix the error above and re-run db:rollback.",
                             fg="yellow",
                         )
                     raise SystemExit(1)
 
     # Rollback the target feature
-    click.echo(
-        click.style(f"  ⬇️  Rolling back {steps} step(s) for {feature}...", fg="cyan")
-    )
+    what = "to base" if to_base else f"{steps} step(s)"
+    click.echo(click.style(f"  ⬇️  Rolling back {feature} {what}...", fg="cyan"))
     try:
-        alembic_downgrade(directory=mdir, revision=f"-{steps}")
+        _downgrade(mdir, revision_target)
         revision = MigrationManager.get_current_feature_revision(
             feature, app.extensions["migrate"].db.engine
         )
@@ -224,7 +278,7 @@ def db_rollback(feature, steps, cascade):
                 break
     except Exception as e:
         click.secho(f"  ❌ {feature}: {e}", fg="red")
-        if migrated_dependents:
+        if rolled_back:
             click.secho(
                 "  ⚠️  Partial rollback: dependent feature(s) were already "
                 "rolled back but '" + feature + "' failed.",
@@ -232,14 +286,23 @@ def db_rollback(feature, steps, cascade):
             )
             click.secho(
                 "     The product is in a mixed state. Fix the error above and "
-                "re-run db:rollback, or re-apply migrations with 'splent "
-                "db:migrate' to restore the rolled-back dependents.",
+                "re-run db:rollback, or restore the rolled-back dependents with "
+                + ", ".join(f"'splent db:upgrade {d}'" for d in rolled_back)
+                + ".",
                 fg="yellow",
             )
         raise SystemExit(1)
 
-    # Offer to delete migration files if fully rolled back to base
-    if revision is None:
+    # Offer to delete migration files if fully rolled back to base. A pinned
+    # feature's migrations live in the shared cache snapshot every product
+    # pinning that version reads, so they are never offered for deletion.
+    if revision is None and _target_is_pinned(product_path, feature, declared):
+        click.secho(
+            f"  {feature} is pinned (read-only), so its migration files stay. "
+            f"Run 'splent feature:unlock {feature}' to edit them.",
+            dim=True,
+        )
+    elif revision is None:
         versions_dir = os.path.join(mdir, "versions")
         if os.path.isdir(versions_dir):
             migration_files = [

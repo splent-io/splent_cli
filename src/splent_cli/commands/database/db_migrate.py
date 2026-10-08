@@ -6,6 +6,12 @@ import click
 from flask_migrate import migrate as alembic_migrate
 from flask_migrate import revision as alembic_revision
 
+from splent_cli.commands.database.db_upgrade import (
+    PYPROJECT_ERRORS,
+    _collect_alembic_errors,
+    normalize_feature_arg,
+    pyproject_error,
+)
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
@@ -122,7 +128,16 @@ def db_migrate(feature, message, empty):
         click.echo(click.style("❌ --empty requires a FEATURE argument.", fg="red"))
         raise SystemExit(1)
 
+    product_path = PathUtils.get_app_base_dir()
+    try:
+        declared = get_features_from_pyproject() or []
+        if not feature:
+            dirs = MigrationManager.get_all_feature_migration_dirs()
+    except PYPROJECT_ERRORS as e:
+        raise pyproject_error(product_path, e)
+
     if feature:
+        feature = normalize_feature_arg(feature, declared)
         dirs = {}
         mdir = MigrationManager.get_feature_migration_dir(feature)
         if not mdir:
@@ -133,21 +148,19 @@ def db_migrate(feature, message, empty):
             )
             raise SystemExit(1)
         dirs[feature] = mdir
-    else:
-        dirs = MigrationManager.get_all_feature_migration_dirs()
-        if not dirs:
-            click.echo(
-                click.style("⚠️  No feature migrations directories found.", fg="yellow")
-            )
-            return
+    elif not dirs:
+        click.echo(
+            click.style("⚠️  No feature migrations directories found.", fg="yellow")
+        )
+        return
 
     # Build entry→key lookup for manifest updates
-    product_path = PathUtils.get_app_base_dir()
     entry_lookup = {}
-    for entry in get_features_from_pyproject() or []:
+    for entry in declared:
         key, ns, name, version = resolve_feature_key_from_entry(entry)
         entry_lookup[name] = (key, ns, name, version)
 
+    failed: list[str] = []
     for feat, mdir in dirs.items():
         # A pinned (read-only) feature is skipped, not refused: generating
         # migrations for every feature at once must not stop on it.
@@ -175,10 +188,18 @@ def db_migrate(feature, message, empty):
 
         gen_error = None
         try:
-            if empty:
-                alembic_revision(directory=mdir, message=message or feat)
-            else:
-                alembic_migrate(directory=mdir, message=message or feat)
+            with _collect_alembic_errors() as logged:
+                try:
+                    if empty:
+                        alembic_revision(directory=mdir, message=message or feat)
+                    else:
+                        alembic_migrate(directory=mdir, message=message or feat)
+                except SystemExit:
+                    # flask_migrate logs alembic's CommandError and calls
+                    # sys.exit(1): keep the message and go on with the rest.
+                    gen_error = (
+                        "; ".join(logged) or "alembic exited without reporting an error"
+                    )
         except Exception as e:
             gen_error = e
         finally:
@@ -188,13 +209,14 @@ def db_migrate(feature, message, empty):
         # migration actually failed to generate. Show a one-line error (full
         # detail only under SPLENT_DEBUG).
         if gen_error is not None:
+            failed.append(feat)
             click.echo(
                 click.style(
                     f"  ❌ {feat}: migration generation failed ({gen_error})",
                     fg="red",
                 )
             )
-            if os.getenv("SPLENT_DEBUG"):
+            if os.getenv("SPLENT_DEBUG") and isinstance(gen_error, Exception):
                 import traceback
 
                 click.echo(
@@ -250,6 +272,11 @@ def db_migrate(feature, message, empty):
                 )
         else:
             click.echo(click.style(f"  ✔ {feat}: up to date", fg="green"))
+
+    if failed:
+        raise click.ClickException(
+            "Migration generation failed for: " + ", ".join(failed)
+        )
 
 
 cli_command = db_migrate
