@@ -48,6 +48,19 @@ constraints
 """
 
 
+def assert_uvl_parses(path) -> set[str]:
+    """Parse *path* with the real UVL parser and return its feature names.
+
+    The commands also check their result with _parse_uvl_packages, so a test
+    using that same regex cannot see a model the parser rejects.
+    """
+    pytest.importorskip("flamapy")
+    from splent_cli.commands.uvl.uvl_utils import list_all_features_from_uvl
+
+    names, _ = list_all_features_from_uvl(str(path))
+    return set(names)
+
+
 def _make_uvl(workspace, text, spl_name=SPL):
     """Write a UVL file at the location _resolve_spl expects and return its path."""
     copy = make_spl_working_copy(workspace, spl_name, text)
@@ -94,6 +107,7 @@ class TestAddFeatureBackupAndValidate:
         # Original features survive the edit.
         assert "splent_feature_auth" in set(written.values())
         assert "splent_feature_notes" in set(written.values())
+        assert {"auth", "notes", "tags"} <= assert_uvl_parses(uvl_path)
 
         # A backup of the original content was created during the write.
         bak = uvl_path.with_name(uvl_path.name + ".bak")
@@ -178,10 +192,54 @@ features
         text = uvl_path.read_text()
         assert "constraints" in text.splitlines()
         assert "tags => auth" in text
-        # The original file was backed up before the edit.
         assert "Traceback" not in result.output
-        # The edit changed the file; the original content is preserved in it.
         assert uvl_path.read_bytes() != before
+        assert "tags" in assert_uvl_parses(uvl_path)
+        # The original file was backed up before the edit.
+        bak = uvl_path.with_name(uvl_path.name + ".bak")
+        assert bak.read_bytes() == before
+
+    def test_add_feature_rejects_invalid_identifier(self, workspace, runner):
+        """A short name UVL cannot read is refused before anything is written."""
+        uvl_path = _make_uvl(workspace, WELL_FORMED_UVL)
+        before = uvl_path.read_bytes()
+        _make_feature(workspace, "splent_feature_two-words")
+
+        result = runner.invoke(
+            spl_add_feature, [SPL, "splent_feature_two-words"], input="y\n"
+        )
+
+        assert result.exit_code == 1
+        assert "'two-words' is not a valid UVL feature name" in result.output
+        assert "Traceback" not in result.output
+        assert uvl_path.read_bytes() == before
+        assert not uvl_path.with_name(uvl_path.name + ".bak").exists()
+
+    def test_a_result_the_parser_rejects_is_restored(
+        self, workspace, runner, monkeypatch
+    ):
+        """The regex check alone accepted models flamapy rejects."""
+        import click
+
+        import splent_cli.commands.spl.spl_add_feature as mod
+
+        uvl_path = _make_uvl(workspace, WELL_FORMED_UVL)
+        before = uvl_path.read_bytes()
+        _make_feature(workspace, "splent_feature_tags")
+
+        def _rejects(path):
+            raise click.ClickException("Parsing failed due to syntax errors")
+
+        monkeypatch.setattr(mod, "_parsed_features", _rejects)
+
+        result = runner.invoke(
+            spl_add_feature, [SPL, "splent_feature_tags"], input="y\n"
+        )
+
+        assert result.exit_code == 1
+        assert "Parsing failed due to syntax errors" in result.output
+        assert "restored" in result.output
+        assert uvl_path.read_bytes() == before
 
 
 class TestAddFeatureLandsInAnOptionalGroup:
@@ -217,6 +275,7 @@ constraints
         # Right after redis, inside the optional group, before the mandatory one.
         assert "splent_feature_redis" in lines[tags - 1]
         assert lines[tags + 1] == "\t\tmandatory"
+        assert "tags" in assert_uvl_parses(uvl_path)
 
     def test_a_model_without_optional_group_gets_one(self, workspace, runner):
         only_mandatory = """\
@@ -279,6 +338,7 @@ class TestWriteConstraintsHardening:
         assert "notes => extra" in constraints
         # The pre-existing constraint is preserved.
         assert "notes => auth" in constraints
+        assert_uvl_parses(uvl_path)
         # Backup removed on success.
         assert not uvl_path.with_name(uvl_path.name + ".bak").exists()
 
@@ -362,3 +422,51 @@ class TestAddConstraintsCommand:
         _, constraints, _ = _parse_uvl(str(uvl_path))
         assert "auth => notes" in constraints
         assert "notes => auth" in constraints  # pre-existing preserved
+        assert_uvl_parses(uvl_path)
+
+    def test_add_constraints_creates_the_section_when_missing(self, workspace, runner):
+        """spl:create plus spl:add-feature with no dependencies leaves a model
+        with no constraints section, and the first constraint used to fail
+        validation and be rolled back every time."""
+        no_section = """\
+features
+\tSamplePlatform
+\t\toptional
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+\t\t\tnotes {org 'splent-io', package 'splent_feature_notes'}
+"""
+        uvl_path = _make_uvl(workspace, no_section)
+        _make_feature(
+            workspace,
+            "splent_feature_notes",
+            py_src="from splent_io.splent_feature_auth import models\n",
+        )
+        _make_feature(workspace, "splent_feature_auth")
+
+        result = runner.invoke(spl_fix, [SPL], input="add\ny\n")
+
+        assert result.exit_code == 0, result.output
+        assert "UVL updated" in result.output
+        lines = uvl_path.read_text().splitlines()
+        assert lines[-2:] == ["constraints", "\tnotes => auth"]
+        _, constraints, _ = _parse_uvl(str(uvl_path))
+        assert constraints == ["notes => auth"]
+        assert_uvl_parses(uvl_path)
+
+    def test_an_arrow_in_the_features_block_is_not_an_insertion_point(self, workspace):
+        """Only lines after the constraints header can anchor the insertion."""
+        text = """\
+features
+\tSamplePlatform
+\t\toptional
+\t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
+\t\t\t// notes => auth comes later
+\t\t\tnotes {org 'splent-io', package 'splent_feature_notes'}
+"""
+        uvl_path = _make_uvl(workspace, text)
+
+        _write_constraints(str(uvl_path), text, ["notes => auth"])
+
+        lines = uvl_path.read_text().splitlines()
+        assert lines[-2:] == ["constraints", "\tnotes => auth"]
+        assert {"auth", "notes"} <= assert_uvl_parses(uvl_path)

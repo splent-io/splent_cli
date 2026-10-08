@@ -25,6 +25,28 @@ def _parse_uvl_packages(uvl_path: str) -> dict[str, str]:
     return result
 
 
+#: What UVL accepts as a feature name, and so what a short name must be.
+UVL_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _parsed_features(uvl_path: str) -> set[str] | None:
+    """Feature names the real UVL parser reads from *uvl_path*.
+
+    None when flamapy is not installed, and the callers then fall back to the
+    regex check. Raises click.ClickException when the file does not parse.
+    The regex in _parse_uvl_packages only finds declarations, so it accepts a
+    model the parser rejects, which is what every product derivation runs.
+    """
+    try:
+        import flamapy  # noqa: F401
+    except ImportError:
+        return None
+    from splent_cli.commands.uvl.uvl_utils import list_all_features_from_uvl
+
+    names, _ = list_all_features_from_uvl(uvl_path)
+    return set(names)
+
+
 def _build_table_to_feature(
     workspace: str, package_map: dict[str, str]
 ) -> dict[str, str]:
@@ -173,6 +195,18 @@ def spl_add_feature(spl_name, feature_package, org):
     if short_name.startswith("splent_feature_"):
         short_name = short_name[len("splent_feature_") :]
 
+    # The short name becomes the feature's name in the model, and UVL reads
+    # nothing else. A hyphen used to land in the file, pass the regex check
+    # below and leave a model that no product could derive from.
+    if not UVL_IDENTIFIER.fullmatch(short_name):
+        click.secho(
+            f"  '{short_name}' is not a valid UVL feature name. Use letters, "
+            "digits and underscores, starting with a letter or underscore, "
+            "in the part of the package after splent_feature_.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     # Check if already declared
     if feature_package in all_packages:
         click.secho(
@@ -281,13 +315,17 @@ def spl_add_feature(spl_name, feature_package, org):
     # silently corrupted model behind.
     try:
         written_packages = _parse_uvl_packages(uvl_path)
+        parsed = _parsed_features(uvl_path)
     except Exception as exc:  # noqa: BLE001 - re-read should not normally fail
-        written_packages = {}
+        written_packages, parsed = {}, None
         parse_error = exc
     else:
         parse_error = None
 
-    if parse_error is not None or feature_package not in set(written_packages.values()):
+    landed = feature_package in set(written_packages.values()) and (
+        parsed is None or short_name in parsed
+    )
+    if parse_error is not None or not landed:
         if bak is not None:
             atomic_write(uvl_path, bak.read_text(encoding="utf-8"))
         detail = (

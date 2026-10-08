@@ -1,8 +1,30 @@
 import os
+import re
 
 import click
 
 from splent_cli.services import context, spl_store
+
+#: The name is the directory, the metadata.toml value and the model's root
+#: feature, so it has to be all three. Same rule as product:create.
+SPL_NAME_RE = re.compile(r"[a-z_][a-z0-9_]*")
+
+#: Words UVL reads as structure, never as a feature name.
+UVL_KEYWORDS = {
+    "namespace",
+    "features",
+    "imports",
+    "include",
+    "constraints",
+    "as",
+    "mandatory",
+    "optional",
+    "alternative",
+    "or",
+    "cardinality",
+    "true",
+    "false",
+}
 
 
 @click.command(
@@ -22,12 +44,33 @@ def spl_create(name):
     A brand new model has no DOI. Everything keeps working without one, and
     spl:publish fills it in the first time you push the model out.
     """
+    if not SPL_NAME_RE.fullmatch(name) or name in UVL_KEYWORDS:
+        click.secho(
+            f"  '{name}' is not a valid SPL name. Use lowercase letters, digits "
+            "and underscores, starting with a letter or underscore, for "
+            "example cms_spl.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     workspace = str(context.workspace())
     spl_dir = spl_store.working_copy_candidates(workspace, name)[0]
 
     existing = spl_store.working_copy(workspace, name)
     if existing is not None:
         click.secho(f"  SPL '{name}' already exists at {existing}", fg="red")
+        raise SystemExit(1)
+
+    # A working copy wins over the cache for every product of the line, so an
+    # empty one here would leave all of them with nothing but the root.
+    published = spl_store.read_pin(workspace, name).doi
+    if published:
+        click.secho(f"  SPL '{name}' is already published (DOI {published}).", fg="red")
+        click.echo(
+            "  To change it, download it and edit it in a working copy with "
+            f"splent spl:fetch {name} and then "
+            f"splent spl:add-feature {name} <feature>."
+        )
         raise SystemExit(1)
 
     os.makedirs(spl_dir, exist_ok=True)

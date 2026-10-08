@@ -1,8 +1,10 @@
+import difflib
 from collections import defaultdict, deque
 from pathlib import Path
 
 import click
 
+from splent_cli.commands.spl.spl_add_feature import _parse_uvl_packages
 from splent_cli.commands.spl.spl_utils import _resolve_spl
 from splent_cli.commands.uvl.uvl_utils import (
     list_all_features_from_uvl as _list_all_features_from_uvl,
@@ -49,6 +51,25 @@ def spl_deps(feature, spl_name, reverse):
     name, uvl_path = _resolve_spl(spl_name)
 
     universe, _ = _list_all_features_from_uvl(uvl_path)
+
+    # The model's name for it, also from the package. Without this check a
+    # typo or a package name printed "- (none)", which is also what a
+    # feature nothing depends on prints.
+    if feature not in universe:
+        by_package = {v: k for k, v in _parse_uvl_packages(uvl_path).items()}
+        short = feature.removeprefix("splent_feature_")
+        if by_package.get(feature) in universe:
+            feature = by_package[feature]
+        elif short in universe:
+            feature = short
+        else:
+            click.secho(f"  '{feature}' is not a feature of {name}.", fg="red")
+            close = difflib.get_close_matches(short, universe, n=3)
+            if close:
+                click.echo(f"  Did you mean {', '.join(close)}?")
+            else:
+                click.echo(f"  List them with: splent spl:features {name}")
+            raise SystemExit(1)
 
     uvl_text = Path(uvl_path).read_text(encoding="utf-8", errors="replace")
     pairs = _extract_implications_from_uvl_text(uvl_text)

@@ -5,6 +5,7 @@ that only exists there is copied to splent_spl_<name>/ first, the edit goes
 to the copy, and the cache is left exactly as it was downloaded.
 """
 
+import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.spl.spl_add_feature import spl_add_feature
@@ -31,6 +32,15 @@ concept_doi = "10.5281/zenodo.18873371"
 version = "v4"
 file = "sample_splent_spl.uvl"
 """
+
+
+def assert_uvl_parses(path) -> set[str]:
+    """Parse *path* with the real UVL parser, not the regex the commands use."""
+    pytest.importorskip("flamapy")
+    from splent_cli.commands.uvl.uvl_utils import list_all_features_from_uvl
+
+    names, _ = list_all_features_from_uvl(str(path))
+    return set(names)
 
 
 def _cached(workspace):
@@ -67,6 +77,7 @@ def test_add_feature_creates_the_working_copy_and_leaves_the_cache(workspace):
     copy = workspace / "splent_spl_sample_splent" / f"{SPL}.uvl"
     assert copy.is_file()
     assert "package 'splent_feature_notes'" in copy.read_text()
+    assert "notes" in assert_uvl_parses(copy)
     assert (copy.parent / "metadata.toml").read_text() == META
     assert "came from the cache" in result.output
     assert "splent_spl_sample_splent/" in result.output
@@ -103,6 +114,8 @@ def test_remove_feature_goes_to_the_working_copy_too(workspace):
     assert cached.read_text() == UVL
     copy = workspace / "splent_spl_sample_splent" / f"{SPL}.uvl"
     assert "profile" not in copy.read_text()
+    assert assert_uvl_parses(copy) == {"SamplePlatform", "auth"}
+    assert copy.with_name(copy.name + ".bak").read_text() == UVL
 
 
 def test_working_copy_and_fetched_cache_go_to_the_workspace_owner(

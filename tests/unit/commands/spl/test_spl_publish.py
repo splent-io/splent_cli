@@ -238,9 +238,11 @@ class TestPreconditions:
     def test_missing_local_uvl_names_every_place_it_looked(
         self, workspace, runner, net, logged_in
     ):
-        spl_dir = _make_spl(workspace)
-        (spl_dir / f"{SPL}.uvl").unlink()
+        """With no working copy at all, both homes are named.
 
+        A working copy without the model is test_u25_publish.py's case: the
+        cache is never published while a working copy exists.
+        """
         result = runner.invoke(spl_publish, [SPL])
 
         assert result.exit_code == 1

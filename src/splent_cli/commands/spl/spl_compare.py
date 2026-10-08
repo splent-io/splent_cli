@@ -2,8 +2,9 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
-    load_product_features,
+    load_product_pyproject,
     parse_feature_entry,
+    read_all_feature_entries,
 )
 
 
@@ -13,7 +14,9 @@ def _load_feature_map(product_name: str) -> dict[tuple[str, str], str]:
     Features are keyed by (organisation, package) so that two features only
     match when BOTH the org/user and the package coincide. The version is
     ignored on purpose — a product on v1.2.0 and another on v1.3.0 of the same
-    feature still share that feature.
+    feature still share that feature. Every list counts (features,
+    features_dev and features_prod), since a feature only one environment
+    uses is still one the two products share.
     """
     product_dir = context.workspace() / product_name
     if not (product_dir / "pyproject.toml").is_file():
@@ -22,7 +25,7 @@ def _load_feature_map(product_name: str) -> dict[tuple[str, str], str]:
         )
 
     feature_map: dict[tuple[str, str], str] = {}
-    for entry in load_product_features(str(product_dir)):
+    for entry in read_all_feature_entries(load_product_pyproject(str(product_dir))):
         org, package, _version = parse_feature_entry(entry)
         feature_map[(org, package)] = f"{org}/{package}"
     return feature_map

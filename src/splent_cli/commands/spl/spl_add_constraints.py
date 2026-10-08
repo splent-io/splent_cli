@@ -10,6 +10,7 @@ import re
 import click
 
 from splent_cli.services import context
+from splent_cli.commands.spl.spl_add_feature import _parsed_features
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
@@ -123,10 +124,21 @@ def _write_constraints(
     """
     lines = raw_text.rstrip().splitlines()
 
-    # Find the last constraint line or the "constraints" header
-    insert_idx = len(lines)
-    for i in range(len(lines) - 1, -1, -1):
-        if "=>" in lines[i] or lines[i].strip() == "constraints":
+    # A model with no constraint yet has no section either (UVL rejects an
+    # empty one), so it is created here, as spl:add-feature does. Only lines
+    # after the header can anchor the insertion: an arrow anywhere else is a
+    # comment, and a constraint written there is not read as one.
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.strip() == "constraints"), None
+    )
+    if header_idx is None:
+        lines.append("constraints")
+        header_idx = len(lines) - 1
+
+    # After the last constraint line, or right after the header.
+    insert_idx = header_idx + 1
+    for i in range(len(lines) - 1, header_idx, -1):
+        if "=>" in lines[i]:
             insert_idx = i + 1
             break
 
@@ -148,9 +160,11 @@ def _write_constraints(
         ]
         if missing_after:
             raise click.ClickException(
-                "UVL validation failed after write — these constraints were not "
+                "UVL validation failed after write. These constraints were not "
                 f"found in the saved file: {', '.join(missing_after)}"
             )
+        # And the parser every derivation runs must still read the model.
+        _parsed_features(uvl_path)
     except BaseException:
         # Restore the original file from the backup so we never leave a
         # corrupted UVL behind.

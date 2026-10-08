@@ -44,10 +44,17 @@ def _candidate_paths(workspace: str, spl_name: str) -> list[str]:
     """Where a copy of the model may live, best first.
 
     The working copy at ``splent_spl_<name>/`` is what an author edits and is
-    therefore what gets published. The cache is second: republishing something
-    you only ever consumed is unusual but not wrong, and it is what lets a
-    machine that never authored the model still push a fix.
+    therefore what gets published. While one exists it is the only place
+    looked at: the cache may hold an older model, and publishing it would
+    record the new DOI in the working copy for bytes that are not in it.
+    Without a working copy the cache is used: republishing something you only
+    ever consumed is unusual but not wrong, and it is what lets a machine that
+    never authored the model still push a fix.
     """
+    copy = spl_store.working_copy(workspace, spl_name)
+    if copy is not None:
+        return [str(copy / spl_store.uvl_filename(spl_name))]
+
     pin = spl_store.read_pin(workspace, spl_name)
     paths = [
         str(d / spl_store.uvl_filename(spl_name))
@@ -260,6 +267,24 @@ def spl_publish(spl_name, registry_option, dry_run):
     uvl_path = _find_local_uvl(workspace, spl_name)
     metadata_path = _metadata_path(workspace, spl_name)
 
+    copy = spl_store.working_copy(workspace, spl_name)
+    if uvl_path is None and copy is not None:
+        expected = spl_store.uvl_filename(spl_name)
+        others = sorted(p.name for p in copy.glob("*.uvl"))
+        click.secho(f"  No {expected} in the working copy {copy}.", fg="red")
+        if others:
+            click.echo(f"     Found {', '.join(others)}.")
+            click.echo(
+                f"     Rename the model to {expected} to publish it. While a working "
+                "copy exists it is what gets published, never the cache."
+            )
+        else:
+            click.echo(
+                f"     Put the model there as {expected}. While a working copy "
+                "exists the cache is never published."
+            )
+        raise SystemExit(1)
+
     if uvl_path is None:
         click.secho(f"  No local UVL model for '{spl_name}'.", fg="red")
         click.echo("     Looked in:")
@@ -362,14 +387,47 @@ def spl_publish(spl_name, registry_option, dry_run):
         field("Checked", VERIFICATION_WORDING.get(verification, verification))
 
     if metadata_path and remote_file:
-        _update_metadata_uvl(
-            metadata_path,
-            doi=doi,
-            file=remote_file,
-            concept_doi=concept_doi,
-            version=version,
-        )
-        field("Recorded", metadata_path)
+        # The DOI is minted by now, so nothing here may end in a traceback
+        # that hides it: whatever fails, the DOI is printed with what to
+        # record by hand, and the run carries on.
+        try:
+            if os.path.isfile(metadata_path):
+                _update_metadata_uvl(
+                    metadata_path,
+                    doi=doi,
+                    file=remote_file,
+                    concept_doi=concept_doi,
+                    version=version,
+                )
+            else:
+                # A working copy cloned without one. Start it, rather than
+                # leave the DOI recorded nowhere.
+                spl_store.write_metadata(
+                    os.path.dirname(metadata_path),
+                    spl_store.SplPin(
+                        name=spl_name,
+                        doi=doi,
+                        file=remote_file,
+                        concept_doi=concept_doi or None,
+                        version=version or None,
+                    ),
+                )
+        except Exception as exc:  # noqa: BLE001 - the DOI must still be shown
+            detail = exc.message if isinstance(exc, click.ClickException) else exc
+            click.echo()
+            click.secho(
+                f"  The DOI could not be recorded in {metadata_path} ({detail}).",
+                fg="yellow",
+            )
+            click.echo("     Record it by hand under [spl.uvl] in that file.")
+            click.echo(f'       doi = "{doi}"')
+            click.echo(f'       file = "{remote_file}"')
+            if concept_doi:
+                click.echo(f'       concept_doi = "{concept_doi}"')
+            if version:
+                click.echo(f'       version = "{version}"')
+        else:
+            field("Recorded", metadata_path)
     elif remote_file:
         click.echo()
         click.secho(
@@ -385,7 +443,10 @@ def spl_publish(spl_name, registry_option, dry_run):
         click.echo("  Products pinning this model, none of them updated here:")
         for product, pinned in products:
             click.echo(f"    {product}  {pinned}")
-        click.echo("  Move one forward with: splent spl:pin " + spl_name)
+        click.echo(
+            "  Move one forward with: "
+            f"splent product:select <product> && splent spl:pin {spl_name}"
+        )
 
     # Same reason as a feature release: the index the marketplace serves is
     # built in another repository and would not hear about this until its
