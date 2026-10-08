@@ -12,6 +12,42 @@ from dotenv import load_dotenv
 from splent_cli.services import context
 from splent_cli.utils.proc import run
 
+# Same-second collisions get _1, _2, ... ; this many tries means something
+# else is creating files in the directory, so give up rather than loop.
+_MAX_BACKUP_ATTEMPTS = 1000
+
+
+def _open_backup_file(database, restore_input):
+    """Create the pre-restore backup file and return ``(fd, path)``.
+
+    The name is ``pre_restore_<db>_<YYYYMMDD_HHMMSS>.sql`` in the current
+    directory, with a ``_<n>`` suffix when that name is taken. The file is
+    created with O_EXCL, so an existing file (a backup from the same second,
+    the dump being restored, or a symlink to anything) is never truncated,
+    and a name that resolves to the restore input is skipped outright.
+    Mode 0600: the backup carries every password hash in the user table, so
+    it must not be created world-readable through the umask.
+    """
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    base = f"pre_restore_{database}_{timestamp}"
+    restore_real = os.path.realpath(restore_input)
+    for attempt in range(_MAX_BACKUP_ATTEMPTS):
+        candidate = f"{base}.sql" if attempt == 0 else f"{base}_{attempt}.sql"
+        if os.path.realpath(candidate) == restore_real:
+            continue
+        try:
+            fd = os.open(
+                candidate,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                stat.S_IRUSR | stat.S_IWUSR,
+            )
+        except FileExistsError:
+            continue
+        return fd, candidate
+    raise click.ClickException(
+        f"Could not find a free name for the pre-restore backup ({base}_<n>.sql)."
+    )
+
 
 @click.command(
     "db:restore",
@@ -98,16 +134,9 @@ def db_restore(filename, yes):
 
         # Take an automatic pre-restore backup so a corrupt/partial dump cannot
         # leave the live database half-overwritten with no way back.
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_filename = f"pre_restore_{database}_{timestamp}.sql"
+        backup_filename = None
         try:
-            # 0600: the backup carries every password hash in the user table,
-            # so it must not be created world-readable through the umask.
-            backup_fd = os.open(
-                backup_filename,
-                os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                stat.S_IRUSR | stat.S_IWUSR,
-            )
+            backup_fd, backup_filename = _open_backup_file(database, filename)
             with os.fdopen(backup_fd, "wb") as backup_out:
                 run(
                     [
@@ -131,7 +160,8 @@ def db_restore(filename, yes):
         except click.ClickException:
             # mysqldump missing/failed (often a connection failure): do not proceed
             # to overwrite the live database without a safety net.
-            if os.path.exists(backup_filename):
+            # Only ever the file this run created (O_EXCL above).
+            if backup_filename and os.path.exists(backup_filename):
                 os.remove(backup_filename)
             click.secho(
                 f"❌ Could not create a pre-restore backup of '{database}' "

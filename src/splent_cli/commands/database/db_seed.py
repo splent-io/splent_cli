@@ -5,6 +5,7 @@ import click
 
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
+from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
     normalize_namespace,
@@ -58,7 +59,42 @@ def _collect_seeders(module_name):
     return found
 
 
-def _product_seeders(specific_module=None):
+def _seeders_module_missing(exc: ModuleNotFoundError, module_name: str) -> bool:
+    """True when EXC says MODULE_NAME itself, or a package above it, is absent.
+
+    That is the normal "this package ships no seeders.py" case. Any other
+    missing module was imported *by* the seeders module (a renamed model, a
+    dependency that is not installed) and is a real load error.
+    """
+    missing = getattr(exc, "name", None)
+    if not missing:
+        return False
+    parts = module_name.split(".")
+    return missing in {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
+
+
+def _load_seeders(module_name, errors, label=None):
+    """Seeders of MODULE_NAME; a failure to import it is appended to ERRORS."""
+    try:
+        return _collect_seeders(module_name)
+    except ModuleNotFoundError as e:
+        if _seeders_module_missing(e, module_name):
+            return []
+        error = e
+    except Exception as e:
+        error = e
+    errors.append((module_name, error))
+    click.echo(
+        click.style(
+            f"❌ Error loading {label or 'seeders from ' + module_name}: {error}",
+            fg="red",
+        ),
+        err=True,
+    )
+    return []
+
+
+def _product_seeders(errors):
     """Seeders shipped by the PRODUCT package itself (src/<product>/seeders.py).
 
     Features seed the content every product of the line shares; anything a
@@ -69,40 +105,56 @@ def _product_seeders(specific_module=None):
 
     and the seeders of those feature modules are then skipped entirely, so
     a product can take over a feature's content without forking the feature.
+    They are always loaded, also when a single module is seeded, because
+    their ``replaces`` decide which feature seeders may run at all.
     """
     product = os.getenv("SPLENT_APP", "")
     if not product:
         return []
-    if specific_module and not product.endswith(specific_module):
-        return []
-    try:
-        return _collect_seeders(f"{product}.seeders")
-    except ModuleNotFoundError:
-        return []
-    except Exception as e:
-        click.echo(
-            click.style(f"❌ Error loading product seeders: {e}", fg="red"),
-            err=True,
-        )
-        return []
+    return _load_seeders(f"{product}.seeders", errors, label="product seeders")
+
+
+def _module_names(specific_module):
+    """Package names MODULE may stand for: the bare name and the prefixed one.
+
+    Accepts 'auth', 'splent_feature_auth' and the pyproject forms with an org
+    and a version ('splent-io/splent_feature_auth@v1.2.0'). Matching is exact,
+    so 'projects' never also selects 'splent_feature_research_projects'.
+    """
+    _, _, name, _ = resolve_feature_key_from_entry(specific_module)
+    return {name, f"splent_feature_{name}"}
 
 
 def get_installed_seeders(specific_module=None):
+    """Return ``(seeders, load_errors)`` for the whole product or one MODULE.
+
+    MODULE selects one declared feature or the product itself. A feature
+    that a product seeder ``replaces`` is skipped, and when that feature is
+    the one selected, the product seeders that replace it run instead.
+    ``load_errors`` lists ``(module_name, exception)`` for every seeders
+    module that exists but could not be imported.
+    """
+    errors = []
     features_raw = get_features_from_pyproject()
     if not features_raw:
         click.echo(click.style("⚠️  No features found in pyproject.toml", fg="yellow"))
-        return []
+        return [], errors
 
     ordered = _resolve_feature_order(features_raw)
 
-    product_seeders = _product_seeders(specific_module)
+    product_seeders = _product_seeders(errors)
     replaced = tuple(
         prefix
         for seeder in product_seeders
         for prefix in getattr(seeder, "replaces", ())
     )
 
+    targets = _module_names(specific_module) if specific_module else None
+    if targets and os.getenv("SPLENT_APP", "") in targets:
+        return product_seeders, errors
+
     seeders = []
+    replacing = []
     for feature in ordered:
         # Handle "splent-io/splent_feature_auth@v1.0.0" → org_safe.base_name.seeders
         base_name = feature.split("@")[0]
@@ -113,7 +165,7 @@ def get_installed_seeders(specific_module=None):
             org_safe = "splent_io"
         module_name = f"{org_safe}.{base_name}.seeders"
 
-        if specific_module and not base_name.endswith(specific_module):
+        if targets and base_name not in targets:
             continue
         if replaced and module_name.startswith(replaced):
             click.echo(
@@ -122,24 +174,20 @@ def get_installed_seeders(specific_module=None):
                     fg="bright_black",
                 )
             )
+            if targets:
+                replacing.extend(
+                    seeder
+                    for seeder in product_seeders
+                    if module_name.startswith(tuple(getattr(seeder, "replaces", ())))
+                    and seeder not in replacing
+                )
             continue
 
-        try:
-            seeders.extend(_collect_seeders(module_name))
-        except ModuleNotFoundError:
-            # feature simply has no seeders.py
-            continue
-        except Exception as e:
-            click.echo(
-                click.style(
-                    f"❌ Error loading seeders from {module_name}: {e}", fg="red"
-                ),
-                err=True,
-            )
+        seeders.extend(_load_seeders(module_name, errors))
 
     # Feature order is already topological; the product seeds last, once the
     # shared content it builds on is in place.
-    return seeders + product_seeders
+    return seeders + (replacing if targets else product_seeders), errors
 
 
 def _caused_by_integrity_error(exc: BaseException) -> bool:
@@ -209,6 +257,28 @@ def _truncate_data():
 @context.requires_product
 @context.refuses_production
 def db_seed(reset, yes, module):
+    # Resolve the seeders first: a misspelled MODULE or a seeders module that
+    # does not import must stop the command before --reset deletes anything.
+    seeders, load_errors = get_installed_seeders(specific_module=module)
+    if load_errors:
+        click.secho(
+            f"❌ {len(load_errors)} seeders module(s) could not be loaded. "
+            "Nothing was cleared or seeded.",
+            fg="red",
+        )
+        raise SystemExit(1)
+    if not seeders:
+        if module:
+            click.secho(
+                f"❌ No seeders found for '{module}'. Nothing was cleared or seeded.\n"
+                "   MODULE must be a feature the product declares, with a "
+                "seeders.py, or the product itself.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        click.echo(click.style("⚠️  No seeders found.", fg="yellow"))
+        return
+
     if reset:
         if yes or click.confirm(
             click.style(
@@ -223,11 +293,6 @@ def db_seed(reset, yes, module):
         else:
             click.echo(click.style("❌ Cancelled.", fg="yellow"))
             return
-
-    seeders = get_installed_seeders(specific_module=module)
-    if not seeders:
-        click.echo(click.style("⚠️  No seeders found.", fg="yellow"))
-        return
 
     click.echo(
         click.style(
@@ -269,8 +334,11 @@ def db_seed(reset, yes, module):
             success = False
             break
 
-    if success:
-        click.echo(click.style("✅ Database successfully populated.", fg="green"))
+    if not success:
+        # Non-zero, like db:upgrade: the container entrypoint and CI must not
+        # take a half-seeded database for a successful seed.
+        raise SystemExit(1)
+    click.echo(click.style("✅ Database successfully populated.", fg="green"))
 
 
 cli_command = db_seed

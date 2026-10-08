@@ -43,15 +43,17 @@ def db_console():
         "Install the MariaDB/MySQL client (e.g. 'mariadb-client') and ensure it is on your PATH.",
     )
 
+    # The password goes in MYSQL_PWD, as in db:dump and db:restore, so it
+    # never shows up in the process list.
     result = run(
         [
             "mysql",
             f"-h{mariadb_hostname}",
             f"-u{mariadb_user}",
-            f"-p{mariadb_password}",
             mariadb_database,
         ],
         check=False,
+        env={**os.environ, "MYSQL_PWD": mariadb_password},
     )
     if result.returncode != 0:
         click.secho(

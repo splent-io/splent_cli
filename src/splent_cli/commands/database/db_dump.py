@@ -26,21 +26,30 @@ _TIMESTAMP_RE = re.compile(r"_\d{8}_\d{6}$")
 
 def _prune_old_dumps(directory, kept_basename, retention):
     """Keep the ``retention`` most recent timestamped dumps that share
-    ``kept_basename``'s prefix in ``directory`` and delete the rest."""
+    ``kept_basename``'s prefix in ``directory`` and delete the rest.
+
+    "Most recent" is the timestamp in the name, with the mtime only breaking
+    ties: an mtime can lie (clock skew, a copy that kept the source host's
+    times). The dump this run just wrote always counts as one of the kept
+    ones and is never deleted.
+    """
     stem = kept_basename
     for ext in (".sql.gz", ".sql"):
         if stem.endswith(ext):
             stem = stem[: -len(ext)]
             break
     prefix = _TIMESTAMP_RE.sub("", stem)
-    pattern = re.compile(re.escape(prefix) + r"_\d{8}_\d{6}\.sql(\.gz)?")
-    candidates = [
-        os.path.join(directory, name)
-        for name in os.listdir(directory)
-        if pattern.fullmatch(name)
-    ]
-    candidates.sort(key=os.path.getmtime, reverse=True)
-    for stale in candidates[retention:]:
+    pattern = re.compile(re.escape(prefix) + r"_(\d{8}_\d{6})\.sql(\.gz)?")
+    candidates = []
+    for name in os.listdir(directory):
+        match = pattern.fullmatch(name)
+        if match and name != kept_basename:
+            path = os.path.join(directory, name)
+            candidates.append((match.group(1), os.path.getmtime(path), path))
+    candidates.sort(reverse=True)
+    # The new dump takes one of the kept slots when it has the dump shape.
+    keep = retention - 1 if pattern.fullmatch(kept_basename) else retention
+    for _, _, stale in candidates[max(keep, 0) :]:
         os.remove(stale)
         click.echo(click.style(f"Pruned old dump {os.path.basename(stale)}", dim=True))
 
@@ -88,12 +97,25 @@ def db_dump(filename, gzip_output, retention):
         click.secho(f"❌ Missing env vars: {', '.join(missing)}", fg="red")
         raise SystemExit(1)
 
+    # A directory (existing, or any path ending in a separator) gets the
+    # default timestamped name inside it instead of becoming "<dir>/.sql".
+    directory = None
+    if filename and (os.path.isdir(filename) or filename.endswith(("/", os.sep))):
+        directory, filename = filename, None
+        if not os.path.isdir(directory):
+            raise click.ClickException(
+                f"Directory '{directory}' does not exist. "
+                "Create it first or choose another path."
+            )
+
     # Generate default filename if not provided
     if not filename:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"dump_{mariadb_database}_{timestamp}.sql"
         if gzip_output:
             filename += ".gz"
+        if directory:
+            filename = os.path.join(directory, filename)
     elif filename.endswith(".sql.gz"):
         # An explicit .sql.gz name implies compression.
         gzip_output = True
@@ -103,6 +125,13 @@ def db_dump(filename, gzip_output, retention):
     else:
         # Ensure filename has the right extension
         filename += ".sql.gz" if gzip_output else ".sql"
+
+    parent = os.path.dirname(filename)
+    if parent and not os.path.isdir(parent):
+        raise click.ClickException(
+            f"Directory '{parent}' does not exist. "
+            "Create it first or choose another path."
+        )
 
     require_tool(
         "mysqldump",
