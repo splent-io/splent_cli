@@ -334,10 +334,17 @@ def semver_key(version: str | None) -> tuple[int, int, int] | None:
 
 
 def _is_older(candidate: str, existing: str | None) -> bool:
-    """Whether *candidate* is a lower version than *existing*."""
+    """Whether *candidate* is a lower version than *existing*.
+
+    Doubt counts as blocked: a candidate that cannot be compared with an
+    existing tag is treated as older, so 'v1.9' or '2' never slips past a
+    repository already tagged v2.3.0.
+    """
     a, b = semver_key(candidate), semver_key(existing)
-    if a is None or b is None:
+    if b is None:
         return False
+    if a is None:
+        return True
     return a < b
 
 
@@ -461,10 +468,17 @@ def check_github(
         except registry.RegistryError as e:
             return _github_error(st, e, f"read the latest tag of {repo}")
         if _is_older(tag, st.latest_tag):
-            st.summary = (
-                f"blocked, {tag} is older than {st.latest_tag}, "
-                f"which is already tagged on {repo}"
-            )
+            if semver_key(tag) is None:
+                st.summary = (
+                    f"blocked, {tag} is not a MAJOR.MINOR.PATCH version and "
+                    f"cannot be compared with {st.latest_tag}, which is already "
+                    f"tagged on {repo}"
+                )
+            else:
+                st.summary = (
+                    f"blocked, {tag} is older than {st.latest_tag}, "
+                    f"which is already tagged on {repo}"
+                )
             st.hints.append(
                 "A tag cannot be taken back, so a version that goes backwards is "
                 "permanent. Release a version above " + str(st.latest_tag) + "."
@@ -962,6 +976,11 @@ def refuse(report: GateReport, *, resume_target: str | None = None) -> None:
             "--allow-unfinished.",
             fg="bright_black",
         )
+        click.secho(
+            "  A package that never publishes to one of the channels declares it "
+            "once in [tool.splent.release] channels in its pyproject.toml.",
+            fg="bright_black",
+        )
         click.echo()
 
     blocked = report.blocked
@@ -1015,6 +1034,19 @@ class IncompleteRelease:
         return f"{self.tag} is tagged but missing from " + " and ".join(self.missing)
 
 
+def released_off_pypi_on_purpose(release_data: dict | None) -> bool:
+    """Whether a forge release says its version was kept off PyPI on purpose.
+
+    A release made with --no-pypi writes 'This version is not published on
+    PyPI ... on purpose' into its body (``release.release_body``), so the
+    choice is visible to anyone, and readable here.
+    """
+    if not isinstance(release_data, dict):
+        return False
+    body = str(release_data.get("body") or "").replace("*", "").lower()
+    return "not published on pypi" in body and "on purpose" in body
+
+
 def find_incomplete_release(
     repo: str,
     package: str,
@@ -1051,14 +1083,18 @@ def find_incomplete_release(
 
     missing: list[str] = []
     try:
-        if PYPI in enabled and not registry.pypi_version_exists(
+        pypi_missing = PYPI in enabled and not registry.pypi_version_exists(
             package, tag.lstrip("v"), strict=True
-        ):
+        )
+        release_data = None
+        if FORGE in enabled or pypi_missing:
+            release_data = registry.github_release_by_tag(org, name, tag, token)
+        # A version released with --no-pypi finished on every channel it was
+        # meant for, and its forge release says so. Without the forge release
+        # there is nothing to read that from, so the strict answer stays.
+        if pypi_missing and not released_off_pypi_on_purpose(release_data):
             missing.append("PyPI")
-        if (
-            FORGE in enabled
-            and registry.github_release_by_tag(org, name, tag, token) is None
-        ):
+        if FORGE in enabled and release_data is None:
             missing.append("the release on the forge")
     except registry.RegistryError:
         if strict:

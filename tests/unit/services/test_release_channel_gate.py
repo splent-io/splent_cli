@@ -955,3 +955,66 @@ class TestFindIncompleteRelease:
             release_gate.find_incomplete_release("org/repo", "pkg", skip_tag="v0.2.1")
             is None
         )
+
+
+# ── A channel left out on purpose is not unfinished ───────────────────
+
+
+class TestIntentionalChannelSkip:
+    """A deliberate --no-pypi release finished on every channel it chose.
+
+    The forge release body says so ('not published on PyPI ... on purpose'),
+    and that is what the gate reads back. Without the forge release there is
+    nothing to read, so the strict answer stays.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _tag(self, monkeypatch):
+        monkeypatch.setattr(
+            registry,
+            "latest_semver_tag",
+            lambda org, repo, token=None, strict=False: "v1.0.0",
+        )
+        monkeypatch.setattr(
+            registry, "pypi_version_exists", lambda p, v, strict=False: False
+        )
+
+    def _release(self, monkeypatch, data):
+        monkeypatch.setattr(
+            registry, "github_release_by_tag", lambda o, r, t, token=None: data
+        )
+
+    def test_intentional_no_pypi_release_is_not_unfinished(self, monkeypatch):
+        from splent_cli.services import release
+
+        body = release.release_body("org/repo", "v1.0.0", on_pypi=False)
+        self._release(monkeypatch, {"id": 1, "body": body})
+        assert (
+            release_gate.find_incomplete_release("org/repo", "pkg", strict=True) is None
+        )
+
+    def test_a_release_without_the_marker_is_still_missing_pypi(self, monkeypatch):
+        from splent_cli.services import release
+
+        body = release.release_body("org/repo", "v1.0.0", on_pypi=True)
+        self._release(monkeypatch, {"id": 1, "body": body})
+        found = release_gate.find_incomplete_release("org/repo", "pkg", strict=True)
+        assert found is not None
+        assert found.missing == ["PyPI"]
+
+    def test_no_forge_release_stays_strict(self, monkeypatch):
+        self._release(monkeypatch, None)
+        found = release_gate.find_incomplete_release("org/repo", "pkg", strict=True)
+        assert found is not None
+        assert found.missing == ["PyPI", "the release on the forge"]
+
+    def test_refusal_names_the_escape_and_the_declaration(self, capsys):
+        report = release_gate.GateReport(
+            statuses=[release_gate.ChannelStatus(release_gate.GITHUB, ok=True)],
+            unfinished=release_gate.IncompleteRelease(tag="v1.0.0", missing=["PyPI"]),
+        )
+        with pytest.raises(SystemExit):
+            release_gate.refuse(report, resume_target="splent_feature_team")
+        out = capsys.readouterr().out
+        assert "--allow-unfinished" in out
+        assert "[tool.splent.release]" in out

@@ -290,14 +290,16 @@ def _check_lint_and_tests(r: Rehearsal, name: str, path: str) -> None:
 # ── Contract and package, built in a copy ─────────────────────────────
 
 
-def _set_version(pyproject_path: str, version: str) -> None:
+def _set_version(pyproject_path: str, version: str) -> bool:
+    """Write the version the way a real run would. False when it would refuse."""
     with open(pyproject_path, encoding="utf-8") as f:
         content = f.read()
-    content = re.sub(
-        r'(?m)^version\s*=\s*["\'].*?["\']', f'version = "{version}"', content
-    )
+    new_content = release.set_project_version(content, version)
+    if new_content is None:
+        return False
     with open(pyproject_path, "w", encoding="utf-8") as f:
-        f.write(content)
+        f.write(new_content)
+    return True
 
 
 def _contract_section(text: str) -> str:
@@ -343,7 +345,13 @@ def _build_in_copy(
 
         with open(pyproject, encoding="utf-8") as f:
             before = f.read()
-        _set_version(pyproject, version)
+        if not _set_version(pyproject, version):
+            _line(
+                "version",
+                "no version under [project], a real run would stop here",
+                fg="red",
+            )
+            r.block("pyproject.toml has no version under [project]")
         try:
             update_contract(copy, namespace, feature_name)
         except Exception as e:  # the real run would crash on the same thing
@@ -450,6 +458,12 @@ def rehearse_feature_release(
 ) -> Rehearsal:
     """Run everything up to the first irreversible step, and print the plan."""
     r = Rehearsal()
+    # The real run refuses this before anything else (require_release_version).
+    if not release._RELEASE_VERSION_RE.fullmatch(version or ""):
+        r.block(
+            f"'{version or ''}' is not a release version. Use MAJOR.MINOR.PATCH, "
+            "for example 1.4.0 or v1.4.0."
+        )
     normalized = version.lstrip("v")
     tag = f"v{normalized}"
     pyproject = os.path.join(feature_path, "pyproject.toml")

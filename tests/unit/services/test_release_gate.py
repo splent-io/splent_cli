@@ -88,7 +88,13 @@ class TestTestEntityDispatch:
     def test_product_runs_product_test(self):
         with patch.object(release, "run", return_value=_cp(0)) as r:
             release._test_entity("product", "myapp", "/x")
-        assert r.call_args[0][0][1:] == ["-m", "splent_cli", "product:test"]
+        assert r.call_args[0][0][1:] == [
+            "-m",
+            "splent_cli",
+            "product:test",
+            "--product",
+            "myapp",
+        ]
 
     def test_nonzero_returncode_is_failure(self):
         with patch.object(release, "run", return_value=_cp(1)):

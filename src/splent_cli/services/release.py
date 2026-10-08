@@ -17,6 +17,8 @@ import click
 
 from splent_cli.services import release_gate
 from splent_cli.utils import forge
+from splent_cli.utils.git_url import _non_interactive_env
+from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_tool, run
 
 
@@ -113,18 +115,89 @@ def get_repo_from_path(cwd: str) -> str:
 # ── Version management ────────────────────────────────────────────────
 
 
+_PROJECT_HEADER_RE = re.compile(r"^[ \t]*\[project\][ \t]*(?:#.*)?$", re.MULTILINE)
+_TABLE_HEADER_RE = re.compile(r"^[ \t]*\[", re.MULTILINE)
+_VERSION_KEY_RE = re.compile(
+    r"""^([ \t]*version[ \t]*=[ \t]*)(["']).*?\2""", re.MULTILINE
+)
+
+
+def set_project_version(content: str, version: str) -> str | None:
+    """*content* with ``[project].version`` set to *version*, or ``None``.
+
+    Only the ``version`` key of the ``[project]`` table is touched. Other
+    tables carry a ``version`` key of their own, such as the SPL model pin in
+    ``[tool.splent.spl_model]``, and that one belongs to spl:pin, not to a
+    release. ``None`` means there is no ``[project].version`` to replace.
+    """
+    header = _PROJECT_HEADER_RE.search(content)
+    if not header:
+        return None
+    start = header.end()
+    following = _TABLE_HEADER_RE.search(content, start)
+    end = following.start() if following else len(content)
+    body, count = _VERSION_KEY_RE.subn(
+        lambda m: f'{m.group(1)}"{version}"', content[start:end], count=1
+    )
+    if not count:
+        return None
+    new_content = content[:start] + body + content[end:]
+    try:
+        written = tomllib.loads(new_content).get("project", {}).get("version")
+    except tomllib.TOMLDecodeError:
+        return None
+    return new_content if written == version else None
+
+
 def update_version(pyproject_path: str, version: str):
-    """Replace the version field in a pyproject.toml file."""
+    """Write *version* into ``[project].version`` of a pyproject.toml file.
+
+    Refuses, without writing anything, when there is no such key, and writes
+    atomically, so a failure never leaves the file truncated.
+    """
     with open(pyproject_path, "r", encoding="utf-8") as f:
         content = f.read()
-    new_content = re.sub(
-        r'(?m)^version\s*=\s*["\'].*?["\']',
-        f'version = "{version}"',
-        content,
-    )
-    with open(pyproject_path, "w", encoding="utf-8") as f:
-        f.write(new_content)
+    new_content = set_project_version(content, version)
+    if new_content is None:
+        click.secho(
+            f"  error: no version under [project] in {pyproject_path}, so there "
+            "is nothing to bump.",
+            fg="red",
+        )
+        click.secho(
+            '  Add a line such as version = "0.1.0" to the [project] table and '
+            "retry. Nothing was changed.",
+            fg="yellow",
+        )
+        raise SystemExit(1)
+    try:
+        atomic_write(pyproject_path, new_content)
+    except OSError as e:
+        click.secho(f"  error: could not write {pyproject_path}: {e}", fg="red")
+        click.secho("  The file was left as it was. Nothing was changed.", fg="yellow")
+        raise SystemExit(1)
     click.echo(f"  version  {version} written to pyproject.toml")
+
+
+_RELEASE_VERSION_RE = re.compile(r"v?\d+\.\d+\.\d+")
+
+
+def require_release_version(version: str | None) -> None:
+    """Refuse a VERSION that is not MAJOR.MINOR.PATCH, before anything runs.
+
+    The gate compares versions as MAJOR.MINOR.PATCH, so anything else (1.11,
+    v2, latest, 1.2.3rc1) could not be checked against the newest tag, and a
+    published version can never be taken back.
+    """
+    if version and _RELEASE_VERSION_RE.fullmatch(version):
+        return
+    click.secho(
+        f"  error: '{version or ''}' is not a release version. Use "
+        "MAJOR.MINOR.PATCH, for example 1.4.0 or v1.4.0.",
+        fg="red",
+    )
+    click.secho("  Nothing was changed.", fg="bright_black")
+    raise SystemExit(1)
 
 
 def commit_locally(cwd: str, version: str, subject: str = "bump version") -> None:
@@ -144,12 +217,15 @@ def commit_locally(cwd: str, version: str, subject: str = "bump version") -> Non
         return
 
     try:
-        subprocess.run(["git", "add", "-A"], cwd=cwd, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "add", "-A"], cwd=cwd, check=True, capture_output=True, text=True
+        )
         subprocess.run(
             ["git", "commit", "-m", f"chore: {subject} to {version}"],
             cwd=cwd,
             check=True,
             capture_output=True,
+            text=True,
         )
     except subprocess.CalledProcessError as e:
         click.secho(
@@ -161,6 +237,14 @@ def commit_locally(cwd: str, version: str, subject: str = "bump version") -> Non
         )
         raise SystemExit(1)
     click.echo("  commit   changes committed locally")
+
+
+# Pushes and fetches run after the PyPI upload, when the version can no longer
+# be taken back. They never wait for input (no credential, passphrase or
+# host-key prompt) and never hang forever, so a stuck remote ends in the
+# divergence notice instead of a frozen terminal. The bound is generous: a slow
+# push that succeeds must not be turned into a failure.
+GIT_NETWORK_TIMEOUT = 600
 
 
 def _git_out(cwd: str, args: list[str]) -> str | None:
@@ -175,20 +259,43 @@ def push_main(cwd: str) -> None:
     branch shows up on the git host as a release of source nobody can find, and
     that is what happens when a clean working tree is read as "nothing to do".
     """
+    env = _non_interactive_env()
     try:
         subprocess.run(
             ["git", "push", "origin", "HEAD:main"],
             cwd=cwd,
             check=True,
             capture_output=True,
+            text=True,
+            env=env,
+            timeout=GIT_NETWORK_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         stderr = e.stderr.strip() if e.stderr else str(e)
         click.secho(f"  error: could not push to origin/main: {stderr}", fg="red")
         raise SystemExit(1)
+    except subprocess.TimeoutExpired:
+        click.secho(
+            "  error: the push to origin/main did not finish within "
+            f"{GIT_NETWORK_TIMEOUT // 60} minutes.",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     head = _git_out(cwd, ["rev-parse", "HEAD"])
-    subprocess.run(["git", "fetch", "origin", "main"], cwd=cwd, capture_output=True)
+    try:
+        subprocess.run(
+            ["git", "fetch", "origin", "main"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=GIT_NETWORK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        # The push itself moved origin/main in this clone, which is what the
+        # check below reads.
+        pass
     remote = _git_out(cwd, ["rev-parse", "origin/main"])
     if head and remote and head != remote:
         # Not necessarily wrong (someone else may have pushed on top), but the
@@ -272,7 +379,17 @@ def sync_main_if_needed(cwd: str) -> None:
     left alone, because a recovery command must not resolve a divergence in
     someone's branch on its own.
     """
-    subprocess.run(["git", "fetch", "origin", "main"], cwd=cwd, capture_output=True)
+    try:
+        subprocess.run(
+            ["git", "fetch", "origin", "main"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            env=_non_interactive_env(),
+            timeout=GIT_NETWORK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        pass
     head = _git_out(cwd, ["rev-parse", "HEAD"])
     remote = _git_out(cwd, ["rev-parse", "origin/main"])
     if not head or not remote or head == remote:
@@ -309,13 +426,30 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
     and neither of the two can be corrected afterwards.
     """
     tag = version if version.startswith("v") else f"v{version}"
+    env = _non_interactive_env()
     try:
-        subprocess.run(
-            ["git", "fetch", "origin", "--tags"],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-        )
+        # With the forge off nothing has to reach it, so the fetch is best
+        # effort: an unreachable origin still gets its local tag.
+        try:
+            fetched = subprocess.run(
+                ["git", "fetch", "origin", "--tags"],
+                cwd=cwd,
+                check=push,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=GIT_NETWORK_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            if push:
+                raise
+            fetched = None
+        if not push and (fetched is None or fetched.returncode != 0):
+            click.secho(
+                "  warn: could not fetch the tags from origin, checking the local "
+                "ones only.",
+                fg="yellow",
+            )
         tags = subprocess.run(
             ["git", "tag"],
             capture_output=True,
@@ -330,6 +464,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
                 cwd=cwd,
                 check=True,
                 capture_output=True,
+                text=True,
             )
             click.echo(f"  tag      {tag} created")
         elif head_is_at_tag(cwd, tag):
@@ -361,11 +496,21 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
             cwd=cwd,
             check=True,
             capture_output=True,
+            text=True,
+            env=env,
+            timeout=GIT_NETWORK_TIMEOUT,
         )
         click.echo(f"  tag      {tag} pushed to origin")
     except subprocess.CalledProcessError as e:
         stderr = e.stderr.strip() if e.stderr else str(e)
         click.secho(f"  error: git tag operation failed: {stderr}", fg="red")
+        raise SystemExit(1)
+    except subprocess.TimeoutExpired as e:
+        click.secho(
+            f"  error: '{' '.join(e.cmd)}' did not finish within "
+            f"{GIT_NETWORK_TIMEOUT // 60} minutes.",
+            fg="red",
+        )
         raise SystemExit(1)
 
     return tag
@@ -875,6 +1020,16 @@ def guard_incomplete_release(
     )
     click.secho("  Finish it first with", fg="yellow")
     click.echo(f"    splent release:resume {resume_target or repo_name}")
+    click.secho(
+        "  If that version is never going to be finished, re-run with the new "
+        "version given explicitly and --allow-unfinished.",
+        fg="bright_black",
+    )
+    click.secho(
+        "  A package that never publishes to one of the channels declares it "
+        "once in [tool.splent.release] channels in its pyproject.toml.",
+        fg="bright_black",
+    )
     click.echo()
     raise SystemExit(1)
 
@@ -1093,7 +1248,7 @@ def _test_entity(kind: str, name: str, path: str) -> bool:
     as everywhere else:
       - cli / framework: pytest in the package directory
       - feature:         splent feature:test <name>
-      - product:         splent product:test
+      - product:         splent product:test --product <name>
     """
     if kind in ("cli", "framework"):
         result = run(
@@ -1108,8 +1263,9 @@ def _test_entity(kind: str, name: str, path: str) -> bool:
             check=False,
         )
     elif kind == "product":
+        # The product being released, not whichever one is active.
         result = run(
-            [sys.executable, "-m", "splent_cli", "product:test"],
+            [sys.executable, "-m", "splent_cli", "product:test", "--product", name],
             check=False,
         )
     else:
@@ -1315,6 +1471,7 @@ def run_release_pipeline(
 
     Hooks receive (path, version) as arguments.
     """
+    require_release_version(version)
     normalized = version.lstrip("v")
     tag = f"v{normalized}"
     pyproject = os.path.join(path, "pyproject.toml")
@@ -1351,6 +1508,18 @@ def run_release_pipeline(
     repo = get_repo_from_path(path)
     package = read_project_name(pyproject) or repo.split("/")[-1]
     target = resume_target or package
+    # The resume command finishes the same channels this run publishes to.
+    resume_flags = []
+    if not to_pypi:
+        resume_flags.append("--no-pypi")
+    if not to_forge:
+        resume_flags.append("--no-forge")
+    if kind == "product" and not to_docker:
+        resume_flags.append("--no-docker")
+    # A caller may already put some of them in resume_target; name each once.
+    already = set(target.split())
+    resume_flags = [flag for flag in resume_flags if flag not in already]
+    resume_arg = " ".join([target, *resume_flags])
 
     click.echo()
     click.echo(click.style(f"  Releasing {name} {tag}", bold=True))
@@ -1432,6 +1601,10 @@ def run_release_pipeline(
 
     commit_locally(path, tag, subject=f"release {name}")
 
+    # Where this version is already published. From the first entry on, any
+    # failure leaves the channels out of step, and is reported as such.
+    accepted: list[str] = []
+
     # PyPI first: it is the only step that can never be undone or retried for
     # the same version.
     if to_pypi:
@@ -1440,12 +1613,13 @@ def run_release_pipeline(
         clean_build_artifacts(path, quiet=True)
         build_and_upload_pypi(
             path,
-            resume_target=target,
+            resume_target=resume_arg,
             diverged=False,
             package=package,
             new_project=bool(report.pypi and report.pypi.new_project),
             wait=wait,
         )
+        accepted.append("PyPI")
     else:
         click.secho(
             "  pypi     upload SKIPPED on purpose (--no-pypi), "
@@ -1453,52 +1627,97 @@ def run_release_pipeline(
             fg="yellow",
         )
 
-    failures: list[str] = []
-
-    if to_forge:
-        push_main(path)
-        create_and_push_tag(path, tag)
-        failure = create_github_release(
-            repo,
-            tag,
-            forge.token(),
-            on_pypi=to_pypi,
-            resume_target=target,
-            fatal=False,
-            package=package,
-        )
-        if failure:
-            failures.append(f"the release for {tag} on the git host ({failure})")
-    else:
-        create_and_push_tag(path, tag, push=False)
-        click.secho(
-            "  forge    nothing published, --no-forge. The commit and the tag "
-            "are local only.",
-            fg="yellow",
-        )
-
-    if post_pypi_hook:
-        post_pypi_hook(path, normalized)
-
-    click.echo()
-    if failures:
-        done = [c for c in channels if c != release_gate.FORGE]
-        where = "published on " + ", ".join(done) if done else "tagged"
-        click.secho(
-            f"  error: {name} {tag} is {where} but "
-            + " and ".join(failures)
-            + " could not be created.",
-            fg="red",
-            bold=True,
-        )
+    def _diverged(headline: str) -> None:
+        click.echo()
+        click.secho(f"  error: {headline}", fg="red", bold=True)
         click.secho(
             "  The channels have DIVERGED for this version. Finish it, without "
             "bumping the version, with",
             fg="yellow",
         )
-        click.echo(f"    splent release:resume {target}")
+        click.echo(f"    splent release:resume {resume_arg}")
         click.echo()
+
+    failures: list[str] = []
+
+    try:
+        if to_forge:
+            push_main(path)
+            accepted.append("origin/main")
+            create_and_push_tag(path, tag)
+            accepted.append(f"the {tag} tag on the forge")
+            failure = create_github_release(
+                repo,
+                tag,
+                forge.token(),
+                on_pypi=to_pypi,
+                resume_target=resume_arg,
+                fatal=False,
+                package=package,
+            )
+            if failure:
+                failures.append(f"the release for {tag} on the git host ({failure})")
+        else:
+            create_and_push_tag(path, tag, push=False)
+            click.secho(
+                "  forge    nothing published, --no-forge. The commit and the tag "
+                "are local only.",
+                fg="yellow",
+            )
+
+        if post_pypi_hook:
+            post_pypi_hook(path, normalized)
+    except KeyboardInterrupt:
+        if accepted:
+            _diverged(
+                f"{name} {tag} was interrupted after reaching "
+                + " and ".join(accepted)
+                + "."
+            )
+        raise
+    except (
+        SystemExit,
+        click.ClickException,
+        OSError,
+        subprocess.TimeoutExpired,
+    ) as e:
+        if isinstance(e, SystemExit) and not e.code:
+            raise
+        if not accepted:
+            raise
+        if isinstance(e, SystemExit):
+            if isinstance(e.code, str):
+                click.secho(e.code, fg="red")
+        elif isinstance(e, click.ClickException):
+            message = e.format_message().strip()
+            if message.lower().startswith("error:"):
+                message = message[len("error:") :].strip()
+            click.secho(f"  error: {message}", fg="red")
+        elif isinstance(e, subprocess.TimeoutExpired):
+            cmd = " ".join(e.cmd) if isinstance(e.cmd, (list, tuple)) else e.cmd
+            click.secho(
+                f"  error: '{cmd}' did not finish within {e.timeout} seconds.",
+                fg="red",
+            )
+        else:
+            click.secho(f"  error: {e}", fg="red")
+        headline = f"{name} {tag} is already on " + " and ".join(accepted)
+        if failures:
+            headline += ", but " + " and ".join(failures) + " could not be created"
+        _diverged(headline + ", and a later step failed.")
+        raise SystemExit(1) from e
+
+    if failures:
+        done = [c for c in channels if c != release_gate.FORGE]
+        where = "published on " + ", ".join(done) if done else "tagged"
+        _diverged(
+            f"{name} {tag} is {where} but "
+            + " and ".join(failures)
+            + " could not be created."
+        )
         raise SystemExit(1)
+
+    click.echo()
 
     # The index the marketplace serves lives in another repository, so a
     # release here does not reach it on its own. Ask it to rebuild, as the

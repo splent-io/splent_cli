@@ -1,5 +1,7 @@
 """Tests for shared release helpers in services/release.py."""
 
+import tomllib
+
 import pytest
 
 from splent_cli.services.release import (
@@ -98,14 +100,18 @@ class TestUpdateVersion:
         assert "[tool.splent]" in content
         assert 'foo = "bar"' in content
 
-    def test_updates_only_version_line(self, tmp_path):
+    def test_updates_only_project_version(self, tmp_path):
         p = tmp_path / "pyproject.toml"
         p.write_text(
-            '[project]\nversion = "1.0.0"\n[tool]\nother_version = "not-this"\n'
+            '[project]\nname = "mypkg"\nversion = "1.0.0"\n'
+            '[tool]\nother_version = "not-this"\n'
+            '[tool.splent.spl_model]\nname = "cms_spl"\nversion = "4"\n'
         )
         update_version(str(p), "1.5.0")
-        content = p.read_text()
-        assert 'version = "1.5.0"' in content
+        data = tomllib.loads(p.read_text())
+        assert data["project"]["version"] == "1.5.0"
+        assert data["tool"]["other_version"] == "not-this"
+        assert data["tool"]["splent"]["spl_model"]["version"] == "4"
 
 
 # ---------------------------------------------------------------------------

@@ -71,6 +71,8 @@ def release_cli(
     wait: bool,
 ):
     no_forge = release.no_forge_requested(no_forge, no_github)
+    if version is not None:
+        release.require_release_version(version)
     workspace = str(context.workspace())
     package_path = os.path.join(workspace, "splent_cli")
 
@@ -116,6 +118,8 @@ def release_framework(
     wait: bool,
 ):
     no_forge = release.no_forge_requested(no_forge, no_github)
+    if version is not None:
+        release.require_release_version(version)
     workspace = str(context.workspace())
     package_path = os.path.join(workspace, "splent_framework")
 
