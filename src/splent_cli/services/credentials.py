@@ -38,7 +38,7 @@ One entry per registry URL, so production and a local marketplace coexist::
           "token": "...",
           "identity": "dev@example.com",
           "token_name": "splent-cli@laptop",
-          "scopes": ["spl:publish"],
+          "scopes": ["read_spl", "write_spl"],
           "expires_at": "2026-10-24T10:00:00+00:00",
           "updated_at": "2026-07-26T12:00:00+00:00"
         }
