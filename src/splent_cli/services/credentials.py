@@ -134,7 +134,9 @@ def store_path() -> Path:
     """Absolute path of the credential store, per the precedence documented above."""
     override = os.getenv(CREDENTIALS_ENV)
     if override:
-        return Path(override).expanduser()
+        # A relative override is anchored once, here, so the path every
+        # message prints is the one written to.
+        return Path(override).expanduser().absolute()
     workspace = _workspace_dir()
     if workspace is not None:
         return workspace / STORE_DIRNAME / STORE_FILENAME
@@ -241,10 +243,17 @@ def resolve(registry_url: str) -> Credential | None:
 
 def _ensure_dir(path: Path) -> None:
     directory = path.parent
+    existed = directory.is_dir()
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise CredentialsError(_not_writable_message(path, e.strerror or str(e)))
+    # Only the store's own directory is tightened: the default .splent one, or
+    # one this call just created. SPLENT_CREDENTIALS may point into /tmp or a
+    # repository root, and chmodding or git-ignoring that would break it for
+    # everybody else. The 0600 file mode protects the token either way.
+    if existed and store_origin() == "env":
+        return
     try:
         os.chmod(directory, _DIR_MODE)
     except OSError:

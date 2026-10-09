@@ -1,6 +1,10 @@
+import re
+
 import click
+import splent_cli
 from splent_cli.services import context
 from splent_cli.utils import forge
+from splent_cli.utils.io_utils import atomic_write
 
 
 # -------------------------
@@ -12,6 +16,20 @@ def _env_path():
     return context.workspace() / ".env"
 
 
+# A definition line: optional indentation, an optional "export " prefix (the
+# CLI's loader, python-dotenv, and the container shell both accept it) and a
+# shell-style variable name before the "=".
+_DEFINITION = re.compile(r"^(\s*)(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+
+
+def _defined_key(line: str):
+    """The variable a .env line defines, or None for comments and other lines."""
+    if line.lstrip().startswith("#"):
+        return None
+    match = _DEFINITION.match(line)
+    return match.group(3) if match else None
+
+
 def load_env():
     """Return dict with all key=value from .env."""
     env_file = _env_path()
@@ -19,9 +37,9 @@ def load_env():
         return {}
     data = {}
     for line in env_file.read_text().splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            data[k.strip()] = v.strip()
+        key = _defined_key(line)
+        if key is not None:
+            data[key] = line.split("=", 1)[1].strip()
     return data
 
 
@@ -34,16 +52,68 @@ def _validate_env_value(value: str, label: str) -> str:
 
 
 def write_env(env: dict):
-    """Write dict back to .env."""
+    """Write dict back to .env.
+
+    The file holds every credential of the workspace, so it is replaced
+    atomically (a failed write leaves the previous file whole) and keeps its
+    mode and owner. A write error is reported, not raised as a traceback.
+    """
     lines = [f"{k}={v}" for k, v in env.items()]
-    _env_path().write_text("\n".join(lines) + "\n")
+    path = _env_path()
+    try:
+        atomic_write(path, "\n".join(lines) + "\n")
+    except OSError as e:
+        raise click.ClickException(
+            f"Could not write {path} ({e.strerror or e}). The previous file is unchanged."
+        )
+
+
+def update_env(values: dict, remove=()) -> list:
+    """Set ``values`` and drop the ``remove`` keys in one write.
+
+    The file is edited line by line, not regenerated: comments, blank lines,
+    the order of the variables and every line this call does not touch stay
+    exactly as they were. A variable already defined is updated where it is,
+    keeping an "export " prefix, and any later duplicate definition of it is
+    dropped so only one value remains. Variables not yet defined are appended.
+
+    Returns the keys of ``remove`` that were actually present.
+    """
+    path = _env_path()
+    lines = path.read_text().splitlines() if path.exists() else []
+    to_remove = set(remove)
+    present = set()
+    written = set()
+    out = []
+    for line in lines:
+        key = _defined_key(line)
+        if key is None:
+            out.append(line)
+            continue
+        if key in to_remove:
+            present.add(key)
+            continue
+        if key in values:
+            if key in written:
+                continue
+            match = _DEFINITION.match(line)
+            out.append(f"{match.group(1)}{match.group(2) or ''}{key}={values[key]}")
+            written.add(key)
+            continue
+        out.append(line)
+    out.extend(f"{key}={value}" for key, value in values.items() if key not in written)
+    try:
+        atomic_write(path, "\n".join(out) + "\n")
+    except OSError as e:
+        raise click.ClickException(
+            f"Could not write {path} ({e.strerror or e}). The previous file is unchanged."
+        )
+    return [key for key in remove if key in present]
 
 
 def set_var(key: str, value: str):
     """Helper to update a single key in .env."""
-    env = load_env()
-    env[key] = value
-    write_env(env)
+    update_env({key: value})
 
 
 def remind_source():
@@ -66,10 +136,34 @@ def set_github_interactive():
     user = _validate_env_value(user, f"{host} username")
     token = _validate_env_value(token, f"{host} token")
 
-    set_var(forge.user_env_name(), user)
-    set_var(forge.token_env_name(), token)
+    # forge.token() and forge.user() read SPLENT_FORGE_* before GITHUB_*, so
+    # on github.com a pair left from another forge would keep shadowing the
+    # credentials written here.
+    shadowing = ()
+    if forge.is_github():
+        shadowing = ("SPLENT_FORGE_USER", "SPLENT_FORGE_TOKEN")
+    removed = update_env(
+        {forge.user_env_name(): user, forge.token_env_name(): token},
+        remove=shadowing,
+    )
 
     click.secho(f"✔ {host} configuration updated.", fg="green")
+    if removed:
+        click.secho(
+            f"Removed {' and '.join(removed)} from .env. On {host} "
+            f"{'they' if len(removed) > 1 else 'it'} would take precedence over {forge.user_env_name()} and "
+            f"{forge.token_env_name()} and keep the old credentials in use.",
+            fg="yellow",
+        )
+    # SHELL_ENV is the environment before load_dotenv, so a value that only
+    # came from .env (and is now removed) does not count as exported.
+    exported = [k for k in shadowing if splent_cli.SHELL_ENV.get(k)]
+    if exported:
+        click.secho(
+            f"This shell still exports {' and '.join(exported)}. Run "
+            f"`unset {' '.join(exported)}` or open a new shell.",
+            fg="yellow",
+        )
     remind_source()
 
 
@@ -85,8 +179,7 @@ def set_pypi_interactive():
 
     token = _validate_env_value(token, "PyPI token")
 
-    set_var("TWINE_USERNAME", username)
-    set_var("TWINE_PASSWORD", token)
+    update_env({"TWINE_USERNAME": username, "TWINE_PASSWORD": token})
 
     click.secho(
         "✔ PyPI credentials updated (TWINE_USERNAME, TWINE_PASSWORD).", fg="green"

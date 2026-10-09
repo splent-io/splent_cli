@@ -2,9 +2,21 @@
 set -e
 
 USER_NAME="splent"
-USER_UID="${HOST_UID:-1000}"
-USER_GID="${HOST_GID:-1000}"
 SOCKET="/var/run/docker.sock"
+
+# The host user the workspace belongs to. make passes HOST_UID/HOST_GID; when
+# compose is run without them, the owner of the bind-mounted workspace is the
+# answer, and 1000 only when that owner is root or cannot be read.
+workspace_owner() {
+    local value
+    value="$(stat -c "$1" /workspace 2>/dev/null || true)"
+    case "$value" in
+        ""|0|*[!0-9]*) printf '1000' ;;
+        *) printf '%s' "$value" ;;
+    esac
+}
+USER_UID="${HOST_UID:-$(workspace_owner %u)}"
+USER_GID="${HOST_GID:-$(workspace_owner %g)}"
 
 echo "→ Preparing runtime user..."
 
@@ -44,9 +56,31 @@ fi
 CURRENT_UID="$(id -u "$USER_NAME")"
 CURRENT_GID="$(id -g "$USER_NAME")"
 
-mkdir -p /home/"$USER_NAME"/.ssh
-touch /home/"$USER_NAME"/.gitconfig || true
-chown -R "$CURRENT_UID":"$CURRENT_GID" /home/"$USER_NAME" /workspace 2>/dev/null || true
+HOME_PATH="/home/$USER_NAME"
+mkdir -p "$HOME_PATH"/.ssh
+touch "$HOME_PATH"/.gitconfig || true
+
+# Hand the home directory to the runtime user, but never what is bind-mounted
+# into it from the host (~/.gitconfig, ~/.ssh): those are the host user's own
+# files. A mount shows up as a different device; -xdev keeps the walk off
+# every other mount as well.
+HOME_DEV="$(stat -c %d "$HOME_PATH" 2>/dev/null || true)"
+PRUNE=()
+for entry in .gitconfig .ssh; do
+    dev="$(stat -c %d "$HOME_PATH/$entry" 2>/dev/null || true)"
+    if [ -z "$HOME_DEV" ] || [ "$dev" != "$HOME_DEV" ]; then
+        PRUNE+=(-path "$HOME_PATH/$entry" -prune -o)
+    fi
+done
+find "$HOME_PATH" -xdev "${PRUNE[@]}" ! -user "$CURRENT_UID" \
+    -exec chown -h "$CURRENT_UID:$CURRENT_GID" {} + 2>/dev/null || true
+
+# In the workspace only what root left behind (an earlier run as root) goes
+# back to the user, and the walk stays on the workspace's own filesystem.
+if [ "$CURRENT_UID" != "0" ]; then
+    find /workspace -xdev -user 0 \
+        -exec chown -h "$CURRENT_UID:$CURRENT_GID" {} + 2>/dev/null || true
+fi
 
 # ------------------------------------------------------------
 # Docker socket supplementary group

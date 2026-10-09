@@ -101,13 +101,27 @@ WARNED=0
 # .env primitives
 # ----------------------------------------------------------------------------
 
+# What counts as a line defining KEY, shared by every primitive and by check:
+# optional leading whitespace and an optional `export ` (python-dotenv and
+# bash both accept it), then KEY=. One rule everywhere, or a line one helper
+# counts is one another never rewrites.
+KEY_PREFIX_RE='^[[:space:]]*(export[[:space:]]+)?'
+KEY_NAME_RE='[A-Za-z_][A-Za-z0-9_]*'
+
 # Read the value of KEY from .env (first match), empty string if absent.
+# Matching single or double quotes around the value are removed, so a value
+# env_upsert quoted reads back as written.
 env_get() {
     local key="$1"
     [ -f "$ENV_FILE" ] || return 0
-    local line
-    line="$(grep -m1 -E "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null || true)"
-    printf '%s' "${line#*=}"
+    local line val
+    line="$(grep -m1 -E "${KEY_PREFIX_RE}${key}=" "$ENV_FILE" 2>/dev/null || true)"
+    val="${line#*=}"
+    case "$val" in
+        \'*\') [ "${#val}" -ge 2 ] && val="${val:1:${#val}-2}" ;;
+        \"*\") [ "${#val}" -ge 2 ] && val="${val:1:${#val}-2}" ;;
+    esac
+    printf '%s' "$val"
 }
 
 # Count how many times KEY is defined in .env (0 if absent / no file).
@@ -118,43 +132,120 @@ env_count() {
     # `|| printf 0` printed a second 0, and the resulting "0\n0" broke every
     # numeric test ("integer expected") on a freshly created .env.
     local n
-    n="$(grep -cE "^[[:space:]]*${key}=" "$ENV_FILE" 2>/dev/null)"
+    n="$(grep -cE "${KEY_PREFIX_RE}${key}=" "$ENV_FILE" 2>/dev/null)"
     printf '%s' "${n:-0}"
+}
+
+# A value as it must appear after KEY=. Characters bash treats specially
+# (spaces, $, `, quotes, ...) are single-quoted, so the line survives a shell
+# that sources the file; python-dotenv and docker compose both strip single
+# quotes and read the value literally. Plain values, the usual case, stay
+# bare so existing files do not churn. A value that itself holds a single
+# quote cannot be quoted that way for all three readers and is left as is.
+env_quote() {
+    local val="$1"
+    case "$val" in
+        *\'*) printf '%s' "$val" ;;
+        *[!A-Za-z0-9_./:@%+,=-]*) printf "'%s'" "$val" ;;
+        *) printf '%s' "$val" ;;
+    esac
+}
+
+# Stop before touching a .env this user cannot both read and write. Reading
+# it through a failed redirect used to yield an empty file, and the rewrite
+# then replaced every credential with the one or two keys being set.
+require_env_rw() {
+    [ -e "$ENV_FILE" ] || return 0
+    if [ ! -f "$ENV_FILE" ] || [ ! -r "$ENV_FILE" ] || [ ! -w "$ENV_FILE" ]; then
+        fail "Cannot read and write ${ENV_FILE}, so it was left untouched."
+        hint "Make it a regular file you own (for example: chmod 600 ${ENV_FILE}), then re-run."
+        exit 1
+    fi
+}
+
+# Create ENV_TMP, a temp file NEXT TO .env (same filesystem, so the final mv
+# is an atomic rename) with the mode of the file it will replace.
+ENV_TMP=""
+env_tmp() {
+    local mode
+    ENV_TMP="$(mktemp "${ENV_FILE}.XXXXXX")" || {
+        fail "Could not create a temporary file next to ${ENV_FILE}; it was left untouched."
+        exit 1
+    }
+    if [ -f "$ENV_FILE" ]; then
+        # -L: when .env is a symlink, copy the mode of the file it points to,
+        # never the link's own 777/755.
+        mode="$(stat -L -c %a "$ENV_FILE" 2>/dev/null || stat -L -f %Lp "$ENV_FILE" 2>/dev/null || true)"
+        [ -n "$mode" ] && chmod "$mode" "$ENV_TMP" 2>/dev/null
+    fi
+    return 0
+}
+
+# Replace .env with TMP, or remove TMP and stop if that fails.
+env_commit() {
+    local tmp="$1"
+    if ! mv -f "$tmp" "$ENV_FILE"; then
+        rm -f "$tmp"
+        fail "Could not replace ${ENV_FILE}; it was left untouched."
+        exit 1
+    fi
 }
 
 # Insert-or-replace KEY=VALUE in .env (no sed: values may contain slashes).
 # If the key was accidentally defined more than once, the duplicates are
 # collapsed into the single (first) rewritten line.
 env_upsert() {
-    local key="$1" val="$2"
-    local tmp found=0
-    tmp="$(mktemp)"
+    local key="$1" val
+    val="$(env_quote "$2")"
+    local tmp line found=0 re="${KEY_PREFIX_RE}${key}="
+    require_env_rw
+    env_tmp
+    tmp="$ENV_TMP"
     if [ -f "$ENV_FILE" ]; then
-        while IFS= read -r line || [ -n "$line" ]; do
-            case "$line" in
-                "$key="*)
+        if ! while IFS= read -r line || [ -n "$line" ]; do
+                if [[ $line =~ $re ]]; then
                     if [ "$found" -eq 0 ]; then
                         printf '%s=%s\n' "$key" "$val"
                         found=1
-                    fi ;;                       # drop further duplicates
-                *) printf '%s\n' "$line" ;;
-            esac
-        done < "$ENV_FILE" > "$tmp"
+                    fi                          # drop further duplicates
+                else
+                    printf '%s\n' "$line"
+                fi
+            done < "$ENV_FILE" > "$tmp"; then
+            rm -f "$tmp"
+            fail "Could not read ${ENV_FILE}; it was left untouched."
+            exit 1
+        fi
     fi
-    [ "$found" -eq 0 ] && printf '%s=%s\n' "$key" "$val" >> "$tmp"
-    mv "$tmp" "$ENV_FILE"
+    if [ "$found" -eq 0 ] && ! printf '%s=%s\n' "$key" "$val" >> "$tmp"; then
+        rm -f "$tmp"
+        fail "Could not write the new ${ENV_FILE}; it was left untouched."
+        exit 1
+    fi
+    env_commit "$tmp"
 }
 
 # Delete every line defining KEY.
 env_delete() {
-    local key="$1" tmp
-    tmp="$(mktemp)"
-    grep -v -E "^[[:space:]]*${key}=" "$ENV_FILE" > "$tmp" 2>/dev/null || true
-    mv "$tmp" "$ENV_FILE"
+    local key="$1" tmp rc
+    [ -f "$ENV_FILE" ] || return 0
+    require_env_rw
+    env_tmp
+    tmp="$ENV_TMP"
+    grep -v -E "${KEY_PREFIX_RE}${key}=" "$ENV_FILE" > "$tmp"
+    rc=$?
+    # grep exits 1 when every line was removed, 2 on a real error.
+    if [ "$rc" -gt 1 ]; then
+        rm -f "$tmp"
+        fail "Could not read ${ENV_FILE}; it was left untouched."
+        exit 1
+    fi
+    env_commit "$tmp"
 }
 
 # Copy the template if .env does not exist yet (shared by every fix command).
 ensure_env_file() {
+    require_env_rw
     if [ ! -f "$ENV_FILE" ]; then
         if [ -f "$ENV_EXAMPLE" ]; then
             cp "$ENV_EXAMPLE" "$ENV_FILE"
@@ -186,17 +277,23 @@ do_check() {
         FAILED=1
         summary; return
     fi
+    if [ ! -r "$ENV_FILE" ]; then
+        fail "Cannot read ${ENV_FILE}."
+        hint "Make it a file you own (for example: chmod 600 ${ENV_FILE})."
+        FAILED=1
+        summary; return
+    fi
 
     # 1. Duplicate keys -------------------------------------------------------
     local dupes
-    dupes="$(grep -E '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" \
-        | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/' \
+    dupes="$(grep -E "${KEY_PREFIX_RE}${KEY_NAME_RE}=" "$ENV_FILE" \
+        | sed -E "s/${KEY_PREFIX_RE}(${KEY_NAME_RE})=.*/\\2/" \
         | sort | uniq -d)"
     if [ -n "$dupes" ]; then
         while IFS= read -r k; do
             [ -z "$k" ] && continue
             local lines
-            lines="$(grep -nE "^[[:space:]]*${k}=" "$ENV_FILE" | cut -d: -f1 | paste -sd, -)"
+            lines="$(grep -nE "${KEY_PREFIX_RE}${k}=" "$ENV_FILE" | cut -d: -f1 | paste -sd, - | sed 's/,/, /g')"
             fail "Duplicate variable '${k}' (lines ${lines}) — last one silently wins."
             FAILED=1
         done <<< "$dupes"
@@ -206,23 +303,25 @@ do_check() {
     fi
 
     # 2. Malformed lines ------------------------------------------------------
+    # The same KEY rule the primitives use, so a line they would rewrite is
+    # never reported as malformed and 'DB HOST=db' is not taken for a key.
     local malformed=""
     local n=0
+    local blank_re='^[[:space:]]*(#.*)?$'
+    local key_re="${KEY_PREFIX_RE}${KEY_NAME_RE}="
     while IFS= read -r line || [ -n "$line" ]; do
         n=$((n + 1))
-        case "$line" in
-            ""|"#"*) ;;                                   # blank / comment
-            *=*)
-                case "$line" in
-                    [A-Za-z_]*=*) ;;                      # valid KEY=value
-                    *) malformed="${malformed}${n} " ;;   # starts oddly
-                esac ;;
-            *) malformed="${malformed}${n} " ;;           # no '=' at all
-        esac
+        if [[ $line =~ $blank_re ]]; then
+            :                                             # blank / comment
+        elif [[ $line =~ $key_re ]]; then
+            :                                             # valid KEY=value
+        else
+            malformed="${malformed}${n} "
+        fi
     done < "$ENV_FILE"
     if [ -n "$malformed" ]; then
         fail "Malformed line(s): ${malformed%% }"
-        hint "Each entry must be a comment (#…), blank, or KEY=value."
+        hint "Each entry must be a comment (#…), blank, or KEY=value with no spaces around =."
         FAILED=1
     else
         ok "No malformed lines"
@@ -273,13 +372,13 @@ do_check() {
     if [ -f "$ENV_EXAMPLE" ]; then
         local example_keys env_keys missing unknown
         example_keys="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_EXAMPLE" | cut -d= -f1 | sort -u)"
-        env_keys="$(grep -E '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" \
-            | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/' | sort -u)"
+        env_keys="$(grep -E "${KEY_PREFIX_RE}${KEY_NAME_RE}=" "$ENV_FILE" \
+            | sed -E "s/${KEY_PREFIX_RE}(${KEY_NAME_RE})=.*/\\2/" | sort -u)"
 
         # Keys the template defines that this .env is missing.
         missing="$(comm -23 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
         if [ -n "$missing" ]; then
-            warn "Keys present in .env.example but missing here: $(printf '%s' "$missing" | paste -sd', ' -)"
+            warn "Keys present in .env.example but missing here: $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g')"
             hint "These are runtime defaults — add them if a command complains."
             WARNED=1
         fi
@@ -289,7 +388,10 @@ do_check() {
         unknown="$(comm -13 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
         # GITHUB_USER / GITHUB_TOKEN are the forge credentials' older names,
         # still read as fallbacks of SPLENT_FORGE_USER / SPLENT_FORGE_TOKEN.
-        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_ENV GITHUB_USER GITHUB_TOKEN "
+        # SPLENT_FORGE_KIND, DOCKERHUB_* and PYPI_* are optional keys the
+        # tokens guide tells users to add by hand (commented in .env.example).
+        # SPLENT_MARKETPLACE_TOKEN is deliberately absent: it never goes here.
+        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
         local reported=""
         while IFS= read -r k; do
             [ -z "$k" ] && continue

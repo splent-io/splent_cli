@@ -19,11 +19,24 @@ cat <<'EOF' >> "$BASHRC"
 
 # --- SPLENT CLI enhancements ---
 
+# The .env is read by python-dotenv, the parser the CLI itself uses, and
+# never sourced. Sourcing ran it as shell code: '$' and backticks in a secret
+# were expanded and an unquoted space ran the next word as a command, and the
+# mangled value then won, because the CLI never lets .env override a variable
+# the shell already exports.
 load_splent_env() {
   if [ -z "${SPLENT_ENV_LOADED:-}" ] && [ -f /workspace/.env ]; then
-    set -a
-    . /workspace/.env
-    set +a
+    local exports
+    # -P keeps the current directory off sys.path, so a stray re.py or
+    # dotenv.py in /workspace can never be imported and run here.
+    exports="$(python3 -P -c '
+import re, shlex, sys
+from dotenv import dotenv_values
+for key, value in dotenv_values(sys.argv[1]).items():
+    if value is not None and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        print("export %s=%s" % (key, shlex.quote(value)))
+' /workspace/.env 2>/dev/null)" || return 0
+    eval "$exports"
     export SPLENT_ENV_LOADED=1
   fi
 }
