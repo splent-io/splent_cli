@@ -110,8 +110,7 @@ def _hand_to_directory_owner(path: str) -> None:
     is_flag=True,
     help=(
         "Generate a blank migration (no autogenerate) and keep it for manual "
-        "editing. Required for refinement features that add columns to a base "
-        "feature's table — Alembic cannot autodetect runtime-injected mixins."
+        "editing (data migrations or hand-written changes)."
     ),
 )
 @context.requires_product
@@ -243,7 +242,7 @@ def db_migrate(feature, message, empty):
             )
 
         # A blank migration requested with --empty is intentional: keep it so the
-        # user can fill in upgrade()/downgrade() by hand (e.g. refinement columns).
+        # user can fill in upgrade()/downgrade() by hand (e.g. a data migration).
         if empty:
             if newest:
                 _format_migration(newest)

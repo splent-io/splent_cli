@@ -6,7 +6,6 @@ Reads the base feature's contract, presents extensible points,
 and generates the [tool.splent.refinement] section in pyproject.toml.
 """
 
-import ast
 import os
 import re
 import tomllib
@@ -521,137 +520,28 @@ def _scaffold_init(
     return True
 
 
-def _model_table_name(class_name: str) -> str:
-    """Default table name of a model class: CamelCase to snake_case."""
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", class_name).lower()
-
-
-def _own_tables(models_path: str) -> set[str]:
-    """Tables the refiner's own models.py declares (db.Model subclasses).
-
-    ``__tablename__`` wins when it is a string literal; abstract models and
-    mixins (classes that do not subclass db.Model) declare no table.
-    """
-    try:
-        with open(models_path, "r", encoding="utf-8") as f:
-            tree = ast.parse(f.read())
-    except (OSError, SyntaxError, ValueError):
-        return set()
-
-    tables = set()
-    for node in tree.body:
-        if not isinstance(node, ast.ClassDef):
-            continue
-        is_model = any(
-            (isinstance(b, ast.Attribute) and b.attr == "Model")
-            or (isinstance(b, ast.Name) and b.id == "Model")
-            for b in node.bases
-        )
-        if not is_model:
-            continue
-        name = _model_table_name(node.name)
-        abstract = False
-        for stmt in node.body:
-            if not isinstance(stmt, ast.Assign) or not isinstance(
-                stmt.value, ast.Constant
-            ):
-                continue
-            for target in stmt.targets:
-                if not isinstance(target, ast.Name):
-                    continue
-                if target.id == "__tablename__" and isinstance(stmt.value.value, str):
-                    name = stmt.value.value
-                elif target.id == "__abstract__" and stmt.value.value is True:
-                    abstract = True
-        if not abstract:
-            tables.add(name)
-    return tables
-
-
-def _update_env_py(
-    feature_path: str,
-    ns: str,
-    feature_name: str,
-    extend_models: list[tuple[str, str]],
-) -> bool:
-    """Update the feature's migrations/env.py to include refined tables.
-
-    Alembic's autogenerate only detects changes in tables listed in
-    FEATURE_TABLES. Refinement features add columns to tables owned by
-    the base feature, so we need to include those tables explicitly. An
-    explicit set turns the framework's auto-detection off, so the
-    refiner's own tables (from its models.py) are listed as well, and a set
-    written before is merged rather than replaced.
-
-    Returns True when env.py was written. FEATURE_TABLES that is missing,
-    spread over several lines or computed is left alone (False), since
-    rewriting it could lose what the developer put there.
-    """
-    ns_safe = normalize_namespace(ns)
-    pkg_dir = os.path.join(feature_path, "src", ns_safe, feature_name)
-    env_path = os.path.join(pkg_dir, "migrations", "env.py")
-    if not os.path.isfile(env_path):
-        return False
-
-    # CamelCase → snake_case: "Notes" → "notes", "UserProfile" → "user_profile"
-    table_names = {_model_table_name(model_name) for model_name, _ in extend_models}
-    table_names |= _own_tables(os.path.join(pkg_dir, "models.py"))
-
-    with open(env_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    pattern = re.compile(r"^FEATURE_TABLES\s*=\s*(set\(\)|\{[^}\n]*\})", re.MULTILINE)
-    match = pattern.search(content)
-    if not match:
-        return False
-    current = match.group(1)
-    if current != "set()":
-        try:
-            existing = ast.literal_eval(current)
-        except (SyntaxError, ValueError):
-            return False
-        if not isinstance(existing, set) or not all(
-            isinstance(t, str) for t in existing
-        ):
-            return False
-        table_names |= existing
-
-    tables_str = ", ".join(f'"{t}"' for t in sorted(table_names))
-    content = (
-        content[: match.start()]
-        + f"FEATURE_TABLES = {{{tables_str}}}"
-        + content[match.end() :]
-    )
-
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.write(content)
-    return True
-
-
 def _extend_migration_scope(
     feature_path: str,
     ns: str,
     feature_name: str,
     extend_models: list[tuple[str, str]],
 ):
-    """Run _update_env_py and say what happened, without claiming an update."""
-    if _update_env_py(feature_path, ns, feature_name, extend_models):
-        click.echo(click.style("  updated:    ", dim=True) + "migrations/env.py")
-        return
+    """Say how the refiner's migrations will cover the columns it injects.
+
+    env.py is not touched. The framework puts in scope the refiner's own
+    tables and the columns its mixins inject into the base tables (with
+    their indexes and foreign keys), whatever FEATURE_TABLES holds: an
+    explicit set only adds tables to that.
+    """
     pkg_dir = os.path.join(feature_path, "src", normalize_namespace(ns), feature_name)
     if not os.path.isfile(os.path.join(pkg_dir, "migrations", "env.py")):
         click.echo(
             click.style("  skipped:    ", dim=True) + "migrations/env.py (not found)"
         )
         return
-    # An explicit FEATURE_TABLES turns auto-detection off, so the refiner's
-    # own tables have to be listed as well as the extended base tables.
-    wanted = {_model_table_name(m) for m, _ in extend_models}
-    wanted |= _own_tables(os.path.join(pkg_dir, "models.py"))
-    tables = ", ".join(f'"{t}"' for t in sorted(wanted))
     click.echo(
         click.style("  kept:       ", dim=True)
-        + f"migrations/env.py (add {tables} to FEATURE_TABLES by hand)"
+        + "migrations/env.py (the framework migrates the columns the mixin injects)"
     )
 
 
@@ -1213,7 +1103,7 @@ def feature_refinement(refiner_name):
     # Clean up scaffold files that are not needed for refinement features
     _clean_scaffold_for_refinement(refiner_path, ns, refiner_name)
 
-    # Update env.py to include refined tables in migration scope
+    # Say how the refiner's migrations cover the columns its mixins inject
     if extend_models:
         _extend_migration_scope(refiner_path, ns, refiner_name, extend_models)
 

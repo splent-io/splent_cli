@@ -2,12 +2,14 @@
 
 config.py and signals.py are replaced only when they are still what
 feature:create wrote. An incidental "auto-generated" comment does not make a
-file a stub. Declared route extensions get their module, and the migration
-scope keeps the refiner's own tables next to the base table.
+file a stub. Declared route extensions get their module, and migrations/env.py
+is left alone: the framework already migrates the columns a mixin injects.
 """
 
 import os
 from unittest.mock import patch
+
+import pytest
 
 from click.testing import CliRunner
 
@@ -200,80 +202,46 @@ def test_wizard_scaffolds_the_declared_routes_module(tmp_path, monkeypatch):
 
 
 # ── FW-7: migration scope ─────────────────────────────────────────────────
+# FEATURE_TABLES = set() already covers the refiner's own tables and the
+# columns its mixins inject (splent_framework feature_scope), so the wizard
+# no longer writes a fixed set of tables into env.py.
 
 
-def test_update_env_py_includes_refiner_tables(tmp_path):
+def test_refine_leaves_feature_tables_alone(tmp_path, capsys):
     env = _scaffold(tmp_path, "migrations/env.py")
-    (env.parent.parent / "models.py").write_text(
-        "from splent_framework.db import db\n\n\n"
-        "class NotesTagsMixin:\n"
-        "    tags = db.Column(db.String(50))\n\n\n"
-        "class TagLabel(db.Model):\n"
-        '    __tablename__ = "tag_label"\n'
-        "    id = db.Column(db.Integer, primary_key=True)\n\n\n"
-        "class NoteTag(db.Model):\n"
-        "    id = db.Column(db.Integer, primary_key=True)\n\n\n"
-        "class Base(db.Model):\n"
-        "    __abstract__ = True\n"
-    )
-    feature_refine._update_env_py(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-    assert 'FEATURE_TABLES = {"note_tag", "notes", "tag_label"}' in env.read_text()
-
-
-def test_update_env_py_with_only_a_mixin_lists_the_base_table(tmp_path):
-    env = _scaffold(tmp_path, "migrations/env.py")
-    (env.parent.parent / "models.py").write_text("class NotesTagsMixin:\n    pass\n")
-    feature_refine._update_env_py(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-    assert 'FEATURE_TABLES = {"notes"}' in env.read_text()
-
-
-def test_update_env_py_merges_into_an_explicit_set(tmp_path):
-    env = _scaffold(tmp_path, "migrations/env.py")
-    env.write_text(env.read_text().replace("set()", '{"tag_label"}'))
-    feature_refine._update_env_py(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-    assert 'FEATURE_TABLES = {"notes", "tag_label"}' in env.read_text()
-
-
-def test_update_env_py_reports_whether_it_wrote(tmp_path):
-    _scaffold(tmp_path, "migrations/env.py")
-    assert feature_refine._update_env_py(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-
-
-def test_update_env_py_leaves_a_multiline_set_and_says_so(tmp_path, capsys):
-    env = _scaffold(tmp_path, "migrations/env.py")
-    original = env.read_text().replace(
-        "FEATURE_TABLES = set()", 'FEATURE_TABLES = {\n    "tag_label",\n}'
-    )
-    env.write_text(original)
-    updated = feature_refine._update_env_py(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-    assert updated is False
-    assert env.read_text() == original
+    original = env.read_text()
+    assert "FEATURE_TABLES = set()" in original
 
     feature_refine._extend_migration_scope(
         str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
     )
     out = capsys.readouterr().out
+    assert env.read_text() == original
     assert "updated:" not in out
-    assert "kept:       migrations/env.py" in out
-    assert "FEATURE_TABLES" in out and "notes" in out
+    assert (
+        "kept:       migrations/env.py "
+        "(the framework migrates the columns the mixin injects)" in out
+    )
 
 
-def test_extend_migration_scope_reports_an_update(tmp_path, capsys):
-    _scaffold(tmp_path, "migrations/env.py")
+@pytest.mark.parametrize(
+    "tables", ['{"notes", "tag_label"}', '{\n    "notes",\n    "tag_label",\n}']
+)
+def test_refine_keeps_an_explicit_feature_tables(tmp_path, capsys, tables):
+    env = _scaffold(tmp_path, "migrations/env.py")
+    original = env.read_text().replace(
+        "FEATURE_TABLES = set()", f"FEATURE_TABLES = {tables}"
+    )
+    env.write_text(original)
+
     feature_refine._extend_migration_scope(
         str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
     )
-    assert "updated:    migrations/env.py" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert env.read_text() == original
+    assert "updated:" not in out
+    assert "kept:       migrations/env.py" in out
+    assert "by hand" not in out
 
 
 def test_extend_migration_scope_says_when_env_py_is_missing(tmp_path, capsys):
@@ -286,20 +254,6 @@ def test_extend_migration_scope_says_when_env_py_is_missing(tmp_path, capsys):
     assert "kept:" not in out and "updated:" not in out
 
 
-def test_extend_migration_scope_lists_the_refiner_tables_by_hand(tmp_path, capsys):
-    env = _scaffold(tmp_path, "migrations/env.py")
-    env.write_text(
-        env.read_text().replace(
-            "FEATURE_TABLES = set()", 'FEATURE_TABLES = {\n    "notes",\n}'
-        )
-    )
-    (env.parent.parent / "models.py").write_text(
-        "from splent_framework.db import db\n\n\n"
-        "class TagLabel(db.Model):\n"
-        "    id = db.Column(db.Integer, primary_key=True)\n"
-    )
-    feature_refine._extend_migration_scope(
-        str(tmp_path / REFINER), ORG, REFINER, [("Notes", "NotesTagsMixin")]
-    )
-    out = capsys.readouterr().out
-    assert 'kept:       migrations/env.py (add "notes", "tag_label"' in out
+def test_refine_wizard_no_longer_rewrites_env_py():
+    for helper in ("_update_env_py", "_own_tables", "_model_table_name"):
+        assert not hasattr(feature_refine, helper)
