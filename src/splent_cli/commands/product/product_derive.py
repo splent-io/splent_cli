@@ -166,7 +166,8 @@ def product_derive(mode):
     Runs pre-flight checks before the pipeline:
       1. product:validate   the selection of the mode being derived must be
                             satisfiable under the UVL model.
-      2. product:validate   configuration, compatibility, and dependency checks.
+      2. product:validate   contract compatibility, and refiners that collide
+                            with each other or with their bases.
       3. feature readiness  every prod feature versioned and on PyPI or tagged
                             (--prod only).
       4. port conflicts     no other running containers on the required host ports.

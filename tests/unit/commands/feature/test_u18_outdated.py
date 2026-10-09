@@ -7,6 +7,7 @@ upgrade fails. Network and subprocesses are mocked.
 """
 
 import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -58,6 +59,7 @@ def test_outdated_normalises_underscore_namespace(outdated_product):
 
 
 def test_outdated_upgrade_passes_dash_namespace(outdated_product):
+    """One feature:upgrade call for all of them, so pip resolves them as a set."""
     with (
         patch(
             f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
@@ -67,28 +69,17 @@ def test_outdated_upgrade_passes_dash_namespace(outdated_product):
         result = CliRunner().invoke(feature_outdated, ["--upgrade"])
 
     assert result.exit_code == 0, result.output
-    targets = [call.args[0][2] for call in run.call_args_list]
-    assert targets == [
+    assert run.call_count == 1
+    cmd = run.call_args.args[0]
+    assert cmd[:4] == [sys.executable, "-m", "splent_cli", "feature:upgrade"]
+    assert cmd[4:] == [
         "splent-io/splent_feature_auth",
         "splent-io/splent_feature_mail",
+        "--yes",
     ]
 
 
 def test_outdated_upgrade_failure_exits_1(outdated_product):
-    with (
-        patch(
-            f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
-        ),
-        patch(f"{MOD}.run", side_effect=[_completed(0), _completed(1)]),
-    ):
-        result = CliRunner().invoke(feature_outdated, ["--upgrade"])
-
-    assert result.exit_code == 1, result.output
-    assert "Failed to upgrade mail" in result.output
-    assert "Upgraded 1 feature(s)." in result.output
-
-
-def test_outdated_upgrade_all_failed_exits_1(outdated_product):
     with (
         patch(
             f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
@@ -98,3 +89,4 @@ def test_outdated_upgrade_all_failed_exits_1(outdated_product):
         result = CliRunner().invoke(feature_outdated, ["--upgrade"])
 
     assert result.exit_code == 1, result.output
+    assert "did not upgrade every feature" in result.output

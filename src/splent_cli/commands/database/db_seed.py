@@ -6,6 +6,7 @@ import click
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
+from splent_cli.utils.refinement_facts import read_refines
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
     normalize_namespace,
@@ -16,9 +17,11 @@ from splent_framework.utils.pyproject_reader import PyprojectReader
 
 
 def _resolve_feature_order(features_raw: list[str]) -> list[str]:
-    """Return features in topological order using the product's UVL constraints.
+    """Return features in the order the product loads them.
 
-    Falls back to the declared order in pyproject.toml if no UVL is available.
+    The UVL constraints order them, and every refiner comes after the
+    feature it refines (the refinement metadata the boot reads), with or
+    without a UVL. Features with neither keep their declared order.
     """
     splent_app = os.getenv("SPLENT_APP", "")
     working_dir = os.getenv("WORKING_DIR", "/workspace")
@@ -39,7 +42,8 @@ def _resolve_feature_order(features_raw: list[str]) -> list[str]:
         except (OSError, KeyError, AttributeError):
             pass
 
-    return FeatureLoadOrderResolver().resolve(features_raw, uvl_path)
+    refines = read_refines(product_dir, features_raw) if product_dir else {}
+    return FeatureLoadOrderResolver().resolve(features_raw, uvl_path, refines=refines)
 
 
 def _collect_seeders(module_name):

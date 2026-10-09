@@ -61,7 +61,9 @@ def release_docker_image(product: str, version: str, docker_dir: str):
     The image is the one product:build makes, docker/Dockerfile.<product>.prod
     built with the workspace as context, so what Docker Hub serves is what a
     deploy runs. Building ``docker_dir`` with no Dockerfile named would look
-    for docker/Dockerfile, which products do not have.
+    for docker/Dockerfile, which products do not have. build_production_image
+    stages the SPL's UVL model first, so the pushed image ships the model the
+    product pins even from a clean clone where product:build never ran.
     """
     require_docker()
 

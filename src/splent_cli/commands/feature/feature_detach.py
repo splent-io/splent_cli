@@ -1,6 +1,5 @@
 import os
 import click
-import tomli_w
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
@@ -14,7 +13,8 @@ from splent_cli.utils.feature_utils import (
     set_feature_distribution,
     write_features_to_data,
 )
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import (
     feature_key,
     remove_feature,
@@ -136,7 +136,7 @@ def feature_detach(feature_identifier, version, force):
     if changed:
         # Back to the editable checkout, which is never installed from PyPI.
         set_feature_distribution(data, feature_name, None)
-        atomic_write(pyproject_path, tomli_w.dumps(data))
+        write_toml(pyproject_path, data)
 
     click.echo(f"  {short}@{version} removed from pyproject.toml")
 

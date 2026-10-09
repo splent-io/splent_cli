@@ -2,11 +2,13 @@
 feature:release — Release a feature: bump version, tag, publish to the git forge and PyPI, and snapshot.
 """
 
+import ast
 import os
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import tomllib
 
 import click
@@ -361,6 +363,18 @@ def _extract_commands(commands_path: Path) -> list[str]:
     return sorted(set(re.findall(r"""@click\.command\s*\(\s*['"]([^'"]+)['"]""", text)))
 
 
+def _feature_sources(src_dir: Path):
+    """The feature's own Python files, without its tests.
+
+    A test that imports another feature to build a scenario (an account that
+    owns an SPL) is not something the feature needs to run, and counting it
+    made auth's released contract require spl_registry.
+    """
+    for py_file in sorted(src_dir.rglob("*.py")):
+        if "tests" not in py_file.relative_to(src_dir).parts[:-1]:
+            yield py_file
+
+
 def _scan_dependencies(
     src_dir: Path, own_feature_name: str
 ) -> tuple[list[str], list[str]]:
@@ -369,7 +383,7 @@ def _scan_dependencies(
 
     import ast
 
-    for py_file in src_dir.rglob("*.py"):
+    for py_file in _feature_sources(src_dir):
         text = py_file.read_text()
         # Comments and docstrings are not code: a usage example in a
         # docstring became a hard dependency that product:validate and
@@ -424,15 +438,22 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
     A usage wrapped in ``try:`` is the codebase idiom for a SOFT dependency
     (the feature tolerates the service being absent — e.g. public showing
     events only when installed): those become requires.features_optional.
-    Bare usages are hard requirements. For proxies bound to a name
-    (``svc = service_proxy("X")``) hardness is decided by where the name is
-    used, since creating the lazy proxy is always safe.
-    """
-    import ast
+    Only a try whose handler catches what an absent service raises, and does
+    not end by raising again, counts.
+    The lazy proxy raises KeyError when it is used and the service is not
+    registered, so a bare ``except``, ``Exception``, ``BaseException``,
+    ``LookupError`` or ``KeyError`` tolerates it; ``except ValueError`` or a
+    try with only ``finally`` does not. Bare usages are hard requirements.
 
+    For proxies bound to a name (``svc = service_proxy("X")``) hardness is
+    decided by where the name is used, since creating the lazy proxy is
+    always safe. Comparing the name with None (``svc is not None``) is not a
+    use either: identity never resolves the proxy. Truthiness does
+    (``if svc:`` looks the service up), so it still counts.
+    """
     names: set[str] = set()
     soft: set[str] = set()
-    for py_file in src_dir.rglob("*.py"):
+    for py_file in _feature_sources(src_dir):
         text = py_file.read_text()
         try:
             tree = ast.parse(text)
@@ -449,10 +470,27 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
 
         guarded_ranges: list[tuple[int, int]] = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.Try):
+            if isinstance(node, _TRY_NODES) and any(
+                _tolerates_missing_service(h) for h in node.handlers
+            ):
                 for child in node.body:
                     guarded_ranges.append(
                         (child.lineno, child.end_lineno or child.lineno)
+                    )
+
+        # `svc is None` and `svc is not None` compare identities and never
+        # resolve the proxy, so the name there is not a use of the service.
+        none_checks: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Compare) and all(
+                isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops
+            ):
+                operands = [node.left, *node.comparators]
+                if any(
+                    isinstance(o, ast.Constant) and o.value is None for o in operands
+                ):
+                    none_checks.update(
+                        id(o) for o in operands if isinstance(o, ast.Name)
                     )
 
         def _guarded(line: int) -> bool:
@@ -491,10 +529,45 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
                 isinstance(node, ast.Name)
                 and isinstance(node.ctx, ast.Load)
                 and node.id in assigned
+                and id(node) not in none_checks
             ):
                 target = names if not _guarded(node.lineno) else soft
                 target.add(assigned[node.id])
     return names, soft - names
+
+
+# What a missing service raises when its lazy proxy is used (the locator's
+# KeyError), and the handlers that catch it.
+_TOLERANT_HANDLERS = frozenset(
+    {"Exception", "BaseException", "LookupError", "KeyError"}
+)
+_TRY_NODES = (ast.Try, ast.TryStar)
+
+
+def _tolerates_missing_service(handler) -> bool:
+    """Whether an ``except`` clause catches the error of an absent service.
+
+    A handler that ends by raising (``raise``, ``raise e`` or ``raise
+    Other(...) from e``) lets the absence through, so it tolerates nothing.
+    """
+    if handler.body and isinstance(handler.body[-1], ast.Raise):
+        return False
+    if handler.type is None:
+        return True
+    caught = (
+        handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    )
+    for node in caught:
+        name = (
+            node.id
+            if isinstance(node, ast.Name)
+            else node.attr
+            if isinstance(node, ast.Attribute)
+            else None
+        )
+        if name in _TOLERANT_HANDLERS:
+            return True
+    return False
 
 
 def build_service_map(workspace: str) -> dict[str, str]:
@@ -920,21 +993,34 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
 
 
 def _compile_before_release(feature_name: str):
+    """Build the feature's frontend bundles, which the package ships.
+
+    MANIFEST.in puts assets/dist in the wheel, so this runs before the build.
+    It runs this same CLI (``sys.executable -m splent_cli``), not whatever
+    ``splent`` is first on PATH, and webpack runs in the product's web
+    container, found from the host too. A failure never stops the release:
+    the package then ships the bundle the working tree already had.
+    """
     click.echo("  compile  building frontend assets...")
     try:
         result = subprocess.run(
-            ["splent", "feature:compile", feature_name],
+            [sys.executable, "-m", "splent_cli", "feature:compile", feature_name],
             capture_output=True,
             text=True,
             timeout=120,
         )
-        if result.returncode == 0:
-            click.echo("  compile  done")
-        else:
-            output = (result.stderr or result.stdout or "")[:200]
-            click.secho(f"  compile  skipped: {output}", fg="yellow")
     except subprocess.TimeoutExpired:
         click.secho("  compile  timed out (120s)", fg="yellow")
+        return
+    except OSError as e:
+        click.secho(f"  compile  skipped, the CLI could not run ({e})", fg="yellow")
+        return
+    if result.returncode == 0:
+        click.echo("  compile  done")
+        return
+    output = (result.stderr or result.stdout or "").strip()
+    detail = output.removeprefix("Error: ").strip()[:200] or "feature:compile failed"
+    click.secho(f"  compile  skipped, {detail}", fg="yellow")
 
 
 # ── Versioned snapshot ────────────────────────────────────────────────
@@ -1227,9 +1313,13 @@ def feature_release(
 
         update_contract(path, namespace, feature_name)
         click.echo("  contract written to pyproject.toml")
+        # Before the package is built, because the wheel ships assets/dist.
+        # Before the local release commit too, which stages everything, so a
+        # feature that tracks its bundles in git (auth does) commits the
+        # bundle just built, the same one the wheel ships.
+        _compile_before_release(feature_name)
 
     def _post_pypi(path, ver):
-        _compile_before_release(feature_name)
         if release_gate.FORGE in channels:
             create_versioned_snapshot(
                 namespace,

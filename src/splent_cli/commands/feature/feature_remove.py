@@ -1,5 +1,4 @@
 import os
-import tomli_w
 import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
@@ -13,7 +12,8 @@ from splent_cli.utils.feature_utils import (
     require_valid_feature_ref,
     hot_uninstall,
 )
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import (
     feature_key,
     remove_feature,
@@ -144,7 +144,7 @@ def feature_remove(feature_name, namespace, env_scope, force):
     if removed:
         if not remaining:
             set_feature_distribution(data, feature_name, None)
-        atomic_write(pyproject_path, tomli_w.dumps(data))
+        write_toml(pyproject_path, data)
         for features_key, _ in removed:
             click.echo(f"  {short} removed from {features_key}")
     else:

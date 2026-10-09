@@ -26,6 +26,11 @@ from splent_cli.utils.template_drift import (
 )
 from tests.conftest import make_spl_working_copy
 
+# Imported at module level: importing the command loads the workspace .env,
+# and doing it inside the test would select a product after the workspace
+# fixture cleared SPLENT_APP.
+from splent_cli.commands.product.product_create import make_product  # noqa: E402
+
 TEMPLATE = "product/product_Dockerfile.prod.dockerignore.j2"
 TEMPLATES_DIR = Path(splent_cli.__file__).parent / "templates"
 
@@ -197,8 +202,6 @@ class TestDelivery:
         assert (TEMPLATES_DIR / TEMPLATE).is_file()
 
     def test_product_create_writes_it(self, workspace):
-        from splent_cli.commands.product.product_create import make_product
-
         make_spl_working_copy(workspace, "demo_spl", "features\n  Root\n")
         result = CliRunner(mix_stderr=False).invoke(
             make_product, ["probe_app", "--spl", "demo_spl"]

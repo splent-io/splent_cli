@@ -238,10 +238,10 @@ def product_env(generate, merge, env_name, process_all):
     if merge:
         # Imported here: product_build imports this module.
         from splent_cli.commands.product.product_build import (
-            USER_TUNABLE_COMMENT,
             collect_feature_defaults,
             load_env_file_with_markers,
             port_offset,
+            render_deploy_env,
         )
 
         # Locate product base env file
@@ -391,11 +391,7 @@ def product_env(generate, merge, env_name, process_all):
                 backup_file(target_env, mode=ENV_DEPLOY_MODE)
             atomic_write(
                 target_env,
-                "".join(
-                    (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "")
-                    + env_line(k, v)
-                    for k, v in merged.items()
-                ),
+                render_deploy_env(merged, tunable_keys),
                 dir_owner=True,
                 mode=ENV_DEPLOY_MODE,
                 force_mode=True,

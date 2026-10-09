@@ -13,6 +13,10 @@ services:
 
   {{ feature_name }}:
     image: CHANGEME:latest
+    # product:build gives any service without a policy restart unless-stopped,
+    # so it comes back after a reboot or a crash. A job that runs once and
+    # exits (an init or migration step) must say restart: "no", quoted, since
+    # YAML reads a bare no as false, or it would run again after every exit.
     restart: always
 
     # Publish nothing by default. Other containers reach this service by name

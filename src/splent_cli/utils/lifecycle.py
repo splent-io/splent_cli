@@ -80,10 +80,10 @@ BLOCKED_STATES: dict[str, set[str]] = {
     "feature:remove": {"migrated", "active"},  # must rollback first
     "feature:detach": {"migrated", "active"},  # must rollback first
     "feature:unlock": {"migrated", "active"},  # must rollback first
-    # Only applied migrations block an upgrade, as for feature:remove. Every
-    # feature of a started product is 'active', whether or not it ever had a
-    # migration, so blocking on 'active' blocked every upgrade.
-    "feature:upgrade": {"migrated"},
+    # feature:upgrade is not guarded by state. What keeps a migrated database
+    # safe is migration continuity: the new version has to ship every
+    # revision of the pinned one (splent_cli.utils.upgrade_plan), and its new
+    # migrations are listed for db:upgrade to apply.
     "feature:rename": {"migrated", "active"},  # must rollback first
     "db:migrate": set(),  # needs "installed" min (handled by require_state)
     "db:upgrade": set(),  # needs "installed" min

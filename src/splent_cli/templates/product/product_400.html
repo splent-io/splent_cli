@@ -7,14 +7,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="description" content="{{ _('This page could not be shown.') }}">
     <link rel="preconnect" href="https://fonts.gstatic.com">
-    <link rel="shortcut icon" href="{{ url_for("static", filename="img/icons/icon-250x250.png") }}"/>
+    {# favicon.svg is the icon product:create ships, the same one base_template.html links. #}
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     {# No canonical, and no indexing. An error page is not a page:
        the one that used to be here pointed at splent.io, telling
        search engines that every 404 of every product built with
        SPLENT was really somebody else's home page. #}
     <meta name="robots" content="noindex, nofollow">
 
-	<title>Bad Request | {{ SPLENT_APP }}</title>
+	<title>{{ _('Bad Request') }} · {{ config.SITE_NAME or SPLENT_APP }}</title>
 
 	<link rel="stylesheet" href="{{ url_for("static", filename="css/app.css") }}">
 	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">

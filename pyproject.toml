@@ -23,8 +23,11 @@ dependencies = [
     "pyyaml>=6.0",
     "requests>=2.31.0",
     # The CLI drives the framework (paths, feature order, migrations, the
-    # app factory) and only works with the same major version of it.
-    "splent_framework>=1.16.1,<2",
+    # app factory) and only works with the same major version of it. 1.18.0
+    # resolves a feature to the copy feature:test names (SPLENT_FEATURE_SOURCES)
+    # and brings the production defaults the deploy templates explain; 1.17.0
+    # the refinement rules product:validate shares with the boot.
+    "splent_framework>=1.18.0,<2",
     "tomli_w>=1.0.0",
 ]
 

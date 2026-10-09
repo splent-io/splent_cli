@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 import os
 
 from splent_cli.services import context
+from splent_cli.utils import db_client
 from splent_cli.utils.proc import run, require_tool
 
 
@@ -38,16 +39,14 @@ def db_console():
         )
         raise SystemExit(1)
 
-    require_tool(
-        "mysql",
-        "Install the MariaDB/MySQL client (e.g. 'mariadb-client') and ensure it is on your PATH.",
-    )
+    tool = db_client.client_tool()
+    require_tool(tool, db_client.INSTALL_HINT)
 
     # The password goes in MYSQL_PWD, as in db:dump and db:restore, so it
     # never shows up in the process list.
     result = run(
         [
-            "mysql",
+            tool,
             f"-h{mariadb_hostname}",
             f"-u{mariadb_user}",
             mariadb_database,
@@ -57,7 +56,7 @@ def db_console():
     )
     if result.returncode != 0:
         click.secho(
-            f"❌ Could not open the MariaDB console (mysql exited {result.returncode}).",
+            f"❌ Could not open the MariaDB console ({tool} exited {result.returncode}).",
             fg="red",
         )
         click.secho(

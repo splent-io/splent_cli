@@ -1,5 +1,5 @@
-"""advance_state enforces REQUIRED_MIN_STATE, and only applied migrations
-block feature:upgrade.
+"""advance_state enforces REQUIRED_MIN_STATE, and the lifecycle state does
+not guard feature:upgrade (migration continuity does).
 
 'migrated' only needs 'declared'. 'active' requires 'migrated'. A feature that ships no migrations/ directory
 has nothing to migrate, so it satisfies that requirement as it is; a feature
@@ -115,15 +115,13 @@ class TestRequiredMinState:
 
     def test_applied_migrations_of_a_declared_feature_block_remove(self, product):
         """attach records 'declared', db:upgrade applies the tables: the
-        remove and upgrade guards must then hold."""
+        remove guard must then hold."""
         _package(product, migrations=True)
         _set(product, "declared")
         _advance(product, "migrated")
 
         with pytest.raises(SystemExit):
             require_state(str(product), KEY, command="feature:remove")
-        with pytest.raises(SystemExit):
-            require_state(str(product), KEY, command="feature:upgrade")
 
     def test_untracked_feature_can_be_marked_installed(self, product):
         assert _advance(product, "installed") is True
@@ -143,13 +141,10 @@ class TestRequiredMinState:
 
 
 class TestUpgradeGuard:
-    def test_active_is_not_a_blocker_for_upgrade(self, product):
-        """Every started feature is 'active', migrations or not."""
-        _set(product, "active")
-        assert "active" not in BLOCKED_STATES["feature:upgrade"]
-        assert require_state(str(product), KEY, command="feature:upgrade") == "active"
+    """feature:upgrade checks migration continuity instead of the state."""
 
-    def test_applied_migrations_still_block_upgrade(self, product):
-        _set(product, "migrated")
-        with pytest.raises(SystemExit):
-            require_state(str(product), KEY, command="feature:upgrade")
+    @pytest.mark.parametrize("state", ["active", "migrated"])
+    def test_no_state_blocks_an_upgrade(self, product, state):
+        _set(product, state)
+        assert "feature:upgrade" not in BLOCKED_STATES
+        assert require_state(str(product), KEY, command="feature:upgrade") == state

@@ -292,8 +292,13 @@ class TestHappyPath:
         _no_traceback(result.output)
 
     def test_upgrade_all_up_to_date(self, tmp_path, monkeypatch):
+        from tests.unit.commands.feature.upgrade_world import install, version_dir
+
         _write_product(tmp_path, monkeypatch)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        # PyPI and pip are faked too: the plan reads both.
+        install(monkeypatch, tmp_path, {"splent_feature_auth": ["1.0.0"]})
+        version_dir(tmp_path, "splent_feature_auth", "v1.0.0")
 
         runner = CliRunner(mix_stderr=False)
         with pytest.MonkeyPatch.context() as mp:
@@ -304,6 +309,6 @@ class TestHappyPath:
             result = runner.invoke(feature_upgrade, [])
 
         assert result.exit_code == 0
-        assert "at its latest version" in result.output.lower()
+        assert "at its newest consistent version" in result.output.lower()
         assert "could not check" not in result.output.lower()
         _no_traceback(result.output)

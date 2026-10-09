@@ -1,10 +1,11 @@
 """
-product:validate — Validate the product: configuration, compatibility, and dependencies.
+product:validate checks a product in four phases.
 
-Three phases:
-  1. Configuration (UVL) — is the feature selection satisfiable?
-  2. Compatibility (contracts) — are there route/blueprint/model/service collisions?
-  3. Dependencies (imports) — do feature imports respect UVL constraints?
+  1. Configuration (UVL). Is the feature selection satisfiable?
+  2. Compatibility (contracts). Route, blueprint, model or service collisions?
+  3. Dependencies (imports). Do feature imports respect the UVL constraints?
+  4. Refinement (refiners). Do the refiners collide with each other or with
+     their bases, in this product and anywhere else the SPL allows them?
 """
 
 import os
@@ -190,12 +191,139 @@ def _run_deps_check(workspace, product):
     return violations, ok_count
 
 
+# ── Phase 4: Refinement ──────────────────────────────────────────────
+
+
+def _refinement_uvl(workspace, app_name, data):
+    """The product's UVL model for phase 4, or None when there is none."""
+    try:
+        return _resolve_uvl_path(workspace, app_name, data)
+    except Exception:  # noqa: BLE001 - no model: only the SPL part is skipped
+        return None
+
+
+def _run_refinement_check(workspace, product_dir, data=None, env=None, uvl_path=None):
+    """The product part of phase 4. Returns a ProductRefinement.
+
+    The refiners of the features the product loads in ``env`` (SPLENT_ENV,
+    else dev) are checked against each other and against their bases with
+    the framework's conflict rules, on facts read without importing any
+    feature (see splent_cli.utils.refinement_facts). Any declaration error
+    or conflict makes ``ok`` False. ``uvl_path`` names the product's model
+    (for the load order and the UVL names in the messages); None looks it up,
+    "" says there is none.
+    """
+    from splent_cli.utils.feature_utils import read_features_from_data
+    from splent_cli.utils.refinement_facts import check_product
+
+    if data is None:
+        data = _load_pyproject(os.path.join(product_dir, "pyproject.toml"))
+    if uvl_path is None:
+        uvl_path = _refinement_uvl(workspace, os.path.basename(product_dir), data)
+    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    return check_product(workspace, product_dir, entries, uvl_path=uvl_path)
+
+
+def _run_spl_refinement_check(
+    workspace, product_dir, data, uvl_path, env=None, skip=()
+):
+    """The SPL part of phase 4. Returns an SplRefinement."""
+    from splent_cli.utils.feature_utils import read_features_from_data
+    from splent_cli.utils.refinement_facts import check_spl
+
+    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    return check_spl(workspace, product_dir, entries, uvl_path, skip_unchecked=skip)
+
+
+def _were(names: list[str]) -> tuple[str, str]:
+    """("was", "it") for one name, ("were", "them") for several."""
+    return ("was", "it") if len(names) == 1 else ("were", "them")
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _report_refinement(check) -> bool:
+    """Print the product part of phase 4. Returns True when it passed."""
+    from splent_cli.utils.refinement_facts import join_names
+
+    for error in check.errors:
+        click.secho(f"     ❌ {error}", fg="red")
+    for conflict in check.conflicts:
+        click.secho(f"     ❌ [{conflict.code}] {conflict.message}", fg="red")
+    if check.ok:
+        if check.refiners:
+            click.secho(
+                "     ✅ No collisions between the refiners of this product "
+                f"({_plural(len(check.refiners), 'refiner')})",
+                fg="green",
+            )
+        else:
+            click.secho("     ✅ No refiners in this product", fg="green")
+    if check.unchecked:
+        was, it = _were(check.unchecked)
+        click.secho(
+            f"     ⚠️  {join_names(check.unchecked)} {was} not checked, there is no "
+            f"local copy of {it}",
+            fg="yellow",
+        )
+    return check.ok
+
+
+def _report_spl_refinement(spl, *, product_collides: bool = False) -> None:
+    """Print the SPL part of phase 4 (warnings only, never a failure).
+
+    ``product_collides`` says the product part already reported a pair, so
+    the all-clear speaks of the other pairs.
+    """
+    from splent_cli.utils.refinement_facts import join_names
+
+    for warning in spl.warnings:
+        if warning.allowed:
+            head = (
+                f"The UVL model allows {warning.first} and {warning.second} in "
+                f"one product, and they collide. Add {warning.exclusion} to its "
+                "constraints."
+            )
+        else:
+            head = (
+                f"{warning.first} and {warning.second} collide, and whether the "
+                "UVL model allows them in one product could not be checked "
+                f"({warning.reason}). If it does, add {warning.exclusion} to its "
+                "constraints."
+            )
+        click.secho(f"     ⚠️  {head}", fg="yellow")
+        for conflict in warning.conflicts:
+            click.secho(f"         {conflict.message}", fg="yellow")
+    if not spl.warnings:
+        count = len(spl.refiners)
+        if count >= 2:
+            other = "other " if product_collides else ""
+            message = (
+                f"No {other}pair of refiners the UVL model allows together "
+                f"collides ({_plural(count, 'refiner')})"
+            )
+        elif count == 1:
+            message = "The SPL has one refiner, so no pair of refiners can collide"
+        else:
+            message = "The SPL has no refiners"
+        click.secho(f"     ✅ {message}", fg="green")
+    if spl.unchecked:
+        was, it = _were(spl.unchecked)
+        click.secho(
+            f"     ℹ️  {join_names(spl.unchecked)} {was} not checked across the SPL, "
+            f"there is no local copy of {it}",
+            fg="bright_black",
+        )
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
 @click.command(
     "product:validate",
-    short_help="Validate the product: UVL satisfiability, contract compatibility, and imports.",
+    short_help="Validate the product's UVL selection, contracts, imports and refiners.",
 )
 @click.option(
     "--features",
@@ -207,27 +335,32 @@ def _run_deps_check(workspace, product):
 @click.option("--print-config", is_flag=True, help="Print the generated 0/1 assignment")
 @click.option(
     "--only",
-    type=click.Choice(["config", "compat", "deps"], case_sensitive=False),
+    type=click.Choice(["config", "compat", "deps", "refinement"], case_sensitive=False),
     default=None,
-    help="Run only one phase: config (UVL SAT), compat (contracts), or deps (imports).",
+    help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports) "
+    "or refinement (refiners).",
 )
 def product_validate(feature_list, pyproject, print_config, only):
     """
-    Validate the active product in three phases:
+    Validate the active product in four phases.
 
     \b
-    1. Configuration (UVL) — is the feature selection satisfiable?
-    2. Compatibility (contracts) — route, blueprint, model, service collisions?
-    3. Dependencies (imports) — do imports respect UVL constraints?
+    1. Configuration (UVL). Is the feature selection satisfiable?
+    2. Compatibility (contracts). Route, blueprint, model or service collisions?
+    3. Dependencies (imports). Do imports respect the UVL constraints?
+    4. Refinement (refiners). Do refiners collide with each other or with
+       their bases? Two refiners the SPL allows together and that collide
+       are a warning.
 
     \b
-    All three must pass for the product to be valid.
+    All four must pass for the product to be valid.
 
     \b
-    Run a single phase with --only:
+    Run a single phase with --only.
       splent product:validate --only config
       splent product:validate --only compat
       splent product:validate --only deps
+      splent product:validate --only refinement
 
     \b
     Other examples:
@@ -246,12 +379,14 @@ def product_validate(feature_list, pyproject, print_config, only):
     run_config = only is None or only == "config"
     run_compat = only is None or only == "compat"
     run_deps = only is None or only == "deps"
+    run_refinement = only is None or only == "refinement"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
     click.echo()
 
     failed = False
+    resolved_uvl = None  # the model phase 1 used, for phase 4
 
     # ── Phase 1: Configuration (UVL SAT) ─────────────────────────────
     if run_config:
@@ -267,6 +402,8 @@ def product_validate(feature_list, pyproject, print_config, only):
             sat_ok, selected, universe, uvl_path = _run_sat_check(
                 workspace, app_name, data, feature_list, print_config
             )
+            if uvl_path and os.path.isfile(uvl_path):
+                resolved_uvl = uvl_path
         except Exception as e:
             sat_error = e
             sat_ok = False
@@ -370,6 +507,53 @@ def product_validate(feature_list, pyproject, print_config, only):
                 f"     ✅ All imports respect UVL constraints ({ok_count} checks)",
                 fg="green",
             )
+
+        click.echo()
+
+    # ── Phase 4: Refinement (refiners) ───────────────────────────────
+    if run_refinement:
+        click.echo(
+            click.style("  4. Refinement", bold=True)
+            + click.style(
+                "  (refiners, splent product:validate --only refinement)  ",
+                dim=True,
+            )
+        )
+
+        uvl_path = resolved_uvl or _refinement_uvl(workspace, app_name, data)
+        check = None
+        try:
+            check = _run_refinement_check(
+                workspace, product_dir, data=data, uvl_path=uvl_path or ""
+            )
+        except Exception as e:
+            click.secho(f"     ❌ The refinement check crashed: {e}", fg="red")
+            failed = True
+        else:
+            if not _report_refinement(check):
+                failed = True
+
+        if not uvl_path:
+            click.secho(
+                "     ℹ️  The SPL was not checked, its UVL model is not available",
+                fg="bright_black",
+            )
+        else:
+            try:
+                spl = _run_spl_refinement_check(
+                    workspace,
+                    product_dir,
+                    data,
+                    uvl_path,
+                    skip=check.unchecked if check is not None else (),
+                )
+            except Exception as e:
+                click.secho(f"     ⚠️  The SPL check crashed: {e}", fg="yellow")
+            else:
+                _report_spl_refinement(
+                    spl,
+                    product_collides=check is not None and bool(check.conflicts),
+                )
 
         click.echo()
 

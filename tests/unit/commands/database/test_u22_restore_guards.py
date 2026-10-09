@@ -19,6 +19,17 @@ FIXED_NOW = datetime(2026, 10, 9, 12, 0, 0)
 BACKUP = "pre_restore_mydb_20261009_120000.sql"
 
 
+@pytest.fixture(autouse=True)
+def mysql_named_client(monkeypatch):
+    """These tests describe a machine whose client answers to the MySQL names
+    (mysql, mysqldump), whatever the machine running them has on PATH. The
+    choice between those and the MariaDB names is tested in
+    test_db_client_tools.py."""
+    from splent_cli.utils import db_client
+
+    monkeypatch.setattr(db_client, "_first_on_path", lambda names: names[-1])
+
+
 class _FrozenDatetime(datetime):
     @classmethod
     def now(cls, tz=None):

@@ -4,13 +4,14 @@ import subprocess
 
 import click
 
-from splent_cli.utils.io_utils import atomic_write, env_line
+from splent_cli.utils.io_utils import atomic_write
 import yaml
 from splent_cli.services import compose, context
 from splent_cli.commands.product.product_build import (
-    USER_TUNABLE_COMMENT,
+    OPTIONAL_DEPLOY_KEYS,
     host_docker_dir_env,
     load_env_file_with_markers,
+    render_deploy_env,
 )
 from splent_cli.utils.proc import require_docker
 
@@ -90,6 +91,13 @@ def sync_with_template(
             updated.append(k)
         else:
             env_vars[k] = v
+    # Optional operator settings (GUNICORN_WORKERS and the like) are not
+    # live lines in any template, so the loop above never sees them. One the
+    # operator set is theirs and stays, or uncommenting it in .env.deploy
+    # would last until the next deploy.
+    for k in sorted(OPTIONAL_DEPLOY_KEYS):
+        if k in existing_vars and k not in env_vars and k not in deleted_tunables:
+            env_vars[k] = existing_vars[k]
     return env_vars, updated, deleted_tunables
 
 
@@ -331,15 +339,30 @@ def product_deploy(down, ci):
     # root-owned .env.deploy is a file the user cannot edit on the host.
     atomic_write(
         env_path,
-        "".join(
-            (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "") + env_line(k, v)
-            for k, v in env_vars.items()
-        ),
+        render_deploy_env(env_vars, tunable_keys),
         dir_owner=True,
         # Also for a file an earlier version wrote world-readable.
         mode=ENV_DEPLOY_MODE,
         force_mode=True,
     )
+
+    # ---------------------------------------------------------
+    # Say when the app will not believe its proxy
+    # ---------------------------------------------------------
+    # Every SPLENT product in production sits behind a TLS front. Without
+    # this setting the app takes the proxy for the caller: one address for
+    # every client and plain http in every link it builds. A deployment that
+    # predates the template line (or deleted it) is told once per deploy;
+    # an explicit 0 says nothing is in front and silences it.
+    proxies_unset = "SPLENT_TRUSTED_PROXIES" not in env_vars
+    if proxies_unset:
+        click.secho(
+            "  SPLENT_TRUSTED_PROXIES is not set in .env.deploy, so the app "
+            "believes no X-Forwarded header.\n"
+            "  Behind a reverse proxy set it to the number of proxies (1 behind "
+            "the usual TLS front). Set it to 0 when nothing is in front.",
+            fg="yellow",
+        )
 
     # ---------------------------------------------------------
     # Warn about write directories no volume preserves
@@ -579,6 +602,21 @@ def product_deploy(down, ci):
             for line in output.splitlines():
                 click.echo(f"    {line}")
         raise SystemExit(1)
+
+    # Said again last: in a CI log the notice above scrolls away under the
+    # compose output. Never set automatically, because a deployment that
+    # publishes the app port beyond the host would then let any client forge
+    # X-Forwarded-For.
+    if proxies_unset:
+        click.echo()
+        click.secho(
+            "  SPLENT_TRUSTED_PROXIES is not set in docker/.env.deploy, so the "
+            "app believes no X-Forwarded header.\n"
+            "  Uncomment '# SPLENT_TRUSTED_PROXIES=1' there (2 with the nginx "
+            "feature behind the TLS front, 0 when nothing is in front) and run "
+            "product:deploy again.",
+            fg="yellow",
+        )
 
 
 cli_command = product_deploy

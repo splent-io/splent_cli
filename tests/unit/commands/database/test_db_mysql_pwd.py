@@ -17,6 +17,17 @@ from splent_cli.commands.database.db_restore import db_restore
 DUMP_PAYLOAD = b"-- dump contents\n".ljust(dump_mod.MIN_DUMP_BYTES * 2, b"x")
 
 
+@pytest.fixture(autouse=True)
+def mysql_named_client(monkeypatch):
+    """These tests describe a machine whose client answers to the MySQL names
+    (mysql, mysqldump), whatever the machine running them has on PATH. The
+    choice between those and the MariaDB names is tested in
+    test_db_client_tools.py."""
+    from splent_cli.utils import db_client
+
+    monkeypatch.setattr(db_client, "_first_on_path", lambda names: names[-1])
+
+
 def _db_env(monkeypatch, password):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     monkeypatch.setenv("MARIADB_HOSTNAME", "localhost")

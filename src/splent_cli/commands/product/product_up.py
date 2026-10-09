@@ -63,7 +63,12 @@ def _sync_splent_env(product_path: str, env: str) -> None:
 
 
 def _get_feature_order(workspace, product_path, env):
-    """Return features in UVL topological order."""
+    """Return features in the order the product loads them.
+
+    UVL constraints first, and every refiner after the feature it refines,
+    from the refinement metadata the boot reads, whether there is a UVL or
+    not.
+    """
     py = os.path.join(product_path, "pyproject.toml")
     if not os.path.isfile(py):
         click.secho("  pyproject.toml not found in product path.", fg="red")
@@ -82,7 +87,9 @@ def _get_feature_order(workspace, product_path, env):
         return features
 
     from splent_cli.services import spl_store
+    from splent_cli.utils.refinement_facts import read_refines
 
+    uvl = None
     spl_name = data.get("tool", {}).get("splent", {}).get("spl")
     if spl_name:
         pin = spl_store.pin_from_pyproject(data)
@@ -92,16 +99,18 @@ def _get_feature_order(workspace, product_path, env):
             version=pin.version if pin else None,
             doi=pin.doi if pin else None,
         )
-        if uvl:
-            try:
-                return FeatureLoadOrderResolver().resolve(features, uvl)
-            except Exception as e:
-                click.secho(
-                    f"  Could not resolve UVL load order from {uvl}:\n"
-                    f"    {e}\n"
-                    "  Falling back to unordered feature launch.",
-                    fg="yellow",
-                )
+    try:
+        return FeatureLoadOrderResolver().resolve(
+            features, uvl, refines=read_refines(product_path, features)
+        )
+    except Exception as e:
+        where = f"UVL load order from {uvl}" if uvl else "the feature load order"
+        click.secho(
+            f"  Could not resolve {where}:\n"
+            f"    {e}\n"
+            "  Falling back to unordered feature launch.",
+            fg="yellow",
+        )
 
     return features
 

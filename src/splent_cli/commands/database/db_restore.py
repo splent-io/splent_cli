@@ -10,6 +10,7 @@ from datetime import datetime
 from dotenv import load_dotenv
 
 from splent_cli.services import context
+from splent_cli.utils import db_client
 from splent_cli.utils.proc import run
 
 # Same-second collisions get _1, _2, ... ; this many tries means something
@@ -108,7 +109,7 @@ def db_restore(filename, yes):
     tmp_sql_path = None
 
     try:
-        # Accept gzip-compressed dumps transparently. mysql needs a plain SQL
+        # Accept gzip-compressed dumps transparently. The client needs a plain SQL
         # stream on stdin, so decompress to a temp file next to the dump and
         # feed that instead. Doing this before the pre-restore backup means a
         # corrupt archive aborts the command before anything else happens.
@@ -140,7 +141,7 @@ def db_restore(filename, yes):
             with os.fdopen(backup_fd, "wb") as backup_out:
                 run(
                     [
-                        "mysqldump",
+                        db_client.dump_tool(),
                         # Same reliability flags as db:dump, so the safety-net
                         # backup is itself a consistent, restorable dump.
                         "--single-transaction",
@@ -152,13 +153,10 @@ def db_restore(filename, yes):
                     ],
                     stdout=backup_out,
                     env=env,
-                    tool_hint=(
-                        "Install the MariaDB/MySQL client tools (provides 'mysqldump'), "
-                        "e.g. 'mysql-client' / 'mariadb-client'."
-                    ),
+                    tool_hint=db_client.INSTALL_HINT,
                 )
         except click.ClickException:
-            # mysqldump missing/failed (often a connection failure): do not proceed
+            # The dump tool missing or failed (often a connection failure): do not proceed
             # to overwrite the live database without a safety net.
             # Only ever the file this run created (O_EXCL above).
             if backup_filename and os.path.exists(backup_filename):
@@ -176,13 +174,10 @@ def db_restore(filename, yes):
         try:
             with open(restore_path, "rb") as sql_file:
                 run(
-                    ["mysql", f"-h{host}", f"-u{user}", database],
+                    [db_client.client_tool(), f"-h{host}", f"-u{user}", database],
                     stdin=sql_file,
                     env=env,
-                    tool_hint=(
-                        "Install the MariaDB/MySQL client tools (provides 'mysql'), "
-                        "e.g. 'mysql-client' / 'mariadb-client'."
-                    ),
+                    tool_hint=db_client.INSTALL_HINT,
                 )
             click.secho(f"✅ Database restored from: {filename}", fg="green")
         except click.ClickException as e:

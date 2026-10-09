@@ -9,11 +9,18 @@ and generates the [tool.splent.refinement] section in pyproject.toml.
 import os
 import re
 import tomllib
+from pathlib import Path
 
 import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
+from splent_cli.utils.refinement_facts import (
+    FeatureSource,
+    SourcePackage,
+    join_names,
+    read_mixin,
+)
 from splent_cli.utils.io_utils import (
     atomic_write,
     backup_file,
@@ -144,6 +151,16 @@ def _read_extensible_contract(feature_path: str) -> dict:
     }
 
 
+def _read_refinement(feature_path: str) -> dict:
+    """The feature's [tool.splent.refinement] table, {} when it has none."""
+    pyproject = os.path.join(feature_path, "pyproject.toml")
+    if not os.path.isfile(pyproject):
+        return {}
+    data = load_toml(pyproject, what="feature pyproject.toml")
+    refinement = data.get("tool", {}).get("splent", {}).get("refinement", {})
+    return refinement if isinstance(refinement, dict) else {}
+
+
 def _read_provides(feature_path: str) -> dict:
     """Read what a feature provides from its contract."""
     pyproject = os.path.join(feature_path, "pyproject.toml")
@@ -217,6 +234,8 @@ def _get_product_features(workspace: str, product: str) -> list[dict]:
             or ext.get("hooks")
             or ext.get("routes")
         )
+        refinement = _read_refinement(path)
+        refines = refinement.get("refines")
 
         result.append(
             {
@@ -227,42 +246,256 @@ def _get_product_features(workspace: str, product: str) -> list[dict]:
                 "pinned": pinned,
                 "extensible": ext,
                 "has_extensible": bool(has_extensible),
+                "refines": refines if isinstance(refines, str) else "",
+                "refinement": refinement,
             }
         )
 
     return result
 
 
-def _multi_select(items: list[str], label: str) -> list[str]:
-    """Interactive multi-select: show numbered items, user types numbers separated by spaces."""
+# ── What other refiners claim ────────────────────────────────────────────
+
+
+def _short(name: str) -> str:
+    return name.replace("splent_feature_", "")
+
+
+def _targets(refinement: dict, section: str, category: str, key: str) -> list[str]:
+    """Targets a refinement table lists, ignoring entries of the wrong shape
+    (product:validate reports those)."""
+    table = refinement.get(section, {})
+    items = table.get(category, []) if isinstance(table, dict) else []
+    if not isinstance(items, list):
+        return []
+    return [
+        item[key]
+        for item in items
+        if isinstance(item, dict) and isinstance(item.get(key), str)
+    ]
+
+
+def _claims(feature: dict) -> dict[str, list]:
+    """What a refiner declares: override targets by category, the models it
+    extends (with their mixin) and the blueprints it adds routes to."""
+    refinement = feature.get("refinement") or {}
+    return {
+        "templates": _targets(refinement, "overrides", "templates", "target"),
+        "services": _targets(refinement, "overrides", "services", "target"),
+        "hooks": _targets(refinement, "overrides", "hooks", "target"),
+        "models": list(
+            zip(
+                _targets(refinement, "extends", "models", "target"),
+                _targets(refinement, "extends", "models", "mixin"),
+            )
+        ),
+        "routes": _targets(refinement, "extends", "routes", "blueprint"),
+    }
+
+
+def _mixin_attributes(feature: dict, mixin: str) -> list[str]:
+    """The attributes a refiner's mixin adds, read from its source the way
+    product:validate reads them. Empty when they cannot be read."""
+    source = FeatureSource(
+        feature["name"], DEFAULT_NAMESPACE, None, Path(feature["path"])
+    )
+    try:
+        directory = source.package_dir()
+        if directory is None:
+            return []
+        facts = read_mixin(SourcePackage(directory, source.import_name()), mixin)
+    except Exception:  # noqa: BLE001 - the listing is informative only
+        return []
+    return sorted(facts.attributes) if facts is not None else []
+
+
+def _taken_targets(
+    features: list[dict], refiner_name: str, base_name: str
+) -> dict[str, dict[str, str]]:
+    """Override targets another refiner of the product already claims, by
+    category: {target: the short name of the refiner that claims it}.
+
+    A template path or a service name is one target for the whole product,
+    so any refiner claiming it takes it. A hook replacement only removes the
+    callbacks of the replacing feature's own base, so a hook is taken only
+    by another refiner of the same base. The feature being configured never
+    takes its own targets.
+    """
+    taken: dict[str, dict[str, str]] = {"templates": {}, "services": {}, "hooks": {}}
+    for feature in features:
+        if not feature.get("refines") or feature["name"] == refiner_name:
+            continue
+        claims = _claims(feature)
+        for category in ("templates", "services"):
+            for target in claims[category]:
+                taken[category].setdefault(target, feature["short"])
+        if feature["refines"] == base_name:
+            for target in claims["hooks"]:
+                taken["hooks"].setdefault(target, feature["short"])
+    return taken
+
+
+def _print_other_refiners(base: dict, others: list[dict]) -> None:
+    """The other refiners of the chosen base and what each one claims."""
+    if not others:
+        return
+    click.echo()
+    click.secho(f"  Other refiners of {base['short']}", bold=True)
+    words = {"templates": "template", "services": "service", "hooks": "hook"}
+    for feature in others:
+        click.echo(f"    {feature['short']}")
+        claims = _claims(feature)
+        lines = []
+        for category, word in words.items():
+            lines += [f"overrides {word} {target}" for target in claims[category]]
+        for model, mixin in claims["models"]:
+            added = _mixin_attributes(feature, mixin)
+            lines.append(
+                f"extends model {model}, adding {join_names(added)}"
+                if added
+                else f"extends model {model}"
+            )
+        lines += [f"adds routes to {bp}" for bp in claims["routes"]]
+        if not lines:
+            lines = ["declares no overrides or extensions"]
+        for line in lines:
+            click.echo(click.style(f"      {line}", dim=True))
+
+
+def _refuse_if_refined(features: list[dict], refiner_name: str) -> None:
+    """A feature other features refine cannot refine anything itself."""
+    refined_by = [
+        f["short"]
+        for f in features
+        if f.get("refines") == refiner_name and f["name"] != refiner_name
+    ]
+    if not refined_by:
+        return
+    verb = "refines" if len(refined_by) == 1 else "refine"
+    click.echo()
+    click.secho(
+        f"  {join_names(refined_by)} {verb} {_short(refiner_name)}, so "
+        f"{_short(refiner_name)} cannot refine another feature. Chains of "
+        "refiners are not supported.",
+        fg="red",
+    )
+    raise SystemExit(1)
+
+
+def _say_not_offered(refiners: list[dict]) -> None:
+    """Why refiners with extension points are not offered as a base."""
+    for feature in refiners:
+        base = _short(feature["refines"])
+        click.echo(
+            click.style(
+                f"  {feature['short']} refines {base}, so it is not offered. "
+                f"Refine {base} instead.",
+                dim=True,
+            )
+        )
+
+
+def _choose_base(extensible: list[dict], refiners: list[dict]) -> dict:
+    """Ask for the base by number or by name until a valid one is given.
+
+    Naming a refiner explains why it cannot be refined.
+    """
+    while True:
+        raw = str(click.prompt("  Select")).strip()
+        if raw.isdigit() and 1 <= int(raw) <= len(extensible):
+            return extensible[int(raw) - 1]
+        wanted = raw.removeprefix("splent_feature_")
+        for feature in extensible:
+            if feature["short"] == wanted:
+                return feature
+        refiner = next((f for f in refiners if f["short"] == wanted), None)
+        if refiner is not None:
+            base = _short(refiner["refines"])
+            click.secho(
+                f"  {refiner['short']} refines {base}, and a refiner cannot be "
+                "refined. Chains of refiners are not supported, so refine "
+                f"{base} instead.",
+                fg="yellow",
+            )
+            continue
+        click.secho(
+            f"  Type a number from 1 to {len(extensible)}, or the name of a "
+            "feature above.",
+            fg="yellow",
+        )
+
+
+def _multi_select(
+    items: list[str],
+    label: str,
+    *,
+    taken: dict[str, str] | None = None,
+    notes: dict[str, str] | None = None,
+) -> list[str]:
+    """Interactive multi-select: show numbered items, user types numbers separated by spaces.
+
+    ``taken`` maps an item another refiner already overrides to that
+    refiner; it is shown as taken, and an answer choosing it is refused and
+    the question asked again. ``notes`` adds a remark to an item.
+    """
     if not items:
         return []
+    taken = taken or {}
+    notes = notes or {}
 
     click.echo()
     click.echo(click.style(f"  Available {label}:", bold=True))
     for i, item in enumerate(items, 1):
-        click.echo(f"    {i}. {item}")
+        if item in taken:
+            remark = click.style(f"  (taken by {taken[item]})", fg="yellow")
+        elif item in notes:
+            remark = click.style(f"  ({notes[item]})", dim=True)
+        else:
+            remark = ""
+        click.echo(f"    {i}. {item}{remark}")
     click.echo("    0. (none)")
     click.echo()
 
-    raw = click.prompt(
-        f"  Select {label} (space-separated numbers, or 0 for none)",
-        default="0",
+    while True:
+        raw = click.prompt(
+            f"  Select {label} (space-separated numbers, or 0 for none)",
+            default="0",
+        )
+
+        if raw.strip() == "0":
+            return []
+
+        selected = []
+        for part in raw.split():
+            try:
+                idx = int(part)
+                if 1 <= idx <= len(items):
+                    selected.append(items[idx - 1])
+            except ValueError:
+                pass
+
+        refused = [item for item in selected if item in taken]
+        if not refused:
+            return selected
+        for item in refused:
+            click.secho(
+                f"    {item} is taken by {taken[item]}. Only one refiner may "
+                "override it.",
+                fg="yellow",
+            )
+
+
+def _strip_refinement_block(content: str) -> str:
+    """*content* without the refinement block an earlier run wrote.
+
+    The block ends where the next table starts, but the comments and blank
+    lines written right above that table are about it and stay.
+    """
+    end = r"(?=(?:\n[ \t]*(?:#[^\n]*)?)*\n\[(?!tool\.splent\.refinement)|\Z)"
+    content = re.sub(r"\n*# -- Refinement.*?" + end, "", content, flags=re.DOTALL)
+    return re.sub(
+        r"\n*\[tool\.splent\.refinement\].*?" + end, "", content, flags=re.DOTALL
     )
-
-    if raw.strip() == "0":
-        return []
-
-    selected = []
-    for part in raw.split():
-        try:
-            idx = int(part)
-            if 1 <= idx <= len(items):
-                selected.append(items[idx - 1])
-        except ValueError:
-            pass
-
-    return selected
 
 
 def _generate_refinement_toml(
@@ -546,29 +779,52 @@ def _extend_migration_scope(
 
 
 def _scaffold_hooks(
-    feature_path: str, ns: str, feature_name: str, fill_hooks: list[str]
+    feature_path: str,
+    ns: str,
+    feature_name: str,
+    fill_hooks: list[str],
+    override_hooks: list[str] = (),
 ):
-    """Create a hooks.py with register_template_hook calls for selected slots."""
+    """Create a hooks.py for the selected slots.
+
+    A slot the refiner fills gets register_template_hook, which adds to it.
+    A hook the refiner declares as an override gets replace_template_hook,
+    which takes over the callbacks its base puts in the slot.
+    """
     ns_safe = normalize_namespace(ns)
     hooks_path = os.path.join(feature_path, "src", ns_safe, feature_name, "hooks.py")
+    override_hooks = list(override_hooks)
+    all_hooks = list(fill_hooks) + override_hooks
 
     # Build function stubs for each hook
     func_lines = []
     register_lines = []
-    for hook in fill_hooks:
+    for hook in all_hooks:
+        replaces = hook in override_hooks
         # notes.index.before_list → notes_index_before_list
         func_name = hook.replace(".", "_")
         # Slots pass their context (notes.index.note_extra passes the note),
         # so a stub that takes nothing raised TypeError the first time it ran.
         func_lines.append(f"def {func_name}(*args, **kwargs):")
-        func_lines.append(f'    """Fill the {hook} slot."""')
+        if replaces:
+            func_lines.append(
+                f'    """Replace what the base feature puts in the {hook} slot."""'
+            )
+        else:
+            func_lines.append(f'    """Fill the {hook} slot."""')
         func_lines.append(f'    return render_template("hooks/{func_name}.html")')
         func_lines.append("")
         func_lines.append("")
-        register_lines.append(f'register_template_hook("{hook}", {func_name})')
+        helper = "replace_template_hook" if replaces else "register_template_hook"
+        register_lines.append(f'{helper}("{hook}", {func_name})')
 
+    helpers = []
+    if fill_hooks:
+        helpers.append("register_template_hook")
+    if override_hooks:
+        helpers.append("replace_template_hook")
     code = (
-        "from splent_framework.hooks.template_hooks import register_template_hook\n"
+        f"from splent_framework.hooks.template_hooks import {', '.join(helpers)}\n"
         "from flask import render_template\n"
         "\n\n" + "\n".join(func_lines) + "\n".join(register_lines) + "\n"
     )
@@ -580,7 +836,7 @@ def _scaffold_hooks(
     if os.path.isfile(hooks_path):
         with open(hooks_path, "r") as f:
             existing = f.read()
-        if re.search(r"^register_template_hook\(", existing, re.MULTILINE):
+        if re.search(r"^(register|replace)_template_hook\(", existing, re.MULTILINE):
             click.echo(
                 click.style("  kept:       ", dim=True)
                 + "hooks.py (already registers hooks)"
@@ -601,11 +857,12 @@ def _scaffold_hooks(
     # was rewritten, so an empty template goes with each stub.
     tpl_dir = os.path.join(os.path.dirname(hooks_path), "templates", "hooks")
     os.makedirs(tpl_dir, exist_ok=True)
-    for hook in fill_hooks:
+    for hook in all_hooks:
         tpl = os.path.join(tpl_dir, f"{hook.replace('.', '_')}.html")
         if not os.path.exists(tpl):
+            what = "Replaces the base's part of" if hook in override_hooks else "Fills"
             with open(tpl, "w", encoding="utf-8") as f:
-                f.write(f"{{# Fills the {hook} slot. #}}\n")
+                f.write(f"{{# {what} the {hook} slot. #}}\n")
     return True
 
 
@@ -749,6 +1006,9 @@ def feature_refinement(refiner_name):
         click.secho(f"  pyproject.toml not found in {refiner_name}.", fg="red")
         raise SystemExit(1)
 
+    # A feature other features refine cannot refine anything (a chain)
+    _refuse_if_refined(_get_product_features(workspace, product), refiner_name)
+
     # Check if refinement already configured
     refiner_data = load_toml(refiner_pyproject, what=f"{refiner_name} pyproject.toml")
     existing_refinement = (
@@ -791,14 +1051,23 @@ def feature_refinement(refiner_name):
             pass  # skip features that can't be scanned
 
     # ── Get product features with extensible contracts ───────────────
+    # A refiner is never offered as a base: chains of refiners are not
+    # supported. Nor is the feature being configured.
     features = _get_product_features(workspace, product)
-    extensible_features = [f for f in features if f["has_extensible"]]
+    refiners = [f for f in features if f["refines"] and f["name"] != refiner_name]
+    extensible_features = [
+        f
+        for f in features
+        if f["has_extensible"] and not f["refines"] and f["name"] != refiner_name
+    ]
 
+    not_offered = [f for f in refiners if f["has_extensible"]]
     if not extensible_features:
         click.echo()
         click.secho(
             "  No features with extensible points found in this product.", fg="yellow"
         )
+        _say_not_offered(not_offered)
         click.echo(
             click.style("  Make sure the base feature has ", dim=True)
             + "[tool.splent.contract.extensible]"
@@ -832,9 +1101,12 @@ def feature_refinement(refiner_name):
         click.echo(f"    {i}. {click.style(feat['short'], bold=True)}")
         click.echo(click.style(f"       {summary}", dim=True))
 
+    if not_offered:
+        click.echo()
+    _say_not_offered(not_offered)
+
     click.echo()
-    choice = click.prompt("  Select", type=click.IntRange(1, len(extensible_features)))
-    base = extensible_features[choice - 1]
+    base = _choose_base(extensible_features, refiners)
 
     base_name = base["name"]
     base_short = base["short"]
@@ -845,6 +1117,15 @@ def feature_refinement(refiner_name):
     click.echo(
         click.style("  Refining: ", dim=True) + click.style(base_short, bold=True)
     )
+
+    # What the other refiners of the product already take
+    others = [f for f in refiners if f["refines"] == base_name]
+    _print_other_refiners(base, others)
+    taken = _taken_targets(features, refiner_name, base_name)
+    extended_by: dict[str, list[str]] = {}
+    for feat in others:
+        for model, _ in _claims(feat)["models"]:
+            extended_by.setdefault(model, []).append(feat["short"])
 
     # ── Step 2: Select what to override/extend ───────────────────────
     click.echo()
@@ -877,7 +1158,14 @@ def feature_refinement(refiner_name):
             click.style("  Models", bold=True)
             + click.style(" (extend with mixins)", dim=True)
         )
-        selected_models = _multi_select(ext["models"], "models to extend")
+        selected_models = _multi_select(
+            ext["models"],
+            "models to extend",
+            notes={
+                model: f"also extended by {join_names(owners)}"
+                for model, owners in extended_by.items()
+            },
+        )
         for model in selected_models:
             mixin = f"{model}{refiner_pascal}Mixin"
             click.echo(
@@ -892,7 +1180,9 @@ def feature_refinement(refiner_name):
             click.style("  Services", bold=True)
             + click.style(" (override with replacement)", dim=True)
         )
-        selected_services = _multi_select(ext["services"], "services to override")
+        selected_services = _multi_select(
+            ext["services"], "services to override", taken=taken["services"]
+        )
         for svc in selected_services:
             replacement = f"{svc}With{refiner_pascal}"
             click.echo(
@@ -907,7 +1197,9 @@ def feature_refinement(refiner_name):
             click.style("  Templates", bold=True)
             + click.style(" (override with replacement)", dim=True)
         )
-        selected_templates = _multi_select(ext["templates"], "templates to override")
+        selected_templates = _multi_select(
+            ext["templates"], "templates to override", taken=taken["templates"]
+        )
         for tpl in selected_templates:
             override_templates.append((tpl, ""))
             click.echo(click.style("    override: ", dim=True) + tpl)
@@ -937,7 +1229,9 @@ def feature_refinement(refiner_name):
                 click.style("  Hooks", bold=True)
                 + click.style(" (override with replace_template_hook)", dim=True)
             )
-            selected_hooks = _multi_select(overridable_hooks, "hooks to override")
+            selected_hooks = _multi_select(
+                overridable_hooks, "hooks to override", taken=taken["hooks"]
+            )
             for hook in selected_hooks:
                 override_hooks.append((hook, ""))
                 click.echo(click.style("    override: ", dim=True) + hook)
@@ -1006,21 +1300,7 @@ def feature_refinement(refiner_name):
     with open(refiner_pyproject, "r", encoding="utf-8") as f:
         content = f.read()
 
-    # Remove old refinement sections
-    content = re.sub(
-        r"\n*# -- Refinement.*?(?=\n\[(?!tool\.splent\.refinement)|\Z)",
-        "",
-        content,
-        flags=re.DOTALL,
-    )
-    content = re.sub(
-        r"\n*\[tool\.splent\.refinement\].*?(?=\n\[(?!tool\.splent\.refinement)|\Z)",
-        "",
-        content,
-        flags=re.DOTALL,
-    )
-
-    content = content.rstrip() + "\n" + refinement_toml
+    content = _strip_refinement_block(content).rstrip() + "\n" + refinement_toml
 
     # Guard against a bad regex match silently corrupting the file: the result
     # must still parse as TOML before we overwrite anything. Then write
@@ -1076,10 +1356,18 @@ def feature_refinement(refiner_name):
     ):
         click.echo(click.style("  scaffolded: ", dim=True) + "__init__.py")
 
-    if fill_hooks and _scaffold_hooks(refiner_path, ns, refiner_name, fill_hooks):
+    replaced_hooks = [hook for hook, _ in override_hooks]
+    if (fill_hooks or replaced_hooks) and _scaffold_hooks(
+        refiner_path, ns, refiner_name, fill_hooks, override_hooks=replaced_hooks
+    ):
+        what = []
+        if fill_hooks:
+            what.append(f"{len(fill_hooks)} hook slot(s)")
+        if replaced_hooks:
+            what.append(f"{len(replaced_hooks)} hook override(s)")
         click.echo(
             click.style("  scaffolded: ", dim=True)
-            + f"hooks.py <- {len(fill_hooks)} hook slot(s), with empty "
+            + f"hooks.py <- {' and '.join(what)}, with empty "
             "templates/hooks/*.html"
         )
 

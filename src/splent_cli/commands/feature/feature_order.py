@@ -3,7 +3,8 @@ splent feature:order
 
 Shows the topological load order for every feature the active product loads
 (``[tool.splent].features`` plus the ``features_<SPLENT_ENV>`` list, as
-FeatureManager reads them), resolved against the product's UVL constraints.
+FeatureManager reads them), resolved against the product's UVL constraints
+and its refinements (a refiner loads after the feature it refines).
 
 Each feature is annotated with the features it directly requires, read from
 the UVL constraints (primary source).  Independent features keep their
@@ -21,6 +22,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.refinement_facts import read_refines
 from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
@@ -171,7 +173,9 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
 
     uvl = _uvl_path(product_dir, workspace)
     try:
-        ordered = FeatureLoadOrderResolver().resolve(features_raw, uvl)
+        ordered = FeatureLoadOrderResolver().resolve(
+            features_raw, uvl, refines=read_refines(product_dir, features_raw)
+        )
     except FeatureError as e:
         # The framework message ends with the hint; show it on its own line.
         message, sep, hint = str(e).partition(" Review ")
@@ -260,13 +264,17 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         click.echo(json.dumps(rows, indent=2))
         return
 
-    uvl_note = (
-        click.style(f"  UVL: {os.path.basename(uvl)}", fg="bright_black")
-        if uvl and os.path.isfile(uvl)
-        else click.style(
+    if uvl and os.path.isfile(uvl):
+        uvl_note = click.style(f"  UVL: {os.path.basename(uvl)}", fg="bright_black")
+    elif ordered != features_raw:
+        uvl_note = click.style(
+            "  No UVL found, so only refinements change the pyproject.toml order",
+            fg="yellow",
+        )
+    else:
+        uvl_note = click.style(
             "  No UVL found — preserving pyproject.toml order", fg="yellow"
         )
-    )
 
     def _format_feature(row: dict) -> str:
         label = row["name"]

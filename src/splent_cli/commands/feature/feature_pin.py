@@ -12,7 +12,6 @@ import os
 import re
 
 import click
-import tomli_w
 from packaging.version import InvalidVersion, Version
 
 from splent_cli.services import context
@@ -22,7 +21,8 @@ from splent_cli.utils.feature_utils import (
     set_feature_distribution,
     write_features_to_data,
 )
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 
 
 def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
@@ -147,7 +147,7 @@ def feature_pin(dry_run):
         click.echo()
         return
 
-    atomic_write(pyproject_path, tomli_w.dumps(data))
+    write_toml(pyproject_path, data)
 
     click.echo()
     click.secho(f"  ✅ Pinned {pinned_count} feature(s) in pyproject.toml.", fg="green")

@@ -6,9 +6,11 @@ Validates that the active product is correctly wired:
   2. Feature symlinks resolve to real directories
   3. Config overwrites are flagged
   4. Features that loaded but registered no blueprints are warned
+  5. Product templates that link a static file that does not exist are warned
 """
 
 import os
+import re
 import tomllib
 
 import click
@@ -304,6 +306,94 @@ def _check_blueprints(counters):
     counters["ok"] += 1
 
 
+# ── Static links ─────────────────────────────────────────────────────────────
+
+# A literal filename only. One built at render time ('img/' ~ name) cannot be
+# checked without rendering, so it is left alone.
+_STATIC_LINK = re.compile(
+    r"""url_for\(\s*['"]static['"]\s*,\s*filename\s*=\s*['"]([^'"{}~]+)['"]\s*\)"""
+)
+# The icon a broken icon link should point at instead, best first: the
+# scaffold's favicon.svg, then what products that replaced it tend to ship.
+_FAVICONS = (
+    ("favicon.svg", "image/svg+xml"),
+    ("favicon.ico", "image/x-icon"),
+    ("favicon-32.png", "image/png"),
+    ("favicon.png", "image/png"),
+)
+
+
+def _favicon_line(static: str) -> str | None:
+    for filename, mime in _FAVICONS:
+        if os.path.isfile(os.path.join(static, filename)):
+            return (
+                f'<link rel="icon" type="{mime}" '
+                f"href=\"{{{{ url_for('static', filename='{filename}') }}}}\">"
+            )
+    return None
+
+
+def _broken_static_links(product_path: str, product: str) -> list[tuple]:
+    """(template, line number, line, filename) for each link to a missing file.
+
+    Only the product's own templates and the app's static folder, which is
+    what url_for('static', ...) serves. A feature's templates link their
+    blueprint's static folder and ship with the feature.
+    """
+    package = os.path.join(product_path, "src", product)
+    templates = os.path.join(package, "templates")
+    static = os.path.join(package, "static")
+    broken = []
+    if not os.path.isdir(templates):
+        return broken
+    for root, dirs, files in os.walk(templates):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith((".html", ".j2", ".jinja", ".jinja2")):
+                continue
+            path = os.path.join(root, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    lines = fh.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            rel = os.path.relpath(path, package).replace(os.sep, "/")
+            for number, line in enumerate(lines, start=1):
+                for filename in _STATIC_LINK.findall(line):
+                    target = os.path.join(static, *filename.strip("/").split("/"))
+                    if not os.path.isfile(target):
+                        broken.append((rel, number, line.strip(), filename))
+    return broken
+
+
+def _check_static_links(product_path, product, counters):
+    """Warn about product templates linking a static file that is not there."""
+    click.echo()
+    click.secho("  Static links", bold=True, fg="cyan")
+    click.echo()
+
+    broken = _broken_static_links(product_path, product)
+    if not broken:
+        click.echo("  All static links in the product templates resolve.")
+        counters["ok"] += 1
+        return
+
+    favicon_line = _favicon_line(os.path.join(product_path, "src", product, "static"))
+    for rel, number, line, filename in broken:
+        click.echo(
+            click.style("  ⚠  ", fg="yellow")
+            + f"{rel} line {number} links static/{filename}, which does not exist."
+        )
+        if favicon_line and re.search(r"rel=['\"](shortcut )?icon['\"]", line):
+            click.echo(f"     Replace that line with {favicon_line}")
+        else:
+            click.echo(
+                f"     Add the file under src/{product}/static or point the link "
+                "at a file that exists there."
+            )
+    counters["warn"] += len(broken)
+
+
 # ── Command ──────────────────────────────────────────────────────────────────
 
 
@@ -329,9 +419,11 @@ def check_product():
         click.secho("  pyproject.toml not found", fg="red")
         raise SystemExit(1)
 
+    _check_static_links(product_path, product, counters)
+
     if not features:
         click.secho("  No features declared.", fg="yellow")
-        click.echo()
+        _print_summary(counters)
         return
 
     # Report stale contracts before reading them. A check never rewrites a
@@ -345,8 +437,13 @@ def check_product():
     _check_symlinks(product_path, features, counters)
     _check_config_overwrites(counters)
     _check_blueprints(counters)
+    _print_summary(counters)
 
-    # Summary
+    if counters["fail"]:
+        raise SystemExit(1)
+
+
+def _print_summary(counters):
     click.echo()
     parts = []
     if counters["ok"]:
@@ -357,9 +454,6 @@ def check_product():
         parts.append(click.style(f"{counters['fail']} failed", fg="red"))
     click.echo("  " + ", ".join(parts))
     click.echo()
-
-    if counters["fail"]:
-        raise SystemExit(1)
 
 
 cli_command = check_product

@@ -1,11 +1,11 @@
 import os
 import shutil
 import stat
-import tomli_w
 import click
 from splent_cli.services import context
 from splent_cli.utils import forge
-from splent_cli.utils.io_utils import atomic_write, load_toml
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.feature_utils import (
     normalize_namespace,
     read_features_from_data,
@@ -253,7 +253,7 @@ def feature_rename(old_name, new_name, namespace):
         try:
             data = load_toml(pyproject_path, what="pyproject.toml")
             write_features_to_data(data, updated_features)
-            atomic_write(pyproject_path, tomli_w.dumps(data))
+            write_toml(pyproject_path, data)
             pyproject_updated = True
         except Exception as e:
             msg = e.format_message() if isinstance(e, click.ClickException) else e

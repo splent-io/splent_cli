@@ -1,5 +1,4 @@
 import os
-import tomli_w
 import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
@@ -15,7 +14,8 @@ from splent_cli.utils.feature_utils import (
     set_feature_distribution,
     write_features_to_data,
 )
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
 
@@ -156,7 +156,29 @@ def feature_attach(feature_identifier, version, env_scope):
     stale = [pair for pair in declared if pair not in wanted]
     where = ", ".join(target_keys)
 
-    if sorted(declared) == sorted(wanted):
+    attaching = sorted(declared) != sorted(wanted)
+    if attaching:
+        drop_feature_entries(data, feature_name, namespace=namespace_fs)
+        for key in target_keys:
+            features = read_feature_list(data, key)
+            features.append(full_name)
+            write_features_to_data(data, features, key=key)
+
+    # ── PyPI name, when it is not the feature's own ──────────────────
+    # The production image installs pinned features from PyPI, so it has to
+    # know the name this version was published under. A release under a name
+    # of one's own (splent-feature-notes-alice) keeps the import package, and
+    # this pin, as splent_feature_notes.
+    distribution = read_project_name(versioned_dir)
+    renamed = set_feature_distribution(data, feature_name, distribution)
+
+    # One write, before anything else changes. When the edit cannot be made
+    # exactly it is refused with nothing written, and the old links and
+    # manifest entries are still there.
+    if attaching or renamed:
+        write_toml(pyproject_path, data)
+
+    if not attaching:
         click.echo(f"  {short}@{version} already in {where}.")
     else:
         # Drop the stale declarations (other list, other version, other spelling
@@ -173,13 +195,6 @@ def feature_attach(feature_identifier, version, env_scope):
             click.echo(
                 click.style(f"  replacing {stale_entry} in {stale_key}", dim=True)
             )
-
-        drop_feature_entries(data, feature_name, namespace=namespace_fs)
-        for key in target_keys:
-            features = read_feature_list(data, key)
-            features.append(full_name)
-            write_features_to_data(data, features, key=key)
-        atomic_write(pyproject_path, tomli_w.dumps(data))
         if env_scope:
             scope_label = f" ({env_scope} only)"
         elif target_keys != ["features"]:
@@ -188,17 +203,8 @@ def feature_attach(feature_identifier, version, env_scope):
             scope_label = ""
         click.echo(f"  {short}@{version} attached{scope_label}")
 
-    # ── PyPI name, when it is not the feature's own ──────────────────
-    # The production image installs pinned features from PyPI, so it has to
-    # know the name this version was published under. A release under a name
-    # of one's own (splent-feature-notes-alice) keeps the import package, and
-    # this pin, as splent_feature_notes.
-    distribution = read_project_name(versioned_dir)
-    data = load_toml(pyproject_path, what="pyproject.toml")
-    if set_feature_distribution(data, feature_name, distribution):
-        atomic_write(pyproject_path, tomli_w.dumps(data))
-        if distribution and distribution != feature_name:
-            click.echo(f"  pypi     {short} is published on PyPI as {distribution}")
+    if renamed and distribution and distribution != feature_name:
+        click.echo(f"  pypi     {short} is published on PyPI as {distribution}")
 
     # ── Create/update symlink ─────────────────────────────────────────
     product_features_dir = os.path.join(product_path, "features", namespace_fs)

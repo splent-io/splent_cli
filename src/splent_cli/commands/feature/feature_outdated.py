@@ -6,6 +6,7 @@ Check if any pinned features have newer versions available on GitHub.
 
 import os
 import re
+import sys
 
 import click
 
@@ -142,28 +143,23 @@ def feature_outdated(upgrade):
         click.echo()
         return
 
-    # Upgrade all outdated features via feature:upgrade --yes
+    # One feature:upgrade for all of them: pip resolves the outdated features
+    # as one set, together with the rest of the product, and the plan says
+    # which versions install together. Upgrading them one call at a time ran
+    # pip once per feature and in an order that decided the outcome.
     click.secho("  Upgrading...", bold=True)
     click.echo()
-    upgraded = 0
-    for ns_forge, name, version in to_upgrade:
-        short = name.removeprefix("splent_feature_")
-        click.echo(f"  ⬆  {short} → {version}")
-        result = run(
-            ["splent", "feature:upgrade", f"{ns_forge}/{name}", "--yes"],
-            check=False,
+    refs = [f"{ns_forge}/{name}" for ns_forge, name, _version in to_upgrade]
+    result = run(
+        [sys.executable, "-m", "splent_cli", "feature:upgrade", *refs, "--yes"],
+        check=False,
+    )
+    if result.returncode != 0:
+        click.secho(
+            "  feature:upgrade did not upgrade every feature, see its plan above.",
+            fg="red",
         )
-        if result.returncode == 0:
-            upgraded += 1
-        else:
-            click.secho(f"  ❌ Failed to upgrade {short}", fg="red")
-
-    click.echo()
-    if upgraded:
-        click.secho(f"  ✅ Upgraded {upgraded} feature(s).", fg="green")
-        click.secho("  Run 'splent product:resolve' to update symlinks.", dim=True)
-    click.echo()
-    if upgraded < len(to_upgrade):
+        click.echo()
         raise SystemExit(1)
 
 

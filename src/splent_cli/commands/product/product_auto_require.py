@@ -249,14 +249,11 @@ def product_complete(pyproject, default_org, yes, dry_run):
 
     # Apply patch: parse pyproject as TOML, append missing specs to the base
     # features list (dedup, preserving order), then write back atomically with
-    # a backup. Avoids fragile in-place regex edits of hand-formatted blocks.
-    import tomli_w
+    # a backup. write_toml edits only the list, so the comments, the layout
+    # and every other key stay as they are.
     from splent_cli.utils.feature_utils import write_features_to_data
-    from splent_cli.utils.io_utils import (
-        atomic_write,
-        backup_file,
-        load_toml,
-    )
+    from splent_cli.utils.io_utils import backup_file, load_toml
+    from splent_cli.utils.toml_edit import write_toml
 
     current_data = load_toml(pyproject_path, what="pyproject.toml")
     current_features = read_features_from_data(current_data)
@@ -279,7 +276,7 @@ def product_complete(pyproject, default_org, yes, dry_run):
 
     write_features_to_data(current_data, new_features)
     backup_file(pyproject_path, ".bak")
-    atomic_write(pyproject_path, tomli_w.dumps(current_data))
+    write_toml(pyproject_path, current_data)
     click.echo(f"Updated: {pyproject_path}")
     click.echo()
 

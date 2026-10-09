@@ -210,7 +210,15 @@ class TestCompileCommandExitCode:
         monkeypatch.delenv("FLASK_ENV", raising=False)
         calls = []
 
-        def _fake(container_id, feature, watch, production, workspace, product):
+        def _fake(
+            container_id,
+            feature,
+            watch,
+            production,
+            workspace,
+            product,
+            container_workspace=None,
+        ):
             calls.append((feature, production))
             return outcomes[feature]
 

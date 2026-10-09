@@ -1023,10 +1023,10 @@ def product_configure():
 
     click.echo()
 
-    import tomli_w
     from splent_cli.utils.feature_utils import write_features_to_data
-    from splent_cli.utils.io_utils import atomic_write, backup_file, load_toml
+    from splent_cli.utils.io_utils import backup_file, load_toml
     from splent_cli.utils.proc import run
+    from splent_cli.utils.toml_edit import write_toml
 
     # ── Resolve versions and build feature entries FIRST ─────
     # Compute the entire new state before mutating anything on disk, so a
@@ -1109,7 +1109,7 @@ def product_configure():
     write_features_to_data(current_data, feature_entries_dev, key="features_dev")
     write_features_to_data(current_data, feature_entries_prod, key="features_prod")
     backup_file(pyproject_path, ".bak")
-    atomic_write(pyproject_path, tomli_w.dumps(current_data))
+    write_toml(pyproject_path, current_data)
 
     # ── Clean stale symlinks (after pyproject is safely written) ─
     features_dir = os.path.join(product_path, "features")

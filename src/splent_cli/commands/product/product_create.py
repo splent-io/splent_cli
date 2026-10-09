@@ -320,8 +320,10 @@ def _write_product(env, name, base_path, template_ctx):
         f"src/{name}/static/css/own.css": "product/product_own.css",
         f"src/{name}/static/favicon.svg": "product/product_favicon.svg",
         f"src/{name}/static/js/app.js": "product/product_app.js",
-        # 400/401 are the framework fallback's lookups; 404/500 come from the
-        # theme (errors/404.html, errors/500.html) so they wear the skin.
+        # 400/401 are the framework fallback's lookups; 404/500 come from
+        # the theme (errors/404.html, errors/500.html) so they wear the skin.
+        # There is no 403.html. Without one the framework draws the 403
+        # inside base_template.html, so the account keeps its sidebar.
         f"src/{name}/templates/400.html": "product/product_400.html",
         f"src/{name}/templates/401.html": "product/product_401.html",
         f"src/{name}/templates/base_template.html": "product/product_base_template.html",

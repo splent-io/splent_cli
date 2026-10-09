@@ -46,6 +46,84 @@ USER_TUNABLE_COMMENT = (
 )
 
 
+# ── Optional operator settings ───────────────────────────────────────────────
+# Settings the production container reads when they are set and does fine
+# without: nothing has to be chosen for a first deploy, so a template need not
+# carry them as live lines. Each one is the operator's, like a user-tunable
+# key. When a deploy env file does not set one, it is written at the end as a
+# commented line with its explanation, so the operator editing .env.deploy on
+# the server sees what exists and what it does. Once uncommented it is kept on
+# every later deploy, even though the template never names it.
+OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "SPLENT_TRUSTED_PROXIES",
+        "1",
+        (
+            "Reverse proxies in front of the app. 1 behind the usual TLS front,",
+            "one more for each proxy inside the stack (the nginx feature), 0 when",
+            "nothing is in front. Unset means 0, so behind a proxy every caller",
+            "shares the proxy's address and X-Forwarded-Proto is ignored.",
+        ),
+    ),
+    (
+        "GUNICORN_WORKERS",
+        "4",
+        (
+            "Gunicorn workers. Unset means 2 x CPUs + 1, counted by nproc in the",
+            "container, which does not see a --cpus quota. Each worker holds its",
+            "own copy of the app in memory.",
+        ),
+    ),
+    (
+        "GUNICORN_TIMEOUT",
+        "120",
+        ("Seconds a worker may spend on one request. Unset means 120.",),
+    ),
+    (
+        "SPLENT_COOKIE_SECURE",
+        "true",
+        (
+            "Cookies marked Secure, sent over HTTPS only. Unset means Secure",
+            "whenever the request arrived over HTTPS, directly or through the",
+            "trusted proxy. true forces it on every cookie, false never sets it.",
+        ),
+    ),
+    (
+        "MAX_CONTENT_LENGTH",
+        "64M",
+        (
+            "Largest request body the app reads, in bytes or with K, M or G.",
+            "Bigger uploads get 413. Unset means 16 MB, 0 means no limit.",
+        ),
+    ),
+)
+OPTIONAL_DEPLOY_KEYS = frozenset(key for key, _, _ in OPTIONAL_DEPLOY_SETTINGS)
+
+
+def render_deploy_env(env_vars: dict, tunable_keys: set) -> str:
+    """The text of .env.deploy or .env.deploy.example.
+
+    One ``KEY=value`` line per variable, each operator-owned key preceded by
+    the user-tunable marker, then every optional setting the file does not
+    set, commented out with its explanation. product:build, product:deploy
+    and product:env --merge --prod all write through this, so the three files
+    never disagree on what the operator is told.
+    """
+    owned = set(tunable_keys) | OPTIONAL_DEPLOY_KEYS
+    text = "".join(
+        (f"{USER_TUNABLE_COMMENT}\n" if k in owned else "") + env_line(k, v)
+        for k, v in env_vars.items()
+    )
+    unset = [item for item in OPTIONAL_DEPLOY_SETTINGS if item[0] not in env_vars]
+    if unset:
+        text += "\n# Optional settings. Uncomment a line to use it.\n"
+        for key, example, explanation in unset:
+            text += "#\n"
+            text += "".join(f"# {line}\n" for line in explanation)
+            text += f"# {key}={example}\n"
+    return text
+
+
 def is_user_tunable_marker(line: str) -> bool:
     """True if ``line`` is a comment marking the next key as user-tunable."""
     stripped = line.strip()
@@ -266,13 +344,26 @@ def production_image_build_command(
 
 
 def build_production_image(
-    product: str, workspace: str, docker_path: str, tags: Sequence[str]
+    product: str,
+    workspace: str,
+    docker_path: str,
+    tags: Sequence[str],
+    *,
+    stage_model: bool = True,
 ) -> None:
     """Build the production image under ``tags``.
+
+    Stages the SPL's UVL model first (stage_spl_model), so every production
+    image ships it, the one product:release pushes included. product:build
+    stages it earlier, also with --no-image, and passes ``stage_model=False``.
 
     Raises ``subprocess.CalledProcessError`` when the build fails, so each
     caller reports it in its own voice.
     """
+    if stage_model:
+        staged = stage_spl_model(workspace, product, docker_path)
+        if staged:
+            click.echo(f"  Staged the UVL model: {staged}")
     subprocess.run(
         production_image_build_command(product, workspace, docker_path, tags),
         check=True,
@@ -391,6 +482,282 @@ def _reset_features_dir(docker_path: str) -> None:
             f"Refusing to clear {features_dir}, because it does not resolve to {expected}."
         )
     shutil.rmtree(features_dir)
+
+
+# ── Production policies for the deploy compose ────────────────────────────────
+# Without a restart policy a container that stops is never started again: a
+# host reboot, a docker daemon restart or an OOM kill left the product down
+# until somebody noticed. "unless-stopped" brings every service back in all of
+# those cases and still respects an operator's own `docker stop`. A service
+# that already says how it restarts (a feature shipping "always", "no" for a
+# one-shot job, or a deploy.restart_policy) keeps its own policy. A feature
+# with a one-shot service must declare restart: "no", quoted.
+RESTART_POLICY = "unless-stopped"
+
+# The web container's health probe. Python is the one interpreter every
+# production image has, so the probe needs no extra package (curl is not
+# guaranteed). Any answer below 500 counts as healthy: a product without a
+# public home answers 302 or 404 at "/", and that still proves gunicorn and
+# the app are serving. A refused connection, a timeout or a 5xx does not.
+WEB_HEALTH_PROBE = (
+    "import http.client as h; "
+    "c = h.HTTPConnection('127.0.0.1', 5000, timeout=4); "
+    "c.request('GET', '/'); "
+    "raise SystemExit(c.getresponse().status >= 500)"
+)
+WEB_HEALTHCHECK = {
+    "test": ["CMD", "python3", "-c", WEB_HEALTH_PROBE],
+    "interval": "30s",
+    "timeout": "5s",
+    "retries": 3,
+    # A cold start waits for the database and runs every feature's
+    # migrations before gunicorn binds, so failures in this window do not
+    # count against the container.
+    "start_period": "180s",
+}
+
+# Same probe as the scaffolded prod compose, for a database service an older
+# compose file declared without one. $$ is Compose's escape for a literal $,
+# so the variables are expanded by the shell inside the container.
+DB_HEALTHCHECK = {
+    "test": [
+        "CMD-SHELL",
+        "mariadb -u$${MARIADB_USER} -p$${MARIADB_PASSWORD} -e 'SELECT 1'",
+    ],
+    "interval": "5s",
+    "timeout": "5s",
+    "retries": 30,
+    "start_period": "10s",
+}
+
+
+def _apply_restart_policy(svc_def: dict) -> None:
+    """Give one service RESTART_POLICY unless it already says how it restarts.
+
+    A feature service that must not come back once it finishes (an init or
+    migration job) declares ``restart: "no"``, quoted. Unquoted, YAML reads it
+    as false, which Compose rejects, so false is written back as "no" and the
+    job keeps not restarting. A service with ``deploy.restart_policy`` already
+    has a policy, and Compose warns about or refuses one that also sets
+    ``restart``, so it is left alone.
+    """
+    if "restart" in svc_def:
+        if svc_def["restart"] is False:
+            svc_def["restart"] = "no"
+        return
+    deploy = svc_def.get("deploy")
+    if isinstance(deploy, dict) and deploy.get("restart_policy"):
+        return
+    svc_def["restart"] = RESTART_POLICY
+
+
+def apply_production_policies(compose_data: dict, product: str) -> dict:
+    """Give every deployed service a restart policy, and the web and database
+    services a healthcheck, unless the compose file already set one.
+
+    Applied by product:build to the merged deploy compose, so every product
+    gets it on its next build, whatever its docker-compose.prod.yml says and
+    whichever features add services to the deploy.
+    """
+    services = compose_data.get("services") or {}
+    for svc_def in services.values():
+        if isinstance(svc_def, dict):
+            _apply_restart_policy(svc_def)
+
+    web_name = next(
+        (n for n in (f"{product}_web_deploy", f"{product}_web") if n in services),
+        None,
+    )
+    if web_name and isinstance(services[web_name], dict):
+        services[web_name].setdefault("healthcheck", dict(WEB_HEALTHCHECK))
+
+    db_name = next(
+        (n for n in (f"{product}_db_deploy", f"{product}_db") if n in services),
+        None,
+    )
+    if db_name and isinstance(services[db_name], dict):
+        image = str(services[db_name].get("image") or "")
+        if image.startswith(("mariadb", "library/mariadb")):
+            services[db_name].setdefault("healthcheck", dict(DB_HEALTHCHECK))
+    return compose_data
+
+
+# ── The SPL model the production image ships ─────────────────────────────────
+# The framework orders features, and their migrations, by the constraints of
+# the product's UVL model. It looks for the model in the SPL working copy or in
+# .splent_cache/spls/, and an image has neither: the build context leaves the
+# cache out. Every boot and every splent command in the container then warned
+# that features load in pyproject.toml order. product:build stages the model
+# here, inside the product, and the production Dockerfile copies it into the
+# image's cache.
+SPL_STAGING_DIR = "spl"
+
+
+def _working_copy_uvl(workspace: str, name: str) -> str | None:
+    """The model file in the SPL's editable copy, the way find_uvl picks it."""
+    from splent_cli.services import spl_store
+
+    copy = spl_store.working_copy(workspace, name)
+    if copy is None:
+        return None
+    local = copy / spl_store.uvl_filename(name)
+    if local.is_file():
+        return str(local)
+    for candidate in sorted(copy.glob("*.uvl")):
+        return str(candidate)
+    return None
+
+
+def _published_uvl(workspace: str, pin) -> str | None:
+    """The model the pin names, from the cache or else from UVLHub.
+
+    Never the working copy, which may hold edits nobody has published yet.
+    """
+    from splent_cli.services import spl_store
+
+    for directory in spl_store.cache_candidates(
+        workspace, pin.name, pin.version, pin.doi
+    ):
+        cached = directory / spl_store.uvl_filename(pin.name)
+        if cached.is_file():
+            return str(cached)
+    if not pin.fetchable:
+        return None
+    try:
+        return spl_store.fetch_uvl(workspace, pin, quiet=True)
+    except click.ClickException:
+        return None
+
+
+def _same_text(left: str, right: str) -> bool:
+    with open(left, "rb") as a, open(right, "rb") as b:
+        return a.read() == b.read()
+
+
+def _choose_spl_model(workspace: str, pin):
+    """Which model the image ships, and the pin its metadata may claim.
+
+    The image runs the model the product pins. A working copy that matches
+    it, or a pin with no DOI (nothing published to compare with), ships as
+    is. A working copy that differs from the published model stays out, with
+    a warning. When the published model cannot be had to compare, the working
+    copy ships with metadata that claims no DOI or version, so the image never
+    presents unpublished edits as the pinned model.
+    """
+    from splent_cli.services import spl_store
+
+    working = _working_copy_uvl(workspace, pin.name)
+    if working and not pin.doi:
+        return working, pin
+    published = _published_uvl(workspace, pin)
+    if published:
+        if working and not _same_text(working, published):
+            click.secho(
+                f"  The working copy of '{pin.name}' differs from the published "
+                f"model the product pins ({pin.doi}), so the image ships the "
+                "pinned model.\n"
+                "  To ship the edits, publish the model and pin the product to "
+                "the new DOI.",
+                fg="yellow",
+            )
+        return published, pin
+    if working:
+        click.secho(
+            f"  The working copy of '{pin.name}' could not be checked against "
+            f"the published model the product pins ({pin.doi}), so the image "
+            "ships it as an unpublished model.\n"
+            f"  Run 'splent spl:fetch {pin.name}' and build again to ship the "
+            "pinned model.",
+            fg="yellow",
+        )
+        return working, spl_store.SplPin(
+            name=pin.name, mirror=pin.mirror, file=pin.file
+        )
+    return None, pin
+
+
+def stage_spl_model(workspace: str, product: str, docker_path: str) -> str | None:
+    """Copy the product's UVL model to docker/spl/<name>/ for the image.
+
+    The layout is a cache entry, ``<name>/<name>.uvl`` beside a
+    ``metadata.toml`` recording the pin, so both the framework and the CLI
+    inside the container find it through their ordinary cache lookup. The
+    plain ``<name>`` entry is the one both always consult, whatever version
+    or DOI the product pins, and the recorded DOI is the pinned one, so it is
+    never taken for another model (see _choose_spl_model for a working copy).
+
+    Runs before every production image build (build_production_image), so
+    product:release ships the model too, even from a clean clone.
+
+    Returns the staged path, or None when the product pins no SPL or its
+    model cannot be found (with a warning, since the image then runs in
+    pyproject order). A copy an earlier build staged for the same pin is kept
+    when the model cannot be had now, since it is versioned with the product.
+    """
+    import shutil
+
+    from splent_cli.services import spl_store
+
+    staging_root = os.path.join(docker_path, SPL_STAGING_DIR)
+
+    def clear(keep: str | None = None) -> None:
+        # Rebuilt every time, like docker/features/: a product that changed or
+        # dropped its SPL must not ship the old model.
+        if os.path.islink(staging_root):
+            os.unlink(staging_root)
+            return
+        if not os.path.isdir(staging_root):
+            return
+        if keep is None:
+            shutil.rmtree(staging_root)
+            return
+        for entry in os.listdir(staging_root):
+            if entry == keep:
+                continue
+            path = os.path.join(staging_root, entry)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.unlink(path)
+
+    pin = spl_store.read_product_pin(workspace, product)
+    if pin is None:
+        clear()
+        return None
+
+    source, recorded = _choose_spl_model(workspace, pin)
+    target_dir = os.path.join(staging_root, pin.name)
+    target = os.path.join(target_dir, spl_store.uvl_filename(pin.name))
+
+    if not source or not os.path.isfile(source):
+        earlier = (
+            not os.path.islink(staging_root)
+            and os.path.isfile(target)
+            and (not pin.doi or spl_store.cached_doi(target_dir) == pin.doi)
+        )
+        if earlier:
+            clear(keep=pin.name)
+            click.secho(
+                f"  The UVL model of '{pin.name}' could not be fetched, so the "
+                "image ships the copy staged by an earlier build.",
+                fg="yellow",
+            )
+            return target
+        clear()
+        click.secho(
+            f"  The UVL model of '{pin.name}' is not on this machine, so the "
+            "image ships without it and features load in pyproject.toml order.\n"
+            f"  Run 'splent spl:fetch {pin.name}' and build again.",
+            fg="yellow",
+        )
+        return None
+
+    clear()
+    os.makedirs(target_dir, exist_ok=True)
+    shutil.copyfile(source, target)
+    spl_store.write_metadata(target_dir, recorded)
+    give_tree_to_its_owner(staging_root, owner_of=docker_path)
+    return target
 
 
 def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dict:
@@ -726,10 +1093,7 @@ def product_build(no_image, skip_preflight):
     # its container and these files live in the user's product.
     atomic_write(
         env_deploy_path,
-        "".join(
-            (f"{USER_TUNABLE_COMMENT}\n" if k in tunable_keys else "") + env_line(k, v)
-            for k, v in env_result.items()
-        ),
+        render_deploy_env(env_result, tunable_keys),
         dir_owner=True,
     )
 
@@ -846,6 +1210,10 @@ def product_build(no_image, skip_preflight):
         if env_deploy_mount not in volumes:
             web_def["volumes"] = [*volumes, env_deploy_mount]
 
+    # Restart policies and healthchecks, for the product's services and for
+    # every service a feature added (see apply_production_policies).
+    apply_production_policies(compose_result, product)
+
     deploy_compose_path = os.path.join(docker_path, "docker-compose.deploy.yml")
     atomic_write(
         deploy_compose_path,
@@ -865,6 +1233,13 @@ def product_build(no_image, skip_preflight):
         dir_owner=True,
     )
     click.echo(f"✅ Created: {contracts_path}")
+
+    # ---------------------------------------------------------
+    # 4b) The SPL's UVL model, before the image that ships it
+    # ---------------------------------------------------------
+    staged_model = stage_spl_model(workspace, product, docker_path)
+    if staged_model:
+        click.echo(f"✅ Staged the UVL model: {staged_model}")
 
     # ---------------------------------------------------------
     # 5) Docker image build
@@ -891,6 +1266,7 @@ def product_build(no_image, skip_preflight):
                     workspace,
                     docker_path,
                     [f"{product}:{version}", f"{product}:latest"],
+                    stage_model=False,
                 )
                 click.echo(f"✅ Image built: {product}:{version}")
             except subprocess.CalledProcessError:

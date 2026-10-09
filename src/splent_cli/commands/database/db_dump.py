@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime
 
 from splent_cli.services import context
+from splent_cli.utils import db_client
 from splent_cli.utils.proc import run, require_tool
 
 # A dump below this size cannot be a real database export (even an empty
@@ -133,10 +134,8 @@ def db_dump(filename, gzip_output, retention):
             "Create it first or choose another path."
         )
 
-    require_tool(
-        "mysqldump",
-        "Install the MariaDB/MySQL client tools (provides 'mysqldump').",
-    )
+    dump_tool = db_client.dump_tool()
+    require_tool(dump_tool, db_client.INSTALL_HINT)
 
     env = {**os.environ, "MYSQL_PWD": mariadb_password or ""}
 
@@ -153,7 +152,7 @@ def db_dump(filename, gzip_output, retention):
         with os.fdopen(fd, "wb") as out:
             run(
                 [
-                    "mysqldump",
+                    dump_tool,
                     # Reliability flags. --single-transaction takes a
                     # consistent snapshot without locking tables, --quick
                     # streams rows instead of buffering whole tables in
@@ -169,7 +168,7 @@ def db_dump(filename, gzip_output, retention):
                 stdout=out,
                 text=False,
                 env=env,
-                tool_hint="Install the MariaDB/MySQL client tools (provides 'mysqldump').",
+                tool_hint=db_client.INSTALL_HINT,
             )
 
         # A truncated dump restores as an empty or partial database, which is

@@ -1,5 +1,4 @@
 import os
-import tomli_w
 import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
@@ -14,7 +13,8 @@ from splent_cli.utils.feature_utils import (
     remove_feature_link,
     write_features_to_data,
 )
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
 
@@ -126,6 +126,15 @@ def feature_add(full_name, env_scope):
         click.echo(f"  {short} already in {where}.")
         return
 
+    drop_feature_entries(data, feature_name, namespace=org_safe)
+    for key in target_keys:
+        features = read_feature_list(data, key)
+        features.append(full_name)
+        write_features_to_data(data, features, key=key)
+    # Written first: when the edit cannot be made exactly it is refused with
+    # nothing written, and the stale links and manifest entries are still there.
+    write_toml(pyproject_path, data)
+
     # Drop the stale declarations (other list, pinned version, other spelling of
     # the namespace) together with what each one created, so the feature ends up
     # declared once per list and with a single symlink.
@@ -136,13 +145,6 @@ def feature_add(full_name, env_scope):
             product_path, product, feature_key(org_safe, stale_name, stale_version)
         )
         click.echo(click.style(f"  replacing {stale_entry} in {stale_key}", dim=True))
-
-    drop_feature_entries(data, feature_name, namespace=org_safe)
-    for key in target_keys:
-        features = read_feature_list(data, key)
-        features.append(full_name)
-        write_features_to_data(data, features, key=key)
-    atomic_write(pyproject_path, tomli_w.dumps(data))
 
     scope_label = f" ({env_scope} only)" if env_scope else ""
     click.echo(f"  {short} added to {where}{scope_label}")

@@ -1,43 +1,63 @@
+"""
+feature:upgrade, a consistent and safe upgrade of a product's features.
+
+Plan first, then apply. The plan asks pip's resolver, against PyPI, for the
+newest versions of the product's features that install together, with the
+framework range and the newest splent_cli, which is what the production image
+installs. A feature whose newest forge tag PyPI does not serve is reported,
+and the plan offers the newest version PyPI does serve.
+
+Every upgrade must continue the migration history of the pinned version: the
+new version ships every revision the old one had, each with the same parent.
+One that does not is refused, and pip is asked again with that feature held
+where it is, so the rest of the plan still installs together. The migrations
+an upgrade adds are listed, because db:upgrade will run them.
+
+Editable features are left alone unless they are named. Pinning one to a
+release drops whatever its copy has that the release does not, so a named
+editable feature is pinned only when git says its copy holds nothing after
+the release tag and nothing uncommitted.
+
+Applying edits the pins of pyproject.toml in place, line by line, so every
+comment and the layout stay. Then the product is validated (product:validate
+config, compat and refinement) and the next steps are printed.
+"""
+
+import contextlib
+import io
 import os
-import tomllib
+import sys
+import textwrap
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
-import tomli_w
-from packaging.version import Version, InvalidVersion
+from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 from splent_cli.services import context, registry
-from splent_cli.utils import forge
-from splent_cli.utils.feature_utils import (
-    find_feature_entries,
-    normalize_namespace,
-    prune_feature_links,
-    read_all_feature_entries,
-    read_feature_list,
-    read_project_name,
-    set_feature_distribution,
-    write_features_to_data,
-)
+from splent_cli.utils import forge, upgrade_plan
+from splent_cli.utils.feature_utils import editable_feature_dir, prune_feature_links
 from splent_cli.utils.io_utils import atomic_write, load_toml
 
 
-# ── GitHub helpers ────────────────────────────────────────────────────────────
+# ── The forge ─────────────────────────────────────────────────────────
 
 
 def _latest_remote_version(org: str, repo: str, token: str | None) -> str | None:
-    """Return the latest tag from GitHub, or None if the repo has no tags."""
+    """The newest tag on the forge, or None when it could not be read."""
     try:
         tags = registry.list_tags(org, repo, token, max_pages=1)
     except registry.RegistryError as e:
         if e.status == 403 or e.rate_limited:
-            # Most commonly GitHub rate-limiting an unauthenticated request.
             click.secho(
-                f"  ⚠  Forge rate limit hit for {repo} (HTTP {e.status or 403}); skipping. "
-                f"Set {forge.token_env_name()} to raise the limit.",
+                f"  The forge rate limit stopped the check of {repo} "
+                f"(HTTP {e.status or 403}). Set {forge.token_env_name()} "
+                "to raise the limit.",
                 fg="yellow",
             )
             return None
-        click.secho(f"  ⚠  {e} fetching {repo}; skipping.", fg="yellow")
+        click.secho(f"  The forge could not be read for {repo} ({e}).", fg="yellow")
         return None
     if not tags:
         return None
@@ -45,82 +65,7 @@ def _latest_remote_version(org: str, repo: str, token: str | None) -> str | None
     return ordered[0] if ordered else tags[0]
 
 
-# ── Pyproject helpers ─────────────────────────────────────────────────────────
-
-
-def _read_features(pyproject_path: Path) -> list[dict]:
-    """Return list of {name, version, ns_github, ns_fs} from the product's pyproject.
-
-    Every list counts (features, features_dev, features_prod): a pin used only
-    in one environment is still a pin to keep current. A feature declared in
-    more than one list is listed once; _update_pyproject moves all of them.
-    """
-    if not pyproject_path.exists():
-        return []
-    with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
-    refs = read_all_feature_entries(data)
-    result = []
-    seen: set[tuple[str, str]] = set()
-    for ref in refs:
-        if "/" in ref:
-            ns_part, rest = ref.split("/", 1)
-            ns_fs = normalize_namespace(ns_part)
-            # A pyproject writes the namespace the way a Python package
-            # needs it, splent_io, and GitHub serves it as splent-io. Taking
-            # it verbatim asked the API about an organisation that does not
-            # exist, and every feature was then reported as already up to
-            # date.
-            ns_github = ns_fs.replace("_", "-")
-        else:
-            ns_github = "splent-io"
-            ns_fs = "splent_io"
-            rest = ref
-        if "@" in rest:
-            name, version = rest.split("@", 1)
-        else:
-            name, version = rest, None
-        if (ns_fs, name) in seen:
-            continue
-        seen.add((ns_fs, name))
-        result.append(
-            {
-                "name": name,
-                "version": version,
-                "ns_github": ns_github,
-                "ns_fs": ns_fs,
-            }
-        )
-    return result
-
-
-def _update_pyproject(
-    pyproject_path: Path, ns_fs: str, name: str, new_ver: str, cache_root: Path
-):
-    """Move every declaration of the feature to *new_ver*, in place.
-
-    The PyPI name the new version is published under is recorded in the same
-    write, as feature:attach does, so the production image installs the
-    right distribution and no stale name is left behind.
-
-    The entry is rewritten where it is declared, with the namespace spelled
-    the way it already is. This used to be a text replace that spelled the
-    namespace as the forge does (splent-io), while products spell it as the
-    package does (splent_io), so an editable entry never matched: the
-    symlink moved to the new version and the declaration stayed editable.
-    """
-    data = load_toml(pyproject_path, what="pyproject.toml")
-    for key, entry in find_feature_entries(data, name, namespace=ns_fs):
-        base = entry.partition("@")[0]
-        entries = read_feature_list(data, key)
-        entries[entries.index(entry)] = f"{base}@{new_ver}"
-        write_features_to_data(data, entries, key=key)
-    distribution = read_project_name(str(cache_root / ns_fs / f"{name}@{new_ver}"))
-    set_feature_distribution(data, name, distribution)
-    atomic_write(pyproject_path, tomli_w.dumps(data))
-
-
-# ── Cache / clone helpers ─────────────────────────────────────────────────────
+# ── Cache and links ───────────────────────────────────────────────────
 
 
 def _clone_if_missing(ns_fs: str, name: str, version: str, cache_root: Path):
@@ -130,9 +75,9 @@ def _clone_if_missing(ns_fs: str, name: str, version: str, cache_root: Path):
     ns_github = ns_fs.replace("_", "-")
     from splent_cli.utils.git_url import clone as git_clone, CLONE_SUCCESS
 
-    click.echo(f"  ⬇️  Cloning {ns_fs}/{name}@{version}...")
-    # SSH first, then HTTPS. A pinned version that doesn't exist stays an error
-    # here — upgrade must not silently fall back to a different ref.
+    click.echo(f"    cache    cloning {ns_fs}/{name}@{version}")
+    # SSH first, then HTTPS. A version that does not exist stays an error
+    # here, upgrade must not silently fall back to a different ref.
     outcome, _used, err = git_clone(ns_github, name, str(target), ref=version)
     if outcome != CLONE_SUCCESS:
         raise click.ClickException(
@@ -159,177 +104,653 @@ def _update_symlink(
     prune_feature_links(str(product_path), ns_fs, name, keep=new_link.name)
 
 
-# ── Command ───────────────────────────────────────────────────────────────────
+# ── The plan ──────────────────────────────────────────────────────────
+
+
+@dataclass
+class _Item:
+    """What the plan does with one feature."""
+
+    feature: upgrade_plan.DeclaredFeature
+    status: str = "current"  # current, upgrade or kept
+    target: str | None = None
+    reason: str = ""
+    # Kept because the upgrade pip proposed was not safe, as opposed to kept
+    # because there is nothing pip can check (not on PyPI, editable).
+    refused: bool = False
+    notes: list[str] = field(default_factory=list)
+    added: list[upgrade_plan.Migration] = field(default_factory=list)
+
+    @property
+    def pinned(self) -> str:
+        return self.feature.version or "editable"
+
+    @property
+    def planned(self) -> str:
+        return self.target if self.status == "upgrade" else self.pinned
+
+    @property
+    def stays(self) -> str:
+        return (
+            f"stays at {self.feature.version}"
+            if self.feature.version
+            else "stays editable"
+        )
+
+
+def _parse(version: str | None) -> Version | None:
+    try:
+        return Version(version.lstrip("v")) if version else None
+    except InvalidVersion:
+        return None
+
+
+def _forge_notes(item: _Item, chosen: str, newest: str | None, on_pypi) -> None:
+    """Why the plan does not take the newest tag on the forge, when it does not."""
+    newest_v, chosen_v = _parse(newest), _parse(chosen)
+    if newest_v is None or chosen_v is None or newest_v <= chosen_v:
+        return
+    tag = item.feature.tag_for(chosen)
+    if not any(_parse(v) == newest_v for v in on_pypi or []):
+        item.notes.append(
+            f"{newest} is tagged on the forge and not on PyPI, so a production "
+            f"image could only get it through the git fallback. pip takes {tag}."
+        )
+    else:
+        item.notes.append(
+            f"{newest} is on PyPI but does not install together with the rest, "
+            f"so pip takes {tag}."
+        )
+
+
+def _continuity_refusal(
+    item: _Item, continuity: upgrade_plan.Continuity, target: str
+) -> str:
+    feature = item.feature
+    old = feature.version or "the editable copy"
+    problems = []
+    if continuity.missing:
+        names = ", ".join(continuity.missing)
+        problems.append(
+            f"{target} does not ship migration {names}, which {old} has"
+            if len(continuity.missing) == 1
+            else f"{target} does not ship migrations {names}, which {old} has"
+        )
+    if continuity.reparented:
+        names = ", ".join(continuity.reparented)
+        problems.append(f"{target} gives {names} another parent revision")
+    return (
+        " and ".join(problems)
+        + f". A database migrated with {old} would point at history the new "
+        f"code does not have, so it {item.stays}."
+    )
+
+
+def _editable_refusal(item: _Item, target: str, ws) -> str | None:
+    """Why the editable copy cannot be pinned to *target*, or None when it can.
+
+    Pinning drops what the copy has after the release: commits the tag does
+    not contain and uncommitted changes. innosoft's events had two commits
+    after v0.3.0, the slots editions renders into, and pinning it to v0.3.0
+    took them away while product:validate still passed.
+    """
+    feature = item.feature
+    path = editable_feature_dir(ws, feature.name, feature.ns_fs)
+    if not path:
+        return None  # the migration check reports the missing copy
+    try:
+        work = upgrade_plan.editable_work(path, target)
+    except upgrade_plan.LookupFailed as e:
+        return f"{e}, so what pinning it would drop is unknown. It stays editable."
+    if not work.unreleased:
+        return None
+    held = []
+    if work.ahead:
+        held.append(
+            f"{work.ahead} commit{'s' if work.ahead != 1 else ''} after {target} "
+            "that no release has"
+        )
+    if work.dirty:
+        held.append("uncommitted changes")
+    return (
+        f"the editable copy has {' and '.join(held)}. Pinning it to {target} "
+        "would drop them, so it stays editable. Release them first with "
+        "splent feature:release."
+    )
+
+
+def _plan(features, targets, releases, forge_latest, framework, cli_version, ws):
+    """Resolve with pip until every upgrade it proposes is safe to apply.
+
+    Returns ``(items, resolved, requirements)``. Raises PipFailed when pip
+    finds no set at all.
+    """
+    cache_root = Path(ws) / ".splent_cache" / "features"
+    held: dict[str, str] = {}
+    continuity_of: dict[tuple[str, str], object] = {}
+    while True:
+        reqs = upgrade_plan.build_requirements(
+            features,
+            targets=targets - set(held),
+            releases=releases,
+            framework=framework,
+            cli_version=cli_version,
+        )
+        resolved = upgrade_plan.resolve_with_pip(reqs.lines)
+        items: list[_Item] = []
+        refused: dict[str, str] = {}
+        for feature in features:
+            if feature.name not in targets:
+                continue
+            item = _Item(feature)
+            items.append(item)
+            if feature.name in held:
+                item.status, item.reason = "kept", held[feature.name]
+                item.refused = True
+                continue
+            if feature.mixed_pins:
+                item.status, item.refused = "kept", True
+                item.reason = (
+                    f"{feature.describe_mixed_pins()}. Make the pins agree, "
+                    "then upgrade it."
+                )
+                continue
+            got = resolved.get(canonicalize_name(feature.dist))
+            if feature.name in reqs.excluded or got is None:
+                why = reqs.excluded.get(feature.name, "was not in what pip resolved")
+                item.status = "kept"
+                item.reason = f"{why}, so it stays as it is."
+                continue
+            newest = forge_latest.get(feature.name)
+            _forge_notes(item, got.version, newest, releases.get(feature.name))
+            if feature.version and _parse(got.version) == _parse(feature.version):
+                continue
+            target = feature.tag_for(got.version)
+            if _parse(newest) is not None and _parse(newest) < _parse(got.version):
+                refused[feature.name] = (
+                    f"{target} is on PyPI and not tagged on the forge, so the "
+                    f"development link cannot be made. It {item.stays}."
+                )
+                continue
+            key = (feature.name, target)
+            if key not in continuity_of:
+                try:
+                    old = upgrade_plan.feature_migrations(
+                        feature, feature.version, workspace=ws, cache_root=cache_root
+                    )
+                    new = upgrade_plan.feature_migrations(
+                        feature,
+                        target,
+                        workspace=ws,
+                        cache_root=cache_root,
+                        url=got.url,
+                    )
+                    continuity_of[key] = upgrade_plan.check_continuity(old, new)
+                    # The migrations say what the database would lose, git
+                    # what the code would; the first refusal is the one shown.
+                    if continuity_of[key].ok and feature.version is None:
+                        continuity_of[key] = (
+                            _editable_refusal(item, target, ws) or continuity_of[key]
+                        )
+                except upgrade_plan.LookupFailed as e:
+                    continuity_of[key] = (
+                        f"its migrations could not be read ({e}), so whether "
+                        f"{target} continues them is unknown. It {item.stays}."
+                    )
+            continuity = continuity_of[key]
+            if isinstance(continuity, str):
+                refused[feature.name] = continuity
+            elif not continuity.ok:
+                refused[feature.name] = _continuity_refusal(item, continuity, target)
+            else:
+                item.status, item.target, item.added = (
+                    "upgrade",
+                    target,
+                    continuity.added,
+                )
+        if not refused:
+            return items, resolved, reqs
+        held.update(refused)
+
+
+# ── Output ────────────────────────────────────────────────────────────
+
+
+def _rows(items: list[_Item]) -> None:
+    width = max([len("Feature")] + [len(i.feature.short) for i in items])
+    pinned = max([len("Pinned")] + [len(i.pinned) for i in items])
+    planned = max([len("Planned")] + [len(i.planned) for i in items])
+    click.echo(
+        click.style(
+            f"    {'Feature':<{width}}  {'Pinned':<{pinned}}  {'Planned':<{planned}}",
+            dim=True,
+        )
+    )
+    for item in items:
+        if item.status == "upgrade":
+            count = len(item.added)
+            # An editable feature pinned to a release is not upgraded, it
+            # leaves the copy in the workspace for what the release ships.
+            label = "upgrade" if item.feature.version else "pin to release"
+            if count:
+                label += f", adds {count} migration{'s' if count != 1 else ''}"
+            color = "green"
+        elif item.status == "kept":
+            label, color = "not upgraded", "yellow"
+        else:
+            label, color = "up to date", None
+        click.echo(
+            f"    {item.feature.short:<{width}}  {item.pinned:<{pinned}}  "
+            f"{item.planned:<{planned}}  " + click.style(label, fg=color)
+        )
+
+
+def _section(title: str, lines: list[tuple[str, str]]) -> None:
+    if not lines:
+        return
+    click.echo()
+    click.secho(f"  {title}", bold=True)
+    width = max(len(name) for name, _ in lines)
+    for name, text in lines:
+        click.echo(f"    {name:<{width}}  {text}")
+
+
+def _editable_section(left_editable) -> None:
+    """The editable features left as they are, as one list."""
+    if not left_editable:
+        return
+    click.echo()
+    click.secho("  Editable, left as they are", bold=True)
+    names = ", ".join(f.short for f in left_editable)
+    for line in textwrap.wrap(names, width=76):
+        click.echo(f"    {line}")
+    one = len(left_editable) == 1
+    hint = (
+        f"pip resolved the set without {'it' if one else 'them'}. "
+        f"Name {'it' if one else 'one'} to pin it to a release, as in "
+        f"splent feature:upgrade {left_editable[0].short}."
+    )
+    for line in textwrap.wrap(hint, width=76, break_on_hyphens=False):
+        click.echo(f"    {line}")
+
+
+def _print_plan(items, resolved, reqs, features, targets, left_editable) -> None:
+    if items:
+        click.echo()
+        _rows(items)
+    _editable_section(left_editable)
+    _section(
+        "Not upgraded",
+        [(i.feature.short, i.reason) for i in items if i.status == "kept"],
+    )
+    _section(
+        "Notes",
+        [(i.feature.short, note) for i in items for note in i.notes],
+    )
+    shown = {f.name for f in left_editable}
+    left_out = [
+        (f.short, f"{reqs.excluded[f.name]}, and pip resolved the set without it.")
+        for f in features
+        if f.name not in targets and f.name in reqs.excluded and f.name not in shown
+    ]
+    _section("Not checked by pip", left_out)
+    migrations = [
+        (i.feature.short, f"{m.revision}  {m.description}")
+        for i in items
+        if i.status == "upgrade"
+        for m in i.added
+    ]
+    _section("Migrations db:upgrade will apply", migrations)
+
+    framework = resolved.get(canonicalize_name(upgrade_plan.FRAMEWORK))
+    cli = resolved.get(canonicalize_name(upgrade_plan.CLI))
+    checked = len(reqs.lines) - 2
+    click.echo()
+    if checked:
+        click.echo(
+            f"  pip resolves these {checked} feature{'s' if checked != 1 else ''} "
+            f"together with {upgrade_plan.FRAMEWORK} "
+            f"{framework.version if framework else 'unknown'} and "
+            f"{upgrade_plan.CLI} {cli.version if cli else 'unknown'}."
+        )
+    upgrades = [i for i in items if i.status == "upgrade"]
+    if upgrades:
+        n = len(upgrades)
+        click.echo(f"  {n} feature{'s' if n != 1 else ''} to upgrade.")
+    elif not any(i.status == "kept" for i in items):
+        everything = "pinned feature" if left_editable else "feature"
+        click.secho(
+            f"  Every {everything} is at its newest consistent version.", fg="green"
+        )
+    else:
+        click.echo("  Every feature that can move is at its newest consistent version.")
+
+
+# ── After applying ────────────────────────────────────────────────────
+
+# The product-scoped phases of product:validate. refinement is used when the
+# installed product:validate offers it.
+_VALIDATION_PHASES = ("config", "compat", "refinement")
+
+
+def _validate_product() -> bool:
+    """Run product:validate's product-scoped phases and print one line each."""
+    from splent_cli.commands.product.product_validate import product_validate
+
+    only = next((p for p in product_validate.params if p.name == "only"), None)
+    choices = set(getattr(getattr(only, "type", None), "choices", None) or ())
+    phases = [phase for phase in _VALIDATION_PHASES if phase in choices]
+    ctx = click.get_current_context()
+
+    click.echo()
+    click.secho("  Validating the product", bold=True)
+    passed = True
+    for phase in phases:
+        captured = io.StringIO()
+        ok = True
+        with contextlib.redirect_stdout(captured):
+            try:
+                ctx.invoke(product_validate, only=phase)
+            except SystemExit as e:
+                ok = e.code in (0, None)
+            except click.ClickException as e:
+                ok = False
+                print(e.format_message())
+            except Exception as e:  # a crash is never a pass
+                ok = False
+                print(f"{type(e).__name__}: {e}")
+        if ok:
+            click.echo(f"    {phase:<11} passed")
+            continue
+        passed = False
+        click.secho(f"    {phase:<11} failed", fg="red")
+        lines = [line.strip() for line in captured.getvalue().splitlines()]
+        problems = [line for line in lines if line.startswith(("❌", "⚠"))]
+        for line in problems or [line for line in lines if line]:
+            click.echo(f"      {line}")
+    return passed
+
+
+def _next_steps(upgraded: list[_Item]) -> None:
+    added = sum(len(i.added) for i in upgraded)
+    click.echo()
+    click.secho("  Next steps", bold=True)
+    click.echo(
+        "    splent product:derive    installs the new versions and restarts the product"
+    )
+    click.echo("    splent product:resolve   only refreshes the cache and the links")
+    if added:
+        click.echo(
+            f"    splent db:upgrade        applies the {added} new "
+            f"migration{'s' if added != 1 else ''} listed above"
+        )
+
+
+# ── Applying ──────────────────────────────────────────────────────────
+
+
+def _apply(upgrades, product, product_path, pyproject_path, cache_root) -> bool:
+    """Fetch, pin and link every planned upgrade, all of them or none.
+
+    Returns False when nothing could be changed.
+    """
+    from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
+
+    click.echo()
+    click.secho("  Applying", bold=True)
+    failures = []
+    for item in upgrades:
+        f = item.feature
+        try:
+            _clone_if_missing(f.ns_fs, f.name, item.target, cache_root)
+        except click.ClickException as e:
+            failures.append(f"{f.short}  {e.format_message()}")
+    if failures:
+        for line in failures:
+            click.secho(f"    {line}", fg="red")
+        click.secho("  Nothing in the product was changed.", fg="red")
+        return False
+
+    text = pyproject_path.read_text(encoding="utf-8")
+    replacements = {
+        entry: f"{entry.partition('@')[0]}@{item.target}"
+        for item in upgrades
+        for _key, entry in item.feature.entries
+    }
+    try:
+        edited = upgrade_plan.replace_feature_pins(text, replacements)
+    except upgrade_plan.PinEditError as e:
+        click.secho(f"    {e}", fg="red")
+        click.secho("  Nothing in the product was changed.", fg="red")
+        return False
+    atomic_write(pyproject_path, edited)
+
+    for item in upgrades:
+        f = item.feature
+        _update_symlink(product_path, f.ns_fs, f.name, item.target, cache_root)
+        # The manifest is keyed on the version, so the old record goes and
+        # the new version starts as declared: it is pinned, not yet installed
+        # or migrated by the product.
+        remove_feature(
+            str(product_path), product, feature_key(f.ns_fs, f.name, f.version)
+        )
+        set_feature_state(
+            str(product_path),
+            product,
+            feature_key(f.ns_fs, f.name, item.target),
+            "declared",
+            namespace=f.ns_fs,
+            name=f.name,
+            version=item.target,
+            mode="pinned",
+        )
+        click.echo(f"    pin      {f.short} {item.pinned} to {item.target}")
+    click.echo(
+        "  pyproject.toml pins the new versions. Its comments and layout are untouched."
+    )
+    return True
+
+
+# ── Command ───────────────────────────────────────────────────────────
 
 
 @click.command(
     "feature:upgrade",
-    short_help="Upgrade declared features to the latest version on the forge.",
+    short_help="Upgrade features to the newest versions that install together.",
 )
-@click.argument("feature_ref", required=False)
-@click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-def feature_upgrade(feature_ref, yes):
+@click.argument("feature_refs", nargs=-1, metavar="FEATURE")
+@click.option("--dry-run", is_flag=True, help="Print the plan and change nothing.")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
+def feature_upgrade(feature_refs, dry_run, yes):
     """
-    Upgrade one or all features declared in the active product to the latest
-    version available on the forge. Clones the new version if not already cached,
-    then updates pyproject.toml and the feature symlink.
+    Upgrade the active product's features to the newest versions that install
+    together, as pip resolves them against PyPI with the framework and the
+    newest splent_cli, which is what the production image installs.
 
     \b
-    With no arguments, checks all declared features.
-    With <feature_name> (e.g. splent_feature_auth), upgrades only that one.
+    With no argument, every pinned feature is planned. Editable features
+    are left alone, name one to pin it to a release.
+    With feature names (e.g. splent_feature_auth), only those move and the
+    others stay at their pins.
+    An editable feature is pinned only when its copy has no commits after
+    the release tag and no uncommitted changes, so no work is dropped.
+
+    \b
+    An upgrade must keep every migration of the pinned version; one that
+    rewrote that history is refused. The plan lists the migrations each
+    upgrade adds. pyproject.toml is edited in place, so its comments stay.
     """
-    token = registry.github_token()
     workspace = context.workspace()
     product = context.require_app()
-
     product_path = workspace / product
     pyproject_path = product_path / "pyproject.toml"
     cache_root = workspace / ".splent_cache" / "features"
 
-    features = _read_features(pyproject_path)
+    if not product_path.is_dir():
+        click.secho(f"  There is no product {product} in {workspace}.", fg="red")
+        raise SystemExit(1)
+    if not pyproject_path.is_file():
+        click.secho(f"  {product} has no pyproject.toml.", fg="red")
+        raise SystemExit(1)
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    features = upgrade_plan.declared_features(data)
     if not features:
-        click.secho("ℹ️  No features declared in pyproject.toml.", fg="yellow")
+        click.secho("  No features declared in pyproject.toml.", fg="yellow")
         return
 
-    if feature_ref:
-        name = feature_ref.split("/", 1)[1] if "/" in feature_ref else feature_ref
-        features = [f for f in features if f["name"] == name]
-        if not features:
-            click.secho(f"  '{name}' is not declared in this product.", fg="red")
+    if feature_refs:
+        declared = {f.name for f in features}
+        targets, unknown = set(), []
+        for ref in feature_refs:
+            name = ref.split("/", 1)[-1].partition("@")[0]
+            if name not in declared and f"splent_feature_{name}" in declared:
+                name = f"splent_feature_{name}"
+            if name in declared:
+                targets.add(name)
+            else:
+                unknown.append(name)
+        if unknown:
+            for name in unknown:
+                click.secho(f"  '{name}' is not declared in this product.", fg="red")
             raise SystemExit(1)
+    else:
+        # Pinning an editable feature drops what its copy has after the
+        # release, so a whole-product upgrade never does it unasked.
+        targets = {f.name for f in features if not f.editable}
+    left_editable = [f for f in features if f.editable and f.name not in targets]
+    chosen = [f for f in features if f.name in targets]
 
-    # ── Resolve latest remote version for each feature ────────────────────────
-    click.echo()
-    click.secho("  Checking latest versions on the forge...", fg="bright_black")
-
-    upgrades = []
-    unchecked = []
-    for feat in features:
-        latest = _latest_remote_version(feat["ns_github"], feat["name"], token)
-        if not latest:
-            # Not the same as being up to date, and saying so would be a
-            # lie about the one thing this command is for.
-            unchecked.append(feat["name"])
-            continue
-
-        current = feat["version"]
-        if current is None:
-            # editable → offer to pin to latest
-            upgrades.append({**feat, "latest": latest})
-            continue
-
-        try:
-            is_newer = Version(latest.lstrip("v")) > Version(current.lstrip("v"))
-        except InvalidVersion:
-            is_newer = latest != current
-
-        if is_newer:
-            upgrades.append({**feat, "latest": latest})
-
-    if unchecked:
+    if not chosen:
         click.echo()
+        click.secho(f"  feature:upgrade  {product}", bold=True)
+        _editable_section(left_editable)
+        click.echo()
+        click.echo("  No pinned feature to upgrade.")
+        click.echo()
+        return
+
+    if not upgrade_plan.pip_available():
         click.secho(
-            f"  ⚠  Could not check {len(unchecked)}: {', '.join(unchecked)}",
+            f"  pip is not installed in the Python the CLI runs on "
+            f"({sys.executable}), and feature:upgrade asks pip's resolver which "
+            "versions install together. Install it there with python -m "
+            "ensurepip, or reinstall the CLI with uv tool install --with pip "
+            "splent_cli, and run feature:upgrade again.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    click.echo()
+    click.secho(f"  feature:upgrade  {product}", bold=True)
+    click.echo()
+    n = len(chosen)
+    click.echo(
+        f"  Reading {n} feature{'s' if n != 1 else ''} from the forge and from PyPI..."
+    )
+
+    token = registry.github_token()
+    forge_latest = {
+        f.name: _latest_remote_version(f.ns_forge, f.name, token) for f in chosen
+    }
+
+    releases: dict[str, list[str] | None] = {}
+    unreadable: list[tuple[str, str]] = []
+    for f in features:
+        if f.editable and f.name not in targets:
+            continue  # pip leaves it out whatever PyPI says
+        try:
+            releases[f.name] = upgrade_plan.pypi_releases(f.dist)
+        except upgrade_plan.LookupFailed as e:
+            if f.name in targets:
+                unreadable.append((f.short, e.reason))
+    if unreadable:
+        click.echo()
+        count = len(unreadable)
+        why = "; ".join(f"{short}, {reason}" for short, reason in unreadable)
+        click.secho(
+            f"  Could not check {count} feature{'s' if count != 1 else ''} on PyPI "
+            f"({why}). What is declared for "
+            f"{'them' if count != 1 else 'it'} was left alone.",
             fg="yellow",
         )
-        click.secho(
-            "     Whatever is declared for these was left alone. They may or\n"
-            "     may not have a newer version.",
-            dim=True,
+    if len(unreadable) == len(chosen):
+        click.echo()
+        click.secho("  Nothing could be checked.", fg="yellow")
+        click.echo()
+        return
+
+    try:
+        cli_version = upgrade_plan.newest_final(
+            upgrade_plan.pypi_releases(upgrade_plan.CLI)
         )
+    except upgrade_plan.LookupFailed:
+        cli_version = None
+    framework = upgrade_plan.framework_requirement(data)
+
+    click.echo(
+        "  Asking pip for the newest versions that install together, with "
+        f"{framework} and {upgrade_plan.CLI}"
+        f"{'==' + cli_version if cli_version else ''}..."
+    )
+    try:
+        items, resolved, reqs = _plan(
+            features, targets, releases, forge_latest, framework, cli_version, workspace
+        )
+    except upgrade_plan.PipFailed as e:
+        click.echo()
+        click.secho("  pip could not resolve the set. This is what it said.", fg="red")
+        for line in e.output.splitlines():
+            click.echo(f"    {line}")
+        click.echo()
+        click.secho("  Nothing was changed.", fg="red")
+        click.echo()
+        raise SystemExit(1)
+
+    _print_plan(items, resolved, reqs, features, targets, left_editable)
+    upgrades = [i for i in items if i.status == "upgrade"]
+    refused = [i for i in items if i.refused]
+
+    if dry_run:
+        click.echo()
+        click.secho("  Dry run, nothing was changed.", bold=True)
+        click.echo()
+        return
 
     if not upgrades:
         click.echo()
-        if unchecked and len(unchecked) == len(features):
-            click.secho("  Nothing could be checked.", fg="yellow")
-        else:
-            click.secho(
-                "  ✅ Every feature that could be checked is at its latest version.",
-                fg="green",
-            )
-        click.echo()
+        if refused:
+            raise SystemExit(1)
         return
 
+    n = len(upgrades)
+    if not yes:
+        click.echo()
+        if not click.confirm(
+            f"  Upgrade {n} feature{'s' if n != 1 else ''} as planned?"
+        ):
+            click.echo("  Cancelled, nothing was changed.")
+            raise SystemExit(0)
+
+    if not _apply(upgrades, product, product_path, pyproject_path, cache_root):
+        click.echo()
+        raise SystemExit(1)
+
+    valid = _validate_product()
+    _next_steps(upgrades)
     click.echo()
-    click.secho(f"  Features to upgrade ({len(upgrades)}):\n", fg="cyan")
-    for u in upgrades:
-        cur_label = click.style(u["version"] or "editable", fg="red")
-        new_label = click.style(u["latest"], fg="green")
-        click.echo(f"    {u['ns_fs']}/{u['name']}    {cur_label} → {new_label}")
-
-    click.echo()
-    if not yes and not click.confirm("  Proceed with upgrade?"):
-        click.echo("  ❎ Cancelled.")
-        raise SystemExit(0)
-
-    click.echo()
-    from splent_cli.utils.lifecycle import require_state
-    from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
-
-    # Upgrades that did not go through. They make the command exit 1, so
-    # scripts and feature:outdated --upgrade do not count them as done.
-    failed: list[str] = []
-    for u in upgrades:
-        # Guard: cannot upgrade a feature with applied migrations
-        key = feature_key(u["ns_fs"], u["name"], u["version"])
-        try:
-            require_state(str(product_path), key, command="feature:upgrade")
-        except SystemExit:
-            failed.append(u["name"])
-            continue
-
-        try:
-            _clone_if_missing(u["ns_fs"], u["name"], u["latest"], cache_root)
-            _update_pyproject(
-                pyproject_path, u["ns_fs"], u["name"], u["latest"], cache_root
-            )
-            _update_symlink(
-                product_path, u["ns_fs"], u["name"], u["latest"], cache_root
-            )
-            # The manifest is keyed on the version, so the old record goes
-            # and the new version starts over as declared and pinned.
-            remove_feature(str(product_path), product, key)
-            set_feature_state(
-                str(product_path),
-                product,
-                feature_key(u["ns_fs"], u["name"], u["latest"]),
-                "declared",
-                namespace=u["ns_fs"],
-                name=u["name"],
-                version=u["latest"],
-                mode="pinned",
-            )
-            click.secho(f"  ✔  {u['ns_fs']}/{u['name']} → {u['latest']}", fg="green")
-        except Exception as e:
-            click.secho(f"  ✖  {u['ns_fs']}/{u['name']}: {e}", fg="red")
-            failed.append(u["name"])
-
-    click.echo()
-    if failed:
+    if not valid:
         click.secho(
-            f"  {len(failed)} upgrade(s) did not go through ({', '.join(failed)}).",
+            "  The upgrade is applied and the product does not validate. Fix what "
+            "product:validate reports above, or restore the previous pins of "
+            "pyproject.toml.",
             fg="red",
         )
-        if len(failed) < len(upgrades):
-            click.secho(
-                "  Run 'splent product:resolve' to reinstall pip dependencies "
-                "for the others.",
-                fg="cyan",
-            )
-    else:
-        click.secho(
-            "  Done. Run 'splent product:resolve' to reinstall pip dependencies.",
-            fg="cyan",
-        )
-    click.echo()
-
-    if not token:
-        click.secho(
-            f"  💡 Set {forge.token_env_name()} to avoid rate limits.", fg="yellow"
-        )
         click.echo()
-
-    if failed:
+    if refused:
+        names = ", ".join(i.feature.short for i in refused)
+        click.secho(f"  Not upgraded {names}, see above.", fg="yellow")
+        click.echo()
+    if refused or not valid:
         raise SystemExit(1)
 
 

@@ -3,6 +3,9 @@ services:
   {{ product_name }}_web_deploy:
     image: {{ product_name }}:latest
     container_name: {{ product_name }}_web_deploy
+    # Back up after a host reboot, a docker daemon restart or an OOM kill.
+    # Only an explicit `docker stop` (or product:deploy --down) keeps it down.
+    restart: unless-stopped
     env_file:
       - ./.env.deploy
     ports:
@@ -25,10 +28,20 @@ services:
     networks:
       - {{ network_name }}
     command: [ "bash", "-c", "bash /workspace/{{ product_name }}/entrypoints/entrypoint.prod.sh" ]
+    # Python is in every production image, so the probe needs no extra
+    # package. Any answer below 500 means gunicorn and the app are serving.
+    # The start period covers a cold start, which runs every migration first.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 5000, timeout=4); c.request('GET', '/'); raise SystemExit(c.getresponse().status >= 500)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
 
   {{ product_name }}_db_deploy:
     image: mariadb:11.4
     container_name: {{ product_name }}_db_deploy
+    restart: unless-stopped
     env_file:
       - ./.env.deploy
     command: --default-authentication-plugin=mysql_native_password

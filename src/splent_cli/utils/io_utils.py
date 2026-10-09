@@ -166,6 +166,7 @@ def atomic_write(
     dir_owner: bool = False,
     mode: int | None = None,
     force_mode: bool = False,
+    newline: str | None = None,
 ) -> None:
     """Write ``content`` to ``path`` atomically (temp file in the same dir +
     ``os.replace``), so a failure never leaves a half-written/truncated file.
@@ -185,6 +186,9 @@ def atomic_write(
     secrets (``.env.deploy`` is 0600). ``force_mode`` applies it to an
     existing file too, which is how one written before this existed is
     tightened.
+
+    ``newline=""`` writes ``content`` exactly as given, for a file whose
+    line endings the caller has already chosen (CRLF kept as CRLF).
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -193,7 +197,7 @@ def atomic_write(
         _match_mode_and_owner(
             fd, p, dir_owner=dir_owner, mode=mode, force_mode=force_mode
         )
-        with os.fdopen(fd, "w", encoding=encoding) as f:
+        with os.fdopen(fd, "w", encoding=encoding, newline=newline) as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())

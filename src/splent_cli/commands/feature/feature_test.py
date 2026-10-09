@@ -362,9 +362,23 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
                 )
                 continue
             result.append((pkg, root))
+            _announce_working_copy(ref, pkg, root, workspace, splent_app)
         else:
             click.secho(f"  ⚠️  {pkg} not found on disk — skipping.", fg="yellow")
     return result
+
+
+def _announce_working_copy(
+    ref: str, pkg: str, root: Path, workspace: Path, product: str
+) -> None:
+    """Say so when the product pins a version but the working copy is tested."""
+    version = ref.split("@", 1)[1] if "@" in ref else ""
+    if version and root == workspace / pkg:
+        click.secho(
+            f"  {product} pins {pkg} at {version}. This run tests the working "
+            f"copy in {root.name}/ instead.",
+            dim=True,
+        )
 
 
 def _collect_test_paths(
@@ -458,6 +472,10 @@ def _run_pytest(
             env["PYTHONPATH"] = all_src_dirs + (
                 os.pathsep + existing if existing else ""
             )
+            # The app under test imports the copy these tests come from, even
+            # when the product pins another version of the feature (framework
+            # 1.18 resolves the feature to it).
+            env["SPLENT_FEATURE_SOURCES"] = f"{pkg}={Path(src_dir).parent}"
 
             cmd = [
                 "pytest",

@@ -1,5 +1,6 @@
 import logging
 import os
+import posixpath
 import shlex
 import subprocess
 
@@ -30,6 +31,98 @@ def _is_product_container() -> bool:
     return os.path.exists("/.dockerenv")
 
 
+def _on_host() -> bool:
+    """True when this process runs on the host, in no container at all."""
+    return not os.getenv("SPLENT_CONTAINER") and not os.path.exists("/.dockerenv")
+
+
+# Seconds one docker probe may take before the lookup gives up on it.
+_PROBE_TIMEOUT = 20
+_SERVICE_FORMAT = '{{ index .Config.Labels "com.docker.compose.service" }}'
+_MOUNTS_FORMAT = "{{ range .Mounts }}{{ .Source }}\t{{ .Destination }}\n{{ end }}"
+
+
+def _docker(args: list[str]) -> str | None:
+    """stdout of a docker command, or None when it fails or cannot run."""
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=_PROBE_TIMEOUT
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _web_container_by_label(product: str, env: str) -> str | None:
+    """The product's web container, found by the labels compose put on it.
+
+    The product's compose file is written for the CLI container. It mounts
+    ``${SPLENT_HOST_PROJECT_DIR}``, which the host does not set, and reads env
+    files under /workspace, so from the host ``docker compose -f`` cannot
+    load it and the compose lookup finds nothing even with the product up.
+    The labels need no compose file: the project names the stack and the
+    service names the web container, as feature:test finds it by name.
+    """
+    project = compose.project_name(product, env)
+    listed = _docker(
+        [
+            "docker",
+            "ps",
+            "-q",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+        ]
+    )
+    web_services = {f"{product}_web", f"{product}_web_deploy"}
+    for cid in (listed or "").split():
+        service = _docker(["docker", "inspect", "-f", _SERVICE_FORMAT, cid]) or ""
+        if service.strip() in web_services:
+            return cid
+    return None
+
+
+# Prefixes a Docker VM puts before the host path it shares. Docker Desktop on
+# macOS reports bind sources as /host_mnt/Users/..., and on Windows (WSL 2)
+# as /run/desktop/mnt/host/c/... colima and Lima share host paths as they are.
+_VM_MOUNT_PREFIXES = ("/host_mnt", "/run/desktop/mnt/host")
+
+
+def _host_path(source: str) -> str:
+    """*source* as the host spells it, without the prefix of a Docker VM.
+
+    The prefix goes only when what remains exists on the host, so a real
+    directory that happens to start the same way is left as it is.
+    """
+    for prefix in _VM_MOUNT_PREFIXES:
+        if source.startswith(prefix + "/"):
+            rest = source[len(prefix) :]
+            if os.path.exists(rest):
+                return rest
+    return source
+
+
+def _container_workspace(container_id: str, workspace: str) -> tuple[str | None, str]:
+    """Where *container_id* mounts this workspace, and what it mounts at /workspace.
+
+    Returns ``(destination, mounted)``. *destination* is None when the
+    container mounts another directory, a workspace of its own such as the
+    one a tutorial run starts.
+    """
+    out = _docker(["docker", "inspect", "-f", _MOUNTS_FORMAT, container_id]) or ""
+    here = os.path.realpath(workspace)
+    mounted = ""
+    for line in out.splitlines():
+        source, _, destination = line.partition("\t")
+        source, destination = source.strip(), destination.strip()
+        if not destination:
+            continue
+        if destination == "/workspace":
+            mounted = source
+        if source and os.path.realpath(_host_path(source)) == here:
+            return destination, mounted
+    return None, mounted
+
+
 @click.command(
     "feature:compile",
     short_help="Compile frontend assets (webpack) for one or all features.",
@@ -54,6 +147,7 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
 
     # If running inside the product's web container, webpack is available locally.
     # Otherwise (CLI container or host), delegate to the product container via docker exec.
+    container_workspace = workspace
     if _is_product_container():
         container_id = None
     else:
@@ -69,11 +163,34 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
         container_id = compose.find_main_container(
             project_name, compose_file, docker_dir
         )
+        host = _on_host()
+        if not container_id and host:
+            container_id = _web_container_by_label(product, env)
 
         if not container_id:
             raise click.ClickException(
-                f"No running container found for {product} ({env}) — run: splent product:up --{env}"
+                f"No running container found for {product} ({env}). "
+                f"Start it with splent product:up --{env}"
             )
+
+        if host:
+            # webpack runs in the container, so it needs the container's
+            # paths, and only a container that mounts this workspace has the
+            # sources being compiled.
+            container_workspace, mounted = _container_workspace(container_id, workspace)
+            if container_workspace is None and mounted:
+                raise click.ClickException(
+                    f"The {product} web container runs the workspace at "
+                    f"{mounted}, not this one ({workspace}). Start this "
+                    "workspace's product, or compile from the workspace that "
+                    "runs it."
+                )
+            if container_workspace is None:
+                raise click.ClickException(
+                    f"The {product} web container does not mount this "
+                    f"workspace ({workspace}), so webpack cannot reach the "
+                    "sources there."
+                )
 
     # Every feature is attempted, so one run reports every broken bundle, and
     # the exit code then says whether any failed: the production Dockerfile
@@ -82,7 +199,13 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
         feature
         for feature in features
         if not _compile_in_container(
-            container_id, feature, watch, production, workspace, product
+            container_id,
+            feature,
+            watch,
+            production,
+            workspace,
+            product,
+            container_workspace=container_workspace,
         )
     ]
     if failed and not watch:
@@ -111,9 +234,21 @@ def _find_webpack(workspace, product, org_safe, base_name, version):
     return None
 
 
-def _compile_in_container(container_id, feature, watch, production, workspace, product):
+def _compile_in_container(
+    container_id,
+    feature,
+    watch,
+    production,
+    workspace,
+    product,
+    container_workspace=None,
+):
     """Compile one feature's assets. False only when webpack itself failed;
     a skipped feature (pinned, or without webpack.config.js) is not a failure.
+
+    *container_workspace* is where the container that runs webpack sees the
+    workspace. It differs from *workspace* only when the command runs on the
+    host and delegates to the product's container.
     """
     parts = feature.split("/")
     if len(parts) == 2:
@@ -149,7 +284,16 @@ def _compile_in_container(container_id, feature, watch, production, workspace, p
     click.echo(click.style(f"🚀 Compiling {feature}...", fg="cyan"))
 
     mode = "production" if production else "development"
-    product_root = os.path.join(workspace, product)
+    inside = container_workspace or workspace
+
+    def _there(path: str) -> str:
+        if inside == workspace:
+            return path
+        relative = os.path.relpath(path, workspace).replace(os.sep, "/")
+        return posixpath.join(inside, relative)
+
+    product_root = _there(os.path.join(workspace, product))
+    webpack_file = _there(webpack_file)
 
     cmd_parts = ["npx", "webpack", "--config", webpack_file, "--mode", mode, "--color"]
     if watch and not production:

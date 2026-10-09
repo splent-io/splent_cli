@@ -9,7 +9,8 @@ from splent_cli.services import context, compose
 from splent_cli.utils import forge
 from splent_cli.utils.cache_utils import make_feature_writable
 from splent_cli.utils.proc import run
-from splent_cli.utils.io_utils import load_toml, atomic_write
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 
 
@@ -202,9 +203,7 @@ def replace_pyproject_reference(pyproject_path: str, name: str, version: str):
     if not changed:
         return
 
-    import tomli_w
-
-    atomic_write(pyproject_path, tomli_w.dumps(data))
+    write_toml(pyproject_path, data)
 
 
 # =====================================================================
@@ -355,7 +354,14 @@ def _edit_one(
         click.secho(f"    git setup failed: {e.format_message()}", fg="red")
         return False
 
-    replace_pyproject_reference(pyproject_path, name, version)
+    # The pyproject edit refuses, and writes nothing, when it cannot be made
+    # exactly. The copy made above goes too, so the feature stays pinned.
+    try:
+        replace_pyproject_reference(pyproject_path, name, version)
+    except click.ClickException as e:
+        _rollback()
+        click.secho(f"    {e.format_message()}", fg="red")
+        return False
 
     product_features_dir = os.path.join(product_path, "features", ns_fs)
     os.makedirs(product_features_dir, exist_ok=True)

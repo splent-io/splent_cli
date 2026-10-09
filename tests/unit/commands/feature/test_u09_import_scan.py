@@ -91,3 +91,34 @@ class TestEnvVars:
             "REAL_VAR",
             "THIRD_VAR",
         ]
+
+
+class TestTestsAreNotTheFeature:
+    """A test that imports another feature to set up a scenario (deleting an
+    account that owns an SPL) made the feature require it, so the released
+    contract claimed auth depends on spl_registry, which depends on auth."""
+
+    def test_an_import_in_a_test_is_not_a_requirement(self, tmp_path):
+        (tmp_path / "routes.py").write_text("import os\n")
+        tests = tmp_path / "tests" / "functional"
+        tests.mkdir(parents=True)
+        (tests / "test_x.py").write_text(
+            "from splent_io.splent_feature_spl_registry.models import Spl\n"
+            "import os\nos.getenv('ONLY_A_TEST_READS_THIS')\n"
+        )
+
+        assert _scan_dependencies(tmp_path, OWN) == ([], [])
+
+    def test_a_service_proxy_in_a_test_is_not_a_requirement(self, tmp_path):
+        from splent_cli.commands.feature.feature_release import (
+            _extract_service_proxies,
+        )
+
+        tests = tmp_path / "tests"
+        tests.mkdir()
+        (tests / "conftest.py").write_text(
+            "from splent_framework.services.service_locator import service_proxy\n"
+            "svc = service_proxy('SplService')\nsvc.list()\n"
+        )
+
+        assert _extract_service_proxies(tmp_path) == (set(), set())

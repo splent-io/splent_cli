@@ -224,6 +224,7 @@ def run_preflight(
     from splent_cli.commands.product.product_validate import (
         _run_sat_check,
         _run_compat_check,
+        _run_refinement_check,
     )
 
     app_name = _read_splent_app(workspace=workspace)
@@ -349,6 +350,45 @@ def run_preflight(
                     fg="bright_black",
                 )
             failed = True
+
+    # Phase 2b: Refiners, the product part of product:validate phase 4.
+    # Colliding refiners stop the product at boot, so they stop the
+    # derivation here, before anything is built or started.
+    try:
+        refinement = _run_refinement_check(workspace, product_dir, data=data, env=env)
+    except Exception as exc:
+        if interactive:
+            click.secho(f"  refiners check crashed: {exc}", fg="red")
+            click.secho(
+                "           run 'splent product:validate' to inspect",
+                fg="bright_black",
+            )
+        failed = True
+    else:
+        if refinement.ok:
+            if interactive:
+                count = len(refinement.refiners)
+                noun = "refiner" if count == 1 else "refiners"
+                click.echo(f"  refiners no collisions detected ({count} {noun})")
+        else:
+            if interactive:
+                for error in refinement.errors:
+                    click.secho(f"  refiners {error}", fg="red")
+                for conflict in refinement.conflicts:
+                    click.secho(
+                        f"  refiners [{conflict.code}] {conflict.message}", fg="red"
+                    )
+                click.secho(
+                    "           run 'splent product:validate' to inspect",
+                    fg="bright_black",
+                )
+            failed = True
+        if refinement.unchecked and interactive:
+            click.secho(
+                "  refiners not checked, no local copy of "
+                + ", ".join(refinement.unchecked),
+                fg="yellow",
+            )
 
     # Phase 3: Feature readiness (build/deploy only)
     if build_mode:
