@@ -116,7 +116,10 @@ def _scan_feature_imports(
         short = pkg.replace("splent_feature_", "")
         bp_to_pkg[short] = pkg
 
-    for root, _, files in os.walk(src_dir):
+    for root, dirs, files in os.walk(src_dir):
+        # A feature's tests are not the feature: a test that imports another
+        # feature to build a scenario is no dependency of the code.
+        dirs[:] = [d for d in dirs if d != "tests"]
         for f in files:
             filepath = os.path.join(root, f)
 
