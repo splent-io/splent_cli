@@ -176,4 +176,19 @@ def test_version_json_reports_active_product(runner, tmp_path, monkeypatch):
     result = runner.invoke(cli, ["version", "--json"])
     assert result.exit_code == 0
     payload = json.loads(result.output)
-    assert payload["product"] == {"name": "test_app", "version": "1.0.0"}
+    assert payload["product"] == {"name": "test_app", "version": "1.0.0", "found": True}
+
+
+def test_version_json_flags_a_selected_product_that_does_not_exist(
+    runner, tmp_path, monkeypatch
+):
+    """A SPLENT_APP that names no directory is reported, not silently empty."""
+    _make_cli_workspace(tmp_path, cli_version="9.9.9")
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", "ghost_app")
+
+    result = runner.invoke(cli, ["version", "--json"])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["product"]["name"] == "ghost_app"
+    assert payload["product"]["found"] is False
