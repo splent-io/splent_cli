@@ -269,6 +269,10 @@ class TestHappyPath:
     def test_search_lists_features(self, tmp_path, monkeypatch):
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        # A product .env loaded earlier in the session (the release gate runs
+        # with the real workspace) may have put an index URL in the process;
+        # this test is about the live forge listing.
+        monkeypatch.delenv("SPLENT_INDEX_URL", raising=False)
 
         repos = [
             {"name": "splent_feature_auth", "description": "Auth feature"},
