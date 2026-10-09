@@ -78,12 +78,41 @@ def is_contract_stale(feature_dir: str) -> bool:
 
 
 def _stdin_is_tty() -> bool:
-    """True when someone can answer a prompt."""
+    """True when a person at a terminal can answer a prompt."""
     try:
         return sys.stdin.isatty()
     except (AttributeError, ValueError):
         # Replaced or closed stdin: nobody is there to answer.
         return False
+
+
+def _answer_is_waiting() -> bool:
+    """True when stdin is a pipe or file that already holds input.
+
+    A script that pipes its answers (the docs e2e runner does) can answer the
+    prompt. /dev/null, a closed stdin and a pipe with nothing written to it,
+    which is what CI usually provides, cannot, and waiting on them would hang.
+    """
+    try:
+        fd = sys.stdin.fileno()
+        stdin_stat = os.fstat(fd)
+        null_stat = os.stat(os.devnull)
+        if (stdin_stat.st_dev, stdin_stat.st_ino) == (
+            null_stat.st_dev,
+            null_stat.st_ino,
+        ):
+            return False
+        import select
+
+        ready, _, _ = select.select([fd], [], [], 0)
+        return bool(ready)
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _can_answer() -> bool:
+    """True when an answer to a prompt can be read now without blocking."""
+    return _stdin_is_tty() or _answer_is_waiting()
 
 
 def check_and_refresh_contracts(
@@ -98,8 +127,10 @@ def check_and_refresh_contracts(
         workspace: workspace root path
         features: list of feature entries from pyproject.toml
         interactive: if True, prompt user to update stale contracts. If None
-            (the default), prompt only when stdin is a terminal, so a script
-            or CI run gets the hint instead of an aborted prompt.
+            (the default), prompt only when an answer can be read: a terminal,
+            or input already piped in. /dev/null, a closed stdin or an empty
+            pipe, as in CI, get the hint instead of a prompt that would abort
+            or hang. An answer that never comes (end of input) counts as no.
 
     Returns:
         List of feature names that were updated.
@@ -107,7 +138,7 @@ def check_and_refresh_contracts(
     from splent_cli.utils.feature_utils import parse_feature_entry
 
     if interactive is None:
-        interactive = _stdin_is_tty()
+        interactive = _can_answer()
 
     stale = []
     for entry in features:
@@ -142,7 +173,14 @@ def check_and_refresh_contracts(
         click.echo()
         return []
 
-    update = click.confirm("\n  Update stale contracts now?", default=True)
+    try:
+        update = click.confirm("\n  Update stale contracts now?", default=True)
+    except click.Abort:
+        # The input ended before an answer: leave the contracts alone.
+        click.echo()
+        click.echo("    Run: splent feature:contract <feature> --write")
+        click.echo()
+        return []
 
     if not update:
         click.echo()
