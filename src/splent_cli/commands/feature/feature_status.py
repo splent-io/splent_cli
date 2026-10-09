@@ -380,13 +380,26 @@ def feature_status(as_json, integrity, do_fix, timeline):
 
         # ── Integrity check ──────────────────────────────────────────
         if integrity or do_fix:
-            from splent_cli.utils.integrity import check_feature_integrity, fix_feature
+            from splent_cli.utils.integrity import (
+                check_feature_integrity,
+                fix_feature,
+                resolve_pip_env,
+            )
 
             click.echo()
             click.secho("  Integrity check", bold=True)
             click.echo(click.style(f"  {'─' * 66}", fg="bright_black"))
 
-            total_ok = total_fail = 0
+            # The pip checks look where the product runs: its web container.
+            pip_env = resolve_pip_env(product, product_path, context.resolve_env())
+            if pip_env["kind"] == "unavailable":
+                click.echo(
+                    click.style(
+                        f"  pip checks not verified, {pip_env['reason']}.", dim=True
+                    )
+                )
+
+            total_ok = total_fail = total_skip = 0
 
             for key, entry in sorted(features.items()):
                 name = entry.get("name", key)
@@ -395,38 +408,58 @@ def feature_status(as_json, integrity, do_fix, timeline):
                 state = entry.get("state", "declared")
 
                 results = check_feature_integrity(
-                    product_path, ns_safe, name, version, state
+                    product_path, ns_safe, name, version, state, pip_env=pip_env
                 )
 
-                has_issues = any(not r["ok"] for r in results)
-                name_color = "red" if has_issues else "green"
+                issues = [r for r in results if r["ok"] is False]
+                skipped = any(r["ok"] is None for r in results)
+                name_color = "red" if issues else "yellow" if skipped else "green"
                 click.echo(f"\n  {click.style(name, fg=name_color, bold=True)}")
 
                 for r in results:
-                    if r["ok"]:
+                    if r["ok"] is True:
                         total_ok += 1
                         click.echo(
                             click.style("    [✔] ", fg="green")
                             + f"{r['check']}: {r['detail']}"
                         )
-                    else:
+                    elif r["ok"] is False:
                         total_fail += 1
                         click.echo(
                             click.style("    [✖] ", fg="red")
                             + f"{r['check']}: {r['detail']}"
                         )
+                    else:
+                        total_skip += 1
+                        click.echo(
+                            click.style(
+                                f"    [-] {r['check']}: {r['detail']}", dim=True
+                            )
+                        )
 
-                if has_issues and do_fix:
-                    issues = [r for r in results if not r["ok"]]
-                    fix_feature(product_path, workspace, ns_safe, name, version, issues)
+                if issues and do_fix:
+                    fix_feature(
+                        product_path,
+                        workspace,
+                        ns_safe,
+                        name,
+                        version,
+                        issues,
+                        pip_env=pip_env,
+                    )
 
             click.echo()
-            if total_fail == 0:
+            if total_fail == 0 and total_skip == 0:
                 click.secho(f"  ✅ All {total_ok} checks passed.", fg="green")
             else:
+                parts = [f"{total_ok} passed"]
+                if total_fail:
+                    parts.append(f"{total_fail} failed")
+                if total_skip:
+                    parts.append(f"{total_skip} not verified")
                 click.secho(
-                    f"  {total_ok} passed, {total_fail} failed.",
-                    fg="red" if total_fail else "green",
+                    f"  {', '.join(parts)}.",
+                    fg="red" if total_fail else "yellow",
                 )
 
     else:
