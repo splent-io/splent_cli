@@ -10,7 +10,11 @@ from splent_cli.utils.template_drift import (
     render_template,
     resolve_feature_rel,
 )
-from splent_cli.commands.feature.feature_drift import _resolve_cache_path
+from splent_cli.commands.feature.feature_drift import (
+    _resolve_feature_dir,
+    is_snapshot,
+    writable_feature_dir,
+)
 
 
 @click.command(
@@ -30,6 +34,8 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     Update SPLENT-owned scaffold files in a feature to match the current
     templates. Only touches: webpack.config.js, MANIFEST.in, .gitignore.
     Never touches developer-owned source files (routes, models, services…).
+    Works on the editable copy at the workspace root. A pinned snapshot in
+    .splent_cache is never modified: run feature:unlock first.
 
     \b
     Examples:
@@ -38,12 +44,42 @@ def feature_sync_template(feature_identifier, dry_run, yes):
         splent feature:sync-template splent_feature_auth --yes
     """
     workspace = context.workspace()
-    result = _resolve_cache_path(feature_identifier, workspace)
+    result = _resolve_feature_dir(feature_identifier, workspace)
     if result is None:
-        click.secho(f"❌ Feature '{feature_identifier}' not found in cache.", fg="red")
+        click.secho(
+            f"  Feature '{feature_identifier}' not found at the workspace root "
+            "or in .splent_cache.",
+            fg="red",
+        )
         raise SystemExit(1)
 
     cache_path, org_safe, feature_name = result
+
+    # A versioned snapshot is shared by every product that pins it and must
+    # stay what was released, so it is never rewritten.
+    if is_snapshot(cache_path):
+        click.secho(
+            f"  {cache_path.name} is a pinned snapshot in .splent_cache, "
+            "which is never modified.",
+            fg="red",
+        )
+        click.echo(
+            f"  Run 'splent feature:unlock {feature_name}' to get an editable "
+            "copy at the workspace root, then sync that copy."
+        )
+        raise SystemExit(1)
+
+    # Second guard: whatever the resolver returned, write only to a feature
+    # copy at the workspace root or in .splent_cache/features, and never
+    # through a symlink into a snapshot.
+    if not writable_feature_dir(cache_path, workspace):
+        click.secho(
+            f"  Refusing to write to {cache_path}: it is not an editable "
+            "feature copy at the workspace root or in .splent_cache.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     ctx = feature_ctx(org_safe, feature_name)
 
     # Collect changed files
@@ -79,9 +115,21 @@ def feature_sync_template(feature_identifier, dry_run, yes):
         raise SystemExit(0)
 
     click.echo()
+    failed = 0
     for rel_path, (abs_path, expected, _) in changes.items():
-        abs_path.write_text(expected, encoding="utf-8")
+        try:
+            abs_path.write_text(expected, encoding="utf-8")
+        except OSError as e:
+            failed += 1
+            click.secho(f"  Could not write {rel_path}: {e.strerror or e}", fg="red")
+            continue
         click.secho(f"  ✔  {rel_path}", fg="green")
+
+    if failed:
+        click.echo()
+        click.secho(f"  {failed} file(s) were not updated.", fg="red")
+        click.echo()
+        raise SystemExit(1)
 
     click.echo()
     click.secho("  Done.", fg="cyan")

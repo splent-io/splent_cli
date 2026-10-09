@@ -2,11 +2,16 @@
 feature:clean — Detect and remove scaffold stubs from a feature.
 
 Analyzes source files to detect which archetype the feature really is,
-then removes files that are empty stubs or not needed by that archetype.
+then removes what feature:create wrote and nobody filled in: empty stubs,
+untouched scaffold files the archetype does not use, and empty directories.
+A file with real code, a module another module of the package imports, and
+anything feature:create never writes are always kept.
 """
 
+import ast
 import os
 import re
+import shutil
 from pathlib import Path
 
 import click
@@ -15,7 +20,12 @@ from splent_cli.services import context
 from splent_cli.utils.archetype import (  # noqa: F401  (re-exported for callers)
     ARCHETYPES,
     ARCHETYPE_LABELS,
+    ROUTE_PATTERN,
     detect_archetype as _detect_archetype,
+    has_model_bound_init,
+    has_module_code,
+    has_real_functions,
+    seeders_are_stub,
 )
 from splent_cli.utils.feature_utils import normalize_namespace
 
@@ -27,6 +37,11 @@ PROTECTED = {"__init__.py"}
 
 # Directories to always ignore
 IGNORED = {"__pycache__", ".git", ".egg-info"}
+
+# Directories whose contents are the developer's (or a translator's) work.
+CONTENT_DIRS = ("templates", "assets", "translations")
+
+TEST_DIRS = ("unit", "integration", "functional", "e2e", "load")
 
 
 # ── Feature resolution ───────────────────────────────────────────────
@@ -53,6 +68,37 @@ def _get_src_dir(feature_path, ns, feature_name):
     return os.path.join(feature_path, "src", normalize_namespace(ns), feature_name)
 
 
+# ── What feature:create writes ───────────────────────────────────────
+
+
+def _scaffold_names():
+    """Top-level entries of the package that feature:create can write.
+
+    Taken from feature:create's own file map (every feature type), so a
+    module or directory the scaffold never writes is never a candidate.
+    """
+    from splent_cli.commands.feature.feature_create import (
+        FEATURE_TYPES,
+        _build_file_map,
+    )
+
+    names = set()
+    for feature_type in FEATURE_TYPES:
+        for rel in _build_file_map(feature_type, "x")[0]:
+            names.add(rel.split("/", 1)[0])
+    return names
+
+
+def _equals_scaffold(path):
+    """True when the file is exactly what feature:create wrote at that path."""
+    from splent_cli.commands.feature.feature_refine import _scaffold_renderings
+
+    text = _read(path)
+    if text is None:
+        return False
+    return text.strip() in _scaffold_renderings(path)
+
+
 # ── Stub detection ───────────────────────────────────────────────────
 
 
@@ -63,30 +109,56 @@ def _read(path):
         return f.read()
 
 
+_REGEX_CHECKS = {
+    "models.py": r"db\.Column",
+    "hooks.py": r"register_template_hook\s*\(",
+    "signals.py": r"(?:define_signal|connect_signal)\s*\(",
+    "forms.py": r"Field\s*\(",
+    "commands.py": r"@click\.command\s*\(",
+    "config.py": r"os\.(?:getenv|environ)",
+}
+
+
 def _is_stub_file(filepath, filename):
-    """Check if a Python source file is a scaffold stub with no real content."""
+    """Check if a Python source file is a scaffold stub with no real content.
+
+    Methods and seeders are read with the parser (shared with archetype
+    detection), so annotated or multi-line signatures are seen. Any other
+    module is real when it matches its scaffold idiom or has code beyond
+    docstrings, imports and empty placeholders (has_module_code). Apart from
+    models.py and routes.py, which decide the archetype, a file that is
+    exactly what feature:create wrote counts as a stub too.
+    """
     text = _read(filepath)
     if text is None:
         return True
 
-    checks = {
-        "models.py": r"db\.Column",
-        "routes.py": r"@\w+\.route\s*\(",
-        "services.py": r"def\s+(?!__)\w+\s*\(.*\):\s*\n\s+(?!pass\b|\.\.\.|\s*#)",
-        "repositories.py": r"def\s+(?!__)\w+\s*\(.*\):\s*\n\s+(?!pass\b|\.\.\.|\s*#)",
-        "hooks.py": r"register_template_hook\s*\(",
-        "signals.py": r"(?:define_signal|connect_signal)\s*\(",
-        "seeders.py": r"self\.seed\s*\(\s*\[(?!\s*\])",
-        "forms.py": r"Field\s*\(",
-        "commands.py": r"@click\.command\s*\(",
-        "config.py": r"os\.(?:getenv|environ)",
-    }
-
-    pattern = checks.get(filename)
-    if pattern is None:
+    if filename == "routes.py":
+        # A context processor or before_request hook is code too, even
+        # though it declares no route.
+        return not (ROUTE_PATTERN.search(text) or has_module_code(text))
+    if filename == "services.py":
+        real = has_real_functions(text)
+    elif filename == "repositories.py":
+        real = has_real_functions(text) or has_model_bound_init(text)
+    elif filename == "seeders.py":
+        real = not seeders_are_stub(text)
+    elif filename in _REGEX_CHECKS:
+        # The regexes only know the scaffold's own idioms. The framework
+        # imports hooks.py and signals.py by itself, so no import keeps them
+        # either: replace_template_hook(...), a blinker .connect(...), a
+        # config without os.getenv or a @click.group must still count.
+        real = bool(
+            re.search(_REGEX_CHECKS[filename], text, re.MULTILINE)
+        ) or has_module_code(text)
+    else:
         return False
 
-    return not re.search(pattern, text, re.MULTILINE)
+    if not real:
+        return True
+    if filename == "models.py":
+        return False
+    return _equals_scaffold(filepath)
 
 
 def _is_stub_dir(dirpath, dirname):
@@ -99,7 +171,7 @@ def _is_stub_dir(dirpath, dirname):
         files = [f for f in os.listdir(dirpath) if f.endswith(".py")]
         return len(files) == 0
 
-    if dirname in ("templates", "assets", "translations"):
+    if dirname in CONTENT_DIRS:
         # Count real files (not .gitkeep)
         real = 0
         for root, _, files in os.walk(dirpath):
@@ -109,6 +181,25 @@ def _is_stub_dir(dirpath, dirname):
         return real == 0
 
     return False
+
+
+def _only_scaffold_files(dirpath):
+    """True when every file under *dirpath* is what feature:create wrote.
+
+    ``.gitkeep``, empty ``__init__.py`` files and bytecode caches do not
+    count; anything else must equal its scaffold rendering.
+    """
+    for root, dirs, files in os.walk(dirpath):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for f in files:
+            full = os.path.join(root, f)
+            if f == ".gitkeep":
+                continue
+            if f == "__init__.py" and not (_read(full) or "").strip():
+                continue
+            if not _equals_scaffold(full):
+                return False
+    return True
 
 
 # ── Expected files per archetype ─────────────────────────────────────
@@ -151,15 +242,104 @@ def _expected_files(archetype):
     return always
 
 
+# ── Imports inside the package ───────────────────────────────────────
+
+
+def _imported_top_names(py_file, src_dir):
+    """Top-level package entries (``forms``, ``utils``...) *py_file* imports.
+
+    Relative imports are resolved against the file's own package, and an
+    absolute import counts when it goes through the feature package
+    (``<namespace>.<feature>.forms``).
+    """
+    text = _read(py_file)
+    if not text:
+        return set()
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+
+    feature_name = os.path.basename(os.path.normpath(src_dir))
+    rel_dir = os.path.relpath(os.path.dirname(py_file), src_dir)
+    pkg_parts = [] if rel_dir == "." else rel_dir.split(os.sep)
+
+    def _inside(parts):
+        if feature_name in parts:
+            return parts[parts.index(feature_name) + 1 :]
+        return None
+
+    found = set()
+    for node in ast.walk(tree):
+        paths = []
+        if isinstance(node, ast.Import):
+            paths = [_inside(a.name.split(".")) for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module.split(".") if node.module else []
+            if node.level:
+                up = node.level - 1
+                if up > len(pkg_parts):
+                    continue
+                base = pkg_parts[: len(pkg_parts) - up] + module
+            else:
+                base = _inside(module)
+                if base is None:
+                    continue
+            paths = [base + [a.name] for a in node.names]
+        for parts in paths:
+            if parts:
+                found.add(parts[0])
+    return found
+
+
+def _py_files(src_dir):
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [d for d in dirs if d not in IGNORED and not d.endswith(".egg-info")]
+        for f in files:
+            if f.endswith(".py"):
+                yield os.path.join(root, f)
+
+
+def _drop_imported(src_dir, removable):
+    """Keep every candidate that a module staying in the package imports.
+
+    Importers that are themselves being removed do not count, so a stub
+    imported only by another stub still goes. Repeated until stable.
+    """
+    while True:
+        targets = [os.path.abspath(p) for p, _ in removable]
+
+        def _going(path):
+            path = os.path.abspath(path)
+            return any(path == t or path.startswith(t + os.sep) for t in targets)
+
+        imported = set()
+        for py in _py_files(src_dir):
+            if not _going(py):
+                imported |= _imported_top_names(py, src_dir)
+
+        kept = [
+            (p, reason)
+            for p, reason in removable
+            if os.path.dirname(os.path.abspath(p)) != os.path.abspath(src_dir)
+            or os.path.basename(p).removesuffix(".py") not in imported
+        ]
+        if len(kept) == len(removable):
+            return kept
+        removable = kept
+
+
 # ── Find removable items ─────────────────────────────────────────────
 
 
 def _find_removable(src_dir, archetype):
     """Find files and directories that should be removed.
 
-    Returns list of (path, reason) tuples.
+    Only entries feature:create writes are candidates, and only when they
+    hold nothing of the developer's. Returns list of (path, reason) tuples.
     """
     expected = _expected_files(archetype)
+    scaffold = _scaffold_names()
     removable = []
 
     if not os.path.isdir(src_dir):
@@ -178,27 +358,35 @@ def _find_removable(src_dir, archetype):
         if entry == "tests":
             continue
 
-        if entry not in expected:
-            # Not needed by this archetype at all
-            removable.append((full, "not needed"))
-        elif os.path.isfile(full) and _is_stub_file(full, entry):
-            # Needed but is a stub
-            removable.append((full, "empty stub"))
+        # Anything feature:create never writes belongs to the developer.
+        if entry not in scaffold:
+            continue
+
+        needed = entry in expected
+        if os.path.isfile(full):
+            if _is_stub_file(full, entry):
+                removable.append((full, "empty stub" if needed else "not needed"))
         elif os.path.isdir(full):
-            # Check subdirectories
             if entry == "migrations":
+                # A full feature has models, so it needs migrations/ even
+                # before its first db:migrate: nothing recreates env.py,
+                # alembic.ini or script.py.mako, and the framework skips a
+                # feature without them, so its tables would never be made.
                 versions = os.path.join(full, "versions")
-                if _is_stub_dir(versions, "versions"):
+                if archetype != "full" and _is_stub_dir(versions, "versions"):
                     removable.append((full, "no migrations"))
-            elif entry in ("templates", "assets", "translations"):
+            elif entry in CONTENT_DIRS:
                 if _is_stub_dir(full, entry):
                     removable.append((full, "empty"))
+                elif not needed and _only_scaffold_files(full):
+                    removable.append((full, "not needed"))
 
-    # Check test subdirectories that are stubs
+    # Check test subdirectories that are stubs. A symlinked tests/ is
+    # somebody else's directory, so it is never searched.
     tests_dir = os.path.join(src_dir, "tests")
-    if os.path.isdir(tests_dir):
+    if os.path.isdir(tests_dir) and not os.path.islink(tests_dir):
         # For non-full archetypes, remove test dirs they don't need
-        test_dirs_full = {"unit", "integration", "functional", "e2e", "load"}
+        test_dirs_full = set(TEST_DIRS)
         test_dirs_light = {"unit", "functional"}
         test_dirs_minimal = {"unit"}
 
@@ -215,10 +403,44 @@ def _find_removable(src_dir, archetype):
                 os.path.isdir(td_path)
                 and td in test_dirs_full
                 and td not in needed_tests
+                and _only_scaffold_files(td_path)
             ):
                 removable.append((td_path, "not needed"))
 
-    return removable
+    return _drop_imported(src_dir, removable)
+
+
+# ── Validation and removal ───────────────────────────────────────────
+
+
+def _invalid_targets(src_dir, removable):
+    """Targets that are not an entry of the feature package, with the reason.
+
+    The entry itself (not what a symlink points to) must sit inside the
+    package: its parent directory has to resolve inside *src_dir*.
+    """
+    root = Path(src_dir).resolve()
+    bad = []
+    for path, _ in removable:
+        p = Path(path)
+        parent = p.parent.resolve()
+        if p.name in ("", ".", "..") or not (
+            parent == root or parent.is_relative_to(root)
+        ):
+            bad.append(path)
+        elif not os.path.lexists(path):
+            bad.append(path)
+    return bad
+
+
+def _remove(path):
+    """Remove one validated entry. A symlink is unlinked, never followed."""
+    if os.path.islink(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
 
 
 # ── Display ──────────────────────────────────────────────────────────
@@ -280,6 +502,15 @@ def feature_clean(feature_ref, apply):
     feature_path, ns, feature_name = _resolve_feature(feature_ref, workspace)
     src_dir = _get_src_dir(feature_path, ns, feature_name)
 
+    # feature_ref and its namespace are not validated, so the package must
+    # resolve inside the workspace before anything in it is looked at.
+    if not Path(src_dir).resolve().is_relative_to(Path(workspace).resolve()):
+        click.secho(
+            f"  Refusing to clean a package outside the workspace: {src_dir}",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     if not os.path.isdir(src_dir):
         click.secho(f"  Source directory not found: {src_dir}", fg="red")
         raise SystemExit(1)
@@ -302,28 +533,33 @@ def feature_clean(feature_ref, apply):
         click.echo()
         return
 
-    if not click.confirm("  Proceed?", default=True):
+    if not click.confirm("  Proceed?", default=False):
         return
 
-    import shutil
-
-    # Guard against path traversal: only remove paths that resolve to a
-    # location inside the workspace (feature_ref/namespace are unvalidated).
-    workspace_resolved = Path(workspace).resolve()
+    # Every target is checked before the first one is removed, so a bad
+    # entry never leaves the feature half cleaned.
+    invalid = _invalid_targets(src_dir, removable)
+    if invalid:
+        for path in invalid:
+            click.secho(
+                f"  Refusing to remove a path outside the feature package: {path}",
+                fg="red",
+            )
+        click.secho("  Nothing was removed.", fg="red")
+        raise SystemExit(1)
 
     removed = 0
     for path, _ in removable:
-        resolved = Path(path).resolve()
-        if not resolved.is_relative_to(workspace_resolved):
+        try:
+            _remove(path)
+        except OSError as e:
+            click.secho(f"  Could not remove {path}: {e}", fg="red")
             click.secho(
-                f"  Refusing to remove path outside workspace: {resolved}",
+                f"  Removed {removed} item(s) before stopping. "
+                "Run feature:clean again after fixing the cause.",
                 fg="red",
             )
             raise SystemExit(1)
-        if os.path.isdir(path):
-            shutil.rmtree(path)
-        elif os.path.isfile(path):
-            os.remove(path)
         removed += 1
 
     click.echo()

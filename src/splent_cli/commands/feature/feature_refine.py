@@ -6,6 +6,7 @@ Reads the base feature's contract, presents extensible points,
 and generates the [tool.splent.refinement] section in pyproject.toml.
 """
 
+import ast
 import os
 import re
 import tomllib
@@ -28,16 +29,16 @@ DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
 # ── Helpers ──────────────────────────────────────────────────────────────
 
 
-# Markers that identify a file as a feature:create scaffold stub (safe to
-# overwrite). Anything else is treated as developer-authored content and we
-# warn before clobbering it.
+# Comment lines older feature:create scaffolds started their stubs with
+# (safe to overwrite). A marker counts only as a line of its own: a generic
+# phrase such as "auto-generated" anywhere in a file used to mark real code
+# as a stub and overwrite it without asking. Current scaffolds carry no
+# marker; they are recognised by _scaffold_renderings instead.
 _SCAFFOLD_MARKERS = (
     "# This is the entry point",
     "# Define your models here",
     "# Define your services here",
     "# Define your repositories here",
-    "scaffolded by feature:create",
-    "auto-generated",
 )
 
 
@@ -55,8 +56,11 @@ def _is_stub(content: str) -> bool:
     ]
     if not meaningful or all(ln.strip() in ("pass", '"""', "'''") for ln in meaningful):
         return True
-    lower = content.lower()
-    return any(marker.lower() in lower for marker in _SCAFFOLD_MARKERS)
+    return any(
+        ln.strip().startswith(marker)
+        for ln in stripped.splitlines()
+        for marker in _SCAFFOLD_MARKERS
+    )
 
 
 def _scaffold_renderings(path: str) -> set[str]:
@@ -517,48 +521,138 @@ def _scaffold_init(
     return True
 
 
+def _model_table_name(class_name: str) -> str:
+    """Default table name of a model class: CamelCase to snake_case."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", class_name).lower()
+
+
+def _own_tables(models_path: str) -> set[str]:
+    """Tables the refiner's own models.py declares (db.Model subclasses).
+
+    ``__tablename__`` wins when it is a string literal; abstract models and
+    mixins (classes that do not subclass db.Model) declare no table.
+    """
+    try:
+        with open(models_path, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+    except (OSError, SyntaxError, ValueError):
+        return set()
+
+    tables = set()
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        is_model = any(
+            (isinstance(b, ast.Attribute) and b.attr == "Model")
+            or (isinstance(b, ast.Name) and b.id == "Model")
+            for b in node.bases
+        )
+        if not is_model:
+            continue
+        name = _model_table_name(node.name)
+        abstract = False
+        for stmt in node.body:
+            if not isinstance(stmt, ast.Assign) or not isinstance(
+                stmt.value, ast.Constant
+            ):
+                continue
+            for target in stmt.targets:
+                if not isinstance(target, ast.Name):
+                    continue
+                if target.id == "__tablename__" and isinstance(stmt.value.value, str):
+                    name = stmt.value.value
+                elif target.id == "__abstract__" and stmt.value.value is True:
+                    abstract = True
+        if not abstract:
+            tables.add(name)
+    return tables
+
+
 def _update_env_py(
     feature_path: str,
     ns: str,
     feature_name: str,
     extend_models: list[tuple[str, str]],
-):
+) -> bool:
     """Update the feature's migrations/env.py to include refined tables.
 
     Alembic's autogenerate only detects changes in tables listed in
     FEATURE_TABLES. Refinement features add columns to tables owned by
-    the base feature, so we need to include those tables explicitly.
+    the base feature, so we need to include those tables explicitly. An
+    explicit set turns the framework's auto-detection off, so the
+    refiner's own tables (from its models.py) are listed as well, and a set
+    written before is merged rather than replaced.
+
+    Returns True when env.py was written. FEATURE_TABLES that is missing,
+    spread over several lines or computed is left alone (False), since
+    rewriting it could lose what the developer put there.
     """
     ns_safe = normalize_namespace(ns)
-    env_path = os.path.join(
-        feature_path, "src", ns_safe, feature_name, "migrations", "env.py"
-    )
+    pkg_dir = os.path.join(feature_path, "src", ns_safe, feature_name)
+    env_path = os.path.join(pkg_dir, "migrations", "env.py")
     if not os.path.isfile(env_path):
-        return
+        return False
 
-    # Convert model names to table names (SQLAlchemy convention: CamelCase → snake_case)
-    import re as _re
-
-    table_names = set()
-    for model_name, _ in extend_models:
-        # CamelCase → snake_case: "Notes" → "notes", "UserProfile" → "user_profile"
-        snake = _re.sub(r"(?<!^)(?=[A-Z])", "_", model_name).lower()
-        table_names.add(snake)
-
-    tables_str = ", ".join(f'"{t}"' for t in sorted(table_names))
+    # CamelCase → snake_case: "Notes" → "notes", "UserProfile" → "user_profile"
+    table_names = {_model_table_name(model_name) for model_name, _ in extend_models}
+    table_names |= _own_tables(os.path.join(pkg_dir, "models.py"))
 
     with open(env_path, "r", encoding="utf-8") as f:
         content = f.read()
 
-    # Replace FEATURE_TABLES = set() with the explicit set
-    content = _re.sub(
-        r"FEATURE_TABLES\s*=\s*set\(\)",
-        f"FEATURE_TABLES = {{{tables_str}}}",
-        content,
+    pattern = re.compile(r"^FEATURE_TABLES\s*=\s*(set\(\)|\{[^}\n]*\})", re.MULTILINE)
+    match = pattern.search(content)
+    if not match:
+        return False
+    current = match.group(1)
+    if current != "set()":
+        try:
+            existing = ast.literal_eval(current)
+        except (SyntaxError, ValueError):
+            return False
+        if not isinstance(existing, set) or not all(
+            isinstance(t, str) for t in existing
+        ):
+            return False
+        table_names |= existing
+
+    tables_str = ", ".join(f'"{t}"' for t in sorted(table_names))
+    content = (
+        content[: match.start()]
+        + f"FEATURE_TABLES = {{{tables_str}}}"
+        + content[match.end() :]
     )
 
     with open(env_path, "w", encoding="utf-8") as f:
         f.write(content)
+    return True
+
+
+def _extend_migration_scope(
+    feature_path: str,
+    ns: str,
+    feature_name: str,
+    extend_models: list[tuple[str, str]],
+):
+    """Run _update_env_py and say what happened, without claiming an update."""
+    if _update_env_py(feature_path, ns, feature_name, extend_models):
+        click.echo(click.style("  updated:    ", dim=True) + "migrations/env.py")
+        return
+    pkg_dir = os.path.join(feature_path, "src", normalize_namespace(ns), feature_name)
+    if not os.path.isfile(os.path.join(pkg_dir, "migrations", "env.py")):
+        click.echo(
+            click.style("  skipped:    ", dim=True) + "migrations/env.py (not found)"
+        )
+        return
+    # An explicit FEATURE_TABLES turns auto-detection off, so the refiner's
+    # own tables have to be listed as well as the extended base tables.
+    wanted = {_model_table_name(m) for m, _ in extend_models}
+    wanted |= _own_tables(os.path.join(pkg_dir, "models.py"))
+    tables = ", ".join(f'"{t}"' for t in sorted(wanted))
+    click.echo(
+        click.style("  kept:       ", dim=True)
+        + f"migrations/env.py (add {tables} to FEATURE_TABLES by hand)"
+    )
 
 
 def _scaffold_hooks(
@@ -630,7 +724,9 @@ def _clean_scaffold_for_refinement(feature_path: str, ns: str, feature_name: str
 
     The feature:create scaffold generates example code in signals.py and
     config.py that feature:contract detects as real signals/env vars.
-    Refinement features typically don't need these.
+    Refinement features typically don't need these. A file is replaced only
+    while it is still what feature:create wrote (or an empty stub); one that
+    holds the developer's code is kept and reported.
     """
     ns_safe = normalize_namespace(ns)
     pkg_dir = os.path.join(feature_path, "src", ns_safe, feature_name)
@@ -646,9 +742,87 @@ def _clean_scaffold_for_refinement(feature_path: str, ns: str, feature_name: str
         ),
     ]:
         filepath = os.path.join(pkg_dir, filename)
-        if os.path.isfile(filepath):
-            with open(filepath, "w") as f:
-                f.write(content)
+        if not os.path.isfile(filepath):
+            continue
+        with open(filepath, "r", encoding="utf-8") as f:
+            existing = f.read()
+        if existing.strip() == content.strip():
+            continue
+        if not (
+            _is_stub(existing) or existing.strip() in _scaffold_renderings(filepath)
+        ):
+            click.echo(
+                click.style("  kept:       ", dim=True) + f"{filename} (has your code)"
+            )
+            continue
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(content)
+        click.echo(click.style("  cleaned:    ", dim=True) + filename)
+
+
+def _scaffold_routes(
+    feature_path: str,
+    ns: str,
+    feature_name: str,
+    *,
+    base_import: str,
+    base_short: str,
+    blueprint: str,
+    module: str,
+) -> bool:
+    """Create the route extension module declared under refinement.extends.
+
+    The framework imports it right before the base feature registers its
+    blueprint, so it imports only the base blueprint. An existing module is
+    never overwritten.
+    """
+    ns_safe = normalize_namespace(ns)
+    path = os.path.join(feature_path, "src", ns_safe, feature_name, f"{module}.py")
+    if os.path.exists(path):
+        click.echo(
+            click.style("  kept:       ", dim=True) + f"{module}.py (already there)"
+        )
+        return False
+
+    short = feature_name.replace("splent_feature_", "")
+    suffix = short
+    if suffix.startswith(base_short + "_"):
+        suffix = suffix[len(base_short) + 1 :]
+    url = f"/{base_short}/{suffix.replace('_', '-')}"
+    code = f'''"""Routes {feature_name} adds to the {blueprint} blueprint.
+
+The framework imports this module right before the base feature registers
+{blueprint}, so it may import only that blueprint at module level. Import
+anything else (services, models, forms) inside the view functions.
+"""
+
+from {base_import} import {blueprint}
+
+
+@{blueprint}.route("{url}", methods=["GET"])
+def {short}_index():
+    return "{short}"
+'''
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(code)
+    return True
+
+
+def _detect_namespace(feature_path: str, default: str) -> str:
+    """The namespace directory under a feature's src/, or *default*."""
+    src_dir = os.path.join(feature_path, "src")
+    if os.path.isdir(src_dir):
+        for d in sorted(os.listdir(src_dir)):
+            full = os.path.join(src_dir, d)
+            if (
+                os.path.isdir(full)
+                and not d.startswith("__")
+                and not d.endswith(".egg-info")
+                and "." not in d
+            ):
+                return d
+    return default
 
 
 # ── Command ──────────────────────────────────────────────────────────────
@@ -985,18 +1159,7 @@ def feature_refinement(refiner_name):
     ns = normalize_namespace(ns_raw)
 
     # Also try to detect from src/ directory structure
-    src_dir = os.path.join(refiner_path, "src")
-    if os.path.isdir(src_dir):
-        for d in sorted(os.listdir(src_dir)):
-            full = os.path.join(src_dir, d)
-            if (
-                os.path.isdir(full)
-                and not d.startswith("__")
-                and not d.endswith(".egg-info")
-                and "." not in d
-            ):
-                ns = d
-                break
+    ns = _detect_namespace(refiner_path, ns)
 
     # Each helper says itself why it left a file alone; "scaffolded" is only
     # claimed for what was actually written.
@@ -1030,13 +1193,29 @@ def feature_refinement(refiner_name):
             "templates/hooks/*.html"
         )
 
+    if add_routes:
+        base_ns = _detect_namespace(base["path"], DEFAULT_NAMESPACE)
+        for bp, module in add_routes:
+            if _scaffold_routes(
+                refiner_path,
+                ns,
+                refiner_name,
+                base_import=f"{base_ns}.{base_name}",
+                base_short=base_short,
+                blueprint=bp,
+                module=module,
+            ):
+                click.echo(
+                    click.style("  scaffolded: ", dim=True)
+                    + f"{module}.py <- routes on {bp}"
+                )
+
     # Clean up scaffold files that are not needed for refinement features
     _clean_scaffold_for_refinement(refiner_path, ns, refiner_name)
 
     # Update env.py to include refined tables in migration scope
     if extend_models:
-        _update_env_py(refiner_path, ns, refiner_name, extend_models)
-        click.echo(click.style("  updated:    ", dim=True) + "migrations/env.py")
+        _extend_migration_scope(refiner_path, ns, refiner_name, extend_models)
 
     # ── Update the refiner's own contract ───────────────────────────
     try:
