@@ -18,6 +18,15 @@ something is already wrong:
     401 and PyPI is the only thing missing, the PyPI half runs
   * it never moves the operator's checkout. When the tag is not at HEAD the
     package is built from a temporary worktree of the tag
+
+and two more keep what it publishes equal to what the tag says:
+
+  * origin/main only ever receives the commit the tag describes, as a
+    fast-forward. A divergence leaves the forge half stuck, never a tag on a
+    commit no remote branch contains
+  * nothing is built from uncommitted changes, and the Docker image, whose
+    context is the whole workspace and not a worktree of the tag, is built
+    only while HEAD is at the tag
 """
 
 import contextlib
@@ -30,6 +39,7 @@ import click
 
 from splent_cli.services import context, release, release_gate
 from splent_cli.utils import forge
+from splent_cli.utils.git_url import _non_interactive_env
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -38,9 +48,11 @@ from splent_cli.utils import forge
 def resolve_target(target: str, workspace: str) -> tuple[str, str, str]:
     """Map a target name to (path, label, kind).
 
-    Accepts ``cli``, ``framework``, ``product``, or a feature reference such as
-    ``splent_feature_auth`` / ``splent-io/splent_feature_auth``. For a feature
-    the label is ``namespace/name``, which is what the snapshot step needs.
+    Accepts ``cli``, ``framework``, ``product`` (the selected product),
+    ``product:<name>`` (a product directory of the workspace), or a feature
+    reference such as ``splent_feature_auth`` / ``splent-io/splent_feature_auth``.
+    For a feature the label is ``namespace/name``, which is what the snapshot
+    step needs.
     """
     alias = target.strip().lower()
 
@@ -55,11 +67,148 @@ def resolve_target(target: str, workspace: str) -> tuple[str, str, str]:
     if alias == "product":
         product = context.require_app()
         return os.path.join(workspace, product), product, "product"
+    if alias.startswith("product:"):
+        product = target.strip().split(":", 1)[1].strip()
+        return _named_product_path(product, workspace), product, "product"
 
     from splent_cli.commands.feature.feature_release import resolve_feature_path
 
     path, namespace, feature_name = resolve_feature_path(target, workspace)
     return path, f"{namespace}/{feature_name}", "feature"
+
+
+def _named_product_path(product: str, workspace: str) -> str:
+    """The directory of the product *product* names, or exit.
+
+    The name comes from a command line, so it must be a plain directory name
+    right under the workspace whose pyproject declares a product. Anything else
+    could publish some other repository under the product's name.
+    """
+    path = os.path.join(workspace, product)
+    is_plain_name = (
+        bool(product)
+        and not product.startswith(".")
+        and "/" not in product
+        and "\\" not in product
+        and os.sep not in product
+    )
+    try:
+        entries = os.listdir(workspace)
+    except OSError:
+        entries = []
+    if not (
+        is_plain_name
+        # The exact directory entry: on a case-insensitive filesystem 'MY_APP'
+        # would open my_app and then name the Docker image after 'MY_APP'.
+        and product in entries
+        # Not an alias of another product, whose code would then be published
+        # under this name.
+        and not os.path.islink(path)
+        and os.path.dirname(os.path.realpath(path)) == os.path.realpath(workspace)
+        and _declares_a_product(os.path.join(path, "pyproject.toml"))
+    ):
+        click.secho(
+            f"  error: 'product:{product}' does not name a product of this "
+            f"workspace ({workspace}).",
+            fg="red",
+        )
+        click.secho(
+            "  Use the name of a product directory, the one 'splent product:list' "
+            "shows.",
+            fg="yellow",
+        )
+        raise SystemExit(1)
+    return path
+
+
+def _declares_a_product(pyproject: str) -> bool:
+    """Whether *pyproject* is a product's, the one that lists features."""
+    import tomllib
+
+    from splent_cli.utils.feature_utils import FEATURE_LIST_KEYS
+
+    try:
+        with open(pyproject, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    splent = data.get("tool", {}).get("splent", {})
+    return isinstance(splent, dict) and any(key in splent for key in FEATURE_LIST_KEYS)
+
+
+def _git_out(path: str, args: list[str]) -> str | None:
+    r = subprocess.run(["git", *args], cwd=path, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _is_ancestor(path: str, ancestor: str, descendant: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=path,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
+    """How origin/main comes to carry the commit *tag* describes.
+
+    Returns ``(state, sha)``, where *sha* is the commit that is or will be
+    tagged: the tag's commit when the tag exists locally, otherwise HEAD,
+    because that is where the tag will be created. Never HEAD when a tag
+    exists, since the operator may have committed more work since.
+
+    ``contained``  origin/main already has it, nothing to push
+    ``push``       pushing it is a fast-forward of origin/main
+    ``diverged``   it is neither, so no tag can be published on it
+    ``unknown``    there is no origin/main to compare with, nothing is pushed
+    ``timeout``    origin did not answer in time, so nothing can be compared
+    """
+    ref = (
+        f"refs/tags/{tag}^{{commit}}" if release.local_tag_exists(path, tag) else "HEAD"
+    )
+    try:
+        subprocess.run(
+            ["git", "fetch", "origin", "main"],
+            cwd=path,
+            capture_output=True,
+            env=_non_interactive_env(),
+            timeout=release.GIT_NETWORK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout", _git_out(path, ["rev-parse", "--verify", ref])
+    sha = _git_out(path, ["rev-parse", "--verify", ref])
+    remote = _git_out(path, ["rev-parse", "--verify", "refs/remotes/origin/main"])
+    if not sha or not remote:
+        return "unknown", sha
+    if sha == remote or _is_ancestor(path, sha, remote):
+        return "contained", sha
+    if _is_ancestor(path, remote, sha):
+        return "push", sha
+    return "diverged", sha
+
+
+def push_commit_to_main(path: str, sha: str) -> str | None:
+    """Fast-forward origin/main to *sha*. None on success, else the reason."""
+    try:
+        r = subprocess.run(
+            ["git", "push", "origin", f"{sha}:refs/heads/main"],
+            cwd=path,
+            capture_output=True,
+            text=True,
+            env=_non_interactive_env(),
+            timeout=release.GIT_NETWORK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            f"origin did not answer within {release.GIT_NETWORK_TIMEOUT // 60} minutes"
+        )
+    if r.returncode != 0:
+        return (r.stderr or "").strip() or f"git push exited {r.returncode}"
+    click.echo(f"  push     origin/main updated to {sha[:12]}")
+    return None
 
 
 def _feature_snapshot_path(workspace: str, label: str, tag: str) -> str | None:
@@ -146,12 +295,17 @@ def build_tree(path: str, tag: str):
     "Do not touch the git forge, even if something is missing there."
 )
 @click.option(
+    "--no-docker",
+    is_flag=True,
+    help="Products only. Do not build or push the Docker image.",
+)
+@click.option(
     "--wait",
     "wait",
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
-def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
+def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, wait):
     """Publish the parts of the current version that never made it out.
 
     \b
@@ -161,10 +315,14 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
         splent release:resume splent_feature_team --wait
         splent release:resume cli
         splent release:resume product
+        splent release:resume product:my_app --no-docker
     """
     no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
     path, label, kind = resolve_target(target, workspace)
+    # What the hints this run prints tell the operator to run next. A withheld
+    # image stays withheld.
+    hint_target = f"{target} --no-docker" if no_docker else target
 
     pyproject = os.path.join(path, "pyproject.toml")
     if not os.path.isfile(pyproject):
@@ -181,7 +339,10 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
     repo = release.get_repo_from_path(path)
     package = release.read_project_name(pyproject) or repo.split("/")[-1]
     channels = release.resolve_channels(
-        path, no_forge=no_forge, no_pypi=no_pypi, extra=_extra_channels(kind)
+        path,
+        no_forge=no_forge,
+        no_pypi=no_pypi,
+        extra=_extra_channels(kind, no_docker=no_docker),
     )
     if not channels:
         click.secho(
@@ -232,7 +393,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
             fg="red",
             bold=True,
         )
-        release_gate.refuse(report, resume_target=target)
+        release_gate.refuse(report, resume_target=hint_target)
 
     # A blocked channel is reported and skipped, never allowed to stop a channel
     # that is fine. The command exists to repair a workspace where something is
@@ -244,6 +405,104 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
     make_release = bool(gh and gh.ok and not gh.already_published)
     upload = bool(pypi and pypi.ok and not pypi.already_published)
     push_image = bool(docker and docker.ok and not docker.already_published)
+
+    # A tag must describe a commit the remote branch has. Only that commit is
+    # ever pushed to main, never HEAD past it, and only as a fast-forward.
+    main_sha = None
+    if push_tag:
+        main_state, main_sha = plan_main_push(path, tag)
+        if main_state in ("diverged", "timeout"):
+            push_tag = make_release = False
+            main_sha = None
+            summary = (
+                f"origin/main and the commit {tag} describes have diverged, so "
+                "the tag was not pushed"
+                if main_state == "diverged"
+                else "origin did not answer 'git fetch' within "
+                f"{release.GIT_NETWORK_TIMEOUT // 60} minutes, so the tag was "
+                "not pushed"
+            )
+            hint = (
+                "Publishing the tag would put a version on no branch. "
+                "Reconcile main yourself, then run "
+                f"'splent release:resume {hint_target}' again."
+                if main_state == "diverged"
+                else f"Run 'splent release:resume {hint_target}' again once the "
+                "forge answers."
+            )
+            stuck.append(
+                release_gate.ChannelStatus(
+                    release_gate.FORGE, summary=summary, hints=[hint]
+                )
+            )
+            if not local_tag:
+                # The tag would have been created at HEAD. Once main is
+                # reconciled it will describe another commit, so a package or
+                # an image built from HEAD now would never match it.
+                _withhold_builds(
+                    stuck,
+                    upload=upload,
+                    push_image=push_image,
+                    summary=f"not built, there is no {tag} to build it from",
+                    hint=f"Nothing is built before {tag} exists. Reconcile "
+                    f"main, then run 'splent release:resume {hint_target}' again.",
+                )
+                upload = push_image = False
+        elif main_state != "push":
+            main_sha = None
+
+    # The forge has the tag and this checkout does not, so no tag will be
+    # created at HEAD either: a package or an image built here now could be
+    # any commit. The forge half does not need the tag here and still runs.
+    if not local_tag and gh and gh.ok and gh.tag_exists:
+        _withhold_builds(
+            stuck,
+            upload=upload,
+            push_image=push_image,
+            summary=f"not built, {tag} is on the forge but not in this checkout",
+            hint=f"Run 'git fetch origin tag {tag}', then "
+            f"'splent release:resume {hint_target}' again.",
+        )
+        upload = push_image = False
+
+    # The package and the image must be what the tag says. With no tag here
+    # that is still building anything, the tag will be created at HEAD, and the
+    # clean tree was required above.
+    at_tag = not local_tag or release.head_is_at_tag(path, tag)
+    clean = not local_tag or release.git_is_clean(path)
+    if upload and at_tag and not clean:
+        click.echo()
+        click.secho("  error: the working tree has uncommitted changes.", fg="red")
+        click.secho(
+            f"  {tag} is at HEAD, so the package would be built from this tree "
+            f"and would not match {tag}. Commit or stash first.",
+            fg="yellow",
+        )
+        raise SystemExit(1)
+    if push_image and not (at_tag and clean):
+        # The image context is the whole workspace, so it cannot come from a
+        # worktree of the tag the way the package does.
+        push_image = False
+        reason = (
+            f"HEAD is not at {tag}"
+            if not at_tag
+            else "the working tree has uncommitted changes"
+        )
+        stuck.append(
+            release_gate.ChannelStatus(
+                release_gate.DOCKER,
+                summary=f"not built, {reason}",
+                hints=[
+                    "The image is built from the whole workspace, not from the "
+                    f"tag, so it is only built while HEAD is at {tag} and the "
+                    "tree is clean.",
+                    f"Check out {tag} with nothing uncommitted, run "
+                    f"'splent release:resume {hint_target}' again, then switch "
+                    "back.",
+                ],
+            )
+        )
+
     # A feature release also produces a read-only snapshot in the cache. When
     # the original run died before that, the version is unusable locally even
     # once it is published, so finishing the job includes creating it.
@@ -258,6 +517,8 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
     make_snapshot = bool(snapshot_path and not os.path.isdir(snapshot_path))
 
     steps = []
+    if main_sha:
+        steps.append(f"push {main_sha[:12]} to origin/main, the commit {tag} describes")
     if upload:
         steps.append(f"build and upload {package} {normalized} to PyPI")
     if push_tag:
@@ -288,7 +549,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
     if stuck:
         click.echo()
         click.secho(
-            "  Cannot be finished in this run, the channel would not answer",
+            "  Cannot be finished in this run",
             fg="yellow",
             bold=True,
         )
@@ -301,37 +562,66 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
 
     failures: list[str] = []
 
+    new_project = bool(upload and pypi.new_project)
+    if new_project:
+        # Before the build and before anything is pushed: creating the project
+        # is the rate-limited step, and a stop here changes nothing.
+        from splent_cli.services import pypi_quota
+
+        pypi_quota.ensure_can_create(
+            package,
+            force_wait=wait,
+            advice="Nothing was uploaded or pushed by this run. Finish it "
+            "after that time with",
+            command=f"splent release:resume {hint_target}",
+        )
+
+    # main goes first. With no tag here the tag is still to be created at HEAD,
+    # and if main refuses HEAD it may never be: nothing is built from it then.
+    if main_sha:
+        failure = push_commit_to_main(path, main_sha)
+        if failure:
+            push_tag = make_release = make_snapshot = False
+            stuck.append(
+                release_gate.ChannelStatus(
+                    release_gate.FORGE,
+                    summary=f"could not push {main_sha[:12]} to origin/main, {failure}",
+                    hints=[
+                        "Fix the push to origin/main, then run "
+                        f"'splent release:resume {hint_target}' again.",
+                    ],
+                )
+            )
+            if not local_tag:
+                _withhold_builds(
+                    stuck,
+                    upload=upload,
+                    push_image=push_image,
+                    summary=f"not built, there is no {tag} to build it from",
+                    hint=f"Nothing is built before {tag} exists. Fix the push "
+                    f"to origin/main, then run 'splent release:resume "
+                    f"{hint_target}' again.",
+                )
+                upload = push_image = False
+
     if upload:
         from splent_cli.commands.clear.clear_build import clean_build_artifacts
-
-        new_project = bool(pypi.new_project)
-        if new_project:
-            # Before the build and before any tag is pushed: creating the
-            # project is the rate-limited step, and a stop here changes nothing.
-            from splent_cli.services import pypi_quota
-
-            pypi_quota.ensure_can_create(
-                package,
-                force_wait=wait,
-                advice="Nothing was uploaded or pushed by this run. Finish it "
-                "after that time with",
-                command=f"splent release:resume {target}",
-            )
 
         with build_tree(path, tag) as source:
             clean_build_artifacts(source, quiet=True)
             release.build_and_upload_pypi(
                 source,
-                resume_target=target,
+                resume_target=hint_target,
+                # Whether a failure leaves the channels diverged depends on the
+                # tag already being on the forge, which is unknown with the
+                # forge off or unreachable.
+                diverged=bool(gh.tag_exists) if gh and gh.ok else None,
                 package=package,
                 new_project=new_project,
                 wait=wait,
             )
 
     if push_tag:
-        # A tag must describe a commit the remote branch has. After a failed
-        # upload the release commit can still be sitting here unpushed.
-        release.sync_main_if_needed(path)
         if not release.local_tag_exists(path, tag):
             release.create_and_push_tag(path, tag)
         else:
@@ -341,7 +631,16 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
                     cwd=path,
                     check=True,
                     capture_output=True,
+                    env=_non_interactive_env(),
+                    timeout=release.GIT_NETWORK_TIMEOUT,
                 )
+            except subprocess.TimeoutExpired:
+                click.secho(
+                    f"  error: could not push {tag}, origin did not answer within "
+                    f"{release.GIT_NETWORK_TIMEOUT // 60} minutes.",
+                    fg="red",
+                )
+                raise SystemExit(1)
             except subprocess.CalledProcessError as e:
                 stderr = (
                     e.stderr.decode()
@@ -359,8 +658,8 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, wait):
             repo,
             tag,
             forge.token(),
-            on_pypi=release_gate.PYPI in channels,
-            resume_target=target,
+            on_pypi=_declares_pypi(pyproject),
+            resume_target=hint_target,
             fatal=False,
             package=package,
         )
@@ -421,9 +720,34 @@ def _report_stuck(stuck, label: str, tag: str) -> None:
             click.secho(f"             {hint}", fg="bright_black")
 
 
-def _extra_channels(kind: str):
+def _withhold_builds(stuck, *, upload: bool, push_image: bool, summary, hint):
+    """Report the package and the image as stuck, for those this run wanted."""
+    for channel, wanted in (
+        (release_gate.PYPI, upload),
+        (release_gate.DOCKER, push_image),
+    ):
+        if wanted:
+            stuck.append(
+                release_gate.ChannelStatus(channel, summary=summary, hints=[hint])
+            )
+
+
+def _extra_channels(kind: str, *, no_docker: bool = False):
     """A product also publishes a Docker image, so resuming has to cover it."""
-    return (release_gate.DOCKER,) if kind == "product" else ()
+    return (release_gate.DOCKER,) if kind == "product" and not no_docker else ()
+
+
+def _declares_pypi(pyproject: str) -> bool:
+    """Whether the package publishes to PyPI, by its own declaration.
+
+    The forge release body is permanent and says whether the version is on
+    PyPI on purpose. A resume run with --no-pypi is usually a pause (a 429,
+    say), not a decision about the version, so the body follows what
+    [tool.splent.release] declares and the version stays unfinished until the
+    upload is done.
+    """
+    channels = release_gate.declared_channels(pyproject)
+    return release_gate.PYPI in {release_gate.canonical_channel(c) for c in channels}
 
 
 def _docker_image(label: str) -> str | None:

@@ -122,6 +122,19 @@ def release_docker_image(product: str, version: str, docker_dir: str):
     click.echo("  docker   push complete")
 
 
+def _left_out_flags(channels) -> list[str]:
+    """The release:resume flags for the channels this run does not publish to."""
+    return [
+        flag
+        for channel, flag in (
+            (release_gate.PYPI, "--no-pypi"),
+            (release_gate.FORGE, "--no-forge"),
+            (release_gate.DOCKER, "--no-docker"),
+        )
+        if channel not in channels
+    ]
+
+
 @click.command(
     "product:release",
     short_help="Release a product: version bump, tag, forge/PyPI/Docker Hub.",
@@ -212,6 +225,14 @@ def product_release(
             fg="yellow",
         )
 
+    # The resume hint names the product, so it finishes this product and not
+    # whichever one is selected when it runs. The pipeline adds the flags of
+    # the channels this run leaves out; the wizard prints its target as given,
+    # so it gets them here, the same ones, so the resume checks exactly the
+    # channels the wizard found unfinished.
+    resume_target = f"product:{product}"
+    wizard_resume_target = " ".join([resume_target, *_left_out_flags(channels)])
+
     if not version:
         version = release.semver_wizard(
             org,
@@ -221,7 +242,7 @@ def product_release(
             )
             or product,
             channels=channels,
-            resume_target="product",
+            resume_target=wizard_resume_target,
             path=product_path,
         )
 
@@ -237,7 +258,7 @@ def product_release(
         require_docker=release_gate.DOCKER in channels,
         skip_checks=skip_checks,
         channels=channels,
-        resume_target="product",
+        resume_target=resume_target,
         allow_unfinished=allow_unfinished,
         docker_image=f"{os.getenv('DOCKERHUB_USERNAME', '')}/{product}".lstrip("/")
         or None,
