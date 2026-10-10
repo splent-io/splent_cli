@@ -322,3 +322,35 @@ class TestNothingFromOutsideTheProduct:
         joined = "\n".join(instructions)
         assert "splent_framework/" not in joined
         assert "--upgrade splent_cli" not in joined
+
+
+class TestALeanReproducibleImage:
+    def _text(self):
+        return render_template(
+            "product/product_Dockerfile.prod.j2", product_ctx("probe_app")
+        )
+
+    def test_both_stages_run_on_the_same_debian(self):
+        froms = [
+            ln.split()[1] for ln in self._text().splitlines() if ln.startswith("FROM ")
+        ]
+        assert froms == ["python:3.13-trixie", "python:3.13-slim-trixie"]
+
+    def test_node_comes_from_the_official_image_not_a_fetched_script(self):
+        text = self._text()
+        assert "curl -fsSL" not in text
+        assert (
+            "COPY --from=node:22-trixie-slim /usr/local/bin/node /opt/node/bin/node"
+            in text
+        )
+        # Outside /usr/local, which the runtime stage copies whole.
+        assert "/usr/local/bin/node /usr/local" not in text
+
+    def test_the_build_leftovers_never_reach_the_runtime_stage(self):
+        text = self._text()
+        cleanup = "RUN rm -rf probe_app/node_modules probe_app/build"
+        assert cleanup in text
+        assert text.index(cleanup) < text.index(
+            "COPY --from=builder /workspace/ /workspace/"
+        )
+        assert text.index(cleanup) > text.index("splent feature:compile --prod")

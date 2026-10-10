@@ -565,3 +565,23 @@ class TestReviewFixes:
         assert deploy_bundle.local_build(APP)["args"] == {
             "SPLENT_FORGE_HOST": "git.example.org"
         }
+
+
+class TestExportCommit:
+    def test_only_what_the_commit_holds(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        (repo / "tracked.txt").write_text("committed\n")
+        subprocess.run(["git", "add", "tracked.txt"], cwd=repo, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "x"], cwd=repo, check=True)
+        (repo / "tracked.txt").write_text("changed, not committed\n")
+        (repo / "splent.manifest.json").write_text("{}\n")
+        out = tmp_path / "out"
+        out.mkdir()
+
+        build_module.export_commit(str(repo), str(out))
+
+        assert sorted(p.name for p in out.iterdir()) == ["tracked.txt"]
+        assert (out / "tracked.txt").read_text() == "committed\n"

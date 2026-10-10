@@ -12,7 +12,10 @@
 # builds the same image a release published.
 
 # ── Stage 1: Builder ─────────────────────────────────────────────────────────
-FROM python:3.13 AS builder
+# Both stages on the same Debian release, so the packages the builder compiles
+# run on the runtime's libraries. The Python patch release follows the image,
+# which is how its security fixes arrive.
+FROM python:3.13-trixie AS builder
 WORKDIR /workspace
 
 # System dependencies for building
@@ -24,15 +27,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mariadb-client \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Node.js 22 (only needed at build time for asset compilation)
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        ca-certificates gnupg curl \
-    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends nodejs \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# Node.js 22, only to compile the frontend assets. Copied from the official
+# image rather than installed by a script fetched at build time, and kept out
+# of /usr/local, which the runtime stage copies.
+COPY --from=node:22-trixie-slim /usr/local/bin/node /opt/node/bin/node
+COPY --from=node:22-trixie-slim /usr/local/lib/node_modules/npm /opt/node/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /opt/node/bin/npx
+ENV PATH=/opt/node/bin:$PATH
 
 # The product. Dockerfile.{{ product_name }}.prod.dockerignore keeps the env
 # files (credentials), the development links and the deploy bundle out.
@@ -103,8 +105,12 @@ RUN if [ -f {{ product_name }}/package.json ]; then \
         cd /workspace; \
     fi
 
+# What only the build needed: the frontend toolchain and pip's build tree.
+# The runtime stage copies /workspace, so they would ship otherwise.
+RUN rm -rf {{ product_name }}/node_modules {{ product_name }}/build
+
 # ── Stage 2: Runtime ─────────────────────────────────────────────────────────
-FROM python:3.13-slim
+FROM python:3.13-slim-trixie
 WORKDIR /workspace
 
 # Minimal runtime dependencies. mariadb-client provides mariadb and

@@ -276,10 +276,16 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
         refs = [ref for target in usable for ref in target.refs]
         click.echo("  docker   building image...")
         try:
-            # From what the release committed: the model and the pins were
-            # written before the commit, and are not rewritten here.
+            # From what the release committed, exported from HEAD: the
+            # model and the pins were written before the commit, and nothing
+            # git does not track reaches the image.
             build_production_image(
-                product, str(context.workspace()), docker_dir, refs, stage_model=False
+                product,
+                str(context.workspace()),
+                docker_dir,
+                refs,
+                stage_model=False,
+                committed=True,
             )
         except subprocess.CalledProcessError:
             click.secho("  error: Docker image build failed.", fg="red")

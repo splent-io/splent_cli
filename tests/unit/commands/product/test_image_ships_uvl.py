@@ -328,6 +328,7 @@ class TestEveryImageBuildStagesTheModel:
             patch.object(product_release, "require_docker"),
             patch.object(product_release, "run"),
             patch.object(build_mod.subprocess, "run"),
+            patch.object(build_mod, "export_commit"),
         ):
             product_release.release_docker_image(
                 APP,

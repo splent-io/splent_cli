@@ -46,12 +46,19 @@ def _targets(*mirrors):
 
 def _release(product_ws, targets, run_side_effect=None):
     docker_dir = str(product_ws / "my_app" / "docker")
+    exported = []
     with (
         patch.object(product_release, "require_docker"),
         patch.object(product_release, "run", side_effect=run_side_effect) as run,
         patch.object(product_build.subprocess, "run") as build,
+        patch.object(
+            product_build,
+            "export_commit",
+            side_effect=lambda repo, dest: exported.append((repo, dest)),
+        ),
     ):
         product_release.release_docker_image("my_app", "1.2.3", docker_dir, targets)
+    build.exported = exported
     return run, build
 
 
@@ -68,10 +75,11 @@ class TestReleaseDockerImage:
         run, build = _release(product_ws, _targets())
         cmd = build.call_args.args[0]
         assert cmd[:2] == ["docker", "build"]
-        assert cmd[cmd.index("-f") + 1] == str(
-            product_ws / "my_app" / "docker" / "Dockerfile.my_app.prod"
-        )
-        assert cmd[-1] == str(product_ws / "my_app")
+        # The commit, exported: what a clone of the release tag holds.
+        [(repo, tree)] = build.exported
+        assert repo == str(product_ws / "my_app")
+        assert cmd[-1] == tree
+        assert cmd[cmd.index("-f") + 1] == f"{tree}/docker/Dockerfile.my_app.prod"
         tags = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-t"]
         assert tags == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]
         assert _pushed(run) == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]

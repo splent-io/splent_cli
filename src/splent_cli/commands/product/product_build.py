@@ -465,7 +465,11 @@ def forge_build_args() -> list[str]:
 
 
 def production_image_build_command(
-    product: str, workspace: str, docker_path: str, tags: Sequence[str]
+    product: str,
+    workspace: str,
+    docker_path: str,
+    tags: Sequence[str],
+    context: str | None = None,
 ) -> list[str]:
     """The ``docker build`` that produces the product's production image.
 
@@ -473,18 +477,45 @@ def production_image_build_command(
     is the product's own repository and nothing else: whatever else the image
     needs it installs from PyPI, at pinned versions. product:build and
     product:release share this, so the image a release pushes is the image a
-    clone of the repository builds.
+    clone of the repository builds. ``context`` is another copy of the product
+    to build instead, such as the commit product:release exports.
     """
+    if context is None:
+        context = os.path.join(workspace, product)
+        dockerfile = production_dockerfile(product, docker_path)
+    else:
+        dockerfile = production_dockerfile(product, os.path.join(context, "docker"))
     cmd = ["docker", "build"]
     for tag in tags:
         cmd += ["-t", tag]
     cmd += forge_build_args()
-    cmd += [
-        "-f",
-        production_dockerfile(product, docker_path),
-        os.path.join(workspace, product),
-    ]
+    cmd += ["-f", dockerfile, context]
     return cmd
+
+
+def export_commit(repository: str, destination: str) -> None:
+    """Write the files of HEAD in ``repository`` into ``destination``.
+
+    Exactly what a clone of the commit holds: nothing untracked, nothing
+    ignored, nothing changed and not committed. Built from a directory rather
+    than streamed to docker build as a tar, because Docker applies
+    <Dockerfile>.dockerignore to a directory context only.
+    """
+    archive = subprocess.Popen(
+        ["git", "archive", "--format=tar", "HEAD"],
+        cwd=repository,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        subprocess.run(
+            ["tar", "-xf", "-", "-C", destination], stdin=archive.stdout, check=True
+        )
+    finally:
+        if archive.stdout:
+            archive.stdout.close()
+        returncode = archive.wait()
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, ["git", "archive", "HEAD"])
 
 
 def build_production_image(
@@ -494,24 +525,42 @@ def build_production_image(
     tags: Sequence[str],
     *,
     stage_model: bool = True,
+    committed: bool = False,
 ) -> None:
     """Build the production image under ``tags``.
 
     Stages the SPL's UVL model first (stage_spl_model), so every production
-    image ships it, the one product:release pushes included. product:build
-    stages it earlier, also with --no-image, and passes ``stage_model=False``.
+    image ships it. product:build stages it earlier, also with --no-image,
+    and passes ``stage_model=False``.
+
+    ``committed`` builds from what HEAD holds rather than from the working
+    tree, which is what product:release does: the image it pushes is then the
+    image a clone of the release tag builds, and no local file that git never
+    saw (a CLI state file, a stray note in src/) can end up in it.
 
     Raises ``subprocess.CalledProcessError`` when the build fails, so each
     caller reports it in its own voice.
     """
+    import tempfile
+
     if stage_model:
         staged = stage_spl_model(workspace, product, docker_path)
         if staged:
             click.echo(f"  Staged the UVL model: {staged}")
-    subprocess.run(
-        production_image_build_command(product, workspace, docker_path, tags),
-        check=True,
-    )
+    if not committed:
+        subprocess.run(
+            production_image_build_command(product, workspace, docker_path, tags),
+            check=True,
+        )
+        return
+    with tempfile.TemporaryDirectory(prefix="splent_image_") as tree:
+        export_commit(os.path.join(workspace, product), tree)
+        subprocess.run(
+            production_image_build_command(
+                product, workspace, docker_path, tags, context=tree
+            ),
+            check=True,
+        )
 
 
 def merge_compose(
