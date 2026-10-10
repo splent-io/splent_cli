@@ -245,7 +245,11 @@ def product_derive(mode):
             # same ports and Compose replaces them.
             own_projects = frozenset({compose.deploy_project_name(product)})
             env_args = compose.env_file_args(product_dir, "prod")
-            for host_port, svc_name in _extract_host_ports(compose_to_check, env_args):
+            for host_port, svc_name in _extract_host_ports(
+                compose_to_check,
+                env_args,
+                env=deploy_bundle.inspection_env(compose_to_check),
+            ):
                 blocking = _containers_using_port(host_port, own_projects)
                 if blocking:
                     port_conflicts.append(

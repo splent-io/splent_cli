@@ -19,17 +19,27 @@ from splent_cli.utils.io_utils import load_toml
 
 
 def _check_pypi_exists(package: str, version: str) -> bool:
-    """Check if a package@version exists on PyPI."""
+    """Check if a package@version exists on PyPI.
+
+    Asked twice before the answer is "no": one slow answer used to read as
+    "not on PyPI", and the build then announced a git tag install for a
+    version PyPI serves.
+    """
     import requests
 
     # Strip leading 'v' from version for PyPI (v1.0.0 → 1.0.0)
     pypi_version = version.lstrip("v")
     url = f"https://pypi.org/pypi/{package}/{pypi_version}/json"
-    try:
-        r = requests.head(url, timeout=5)
-        return r.status_code == 200
-    except requests.RequestException:
-        return False
+    for _attempt in range(2):
+        try:
+            r = requests.head(url, timeout=10, allow_redirects=True)
+        except requests.RequestException:
+            continue
+        if r.status_code == 200:
+            return True
+        if r.status_code == 404:
+            return False
+    return False
 
 
 # Seconds one ``git ls-remote`` may take before the probe gives up on it.

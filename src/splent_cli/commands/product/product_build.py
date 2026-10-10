@@ -153,7 +153,7 @@ def render_deploy_env(
 
     def marker(key: str) -> str:
         if key in required:
-            return f"{deploy_bundle.REQUIRED_COMMENT}\n"
+            return f"{deploy_bundle.required_comment(key)}\n"
         if key in owned:
             return f"{USER_TUNABLE_COMMENT}\n"
         return ""
@@ -327,7 +327,7 @@ HOST_DEPLOY_DIR_VAR = deploy_bundle.HOST_DEPLOY_DIR_VAR
 def host_deploy_dir_env(workspace: str, product: str) -> dict:
     """Environment for running the deploy compose from the CLI container.
 
-    Inside the container the compose file sits under /workspace/<product>/docker
+    Inside the container the compose file sits under /workspace/<product>/deploy
     but the daemon binds host paths, so relative mounts would point at a
     directory the host does not have. SPLENT_HOST_PROJECT_DIR (the workspace
     path on the host) is what makes them resolvable; when it is not set the
@@ -524,17 +524,17 @@ def merge_compose(
     """Merge two docker-compose YAML dicts. Reports conflicts via warnings.
 
     For services with custom builds, rewrites ``build:`` to point to the
-    copied Dockerfile in the product's docker/features/ directory.
+    copied Dockerfile in the deploy bundle's features/ directory.
 
     When ``rewrite_mounts`` is True (deploy builds), bind mounts that
     reference ``${*FEATURE_HOST_DIR}`` are rewritten to the copy under the
-    product's docker/features/ directory, addressed as
-    ``${SPLENT_HOST_DOCKER_DIR:-.}/features/...``. The artifact is versioned
+    deploy bundle's features/ directory, addressed as
+    ``${SPLENT_HOST_DEPLOY_DIR:-.}/features/...``. The bundle is versioned
     and cloned onto hosts that have nothing but git and docker, so it must
     not carry the absolute path of the machine that built it: with the
     variable unset Compose resolves ``.`` against the compose file, which is
     right on any host that runs Compose natively. Only ``product:deploy``
-    from inside the CLI container sets SPLENT_HOST_DOCKER_DIR, because there
+    from inside the CLI container sets SPLENT_HOST_DEPLOY_DIR, because there
     the compose file lives at /workspace/... while the daemon mounts host
     paths (see ``host_deploy_dir_env``).
     """
@@ -604,7 +604,7 @@ def merge_compose(
 
 
 def _reset_features_dir(docker_path: str) -> None:
-    """Empty <product>/docker/features/ before the collectors fill it again.
+    """Empty <product>/deploy/features/ before the collectors fill it again.
 
     The collectors copy a supporting file only when it is not there yet, so
     without this an upgraded feature kept the templates of its old version
@@ -875,7 +875,7 @@ def stage_spl_model(workspace: str, product: str, docker_path: str) -> str | Non
     staging_root = os.path.join(docker_path, SPL_STAGING_DIR)
 
     def clear(keep: str | None = None) -> None:
-        # Rebuilt every time, like docker/features/: a product that changed or
+        # Rebuilt every time, like deploy/features/: a product that changed or
         # dropped its SPL must not ship the old model.
         if os.path.islink(staging_root):
             os.unlink(staging_root)
@@ -986,7 +986,7 @@ _NOT_SHIPPED = _not_shipped
 
 
 def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env="prod"):
-    """Copy feature Dockerfiles into the product's docker/features/ directory.
+    """Copy feature Dockerfiles into the deploy bundle's features/ directory.
 
     Returns dict of {service_name: dockerfile_name} for services with custom builds.
     """
@@ -1034,7 +1034,7 @@ def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env=
                 )
                 continue
 
-            # Copy to product docker/features/<svc_name>/Dockerfile
+            # Copy to deploy/features/<svc_name>/Dockerfile
             dest_dir = os.path.join(features_build_dir, svc_name)
             os.makedirs(dest_dir, exist_ok=True)
             dest_df = os.path.join(dest_dir, "Dockerfile")
@@ -1067,7 +1067,7 @@ def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env=
 def _collect_feature_assets(workspace, declared_features, docker_path, env="prod"):
     """Copy non-compose, non-env supporting files (config templates, etc.)
     from every feature that has a docker/ directory into the product's
-    docker/features/<service_name>/ directory.
+    deploy/features/<service_name>/ directory.
 
     This ensures files needed by bind mounts (e.g. nginx templates) are
     available in the deploy artifact — even for features that use a stock
@@ -1124,13 +1124,12 @@ def unresolved_pins(
 ) -> list[tuple[str, str]]:
     """Pinned features this workspace has not resolved, each with the reason.
 
-    product:build reads every feature's env file and [tool.splent.config]
-    from the release the product pins, and copies the product's features/
-    links into the image. Both are product:resolve's work. Without it the
-    build used to carry on with whatever copy of the feature sat at the
-    workspace root, usually an old one: the .env.deploy.example lost every
-    setting the old copy did not declare, product:deploy then dropped them
-    from .env.deploy, and the image shipped links naming the old versions.
+    product:build reads every feature's env file, [tool.splent.config],
+    contract and docker services from the release the product pins, which
+    is product:resolve's work. Without it the build used to carry on with
+    whatever copy of the feature sat at the workspace root, usually an old
+    one: the deploy example lost every setting the old copy did not declare,
+    and product:deploy then dropped them from the deployment's settings.
     Editable features (no version) are not pinned and are not checked.
     """
     problems = []

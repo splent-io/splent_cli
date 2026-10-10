@@ -239,14 +239,16 @@ def _loopback_database(svc_def: dict) -> None:
     ports = svc_def.get("ports")
     if not isinstance(ports, list):
         return
-    svc_def["ports"] = [
-        p.replace(
-            "${SPLENT_DB_BIND_HOST:-0.0.0.0}", "${SPLENT_DB_BIND_HOST:-127.0.0.1}"
-        )
-        if isinstance(p, str)
-        else p
-        for p in ports
-    ]
+    loopback = "${SPLENT_DB_BIND_HOST:-127.0.0.1}"
+    rewritten = []
+    for p in ports:
+        if isinstance(p, str):
+            p = p.replace("${SPLENT_DB_BIND_HOST:-0.0.0.0}", loopback)
+            # "33060:3306" names no interface, which Docker reads as all of them.
+            if not p.startswith("${") and p.count(":") == 1:
+                p = f"{loopback}:{p}"
+        rewritten.append(p)
+    svc_def["ports"] = rewritten
 
 
 def make_self_contained(
@@ -300,11 +302,14 @@ def make_self_contained(
     web = services.get(web_service(product))
     if isinstance(web, dict):
         _parametrise_port(web, "5000", "SPLENT_WEB_PORT")
-        web["image"] = "${SPLENT_IMAGE:-" + image + "}"
-        if build:
-            web["build"] = dict(build)
-        else:
-            web.pop("build", None)
+        # Only the product's own image is replaced. One the product chose on
+        # purpose in docker-compose.prod.yml stays what it is.
+        if str(web.get("image") or "") in _default_images(product):
+            web["image"] = "${SPLENT_IMAGE:-" + image + "}"
+            if build:
+                web["build"] = dict(build)
+            else:
+                web.pop("build", None)
     db = services.get(f"{product}_db_deploy")
     if isinstance(db, dict):
         _loopback_database(db)
@@ -317,6 +322,42 @@ def make_self_contained(
         head[REQUIRED_SECTION] = {key: required_check(key) for key in required}
     rest = {k: v for k, v in data.items() if k not in ("name", REQUIRED_SECTION)}
     return {**head, **rest}
+
+
+def _default_images(product: str) -> set:
+    """How a product's compose files name the image product:build makes."""
+    return {
+        "",
+        f"{product}:latest",
+        "${SPLENT_IMAGE:-" + product + ":latest}",
+    }
+
+
+#: What a required setting reads as while only asking Compose about the
+#: bundle (config, ps, down), which creates nothing and needs no secret.
+INSPECTION_PLACEHOLDER = "unset"
+
+
+def inspection_env(compose_path: str, base: dict | None = None) -> dict:
+    """An environment in which Compose can read the bundle without its secrets.
+
+    ``x-required`` makes every Compose command fail until the required
+    settings are set, ``config``, ``ps`` and ``down`` included. Those create
+    nothing, so a stand-in value is right for them: without it the port check
+    before a first deploy checked nothing, silently, and stopping a deployment
+    whose settings were never completed failed.
+    """
+    import yaml
+
+    env = dict(os.environ if base is None else base)
+    try:
+        with open(compose_path, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError):
+        return env
+    for key in data.get(REQUIRED_SECTION) or {}:
+        env.setdefault(key, INSPECTION_PLACEHOLDER)
+    return env
 
 
 def build_override(product: str, version: str) -> dict:
@@ -332,11 +373,21 @@ def build_override(product: str, version: str) -> dict:
 
 
 def local_build(product: str) -> dict:
-    """How the bundle builds the web image from the repository it sits in."""
-    return {
+    """How the bundle builds the web image from the repository it sits in.
+
+    With the forge this workspace uses, so a feature PyPI does not serve is
+    installed from its tag on the same forge. None of them is a credential.
+    """
+    from splent_cli.commands.product.product_build import FORGE_BUILD_ARG_VARS
+
+    build = {
         "context": "..",
         "dockerfile": f"docker/Dockerfile.{product}.prod",
     }
+    args = {var: os.environ[var] for var in FORGE_BUILD_ARG_VARS if os.environ.get(var)}
+    if args:
+        build["args"] = args
+    return build
 
 
 # ── The operator's file ───────────────────────────────────────────────────────
@@ -356,6 +407,18 @@ REQUIRED_COMMENT = (
 REQUIRED_ISSUED_COMMENT = (
     f"# {REQUIRED_MARKER}: docker compose up refuses to start until this is set."
 )
+
+#: Endings of a setting that is a secret anybody can choose, so a random
+#: string is the right value. Anything else required (an API key, a host) is
+#: issued elsewhere, and the comment does not suggest making one up.
+_CHOOSABLE_SECRET_ENDINGS = ("_PASSWORD", "_SECRET")
+
+
+def required_comment(key: str) -> str:
+    """The marker comment above a required setting in .env.example."""
+    if key == "SECRET_KEY" or key.endswith(_CHOOSABLE_SECRET_ENDINGS):
+        return REQUIRED_COMMENT
+    return REQUIRED_ISSUED_COMMENT
 
 
 def readme(product: str, *, image: str, published: bool, required: list[str]) -> str:
@@ -410,8 +473,8 @@ def readme(product: str, *, image: str, published: bool, required: list[str]) ->
         else ["git pull", "docker compose up -d --build"]
     )
     lines += [
-        "Every other setting in `.env` has a working default and an explanation",
-        "above it.",
+        "Every other setting in `.env` has a working default. The optional ones",
+        "at the end are commented out, each with what it does.",
         "",
         "To upgrade, run these from this directory.",
         "",

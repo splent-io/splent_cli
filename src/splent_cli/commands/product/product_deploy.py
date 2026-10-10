@@ -490,7 +490,9 @@ def product_deploy(down, ci, image):
         require_docker()
 
         click.echo(click.style("  stopping ", dim=True) + f"{product} (prod)...")
-        compose_env = compose_environment(workspace, product, (env_path,))
+        compose_env = deploy_bundle.inspection_env(
+            compose_path, compose_environment(workspace, product, (env_path,))
+        )
         args = ["down"]
         cmd = (
             _compose_cmd(product, product_path, env_path, *args)

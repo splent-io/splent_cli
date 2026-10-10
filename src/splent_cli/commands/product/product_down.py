@@ -80,6 +80,9 @@ def product_down(dev, prod, v):
                     text=True,
                     cwd=docker_dir,
                     timeout=compose.PROBE_TIMEOUT,
+                    env=deploy_bundle.inspection_env(deploy_compose)
+                    if base_cmd is deploy_cmd
+                    else None,
                 )
             except (OSError, subprocess.SubprocessError):
                 continue
@@ -200,7 +203,10 @@ def product_down(dev, prod, v):
                 deploy_project,
                 deploy_cmd + ["down"],
                 cwd=deploy_dir,
-                env={**os.environ, **host_deploy_dir_env(workspace, product)},
+                env=deploy_bundle.inspection_env(
+                    deploy_compose,
+                    {**os.environ, **host_deploy_dir_env(workspace, product)},
+                ),
             ):
                 click.echo(f"🛑  {deploy_project}: stopped successfully")
         if prod_cmd:

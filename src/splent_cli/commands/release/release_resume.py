@@ -25,7 +25,7 @@ and two more keep what it publishes equal to what the tag says:
     fast-forward. A divergence leaves the forge half stuck, never a tag on a
     commit no remote branch contains
   * nothing is built from uncommitted changes, and the Docker image, whose
-    context is the whole workspace and not a worktree of the tag, is built
+    context is the product's checkout and not a worktree of the tag, is built
     only while HEAD is at the tag
 """
 
@@ -484,8 +484,8 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         )
         raise SystemExit(1)
     if push_image and not (at_tag and clean):
-        # The image context is the whole workspace, so it cannot come from a
-        # worktree of the tag the way the package does.
+        # The image context is the product's checkout, so it cannot come from
+        # a worktree of the tag the way the package does.
         push_image = False
         reason = (
             f"HEAD is not at {tag}"
@@ -497,9 +497,9 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
                 release_gate.DOCKER,
                 summary=f"not built, {reason}",
                 hints=[
-                    "The image is built from the whole workspace, not from the "
-                    f"tag, so it is only built while HEAD is at {tag} and the "
-                    "tree is clean.",
+                    "The image is built from the product's checkout, not from "
+                    f"the tag, so it is only built while HEAD is at {tag} and "
+                    "the tree is clean.",
                     f"Check out {tag} with nothing uncommitted, run "
                     f"'splent release:resume {hint_target}' again, then switch "
                     "back.",

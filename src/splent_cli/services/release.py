@@ -227,9 +227,10 @@ def commit_locally(
 
     ``leave_out`` are the untracked files that were already there before the
     release started. They are not staged: the marketplace's first release
-    committed a derive log, the staged UVL model and the contracts snapshot,
-    all of them build output the developer never meant to version, and the
-    server then refused to update over its own copies of them.
+    committed a derive log and other files lying around, and the server then
+    refused to update over its own copies of them. What a release has to
+    version on purpose (a product's deploy bundle and pins) its own hook
+    stages explicitly.
     """
     r = subprocess.run(
         ["git", "status", "--porcelain"],

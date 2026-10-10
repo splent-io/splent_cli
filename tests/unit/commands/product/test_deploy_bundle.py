@@ -95,7 +95,9 @@ class TestMakeSelfContained:
         assert web["image"] == "${SPLENT_IMAGE:-" + IMAGE + "}"
         assert "build" not in web
 
-    def test_without_a_registry_it_builds_from_the_repository(self):
+    def test_without_a_registry_it_builds_from_the_repository(self, monkeypatch):
+        for var in build_module.FORGE_BUILD_ARG_VARS:
+            monkeypatch.delenv(var, raising=False)
         web = self._bundle(image=f"{APP}:1.0.0", build=deploy_bundle.local_build(APP))[
             "services"
         ][f"{APP}_web_deploy"]
@@ -515,3 +517,51 @@ class TestWhichImageTheBundleRuns:
         assert build_module._published_image(APP, str(product), released=True) == (
             f"git.example.org/org/{APP}:stable"
         )
+
+
+class TestReviewFixes:
+    def test_a_bare_database_port_goes_to_loopback(self):
+        merged = _merged()
+        merged["services"][f"{APP}_db_deploy"]["ports"] = ["33060:3306"]
+        db = deploy_bundle.make_self_contained(
+            merged, APP, image=IMAGE, build=None, required=[]
+        )["services"][f"{APP}_db_deploy"]
+        assert db["ports"] == [
+            "${SPLENT_DB_BIND_HOST:-127.0.0.1}:${SPLENT_DB_PORT:-33060}:3306"
+        ]
+
+    def test_an_image_the_product_chose_is_left_alone(self):
+        merged = _merged()
+        merged["services"][f"{APP}_web_deploy"]["image"] = "mine/custom:1"
+        web = deploy_bundle.make_self_contained(
+            merged, APP, image=IMAGE, build=None, required=[]
+        )["services"][f"{APP}_web_deploy"]
+        assert web["image"] == "mine/custom:1"
+
+    def test_only_a_choosable_secret_is_told_to_be_random(self):
+        assert "openssl" in deploy_bundle.required_comment("SECRET_KEY")
+        assert "openssl" in deploy_bundle.required_comment("MARIADB_PASSWORD")
+        assert "openssl" not in deploy_bundle.required_comment("UVLHUB_API_KEY")
+        assert deploy_bundle.is_required_marker(
+            deploy_bundle.required_comment("UVLHUB_API_KEY")
+        )
+
+    def test_inspection_works_without_the_secrets(self, tmp_path):
+        compose_file = tmp_path / "docker-compose.yml"
+        compose_file.write_text(
+            yaml.safe_dump(
+                deploy_bundle.make_self_contained(
+                    _merged(), APP, image=IMAGE, build=None, required=["SECRET_KEY"]
+                )
+            )
+        )
+        env = deploy_bundle.inspection_env(str(compose_file), {"SECRET_KEY": "real"})
+        assert env["SECRET_KEY"] == "real"
+        env = deploy_bundle.inspection_env(str(compose_file), {})
+        assert env["SECRET_KEY"] == deploy_bundle.INSPECTION_PLACEHOLDER
+
+    def test_a_local_build_uses_the_workspace_forge(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        assert deploy_bundle.local_build(APP)["args"] == {
+            "SPLENT_FORGE_HOST": "git.example.org"
+        }

@@ -29,7 +29,10 @@ def _status_color(state: str) -> str:
 
 
 def _get_containers(
-    project_name: str, compose_file: str, env_args: list[str] | None = None
+    project_name: str,
+    compose_file: str,
+    env_args: list[str] | None = None,
+    env: dict | None = None,
 ) -> list[dict]:
     """Run docker compose ps and return parsed container list.
 
@@ -53,6 +56,7 @@ def _get_containers(
             capture_output=True,
             text=True,
             timeout=COMPOSE_PS_TIMEOUT,
+            **({"env": env} if env is not None else {}),
         )
     except subprocess.TimeoutExpired:
         raise click.ClickException(
@@ -175,7 +179,12 @@ def product_docker(env_dev, env_prod):
     if env == "prod" and os.path.isfile(deploy_compose):
         deploy_project = compose.deploy_project_name(product)
         env_args = compose.env_file_args(product_path, env)
-        for c in _get_containers(deploy_project, deploy_compose, env_args):
+        for c in _get_containers(
+            deploy_project,
+            deploy_compose,
+            env_args,
+            env=deploy_bundle.inspection_env(deploy_compose),
+        ):
             svc = c.get("Service") or c.get("Name", "?")
             # Label: feature name if it's a feature service, product name otherwise
             if svc.startswith("splent_feature_"):
