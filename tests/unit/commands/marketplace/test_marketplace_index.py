@@ -72,6 +72,37 @@ class TestIndexLocal:
         assert by_short["contact"]["requires"]["features"] == ["mail"]
         assert by_short["auth"]["archetype"] == "full"
 
+    def test_the_index_carries_each_features_settings(self, tmp_path, monkeypatch):
+        _workspace(tmp_path, monkeypatch)
+        pyproject = tmp_path / "splent_feature_mail" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text()
+            + "\n[tool.splent.config]\n"
+            + "# The host mail is sent through.\n"
+            + 'MAIL_SERVER = "localhost"\n'
+            + 'MAIL_PASSWORD = "<SET>"  # The account password.\n'
+        )
+        result = CliRunner().invoke(marketplace_index, ["--local"])
+        assert result.exit_code == 0, result.output
+
+        index = json.loads(marketplace.index_cache_path(str(tmp_path)).read_text())
+        by_short = {e["short"]: e for e in index["features"]}
+        assert by_short["mail"]["config"] == [
+            {
+                "key": "MAIL_SERVER",
+                "default": "localhost",
+                "required": False,
+                "help": "The host mail is sent through.",
+            },
+            {
+                "key": "MAIL_PASSWORD",
+                "default": "",
+                "required": True,
+                "help": "The account password.",
+            },
+        ]
+        assert by_short["auth"]["config"] == []
+
     def test_custom_output_path(self, tmp_path, monkeypatch):
         _workspace(tmp_path, monkeypatch)
         out = tmp_path / "public" / "index.json"

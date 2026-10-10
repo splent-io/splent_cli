@@ -95,6 +95,69 @@ class TestFeatureEntry:
         assert entry["version"] == "v0.3.0"
         assert entry["project_version"] == "0.3.0"
 
+    def test_a_feature_without_settings_has_an_empty_config(self):
+        entry = marketplace.feature_entry_from_pyproject(
+            CONTRACT_TOML,
+            org="splent-io",
+            repo="splent_feature_events",
+            source="github",
+            version="v0.3.0",
+        )
+        assert entry["config"] == []
+
+    def test_carries_the_declared_settings(self):
+        text = (
+            CONTRACT_TOML
+            + "\n[tool.splent.config]\n"
+            + "# Events shown on the home page.\n"
+            + "EVENTS_HOME_LIMIT = 3\n"
+            + 'EVENTS_API_KEY = "<SET>"\n'
+        )
+        entry = marketplace.feature_entry_from_pyproject(
+            text,
+            org="splent-io",
+            repo="splent_feature_events",
+            source="github",
+            version=None,
+        )
+        assert entry["config"] == [
+            {
+                "key": "EVENTS_HOME_LIMIT",
+                "default": "3",
+                "required": False,
+                "help": "Events shown on the home page.",
+            },
+            {"key": "EVENTS_API_KEY", "default": "", "required": True, "help": ""},
+        ]
+        # The contract is unchanged by it: requires.env_vars stays what it was.
+        assert entry["requires"]["env_vars"] == []
+
+    def test_keeps_commands_help_in_provides(self):
+        text = CONTRACT_TOML.replace(
+            "[tool.splent.contract.requires]",
+            'commands = ["set-role"]\n'
+            "\n[tool.splent.contract.provides.commands_help]\n"
+            'set-role = { usage = "EMAIL ROLE", help = "Change a user\'s role, by email." }\n'
+            '"odd name" = { usage = "", help = "" }\n'
+            "\n[tool.splent.contract.requires]",
+        )
+        entry = marketplace.feature_entry_from_pyproject(
+            text,
+            org="splent-io",
+            repo="splent_feature_events",
+            source="github",
+            version=None,
+        )
+        assert entry["provides"]["commands"] == ["set-role"]
+        assert entry["provides"]["commands_help"] == {
+            "set-role": {
+                "usage": "EMAIL ROLE",
+                "help": "Change a user's role, by email.",
+            },
+            "odd name": {"usage": "", "help": ""},
+        }
+        assert entry["provides"]["routes"] == ["/events", "/events/<slug>"]
+
 
 class TestComputedRelations:
     def test_used_by(self):
@@ -538,6 +601,30 @@ class TestBuildRemoteFeatures:
         assert entries[0]["version"] == "v1.0.0"
         assert entries[0]["pypi"]["published"] is True
         assert any("no released tags" in p for p in problems)
+
+    def test_the_settings_come_from_the_pyproject_at_the_tag(self, monkeypatch):
+        repos = [{"name": "splent_feature_auth", "html_url": "u", "archived": False}]
+        released = (
+            CONTRACT_TOML
+            + "\n[tool.splent.config]\n# Show the login link.\nAUTH_NAV_LOGIN = true\n"
+        )
+        self._wire(
+            monkeypatch,
+            repos=repos,
+            tags={"splent_feature_auth": ["v1.0.0"]},
+            files={"splent_feature_auth": released},
+        )
+        entries, _ = marketplace.build_remote_features(
+            ["splent-io"], [], token=None, check_pypi=False
+        )
+        assert entries[0]["config"] == [
+            {
+                "key": "AUTH_NAV_LOGIN",
+                "default": "true",
+                "required": False,
+                "help": "Show the login link.",
+            }
+        ]
 
     def test_rate_limit_propagates_instead_of_truncating(self, monkeypatch):
         from splent_cli.services import registry

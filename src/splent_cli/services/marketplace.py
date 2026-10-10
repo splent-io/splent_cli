@@ -19,7 +19,8 @@ Layout of the index document (schema 1)::
     }
 
 Feature entries carry the full contract (provides / requires / extensible /
-docker), the derived archetype, presentation metadata (description,
+docker), the settings the feature declares under ``[tool.splent.config]``
+(``config``), the derived archetype, presentation metadata (description,
 category, tags), distribution state (latest tag, PyPI presence) and the
 computed reverse dependencies (``used_by``).
 """
@@ -35,6 +36,11 @@ import click
 
 INDEX_SCHEMA = 1
 FEATURE_PREFIX = "splent_feature_"
+
+# Where a feature declares the variables it reads, and the value a setting
+# holds when only the deployment can supply it (a secret).
+CONFIG_TABLE = ("tool", "splent", "config")
+REQUIRED_VALUE = "<SET>"
 
 # Feeds feature:search / feature:info when no explicit path is given.
 INDEX_URL_ENV = "SPLENT_INDEX_URL"
@@ -70,6 +76,67 @@ def index_cache_path(workspace: str) -> Path:
 
 
 # ── Feature entries ───────────────────────────────────────────────────
+
+
+# The value types product:env writes into an env file. A table or a date
+# under [tool.splent.config] never reaches the environment, so it is no
+# setting a product can change.
+_CONFIG_TYPES = (bool, int, float, str, list)
+
+
+def _config_text(value) -> str:
+    """A declared value as the environment receives it from ``product:env``.
+
+    Booleans are ``true``/``false``, numbers and strings their plain text, and
+    a list its items joined by commas.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ",".join(_config_text(item) for item in value)
+    return str(value)
+
+
+def config_declarations(pyproject_text: str, data: dict | None = None) -> list[dict]:
+    """The settings a feature declares under ``[tool.splent.config]``.
+
+    One ``{"key", "default", "required", "help"}`` per key, in the order they
+    are declared (tomllib keeps it), for every key whose value reaches the
+    environment. ``default`` is the value as text (see :func:`_config_text`).
+    A value of ``<SET>`` means only the deployment can supply it, so it gives
+    ``required`` true and an empty ``default``. ``help`` is the comment above
+    the key, or trailing its value (see :func:`toml_edit.key_comments`), and
+    ``""`` when there is none.
+
+    The values come from tomllib (*data*, parsed from *pyproject_text* when
+    not given) and only the comments from the text, so an unusual layout
+    costs the help and never a key or a value.
+    """
+    from splent_cli.utils.toml_edit import TomlEditError, key_comments
+
+    if data is None:
+        data = tomllib.loads(pyproject_text)
+    declared = data.get("tool", {}).get("splent", {}).get("config", {})
+    if not isinstance(declared, dict) or not declared:
+        return []
+    try:
+        comments = key_comments(pyproject_text, CONFIG_TABLE)
+    except TomlEditError:
+        comments = {}
+    settings = []
+    for key, value in declared.items():
+        if not isinstance(value, _CONFIG_TYPES):
+            continue
+        required = isinstance(value, str) and value.strip() == REQUIRED_VALUE
+        settings.append(
+            {
+                "key": key,
+                "default": "" if required else _config_text(value),
+                "required": required,
+                "help": comments.get(key, ""),
+            }
+        )
+    return settings
 
 
 def feature_entry_from_pyproject(
@@ -109,6 +176,7 @@ def feature_entry_from_pyproject(
         "provides": contract.get("provides", {}),
         "requires": contract.get("requires", {}),
         "extensible": contract.get("extensible", {}),
+        "config": config_declarations(pyproject_text, data),
         "docker": contract.get("docker") or None,
         "refinement": splent.get("refinement") or None,
         "cli_version": splent.get("cli_version"),

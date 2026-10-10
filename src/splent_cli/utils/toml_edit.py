@@ -32,6 +32,10 @@ nothing is written. The same line by line idea is what
 ``upgrade_plan.replace_feature_pins`` does for ``feature:upgrade``; this module
 covers the edits that insert and remove entries, keys and tables as well.
 
+:func:`key_comments` reads the same scan the other way round. It returns
+the comment written above each key of a table, which is how a feature
+documents its settings, so the marketplace can show it.
+
 No third party round-trip library is needed. tomlkit would keep the
 formatting too, but it is one more dependency every CLI install and image
 has to carry, and replacing a list through it still loses the comments
@@ -740,6 +744,50 @@ def edit_toml(text: str, data: dict) -> str:
     if after != wanted:
         raise TomlEditError("the edit would have changed more than was asked")
     return result
+
+
+def key_comments(text: str, table: tuple[str, ...]) -> dict[str, str]:
+    """The comment that documents each key written directly in *table*.
+
+    A key's comment is the block of ``#`` lines right above it, each line
+    without its leading ``#`` and joined into one paragraph. When there is no
+    block, it is the comment trailing the key's value instead. A blank line
+    ends a block, so a comment separated from the key by one documents
+    something else, and so does one above the table header. A key with
+    neither maps to ``""``. Keys of sub-tables and of arrays of tables are
+    left out.
+
+    Raises :class:`TomlEditError` for a file the scanner cannot read.
+    """
+    doc = _Scanner(text).scan()
+    # By TOML's grammar, what lies between the end of one statement and the
+    # start of the next is only blank lines and comments.
+    ends = sorted(
+        [t.header_end for t in doc.tables[1:]] + [kv.line_end for kv in doc.kvs]
+    )
+    depth = len(table) + 1
+    out: dict[str, str] = {}
+    for kv in doc.kvs:
+        if kv.in_aot or len(kv.path) != depth or kv.path[:-1] != table:
+            continue
+        gap_start = max((end for end in ends if end <= kv.line_start), default=0)
+        block: list[str] = []
+        for line in text[gap_start : kv.line_start].splitlines():
+            stripped = line.lstrip("\ufeff").strip()
+            block = (
+                [*block, _comment_text(stripped)] if stripped.startswith("#") else []
+            )
+        comment = " ".join(part for part in block if part)
+        if not comment:
+            tail = text[kv.value_end : kv.line_end].strip()
+            comment = _comment_text(tail) if tail.startswith("#") else ""
+        out[kv.path[-1]] = comment
+    return out
+
+
+def _comment_text(line: str) -> str:
+    """A comment line without its leading ``#`` marks and spaces."""
+    return line.lstrip("#").strip()
 
 
 def write_toml(path: str | os.PathLike, data: dict) -> None:
