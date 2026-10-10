@@ -203,11 +203,33 @@ def require_release_version(version: str | None) -> None:
     raise SystemExit(1)
 
 
-def commit_locally(cwd: str, version: str, subject: str = "bump version") -> None:
-    """Stage all changes and commit. Nothing leaves the machine here.
+def untracked_files(cwd: str) -> set[str]:
+    """Paths git does not track and does not ignore, relative to ``cwd``."""
+    r = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+    )
+    return {line for line in r.stdout.splitlines() if line.strip()}
+
+
+def commit_locally(
+    cwd: str,
+    version: str,
+    subject: str = "bump version",
+    leave_out: set[str] | None = None,
+) -> None:
+    """Stage the release's changes and commit. Nothing leaves the machine here.
 
     A local commit is reversible, so it happens before the first irreversible
     step and is pushed only once the un-undoable channel has accepted.
+
+    ``leave_out`` are the untracked files that were already there before the
+    release started. They are not staged: the marketplace's first release
+    committed a derive log, the staged UVL model and the contracts snapshot,
+    all of them build output the developer never meant to version, and the
+    server then refused to update over its own copies of them.
     """
     r = subprocess.run(
         ["git", "status", "--porcelain"],
@@ -219,10 +241,34 @@ def commit_locally(cwd: str, version: str, subject: str = "bump version") -> Non
         click.echo("  commit   working tree clean, nothing to commit")
         return
 
+    leave_out = set(leave_out or ())
+    if leave_out:
+        click.secho(
+            f"  commit   leaving {len(leave_out)} file(s) out that were untracked "
+            "before the release: "
+            + ", ".join(sorted(leave_out)[:5])
+            + (" ..." if len(leave_out) > 5 else ""),
+            fg="bright_black",
+        )
     try:
         subprocess.run(
-            ["git", "add", "-A"], cwd=cwd, check=True, capture_output=True, text=True
+            ["git", "add", "-u"], cwd=cwd, check=True, capture_output=True, text=True
         )
+        created = sorted(untracked_files(cwd) - leave_out)
+        if created:
+            subprocess.run(
+                ["git", "add", "--", *created],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        staged = subprocess.run(
+            ["git", "diff", "--cached", "--quiet"], cwd=cwd, capture_output=True
+        )
+        if staged.returncode == 0:
+            click.echo("  commit   nothing the release changed, nothing to commit")
+            return
         subprocess.run(
             ["git", "commit", "-m", f"chore: {subject} to {version}"],
             cwd=cwd,
@@ -1598,12 +1644,16 @@ def run_release_pipeline(
     # ── Everything below this line changes the world ──────────────────
     click.echo()
 
+    # Files nobody versioned before the release started are the developer's
+    # business (a log, a local note), not the release's.
+    left_alone = untracked_files(path)
+
     update_version(pyproject, normalized)
 
     if pre_commit_hook:
         pre_commit_hook(path, normalized)
 
-    commit_locally(path, tag, subject=f"release {name}")
+    commit_locally(path, tag, subject=f"release {name}", leave_out=left_alone)
 
     # Where this version is already published. From the first entry on, any
     # failure leaves the channels out of step, and is reported as such.
