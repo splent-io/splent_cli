@@ -118,3 +118,40 @@ class TestDelivery:
         assert not (
             product_workspace / "test_app" / "scripts" / "00_install_features.sh"
         ).exists()
+
+
+def test_product_create_renders_the_workflows_with_the_forge_and_the_schedule(
+    workspace,
+):
+    """product:create had no forge host or schedule in its template context,
+    so a new product got cron "" and an empty SPLENT_FORGE_HOST."""
+    from unittest.mock import patch
+
+    from splent_cli.commands.product.product_create import make_product
+    from tests.conftest import make_spl_working_copy
+
+    make_spl_working_copy(workspace, "demo_spl", "features\n  Root\n")
+    rendered = {}
+
+    def capture(env, template_name, filename, ctx):
+        if "ci_" in template_name:
+            rendered[template_name] = env.get_template(template_name).render(ctx)
+
+    with (
+        patch(
+            "splent_cli.commands.product.product_create.render_and_write_file",
+            side_effect=capture,
+        ),
+        patch("splent_cli.commands.product.product_create.copy_raw_file"),
+        patch("splent_cli.commands.product.product_create.os.chown"),
+    ):
+        result = CliRunner(mix_stderr=False).invoke(
+            make_product, ["newprod", "--spl", "demo_spl"]
+        )
+    assert result.exit_code == 0, result.stderr
+    assert set(rendered) == {VALIDATE, UPGRADE}
+    upgrade = yaml.safe_load(rendered[UPGRADE])
+    triggers = upgrade.get("on", upgrade.get(True))
+    assert triggers["schedule"] == [{"cron": DEFAULT_UPGRADE_SCHEDULE}]
+    validate = yaml.safe_load(rendered[VALIDATE])
+    assert validate["jobs"]["validate"]["env"]["SPLENT_FORGE_HOST"]

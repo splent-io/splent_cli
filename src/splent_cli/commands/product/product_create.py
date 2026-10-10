@@ -13,7 +13,12 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context, spl_store
-from splent_cli.utils.template_drift import is_reserved_repo_name, not_a_product_reason
+from splent_cli.utils.template_drift import (
+    DEFAULT_UPGRADE_SCHEDULE,
+    is_reserved_repo_name,
+    not_a_product_reason,
+)
+from splent_cli.utils.template_drift import _forge_host as _template_forge_host
 
 try:
     from importlib.metadata import version as _pkg_version
@@ -218,6 +223,10 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         # Dropping it here made every product created this way fall back to
         # "<name>.uvl" and 404, with nothing local left that knew the real name.
         "spl_file": pin.file or "",
+        # The forge workflows. The same values product:sync-template --ci
+        # renders, so a new product does not start out drifted.
+        "forge_host": _template_forge_host(),
+        "upgrade_schedule": DEFAULT_UPGRADE_SCHEDULE,
         # Production persistence. These switch on the named-volume mounts in
         # the prod compose template so uploads survive redeploys. Products
         # scaffolded before these variables existed render without them and

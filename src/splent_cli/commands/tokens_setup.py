@@ -43,7 +43,10 @@ def tokens():
         click.echo(f"    1. Go to {forge.host()} → Settings → Applications")
         click.echo("       → Access Tokens")
         click.echo("    2. Generate new token")
-        click.echo("    3. Enable scopes: write:repository and write:organization")
+        click.echo(
+            "    3. Enable scopes: write:repository, write:organization and "
+            "write:package (product images go to the forge registry)"
+        )
         click.echo("    4. Copy the token (shown only once)")
         click.echo()
         click.secho("  Add to your .env:", fg="bright_black")
