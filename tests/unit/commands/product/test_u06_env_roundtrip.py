@@ -37,6 +37,9 @@ TRICKY_VALUES = [
     "C:\\path with space\\",
     "Quiénes somos",
     "x=y#z",
+    "<SET>",
+    "a|b;c&d",
+    "(x)",
 ]
 
 
@@ -66,6 +69,26 @@ def test_dotenv_reads_what_env_line_wrote(tmp_path, value):
     f = tmp_path / ".env"
     f.write_text(env_line("KEY", value), encoding="utf-8")
     assert dotenv_values(f)["KEY"] == value
+
+
+@pytest.mark.parametrize("value", ["<SET>", "a|b", "a;b", "a&b", "(x)", "a b"])
+def test_bash_sources_what_env_line_wrote(tmp_path, value):
+    """product:restart sources the file with bash before starting the app.
+
+    A bare <SET> placeholder is a redirection there, the source fails and the
+    app never starts, with nothing on screen to say why.
+    """
+    import subprocess
+
+    f = tmp_path / ".env"
+    f.write_text(env_line("KEY", value), encoding="utf-8")
+    out = subprocess.run(
+        ["bash", "-c", f'set -a && . "{f}" && set +a && printf %s "$KEY"'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout == value
 
 
 def test_parse_env_value_strips_one_layer_of_quotes():

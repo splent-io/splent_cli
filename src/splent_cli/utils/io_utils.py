@@ -248,6 +248,11 @@ def give_tree_to_its_owner(
                 pass
 
 
+# Characters a shell sourcing a .env reads as syntax rather than as part of a
+# bare value. Double quotes make every one of them literal.
+_SHELL_SYNTAX = frozenset("<>|&;()")
+
+
 def env_line(key: str, value: str) -> str:
     """One ``KEY=value`` line for a generated .env file.
 
@@ -258,12 +263,17 @@ def env_line(key: str, value: str) -> str:
     files do not churn. A value that starts or ends with a quote is quoted
     too, or a reader would take its own quotes for the file's.
 
+    So is a value with a character the shell reads as syntax. ``product:restart``
+    sources the file with bash, and a bare ``AUTODEPLOY_SECRET=<SET>`` is a
+    redirection there: the source fails, and the app never starts.
+
     Inside the quotes backslashes are escaped before double quotes, so
     :func:`parse_env_value` (and dotenv) give back exactly ``value``.
     """
     if (
         any(c.isspace() for c in value)
         or "#" in value
+        or any(c in _SHELL_SYNTAX for c in value)
         or value[:1] in ("'", '"')
         or value[-1:] in ("'", '"')
     ):
