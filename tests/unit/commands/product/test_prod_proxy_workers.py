@@ -129,19 +129,20 @@ class TestSyncKeepsWhatTheOperatorSet:
     def test_an_uncommented_gunicorn_workers_survives_the_next_deploy(self):
         template = {"SECRET_KEY": "<SET>"}
         existing = {"SECRET_KEY": "abc", "GUNICORN_WORKERS": "3"}
-        env, _, _ = sync_with_template(template, set(), existing)
+        env = sync_with_template(template, set(), existing).env
         assert env["GUNICORN_WORKERS"] == "3"
 
     def test_a_key_dropped_from_the_template_still_goes(self):
-        env, _, _ = sync_with_template({"A": "1"}, set(), {"A": "1", "OLD_KEY": "x"})
-        assert "OLD_KEY" not in env
+        sync = sync_with_template({"A": "1"}, set(), {"A": "1", "OLD_KEY": "x"})
+        assert "OLD_KEY" not in sync.env
+        assert sync.dropped == ["OLD_KEY"]
 
     def test_trusted_proxies_the_operator_changed_is_kept(self):
-        env, _, _ = sync_with_template(
+        env = sync_with_template(
             {"SPLENT_TRUSTED_PROXIES": "1"},
             {"SPLENT_TRUSTED_PROXIES"},
             {"SPLENT_TRUSTED_PROXIES": "2"},
-        )
+        ).env
         assert env["SPLENT_TRUSTED_PROXIES"] == "2"
 
 

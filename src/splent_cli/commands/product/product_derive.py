@@ -183,8 +183,9 @@ def product_derive(mode):
 
     \b
     --prod runs (after pre-flight):
-      1. product:build    merge env + compose + build Docker image
-      2. product:deploy   start production containers
+      1. product:resolve  clone the pinned releases and link them
+      2. product:build    merge env + compose + build Docker image
+      3. product:deploy   start production containers
 
     \b
     The pipeline stops at the first step that fails.
@@ -354,6 +355,13 @@ def product_derive(mode):
         step(product_port, env_flag="dev")
 
     elif mode == "prod":
+        # The build reads the pinned releases from the cache and refuses
+        # without them, so resolve them first, as the dev path does.
+        click.echo(
+            click.style("  sync     ", dim=True) + "resolving the pinned features..."
+        )
+        step(product_sync, force=False, mode="prod", strict=True)
+
         click.echo("  build    merging env + compose + Docker image")
         step(product_build, no_image=False, skip_preflight=True)
 

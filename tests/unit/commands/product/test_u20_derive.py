@@ -173,8 +173,12 @@ class TestPipeline:
         result = runner.invoke(pd.product_derive, ["--prod"])
 
         assert result.exit_code == 0, result.output
-        assert rec.names() == ["build", "deploy"]
-        assert rec.calls[0][1]["skip_preflight"] is True
+        assert rec.names() == ["resolve", "build", "deploy"]
+        # The build reads the pinned releases, so they are resolved first,
+        # and only the production list.
+        assert rec.calls[0][1]["mode"] == "prod"
+        assert rec.calls[0][1]["strict"] is True
+        assert rec.calls[1][1]["skip_preflight"] is True
 
     def test_derive_stops_when_resolve_fails(self, ws, rec, runner, monkeypatch):
         _no_docker(monkeypatch)
@@ -205,7 +209,7 @@ class TestPipeline:
         result = runner.invoke(pd.product_derive, ["--prod"])
 
         assert result.exit_code == 1
-        assert rec.names() == ["build"]
+        assert rec.names() == ["resolve", "build"]
         assert "derived successfully" not in result.output
 
 

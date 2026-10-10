@@ -20,6 +20,7 @@ from splent_framework.managers.feature_manager import (
 from splent_framework.managers.feature_loader import FeatureEntryParser
 
 from splent_cli.commands.product.product_build import product_build
+from tests.conftest import link_pinned_feature
 
 APP = "test_app"
 
@@ -31,6 +32,7 @@ def _cached_feature(ws, name, version, body=""):
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "{version.lstrip("v")}"\n' + body
     )
+    link_pinned_feature(ws, APP, f"{name}@{version}")
     return root
 
 
@@ -160,6 +162,8 @@ def test_feature_without_pyproject_is_left_out_with_a_warning(product_workspace)
     warning; leaving it out keeps that warning honest."""
     ws = product_workspace
     _cached_feature(ws, "splent_feature_auth", "v1.2.0", BASE_BODY)
+    # Resolved, so the build accepts it, but the release has no pyproject.
+    link_pinned_feature(ws, APP, "splent_feature_gone@v1.0.0")
     _product(
         ws,
         [

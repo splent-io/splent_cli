@@ -18,6 +18,11 @@
 *.sql.gz
 *.tar.gz
 *.log
+# Logs and backup copies anywhere in the context: a build.log or a
+# pyproject.toml.bak next to the product would otherwise ship in the image.
+**/*.log
+**/*.bak
+**/*.bak.*
 # Runtime data that lives on volumes, never in an image.
 */archive
 */protected_uploads

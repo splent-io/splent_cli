@@ -158,6 +158,12 @@ class TestTheProdDockerignoreTemplate:
             "probe_app/migration/wp.xml",
             ".splent_cache/features/x/pyproject.toml",
             "dump.sql",
+            # Logs and backups left next to the product, and the template
+            # product:deploy records beside .env.deploy.
+            "probe_app/build.log",
+            "probe_app/pyproject.toml.bak",
+            "probe_app/pyproject.toml.bak.2026-10-09",
+            "probe_app/docker/.env.deploy.base",
         ],
     )
     def test_secrets_and_bulk_stay_out_of_the_context(self, rendered, path):

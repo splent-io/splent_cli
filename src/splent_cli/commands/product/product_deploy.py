@@ -1,15 +1,17 @@
 import os
 import re
 import subprocess
+from dataclasses import dataclass, field
 
 import click
 
-from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.io_utils import atomic_write, env_line
 import yaml
 from splent_cli.services import compose, context
 from splent_cli.commands.product.product_build import (
     OPTIONAL_DEPLOY_KEYS,
     host_docker_dir_env,
+    is_user_tunable_marker,
     load_env_file_with_markers,
     render_deploy_env,
 )
@@ -45,60 +47,205 @@ def suggest_value(key: str, product: str) -> str | None:
 ENV_DEPLOY_MODE = 0o600
 
 
+#: The template product:deploy merged into .env.deploy last time, kept next to
+#: it. Comparing against it is how a deploy tells a value the operator edited
+#: from one the template changed: without it, both look like "the file differs
+#: from the template". Ignored by git and by the image like every .env.*.
+ENV_DEPLOY_BASE_SUFFIX = ".base"
+
+#: Keys the CLI derives for the product and the operator has no reason to edit.
+#: Without a recorded base they still follow the template, so an upgrade that
+#: renames one (the database host, the network) reaches deployments made
+#: before the base existed.
+_DERIVED_KEYS = frozenset({"SPLENT_ENV", "SPLENT_NETWORK"})
+
+
+@dataclass
+class TemplateSync:
+    """What merging the template into an operator's env file did."""
+
+    env: dict
+    #: Keys the template changed and the operator had left alone.
+    updated: list = field(default_factory=list)
+    #: Keys the operator set that the template now sets differently.
+    kept: list = field(default_factory=list)
+    #: Keys the operator file had and the template no longer names.
+    dropped: list = field(default_factory=list)
+    #: User-tunable keys the operator deleted, which stay deleted.
+    deleted_tunables: set = field(default_factory=set)
+
+
+def derived_keys(product: str) -> frozenset:
+    """The keys the CLI writes into every product's production template.
+
+    Read from the CLI's own template rather than listed here, so a key the
+    template gains is covered too. Secrets (<SET>) and user-tunable keys are
+    the operator's and are left out.
+    """
+    from splent_cli.utils.template_drift import product_ctx, render_template
+
+    keys = set(_DERIVED_KEYS)
+    text = render_template("product/product_.env.prod.example.j2", product_ctx(product))
+    tunable_next = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if is_user_tunable_marker(stripped):
+            tunable_next = True
+            continue
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.partition("=")
+        if not tunable_next and value.strip() != "<SET>":
+            keys.add(key.strip())
+        tunable_next = False
+    return frozenset(keys)
+
+
+def base_path(env_path: str) -> str:
+    """Where the template behind ``env_path`` is recorded."""
+    return env_path + ENV_DEPLOY_BASE_SUFFIX
+
+
+def read_base(env_path: str) -> dict | None:
+    """The template last merged into ``env_path``, or None if never recorded."""
+    path = base_path(env_path)
+    if not os.path.isfile(path):
+        return None
+    values, _ = load_env_file_with_markers(path)
+    return values
+
+
+def write_base(env_path: str, template_vars: dict) -> None:
+    """Record the template just merged into ``env_path`` for the next merge."""
+    atomic_write(
+        base_path(env_path),
+        "".join(env_line(k, v) for k, v in template_vars.items()),
+        dir_owner=True,
+        mode=ENV_DEPLOY_MODE,
+        force_mode=True,
+    )
+
+
 def sync_with_template(
-    example_vars: dict, tunable_keys: set, existing_vars: dict
-) -> tuple[dict, list, set]:
+    example_vars: dict,
+    tunable_keys: set,
+    existing_vars: dict,
+    base_vars: dict | None = None,
+    derived: frozenset = frozenset(),
+) -> TemplateSync:
     """Bring an operator's env file up to date with its template.
 
-    The template is the source of truth for every infrastructure variable.
-    Two kinds of value belong to the operator instead and are never
-    overwritten:
-      * secrets and other keys the template ships as <SET>, once filled in;
-      * keys the template marks with a "# user-tunable" comment, such as the
-        interface a port binds to. A marked key the operator deleted stays
-        deleted, so removing it to fall back to the compose default works.
+    A three-way merge. ``base_vars`` is the template as it was when the file
+    was last merged, so for every key that differs from the template now:
 
-    Returns ``(env_vars, updated_keys, deleted_tunables)``. product:deploy and
-    product:env --merge --prod both write .env.deploy through this, so one
-    cannot undo what the other kept.
+      * the operator's value equals the old template: the operator never
+        touched it, the template moved, and the new template value is taken;
+      * otherwise the operator changed it and their value is kept.
+
+    Before this the template won every disagreement except secrets and
+    user-tunable keys, so a setting the operator turned on (publishing in the
+    marketplace, an API key the template ships empty) was silently undone on
+    every deploy.
+
+    With no recorded base (a file merged by an older CLI) nothing tells the
+    two apart, so the operator's value is kept and reported, except for the
+    ``derived`` keys the CLI computes for the product, which follow the
+    template as they always did.
+
+    Secrets the template ships as <SET> and user-tunable keys are the
+    operator's in every case, and a tunable the operator deleted stays
+    deleted. Keys the template no longer names are dropped and reported.
+
+    product:deploy and product:env --merge --prod both write .env.deploy
+    through this, so one cannot undo what the other kept.
     """
+    result = TemplateSync(env={})
     # Keys the operator removed on purpose. Only meaningful for tunables: a
-    # template-owned key that went missing is still restored below.
-    deleted_tunables = {
+    # template-owned key that went missing is restored below.
+    result.deleted_tunables = {
         k for k in tunable_keys if k in example_vars and k not in existing_vars
     }
 
-    env_vars = {}
-    updated = []
     for k, v in example_vars.items():
-        if k in deleted_tunables:
+        if k in result.deleted_tunables:
             # The operator deleted this tunable. Leave it out and let the
             # compose default apply.
             continue
-        elif k in tunable_keys and k in existing_vars:
-            # Operator-owned value — keep it exactly as they wrote it.
-            env_vars[k] = existing_vars[k]
-        elif (
-            v.strip() == "<SET>"
-            and k in existing_vars
-            and existing_vars[k].strip() != "<SET>"
-        ):
-            # User already configured this — keep their value
-            env_vars[k] = existing_vars[k]
-        elif k in existing_vars and existing_vars[k] != v:
-            # Infrastructure value changed in template — update it
-            env_vars[k] = v
-            updated.append(k)
+        if k not in existing_vars or existing_vars[k] == v:
+            result.env[k] = v
+            continue
+        mine = existing_vars[k]
+        if k in tunable_keys:
+            # Operator-owned value, kept exactly as they wrote it.
+            result.env[k] = mine
+        elif v.strip() == "<SET>":
+            # A secret, filled in unless the file still says <SET>.
+            result.env[k] = v if mine.strip() == "<SET>" else mine
+        elif base_vars is not None and k in base_vars:
+            if mine == base_vars[k]:
+                result.env[k] = v
+                result.updated.append(k)
+            else:
+                result.env[k] = mine
+                if base_vars[k] != v:
+                    result.kept.append(k)
+        elif k in derived:
+            result.env[k] = v
+            result.updated.append(k)
         else:
-            env_vars[k] = v
+            result.env[k] = mine
+            result.kept.append(k)
+
     # Optional operator settings (GUNICORN_WORKERS and the like) are not
     # live lines in any template, so the loop above never sees them. One the
     # operator set is theirs and stays, or uncommenting it in .env.deploy
     # would last until the next deploy.
     for k in sorted(OPTIONAL_DEPLOY_KEYS):
-        if k in existing_vars and k not in env_vars and k not in deleted_tunables:
-            env_vars[k] = existing_vars[k]
-    return env_vars, updated, deleted_tunables
+        if (
+            k in existing_vars
+            and k not in result.env
+            and k not in result.deleted_tunables
+        ):
+            result.env[k] = existing_vars[k]
+
+    result.dropped = [
+        k
+        for k in existing_vars
+        if k not in result.env and k not in result.deleted_tunables
+    ]
+    return result
+
+
+def report_sync(sync: TemplateSync, env_file: str) -> None:
+    """Say what merging the template changed, by key name only.
+
+    Values stay out of the output: half of them are passwords and keys.
+    """
+
+    def say(text: str) -> None:
+        click.echo(click.style("  env      ", dim=True) + text)
+
+    if sync.updated:
+        say(
+            f"updated {len(sync.updated)} variable(s) from the template: "
+            + ", ".join(sync.updated)
+        )
+    if sync.kept:
+        say(
+            f"kept your value for {len(sync.kept)} variable(s) the template sets "
+            f"differently: " + ", ".join(sync.kept)
+        )
+        say(f"  delete a line from {env_file} to take the template's value")
+    if sync.dropped:
+        say(
+            f"dropped {len(sync.dropped)} variable(s) the template no longer "
+            f"has: " + ", ".join(sync.dropped)
+        )
+    if sync.deleted_tunables:
+        say(
+            f"keeping {len(sync.deleted_tunables)} removed variable(s) out: "
+            + ", ".join(sorted(sync.deleted_tunables))
+        )
 
 
 # Env vars whose value is a directory the running app writes to. Their contents
@@ -266,22 +413,15 @@ def product_deploy(down, ci):
     # ---------------------------------------------------------
     existing_vars, _ = load_env_file_with_markers(env_path)
     example_vars, tunable_keys = load_env_file_with_markers(env_example_path)
-    env_vars, updated, deleted_tunables = sync_with_template(
-        example_vars, tunable_keys, existing_vars
+    sync = sync_with_template(
+        example_vars,
+        tunable_keys,
+        existing_vars,
+        base_vars=read_base(env_path),
+        derived=derived_keys(product),
     )
-
-    if updated:
-        click.echo(
-            click.style("  env      ", dim=True)
-            + f"updated {len(updated)} variable(s) from template"
-        )
-
-    if deleted_tunables:
-        click.echo(
-            click.style("  env      ", dim=True)
-            + f"keeping {len(deleted_tunables)} removed variable(s) out: "
-            + ", ".join(sorted(deleted_tunables))
-        )
+    env_vars = sync.env
+    report_sync(sync, "docker/.env.deploy")
 
     # ---------------------------------------------------------
     # Ask interactively for missing (<SET>) values
@@ -345,6 +485,7 @@ def product_deploy(down, ci):
         mode=ENV_DEPLOY_MODE,
         force_mode=True,
     )
+    write_base(env_path, example_vars)
 
     # ---------------------------------------------------------
     # Say when the app will not believe its proxy

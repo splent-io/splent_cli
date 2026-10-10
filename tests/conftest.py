@@ -12,6 +12,7 @@ The key trick: set WORKING_DIR to str(tmp_path) and the context.workspace() serv
 picks it up automatically. No Docker, no real filesystem, no env vars leak between tests.
 """
 
+import os
 import pytest
 from click.testing import CliRunner
 from pathlib import Path
@@ -84,6 +85,25 @@ def make_env_file(workspace_path: Path, content: str) -> Path:
     env_file = workspace_path / ".env"
     env_file.write_text(content)
     return env_file
+
+
+def link_pinned_feature(
+    workspace_path: Path, product: str, name_ver: str, namespace: str = "splent_io"
+) -> Path:
+    """Link a cached release into the product as product:resolve does.
+
+    <product>/features/<namespace>/<name>@<version> pointing, relatively, at
+    .splent_cache/features/<namespace>/<name>@<version>. product:build refuses
+    a pinned feature without both.
+    """
+    target = workspace_path / ".splent_cache" / "features" / namespace / name_ver
+    target.mkdir(parents=True, exist_ok=True)
+    link_dir = workspace_path / product / "features" / namespace
+    link_dir.mkdir(parents=True, exist_ok=True)
+    link = link_dir / name_ver
+    if not link.is_symlink():
+        os.symlink(os.path.relpath(target, link_dir), link)
+    return link
 
 
 def make_cache_entry(

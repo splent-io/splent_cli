@@ -378,16 +378,29 @@ def product_env(generate, merge, env_name, process_all):
         if env_name == "prod":
             # .env.deploy is the operator's file: it holds the passwords and
             # the SECRET_KEY the running database was created with. The same
-            # rule product:deploy uses keeps every <SET> the operator filled
-            # in and every user-tunable value; the rest follows the template.
+            # three-way merge product:deploy uses keeps every value the
+            # operator set and takes every one the template changed.
             from splent_cli.commands.product.product_deploy import (
                 ENV_DEPLOY_MODE,
+                derived_keys,
+                read_base,
+                report_sync,
                 sync_with_template,
+                write_base,
             )
 
+            template = dict(merged)
             if os.path.isfile(target_env):
                 existing, _ = load_env_file_with_markers(target_env)
-                merged, _, _ = sync_with_template(merged, tunable_keys, existing)
+                sync = sync_with_template(
+                    template,
+                    tunable_keys,
+                    existing,
+                    base_vars=read_base(target_env),
+                    derived=derived_keys(product),
+                )
+                merged = sync.env
+                report_sync(sync, os.path.relpath(target_env, product_path))
                 backup_file(target_env, mode=ENV_DEPLOY_MODE)
             atomic_write(
                 target_env,
@@ -396,6 +409,7 @@ def product_env(generate, merge, env_name, process_all):
                 mode=ENV_DEPLOY_MODE,
                 force_mode=True,
             )
+            write_base(target_env, template)
         else:
             atomic_write(
                 target_env,

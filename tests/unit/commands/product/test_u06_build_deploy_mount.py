@@ -18,6 +18,8 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from tests.conftest import link_pinned_feature
+
 from splent_cli.commands.product.product_build import product_build
 
 APP = "test_app"
@@ -108,6 +110,7 @@ def _nginx_feature(ws, template_body, with_build=False):
     )
     if with_build:
         (docker / "Dockerfile").write_text("FROM nginx\n")
+    link_pinned_feature(ws, APP, "splent_feature_nginx@v1.0.0")
     return docker
 
 

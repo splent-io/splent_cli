@@ -937,6 +937,37 @@ def _collect_feature_assets(workspace, declared_features, docker_path, env="prod
     return copied
 
 
+def unresolved_pins(
+    workspace: str, product: str, features: Sequence[str]
+) -> list[tuple[str, str]]:
+    """Pinned features this workspace has not resolved, each with the reason.
+
+    product:build reads every feature's env file and [tool.splent.config]
+    from the release the product pins, and copies the product's features/
+    links into the image. Both are product:resolve's work. Without it the
+    build used to carry on with whatever copy of the feature sat at the
+    workspace root, usually an old one: the .env.deploy.example lost every
+    setting the old copy did not declare, product:deploy then dropped them
+    from .env.deploy, and the image shipped links naming the old versions.
+    Editable features (no version) are not pinned and are not checked.
+    """
+    problems = []
+    for feat in features:
+        clean = compose.normalize_feature_ref(feat)
+        org_safe, _, name_ver = clean.partition("/")
+        if "@" not in name_ver:
+            continue
+        cached = os.path.join(
+            workspace, ".splent_cache", "features", org_safe, name_ver
+        )
+        linked = os.path.join(workspace, product, "features", org_safe, name_ver)
+        if not os.path.isdir(cached):
+            problems.append((name_ver, "not in .splent_cache"))
+        elif not os.path.isdir(linked):
+            problems.append((name_ver, f"not linked in {product}/features/"))
+    return problems
+
+
 @click.command(
     "product:build",
     short_help="Build deployment artifacts: env, compose, and Docker image.",
@@ -960,6 +991,27 @@ def product_build(no_image, skip_preflight):
         raise SystemExit(1)
 
     click.echo(f"🏗️  Building deployment artifacts for product: {product}\n")
+
+    # Read declared features from pyproject.toml (not glob)
+    pydata = load_toml(pyproject_path, what="pyproject.toml")
+    declared_features = read_features_from_data(pydata, "prod")
+
+    # ---------------------------------------------------------
+    # The releases the product pins, on disk
+    # ---------------------------------------------------------
+    unresolved = unresolved_pins(workspace, product, declared_features)
+    if unresolved:
+        click.secho(
+            "  The build reads the releases pyproject.toml pins, and these are "
+            "not resolved in this workspace.",
+            fg="red",
+        )
+        width = max(len(name) for name, _ in unresolved)
+        for name, why in unresolved:
+            click.echo(f"    {name.ljust(width)}  {why}")
+        click.echo()
+        click.echo("  Run splent product:resolve and build again.")
+        raise SystemExit(1)
 
     # ---------------------------------------------------------
     # Pre-flight checks (UVL + feature contracts)
@@ -986,10 +1038,6 @@ def product_build(no_image, skip_preflight):
     # and the deploy template came out with it empty, which would have created
     # unnamed courses with no categories in production.
     product_env, tunable_keys = load_env_file_with_markers(product_env_file)
-
-    # Read declared features from pyproject.toml (not glob)
-    pydata = load_toml(pyproject_path, what="pyproject.toml")
-    declared_features = read_features_from_data(pydata, "prod")
 
     # Unversioned features, and what actually happens to them.
     #

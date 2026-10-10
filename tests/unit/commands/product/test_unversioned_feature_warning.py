@@ -23,6 +23,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.product.product_build import product_build
+from tests.conftest import link_pinned_feature
 from splent_cli.commands.feature.feature_pip_install import (
     _uninstalled_env_features,
 )
@@ -98,6 +99,9 @@ class TestTheWarningDescribesTheCode:
             '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
             "[tool.splent]\n"
             'features = ["splent-io/splent_feature_notes@v1.0.0"]\n'
+        )
+        link_pinned_feature(
+            product_workspace, "test_app", "splent_feature_notes@v1.0.0"
         )
 
         result = runner.invoke(product_build, ["--skip-preflight"])

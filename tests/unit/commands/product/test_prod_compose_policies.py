@@ -21,6 +21,8 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from tests.conftest import link_pinned_feature
+
 from splent_cli.commands.product.product_build import (
     DB_HEALTHCHECK,
     RESTART_POLICY,
@@ -240,6 +242,7 @@ def _redis_feature(ws):
         f'[project]\nname = "{APP}"\nversion = "1.0.0"\n\n'
         '[tool.splent]\nfeatures = ["splent-io/splent_feature_redis@v1.0.0"]\n'
     )
+    link_pinned_feature(ws, APP, "splent_feature_redis@v1.0.0")
 
 
 def test_product_build_gives_an_existing_product_the_policies(product_workspace):
