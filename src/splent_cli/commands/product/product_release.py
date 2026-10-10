@@ -2,8 +2,11 @@
 product:release, a product release: version bump, tag, forge, PyPI and the image.
 """
 
+import contextlib
+import json
 import os
 import subprocess
+import tempfile
 
 import click
 from splent_cli.commands.product.product_build import (
@@ -63,7 +66,32 @@ def release_targets(product: str, version: str, product_path: str, org: str):
     return image_registry.image_targets(product, version, org, registries, mirrors)
 
 
-def _login(target) -> bool:
+#: Docker Hub answers to these names in a client's configuration.
+_DOCKER_HUB_HOSTS = ("index.docker.io", "registry-1.docker.io", "docker.io")
+
+
+@contextlib.contextmanager
+def registry_session(hosts=()):
+    """A docker client configuration of its own for one release's logins and pushes.
+
+    The host's configuration may hand credentials to a helper, the macOS
+    keychain under Docker Desktop, and that helper refuses to store a login
+    for a host the keychain already holds a git password for ("The specified
+    item already exists in the keychain"), which stopped the marketplace's
+    first release. A configuration of its own also keeps the release tokens
+    off the machine: it is deleted when the release is done.
+    """
+    # An empty credsStore is not enough: the docker client then detects the
+    # platform's helper again. An empty helper per host is what makes it keep
+    # the login in this file.
+    helpers = {host: "" for host in (*hosts, *_DOCKER_HUB_HOSTS) if host}
+    with tempfile.TemporaryDirectory(prefix="splent-docker-") as config_dir:
+        with open(os.path.join(config_dir, "config.json"), "w") as handle:
+            json.dump({"auths": {}, "credHelpers": helpers}, handle)
+        yield {**os.environ, "DOCKER_CONFIG": config_dir}
+
+
+def _login(target, env=None) -> bool:
     user, secret = target.credentials()
     if not user or not secret:
         return False
@@ -71,7 +99,7 @@ def _login(target) -> bool:
     if target.host:
         command.insert(2, target.host)
     try:
-        run(command, input=secret, capture=True)
+        run(command, input=secret, capture=True, env=env)
     except subprocess.CalledProcessError:
         return False
     return True
@@ -105,51 +133,52 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
         )
         raise SystemExit(1)
 
-    usable = []
-    for target in targets:
-        click.echo(f"  docker   logging into {target.label}...")
-        if _login(target):
-            usable.append(target)
-            continue
-        if target.mirror:
-            click.secho(
-                f"  docker   the {target.label} mirror is left out, its login failed "
-                f"or {' / '.join(target.credential_names())} are not set",
-                fg="yellow",
-            )
-            continue
-        user_env, secret_env = target.credential_names()
-        click.secho(
-            f"  error: could not log into {target.label}. Check {user_env} and "
-            f"{secret_env}.",
-            fg="red",
-        )
-        raise SystemExit(1)
-
-    refs = [ref for target in usable for ref in target.refs]
-    click.echo("  docker   building image...")
-    try:
-        build_production_image(product, str(context.workspace()), docker_dir, refs)
-    except subprocess.CalledProcessError:
-        click.secho("  error: Docker image build failed.", fg="red")
-        raise SystemExit(1)
-
-    for target in usable:
-        click.echo(f"  docker   pushing to {target.label}...")
-        try:
-            for ref in target.refs:
-                run(["docker", "push", ref])
-        except subprocess.CalledProcessError:
+    with registry_session([t.host for t in targets]) as docker_env:
+        usable = []
+        for target in targets:
+            click.echo(f"  docker   logging into {target.label}...")
+            if _login(target, docker_env):
+                usable.append(target)
+                continue
             if target.mirror:
                 click.secho(
-                    f"  docker   the push to the {target.label} mirror failed and is "
-                    "left out",
+                    f"  docker   the {target.label} mirror is left out, its login "
+                    f"failed or {' / '.join(target.credential_names())} are not set",
                     fg="yellow",
                 )
                 continue
-            click.secho(f"  error: the push to {target.label} failed.", fg="red")
+            user_env, secret_env = target.credential_names()
+            click.secho(
+                f"  error: could not log into {target.label}. Check {user_env} and "
+                f"{secret_env}.",
+                fg="red",
+            )
             raise SystemExit(1)
-        click.echo(f"  docker   {', '.join(target.refs)}")
+
+        refs = [ref for target in usable for ref in target.refs]
+        click.echo("  docker   building image...")
+        try:
+            build_production_image(product, str(context.workspace()), docker_dir, refs)
+        except subprocess.CalledProcessError:
+            click.secho("  error: Docker image build failed.", fg="red")
+            raise SystemExit(1)
+
+        for target in usable:
+            click.echo(f"  docker   pushing to {target.label}...")
+            try:
+                for ref in target.refs:
+                    run(["docker", "push", ref], env=docker_env)
+            except subprocess.CalledProcessError:
+                if target.mirror:
+                    click.secho(
+                        f"  docker   the push to the {target.label} mirror failed "
+                        "and is left out",
+                        fg="yellow",
+                    )
+                    continue
+                click.secho(f"  error: the push to {target.label} failed.", fg="red")
+                raise SystemExit(1)
+            click.echo(f"  docker   {', '.join(target.refs)}")
 
     click.echo("  docker   push complete")
 

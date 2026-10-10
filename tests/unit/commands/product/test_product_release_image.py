@@ -199,3 +199,29 @@ class TestDeclaredRegistries:
             image_registry.channel_image("my_app", "Splent-IO")
             == "git.splent.io/splent-io/my_app:stable"
         )
+
+
+class TestRegistrySession:
+    """Logins and pushes use a docker configuration of their own.
+
+    The macOS keychain refused to store the forge login next to the git
+    password it already held for the same host, and an empty credsStore is
+    not enough because the client detects the platform helper again.
+    """
+
+    def test_every_release_host_bypasses_the_credential_helpers(self):
+        import json
+        import os
+
+        with product_release.registry_session(["git.splent.io"]) as env:
+            config_dir = env["DOCKER_CONFIG"]
+            config = json.load(open(os.path.join(config_dir, "config.json")))
+            assert config["credHelpers"]["git.splent.io"] == ""
+            assert config["credHelpers"]["index.docker.io"] == ""
+        assert not os.path.exists(config_dir), "the release tokens do not stay behind"
+
+    def test_login_and_push_run_with_it(self, product_ws):
+        run, _ = _release(product_ws, _targets())
+        docker_calls = [c for c in run.call_args_list if c.args[0][0] == "docker"]
+        assert docker_calls
+        assert all("DOCKER_CONFIG" in (c.kwargs.get("env") or {}) for c in docker_calls)
