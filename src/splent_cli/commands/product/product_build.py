@@ -1164,13 +1164,36 @@ class DeployArtifacts:
     paths: list = field(default_factory=list)
 
 
-def _published_image(product: str, product_path: str) -> str | None:
+def _has_releases(product_path: str) -> bool:
+    """Whether the product has been released: a v* tag in its repository."""
+    try:
+        tags = subprocess.run(
+            ["git", "tag", "--list", "v*"],
+            capture_output=True,
+            text=True,
+            cwd=product_path,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return tags.returncode == 0 and bool(tags.stdout.strip())
+
+
+def _published_image(
+    product: str, product_path: str, released: bool | None = None
+) -> str | None:
     """The image a release of this product publishes on the stable channel.
 
-    None for a product no release can publish yet: one whose repository has
-    no remote to name the organisation the registry files it under.
+    None for a product that has none to run: one never released (the bundle
+    then builds the image from the repository, so a first deploy works before
+    any release), or one whose repository has no remote to name the
+    organisation the registry files it under. ``released`` overrides the
+    first check, for the release that is about to publish the first image.
     """
     from splent_cli.services import image_registry, release
+
+    if not (_has_releases(product_path) if released is None else released):
+        return None
 
     try:
         repo = release.get_repo_from_path(product_path)
@@ -1220,7 +1243,11 @@ def _remove_legacy_bundle(docker_path: str) -> list[str]:
 
 
 def write_deploy_artifacts(
-    workspace: str, product: str, declared_features: Sequence[str]
+    workspace: str,
+    product: str,
+    declared_features: Sequence[str],
+    *,
+    publishes_image: bool | None = None,
 ) -> DeployArtifacts:
     """Write everything a host and an image build need, from the pinned releases.
 
@@ -1233,7 +1260,9 @@ def write_deploy_artifacts(
 
     All of them are versioned with the product. product:build and
     product:release both go through here, so a release commits exactly what
-    its image was built from.
+    its image was built from. ``publishes_image`` says whether the product's
+    releases publish an image the bundle can run; left out, it is read from
+    whether the product has been released.
     """
     product_path = os.path.join(workspace, product)
     docker_path = os.path.join(product_path, "docker")
@@ -1336,7 +1365,7 @@ def write_deploy_artifacts(
             env_result[key] = ""
             required.append(key)
 
-    published_image = _published_image(product, product_path)
+    published_image = _published_image(product, product_path, publishes_image)
     image = published_image or f"{product}:{version}"
     if published_image:
         # Live, not commented: the web service and the autodeploy agent both

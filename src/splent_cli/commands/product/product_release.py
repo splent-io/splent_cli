@@ -200,7 +200,9 @@ def _guard_deployable(workspace: str, product: str, product_path: str) -> None:
         raise SystemExit(1)
 
 
-def write_release_artifacts(workspace: str, product: str, product_path: str) -> None:
+def write_release_artifacts(
+    workspace: str, product: str, product_path: str, publishes_image: bool = True
+) -> None:
     """Rewrite the deploy bundle and the pins for the version being released,
     and stage them, so the release commit carries them."""
     from splent_cli.utils.feature_utils import read_features_from_data
@@ -208,7 +210,11 @@ def write_release_artifacts(workspace: str, product: str, product_path: str) -> 
 
     data = load_toml(os.path.join(product_path, "pyproject.toml"))
     bundle = write_deploy_artifacts(
-        workspace, product, read_features_from_data(data, "prod")
+        workspace,
+        product,
+        read_features_from_data(data, "prod"),
+        # The release about to publish the first image has no tag yet.
+        publishes_image=publishes_image,
     )
     subprocess.run(
         ["git", "add", "--", *bundle.paths],
@@ -447,7 +453,10 @@ def product_release(
         if release_gate.DOCKER in channels
         else None,
         pre_commit_hook=lambda _path, _ver: write_release_artifacts(
-            str(context.workspace()), product, product_path
+            str(context.workspace()),
+            product,
+            product_path,
+            publishes_image=release_gate.DOCKER in channels,
         ),
         post_pypi_hook=_docker_hook,
         wait=wait,

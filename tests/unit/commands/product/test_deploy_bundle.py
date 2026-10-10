@@ -442,3 +442,41 @@ class TestReleaseGuard:
         (tmp_path / APP / ".gitignore").write_text("docker/spl/\n")
         with pytest.raises(SystemExit):
             guard()
+
+
+class TestWhichImageTheBundleRuns:
+    """A product runs the published image only once a release published one."""
+
+    def _repo(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        product = tmp_path / APP
+        product.mkdir()
+        (product / "pyproject.toml").write_text(f'[project]\nname = "{APP}"\n')
+        git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(["git", "init", "-q"], cwd=product, check=True)
+        subprocess.run(
+            ["git", "remote", "add", "origin", f"git@git.example.org:org/{APP}.git"],
+            cwd=product,
+            check=True,
+        )
+        subprocess.run(
+            [*git, "commit", "-q", "--allow-empty", "-m", "x"], cwd=product, check=True
+        )
+        return product
+
+    def test_never_released_builds_from_the_repository(self, tmp_path, monkeypatch):
+        product = self._repo(tmp_path, monkeypatch)
+        assert build_module._published_image(APP, str(product)) is None
+
+    def test_released_runs_the_stable_channel(self, tmp_path, monkeypatch):
+        product = self._repo(tmp_path, monkeypatch)
+        subprocess.run(["git", "tag", "v0.1.0"], cwd=product, check=True)
+        assert build_module._published_image(APP, str(product)) == (
+            f"git.example.org/org/{APP}:stable"
+        )
+
+    def test_the_first_release_says_so_itself(self, tmp_path, monkeypatch):
+        product = self._repo(tmp_path, monkeypatch)
+        assert build_module._published_image(APP, str(product), released=True) == (
+            f"git.example.org/org/{APP}:stable"
+        )
