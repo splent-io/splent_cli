@@ -368,11 +368,18 @@ def product_env(generate, merge, env_name, process_all):
         # second product of the same line came up.
         merged["SPLENT_NETWORK"] = compose.network_name(product)
 
-        # Replace __PRODUCT__ placeholder with the actual product name
+        # Replace __PRODUCT__ placeholder with the actual product name.
+        # product_build imports this module, so the helper is imported here.
+        from splent_cli.commands.product.product_build import (
+            resolve_product_placeholders,
+        )
+
         product_replaced = []
         for k, v in merged.items():
             if "__PRODUCT__" in v:
-                merged[k] = v.replace("__PRODUCT__", product)
+                merged[k] = resolve_product_placeholders(
+                    v, product, prod=env_name == "prod"
+                )
                 product_replaced.append(k)
 
         if env_name == "prod":

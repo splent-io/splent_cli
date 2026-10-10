@@ -561,6 +561,24 @@ def _apply_restart_policy(svc_def: dict) -> None:
     svc_def["restart"] = RESTART_POLICY
 
 
+def resolve_product_placeholders(value: str, product: str, *, prod: bool) -> str:
+    """Resolve ``__PRODUCT__`` in a feature's value for this product.
+
+    ``__PRODUCT___web`` is the product's web container, which is
+    ``<product>_web`` in development and ``<product>_web_deploy`` in
+    production (the prod compose template names it). Every other
+    ``__PRODUCT__`` is the product name. product:build and
+    product:env --merge --prod both write .env.deploy, so both go through
+    this: the merge used to replace the plain name only and point a feature
+    at the development container's name in production.
+    """
+    if "__PRODUCT__" not in value:
+        return value
+    if prod:
+        value = value.replace("__PRODUCT___web", f"{product}_web_deploy")
+    return value.replace("__PRODUCT__", product)
+
+
 def local_or_registry_image(product: str) -> str:
     """The web image of a deploy: ``SPLENT_IMAGE`` when set, else the local build."""
     return "${SPLENT_IMAGE:-" + product + ":latest}"
@@ -1131,10 +1149,7 @@ def product_build(no_image, skip_preflight):
     # share the product network, so the prod service cannot simply take the
     # dev name as an alias. The CLI owns both names, so it owns the mapping.
     for k, v in env_result.items():
-        if "__PRODUCT__" in v:
-            env_result[k] = v.replace(
-                "__PRODUCT___web", f"{product}_web_deploy"
-            ).replace("__PRODUCT__", product)
+        env_result[k] = resolve_product_placeholders(v, product, prod=True)
 
     # Remove __FEATURE_HOST_DIR__ variables — not needed in prod
     # (templates are baked into Docker images, no bind mounts)

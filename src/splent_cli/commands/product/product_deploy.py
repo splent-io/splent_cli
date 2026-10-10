@@ -441,9 +441,18 @@ def product_deploy(down, ci):
                 )
                 continue
             if ci:
-                env_value = os.getenv(key)
+                # The environment first. Without it, whatever the interactive
+                # deploy would offer as a default is taken (a random string
+                # for a secret, the conventional database names), so a feature
+                # that ships a <SET> secret does not stop an unattended deploy.
+                # What only the operator knows still has to come from them.
+                env_value = os.getenv(key) or suggest_value(key, product)
                 if env_value:
                     env_vars[key] = env_value
+                    if not os.getenv(key):
+                        click.echo(
+                            click.style("  secret   ", dim=True) + f"{key} generated"
+                        )
                 else:
                     missing_vars.append(key)
             else:

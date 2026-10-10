@@ -222,8 +222,21 @@ def test_ci_lists_missing_variables(docker_dir, monkeypatch):
     fake = FakeDocker()
     result = deploy(fake, ["--ci"])
     assert result.exit_code == 1
-    assert "Missing required variables: DB_PASSWORD, MAIL_HOST" in result.output
+    # A secret is generated, as the interactive deploy would offer. Only what
+    # the operator alone knows is missing.
+    assert "Missing required variables: MAIL_HOST" in result.output
     assert not fake.compose_up()
+
+
+def test_ci_generates_a_feature_secret(docker_dir, monkeypatch):
+    """autodeploy ships AUTODEPLOY_SECRET as <SET>; --ci used to stop on it."""
+    _with_set(docker_dir, ["AUTODEPLOY_SECRET"])
+    monkeypatch.delenv("AUTODEPLOY_SECRET", raising=False)
+    result = deploy(FakeDocker(), ["--ci"])
+    assert result.exit_code == 0, result.output
+    assert "AUTODEPLOY_SECRET generated" in result.output
+    value = _read(docker_dir)["AUTODEPLOY_SECRET"]
+    assert value and value != "<SET>"
 
 
 def test_secret_key_generated_once_and_kept(docker_dir):
