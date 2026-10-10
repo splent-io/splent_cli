@@ -255,6 +255,19 @@ def forge_env_is_clean(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def splent_env_is_not_inherited(monkeypatch):
+    """No SPLENT_ENV reaches a test from the shell that runs the suite.
+
+    The release gate runs pytest from inside the CLI, which has loaded the
+    selected product's docker/.env, and that file says SPLENT_ENV=prod once
+    the product has been deployed. Every db:rollback test then met the
+    production guard and the CLI 1.28.2 release stopped on 32 failures that
+    no developer machine reproduced. Tests that need an environment set it.
+    """
+    monkeypatch.delenv("SPLENT_ENV", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_builtin_spl_pins(monkeypatch):
     """Tests see only the SPLs their own workspace holds.
 
