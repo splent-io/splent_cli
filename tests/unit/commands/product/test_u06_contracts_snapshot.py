@@ -195,6 +195,10 @@ def test_snapshot_written_before_the_image_build(product_workspace, monkeypatch)
         "splent_cli.commands.product.product_build.build_production_image",
         fake_build,
     )
+    monkeypatch.setattr(
+        "splent_cli.commands.product.product_build.write_lock_from_image",
+        lambda *a: 0,
+    )
     result = CliRunner(mix_stderr=False).invoke(product_build, ["--skip-preflight"])
     assert result.exit_code == 0, result.output
     assert seen == {"exists": True}

@@ -270,7 +270,7 @@ class TestSecondLayerInTheDockerfile:
 
         assert "probe_app/docker" in delete
         assert instructions.index(delete) < instructions.index(
-            "COPY --from=builder /workspace/ /workspace/"
+            "COPY --from=builder --chown=splent:splent /workspace/ /workspace/"
         )
         assert instructions.index(delete) > instructions.index("COPY . probe_app/")
 
@@ -351,6 +351,6 @@ class TestALeanReproducibleImage:
         cleanup = "RUN rm -rf probe_app/node_modules probe_app/build"
         assert cleanup in text
         assert text.index(cleanup) < text.index(
-            "COPY --from=builder /workspace/ /workspace/"
+            "COPY --from=builder --chown=splent:splent /workspace/ /workspace/"
         )
         assert text.index(cleanup) > text.index("splent feature:compile --prod")

@@ -284,7 +284,9 @@ class TestEveryImageBuildStagesTheModel:
         ws = product_workspace
         docker = _release_ready(ws, monkeypatch)
         with patch.object(product_release.subprocess, "run") as git:
-            product_release.write_release_artifacts(str(ws), APP, str(ws / APP))
+            product_release.write_release_artifacts(
+                str(ws), APP, str(ws / APP), publishes_image=False
+            )
 
         assert (docker / "spl" / SPL / f"{SPL}.uvl").read_text() == UVL
         added = git.call_args.args[0]
@@ -305,7 +307,9 @@ class TestEveryImageBuildStagesTheModel:
         (old / f"{SPL}.uvl").write_text("features\n    Old\n")
 
         with patch.object(product_release.subprocess, "run"):
-            product_release.write_release_artifacts(str(ws), APP, str(ws / APP))
+            product_release.write_release_artifacts(
+                str(ws), APP, str(ws / APP), publishes_image=False
+            )
 
         assert (old / f"{SPL}.uvl").read_text() == UVL
 
@@ -403,7 +407,10 @@ class TestTheImage:
         builder, runtime = text.split("FROM python:3.13-slim", 1)
         assert "probe_app/docker/spl" in builder
         # The runtime stage takes all of /workspace from the builder.
-        assert "COPY --from=builder /workspace/ /workspace/" in runtime
+        assert (
+            "COPY --from=builder --chown=splent:splent /workspace/ /workspace/"
+            in runtime
+        )
 
     def test_the_framework_finds_the_model_and_does_not_warn(
         self, product_workspace, tmp_path, caplog

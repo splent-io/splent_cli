@@ -585,3 +585,103 @@ class TestExportCommit:
 
         assert sorted(p.name for p in out.iterdir()) == ["tracked.txt"]
         assert (out / "tracked.txt").read_text() == "committed\n"
+
+
+class TestTheAppDoesNotRunAsRoot:
+    def _dockerfile(self):
+        from splent_cli.utils.template_drift import product_ctx, render_template
+
+        return render_template("product/product_Dockerfile.prod.j2", product_ctx(APP))
+
+    def _entrypoint(self):
+        from splent_cli.utils.template_drift import product_ctx, render_template
+
+        return render_template(
+            "product/product_entrypoint.prod.sh.j2", product_ctx(APP)
+        )
+
+    def test_the_image_has_an_unprivileged_user_owning_the_app(self):
+        text = self._dockerfile()
+        assert "useradd --system --uid 10001 --gid splent" in text
+        assert (
+            "COPY --from=builder --chown=splent:splent /workspace/ /workspace/" in text
+        )
+
+    def test_the_entrypoint_hands_the_volumes_over_and_drops_root(self):
+        text = self._entrypoint()
+        assert "/proc/self/mountinfo" in text
+        assert 'find "$mount_point" ! -user "$APP_USER" -exec chown' in text
+        drop = 'exec setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups'
+        assert drop in text
+        # Nothing of the startup runs before the drop.
+        assert text.index(drop) < text.index("run_step ")
+
+
+class TestTheLock:
+    FREEZE = (
+        "alembic==1.20.0\n"
+        "Flask==3.1.0\n"
+        "splent-cli==1.31.0\n"
+        "splent_feature_auth==1.19.2\n"
+        "splent_framework==1.18.1\n"
+        "test-app==1.0.0\n"
+        "splent_feature_x @ git+https://git.example.org/org/x@v1\n"
+        "-e /workspace/something\n"
+    )
+
+    def test_it_pins_third_party_packages_only(self):
+        text = build_module.lock_text(self.FREEZE, APP)
+        pins = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+        assert pins == ["alembic==1.20.0", "Flask==3.1.0"]
+
+    def test_a_product_with_no_lock_gets_an_empty_one(self, tmp_path):
+        path = build_module.ensure_lock(str(tmp_path))
+        assert open(path).read() == build_module.LOCK_HEADER
+
+    def test_the_dockerfile_applies_it_to_every_pip_install(self):
+        from splent_cli.utils.template_drift import product_ctx, render_template
+
+        text = render_template("product/product_Dockerfile.prod.j2", product_ctx(APP))
+        constraint = "ENV PIP_CONSTRAINT=/tmp/constraints.txt"
+        assert constraint in text
+        assert text.index(constraint) < text.index("RUN pip install --no-cache-dir -r")
+        assert text.index(constraint) < text.index("RUN splent feature:pip-install")
+
+    def test_a_fresh_resolution_builds_the_build_stage_without_it(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            build_module.subprocess, "run", lambda cmd, **kw: calls.append(cmd)
+        )
+        monkeypatch.setattr(build_module, "write_lock_from_image", lambda *a: 3)
+
+        assert build_module.resolve_lock(APP, "/ws", "/ws/test_app/docker") == 3
+
+        cmd = calls[0]
+        assert cmd[cmd.index("--target") + 1] == "builder"
+        assert "SPLENT_FRESH_LOCK=1" in cmd
+
+    def test_the_release_resolves_it_before_its_commit(self, monkeypatch, tmp_path):
+        bundle = build_module.DeployArtifacts(
+            version="1", image="x", published=True, paths=["docker/requirements.lock"]
+        )
+        order = []
+        monkeypatch.setattr(
+            release_module, "write_deploy_artifacts", lambda *a, **k: bundle
+        )
+        monkeypatch.setattr(release_module, "require_docker", lambda: None)
+        monkeypatch.setattr(
+            release_module, "resolve_lock", lambda *a: order.append("lock") or 3
+        )
+        monkeypatch.setattr(
+            release_module.subprocess,
+            "run",
+            lambda cmd, **kw: order.append(" ".join(cmd[:2])),
+        )
+        product = tmp_path / APP
+        product.mkdir()
+        (product / "pyproject.toml").write_text('[project]\nname = "test_app"\n')
+
+        release_module.write_release_artifacts(str(tmp_path), APP, str(product))
+
+        assert order == ["lock", "git add"]
+        assert "docker/requirements.lock" in release_module.RELEASE_ARTIFACTS

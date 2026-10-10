@@ -11,11 +11,13 @@ import tempfile
 import click
 from splent_cli.commands.product.product_build import (
     CONTRACTS_SNAPSHOT,
+    LOCK_FILE,
     REQUIREMENTS_FILE,
     SPL_STAGING_DIR,
     build_production_image,
     production_dockerfile,
     unpublished_runtime_pins,
+    resolve_lock,
     unresolved_pins,
     write_deploy_artifacts,
 )
@@ -124,6 +126,7 @@ RELEASE_ARTIFACTS = (
     # before they exist.
     f"{deploy_bundle.BUNDLE_DIR}/",
     f"docker/{REQUIREMENTS_FILE}",
+    f"docker/{LOCK_FILE}",
     CONTRACTS_SNAPSHOT,
     f"docker/{SPL_STAGING_DIR}/",
 )
@@ -216,6 +219,28 @@ def write_release_artifacts(
         # The release about to publish the first image has no tag yet.
         publishes_image=publishes_image,
     )
+    if publishes_image:
+        # Resolved afresh for every release, so each one picks up the
+        # third-party fixes PyPI has, and committed, so a rebuild of the tag
+        # installs exactly what the release did.
+        require_docker()
+        click.echo("  lock     resolving the third-party packages...")
+        try:
+            pinned = resolve_lock(
+                product, workspace, os.path.join(product_path, "docker")
+            )
+        except subprocess.CalledProcessError:
+            click.secho(
+                "  error: the image's build stage did not build, so the "
+                "third-party packages could not be pinned. Nothing was "
+                "committed; the version bump in pyproject.toml is still to "
+                "undo or to release again.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        click.echo(
+            f"  lock     {pinned} third-party package(s) pinned in docker/{LOCK_FILE}"
+        )
     subprocess.run(
         ["git", "add", "--", *bundle.paths],
         cwd=product_path,
