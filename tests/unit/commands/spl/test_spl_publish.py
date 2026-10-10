@@ -110,7 +110,11 @@ class FakeNet:
         self.calls.append((method, url, kwargs))
         for m, sub, resp in self.routes:
             if m == method and sub in url:
-                if isinstance(resp, Exception):
+                # A list is a series of answers to the same request, the last
+                # one repeated for ever.
+                if isinstance(resp, list):
+                    resp = resp.pop(0) if len(resp) > 1 else resp[0]
+                if isinstance(resp, BaseException):
                     raise resp
                 return resp
         raise AssertionError(f"Unexpected network access: {method} {url}")
@@ -399,6 +403,201 @@ class TestServerFailures:
         result = runner.invoke(spl_publish, [SPL])
 
         assert result.exit_code == 1
+        assert (spl_dir / "metadata.toml").read_bytes() == before
+
+
+# ===========================================================================
+# An accepted release — followed until the marketplace settles it
+# ===========================================================================
+
+STATUS = f"/api/v1/spls/{SPL}/releases/1"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock that only moves when the command sleeps, so nothing waits."""
+    now = [0.0]
+    monkeypatch.setattr(mod, "_clock", lambda: now[0])
+    monkeypatch.setattr(
+        mod, "_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds)
+    )
+    return now
+
+
+def _accepted(**extra):
+    body = {
+        "name": SPL,
+        "version": 1,
+        "doi": "",
+        "uvl": {"mirror": "uvlhub.io", "doi": "", "file": f"{SPL}.uvl"},
+        "state": "reserved",
+        "verification": "pending",
+        "idempotent": False,
+        "accepted": True,
+    }
+    body.update(extra)
+    return FakeResponse(202, body)
+
+
+def _status(state, **extra):
+    body = _release_body(doi=DOI if state == "published" else "", state=state)
+    body.update(extra)
+    return FakeResponse(200, body)
+
+
+def _status_calls(net):
+    return [call for call in net.calls if call[0] == "GET"]
+
+
+class TestAnAcceptedRelease:
+    def test_it_is_followed_until_it_has_a_doi(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        spl_dir = _make_spl(workspace)
+        net.route("POST", "/releases", _accepted())
+        net.route(
+            "GET",
+            STATUS,
+            [_status("reserved"), _status("reserved"), _status("published")],
+        )
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 0, _all_output(result)
+        assert f'doi = "{DOI}"' in (spl_dir / "metadata.toml").read_text("utf-8")
+        assert net.calls[0][2]["headers"]["Prefer"] == "respond-async"
+        gets = _status_calls(net)
+        assert len(gets) == 3
+        assert all(url == f"{REGISTRY}{STATUS}" for _m, url, _kw in gets)
+        assert all(
+            kw["headers"]["Authorization"] == "Bearer splent_testtoken"
+            for _m, _url, kw in gets
+        )
+
+    def test_the_token_never_follows_a_url_the_server_hands_over(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        _make_spl(workspace)
+        net.route(
+            "POST", "/releases", _accepted(status_url="https://elsewhere.example/x")
+        )
+        net.route("GET", STATUS, _status("published"))
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 0, _all_output(result)
+        assert all(url.startswith(REGISTRY) for _m, url, _kw in net.calls)
+
+    def test_waiting_never_names_what_is_behind_the_marketplace(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        _make_spl(workspace)
+        net.route("POST", "/releases", _accepted())
+        net.route("GET", STATUS, [_status("reserved")] * 10 + [_status("published")])
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        out = "\n".join(
+            line
+            for line in _all_output(result).splitlines()
+            if str(workspace) not in line
+        )
+        assert result.exit_code == 0, out
+        assert "Still minting" in out
+        assert "uvlhub" not in out.lower()
+
+    def test_a_refused_release_says_nothing_was_minted(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        spl_dir = _make_spl(workspace, doi="10.5281/zenodo.OLD")
+        before = (spl_dir / "metadata.toml").read_bytes()
+        net.route("POST", "/releases", _accepted())
+        net.route("GET", STATUS, _status("failed", detail="The model is broken."))
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 1
+        assert "Nothing was minted" in _all_output(result)
+        assert "The model is broken." in _all_output(result)
+        assert (spl_dir / "metadata.toml").read_bytes() == before
+
+    def test_a_release_that_stays_unknown_hands_back_the_way_to_come_back(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        spl_dir = _make_spl(workspace, doi="10.5281/zenodo.OLD")
+        before = (spl_dir / "metadata.toml").read_bytes()
+        net.route("POST", "/releases", _accepted())
+        net.route("GET", STATUS, _status("unknown"))
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 1
+        assert f"Run splent spl:publish {SPL} again later" in _all_output(result)
+        assert "never minted twice" in _all_output(result)
+        assert (spl_dir / "metadata.toml").read_bytes() == before
+        assert clock[0] <= mod.UNKNOWN_GRACE + mod.POLL_INTERVAL
+
+    def test_a_release_still_minting_is_waited_on_up_to_the_limit(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        _make_spl(workspace)
+        net.route("POST", "/releases", _accepted())
+        net.route("GET", STATUS, _status("reserved"))
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 1
+        assert "still being minted" in _all_output(result)
+        assert mod.WAIT_LIMIT <= clock[0] <= mod.WAIT_LIMIT + mod.POLL_INTERVAL
+
+    def test_a_blip_while_waiting_is_asked_again(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        _make_spl(workspace)
+        net.route("POST", "/releases", _accepted())
+        net.route(
+            "GET",
+            STATUS,
+            [
+                real_requests.ConnectionError("reset"),
+                real_requests.ConnectionError("reset"),
+                _status("published"),
+            ],
+        )
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 0, _all_output(result)
+        assert _all_output(result).count("Asking again") == 1
+
+    def test_a_dead_token_while_waiting_stops_at_once(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        _make_spl(workspace)
+        net.route("POST", "/releases", _accepted())
+        net.route(
+            "GET",
+            STATUS,
+            FakeResponse(401, {"error": "Token revoked", "code": "token_revoked"}),
+        )
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 1
+        assert len(_status_calls(net)) == 1
+
+    def test_ctrl_c_stops_waiting_and_says_how_to_pick_it_up(
+        self, workspace, runner, net, logged_in, clock
+    ):
+        spl_dir = _make_spl(workspace)
+        before = (spl_dir / "metadata.toml").read_bytes()
+        net.route("POST", "/releases", _accepted())
+        net.route("GET", STATUS, KeyboardInterrupt())
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert result.exit_code == 130
+        assert f"Run splent spl:publish {SPL} again" in _all_output(result)
         assert (spl_dir / "metadata.toml").read_bytes() == before
 
 

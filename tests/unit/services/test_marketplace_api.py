@@ -432,6 +432,23 @@ class TestSpls:
         assert call["timeout"] == marketplace_api.UPLOAD_TIMEOUT
         assert result == {"version": 3}
 
+    def test_publish_asks_to_be_answered_before_the_doi_exists(self, monkeypatch):
+        recorder = _install(monkeypatch, _Response(202, {"accepted": True}))
+        MarketplaceClient(BASE, token="tok").publish_spl("cms_spl", b"x", "cms_spl.uvl")
+
+        assert recorder.last["headers"]["Prefer"] == marketplace_api.PREFER_ASYNC
+        assert recorder.last["headers"]["Authorization"] == "Bearer tok"
+
+    def test_release_status_asks_the_marketplace_it_was_given(self, monkeypatch):
+        recorder = _install(monkeypatch, _Response(200, {"state": "published"}))
+        result = MarketplaceClient(BASE, token="tok").release_status("cms_spl", 4)
+
+        assert recorder.last["method"] == "GET"
+        assert recorder.last["url"] == f"{BASE}/api/v1/spls/cms_spl/releases/4"
+        assert recorder.last["headers"]["Authorization"] == "Bearer tok"
+        assert "Prefer" not in recorder.last["headers"]
+        assert result == {"state": "published"}
+
     def test_publish_tolerates_an_empty_body(self, monkeypatch):
         _install(monkeypatch, _Response(204))
         assert (

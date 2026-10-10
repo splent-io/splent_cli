@@ -17,6 +17,10 @@ extra fields and loud about missing ones)::
     GET    /api/v1/spls                 public
     GET    /api/v1/spls/<name>          public -> {name, description, uvl{...}}
     POST   /api/v1/spls/<name>/releases Bearer, multipart with the uvl file
+                                        Prefer: respond-async -> 202 {accepted,
+                                        version, state} while the DOI is minted
+    GET    /api/v1/spls/<name>/releases/<version>
+                                        Bearer -> {state, doi, uvl{...}, ...}
 
 Nothing here prints, and nothing here ever puts a token in a message: an error
 string from this module is safe to show to the user verbatim.
@@ -35,6 +39,11 @@ USER_AGENT = "splent-cli"
 
 DEFAULT_TIMEOUT = 15
 UPLOAD_TIMEOUT = 60
+
+#: RFC 7240. Asks the marketplace to answer a release as soon as it is
+#: reserved and mint the DOI in the background. A marketplace that predates
+#: it ignores the header and answers when the DOI exists, as it always did.
+PREFER_ASYNC = "respond-async"
 
 #: Lifetime requested for a token created by ``splent login``.
 DEFAULT_TTL_DAYS = 90
@@ -451,6 +460,7 @@ class MarketplaceClient:
         timeout: int | None = None,
         unauthenticated_code: str | None = None,
         sent_but_unanswered: str | None = None,
+        extra_headers: dict | None = None,
     ):
         """Perform the request. Returns parsed JSON, or None for an empty body.
 
@@ -465,7 +475,7 @@ class MarketplaceClient:
             response = requests.request(
                 method,
                 url,
-                headers=self._headers(auth=auth),
+                headers={**self._headers(auth=auth), **(extra_headers or {})},
                 json=json_body,
                 files=files,
                 data=data,
@@ -637,6 +647,10 @@ class MarketplaceClient:
         spends anything: on the far side the marketplace relays it to UVLHub
         with its own key and a DOI may be minted. ``splent spl:publish`` is its
         only caller and there is meant to be exactly one.
+
+        It asks for the answer as soon as the release is reserved. A body with
+        ``accepted`` set means the DOI is still being minted, and
+        :meth:`release_status` says how it ends.
         """
         files = {
             UVL_FIELD_NAME: (filename, uvl_bytes, "text/plain"),
@@ -651,10 +665,24 @@ class MarketplaceClient:
             sent_but_unanswered=(
                 f"The upload of {name} was sent to the marketplace at {self.base_url} "
                 f"but no answer came back within {UPLOAD_TIMEOUT} seconds. The "
-                "release may have completed, so check the product line page on "
-                "the marketplace before publishing again."
+                "release may have completed. Publishing the same model again is "
+                "safe. The marketplace answers it with the DOI it minted and "
+                "never mints a second one."
             ),
+            extra_headers={"Prefer": PREFER_ASYNC},
         )
         if payload is None:
             return {}
         return self._expect_dict(payload, "release response")
+
+    def release_status(self, name: str, version) -> dict:
+        """How one release of *name* stands: reserved, published, failed or unknown.
+
+        The path is built here from the name and the version, never taken from
+        the server's ``status_url``: the token goes with this request, and it
+        only ever goes to the marketplace it was issued by.
+        """
+        payload = self._request(
+            "GET", f"/api/v1/spls/{name}/releases/{int(version)}", auth=True
+        )
+        return self._expect_dict(payload, "release status")

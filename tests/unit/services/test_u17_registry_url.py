@@ -95,8 +95,11 @@ class TestPublishTimeout:
         assert err.code == marketplace_api.CODE_OUTCOME_UNKNOWN
         assert not err.unreachable
         assert "may have completed" in err.message
-        assert "line page" in err.message
-        assert "safe" not in err.message
+        # Sending the same bytes again is safe because the marketplace keys
+        # every release on their sha256: it answers them with the DOI already
+        # minted, or refuses while the first attempt is unresolved. So the
+        # message can say so, and has to say why.
+        assert "never mints a second one" in err.message
 
     def test_publish_connect_timeout_is_unreachable(self, monkeypatch):
         monkeypatch.setattr(

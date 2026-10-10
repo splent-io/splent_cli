@@ -21,6 +21,7 @@ saying what came back.
 
 import os
 import re
+import time
 import tomllib
 
 import click
@@ -226,6 +227,119 @@ def _concept_doi(result: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Waiting for the DOI
+# ---------------------------------------------------------------------------
+
+#: Seconds between two questions about a release that is still being minted.
+POLL_INTERVAL = 5
+#: How long to keep asking about a release that is still being minted. Longer
+#: than the marketplace waits on a mint before it goes looking for the DOI.
+WAIT_LIMIT = 20 * 60
+#: How long to keep asking once the marketplace says it lost track of the
+#: mint. It looks for the DOI about once a minute, so this is a few looks.
+UNKNOWN_GRACE = 5 * 60
+#: How often to say it is still going, so a quiet terminal does not read as
+#: a hung one.
+PROGRESS_EVERY = 30
+
+#: Error codes that waiting longer cannot fix.
+_FINAL_CODES = frozenset(
+    {
+        marketplace_api.CODE_FORBIDDEN,
+        marketplace_api.CODE_NOT_FOUND,
+        marketplace_api.CODE_INVALID_REQUEST,
+    }
+)
+
+# Swapped out by the tests, so nothing there really waits.
+_sleep = time.sleep
+_clock = time.monotonic
+
+
+def _duration(seconds: float) -> str:
+    minutes, rest = divmod(int(seconds), 60)
+    return f"{minutes}m {rest:02d}s" if minutes else f"{rest}s"
+
+
+def _wait_for_release(client, spl_name: str, accepted: dict) -> dict:
+    """Ask about an accepted release until the marketplace settles it.
+
+    Returns the last answer: published or failed, or still reserved or
+    unknown once the limits above run out. Nothing is written down until it
+    says published, so stopping early, by limit or by Ctrl+C, loses nothing.
+    """
+    version = accepted.get("version")
+    if not version:
+        raise marketplace_api.MarketplaceError(
+            "The marketplace accepted the release but did not say which version it is.",
+            status=None,
+            code=marketplace_api.CODE_BAD_RESPONSE,
+        )
+    click.echo(
+        f"  Release {version} accepted. Minting its DOI, which usually takes a "
+        "minute or two."
+    )
+
+    started = last_report = _clock()
+    unknown_since = None
+    status = accepted
+    warned = False
+    while True:
+        state = str(status.get("state") or "")
+        if state not in ("reserved", "unknown"):
+            return status
+        now = _clock()
+        if state == "unknown" and unknown_since is None:
+            unknown_since = now
+        if now - started >= WAIT_LIMIT or (
+            unknown_since is not None and now - unknown_since >= UNKNOWN_GRACE
+        ):
+            return status
+        if now - last_report >= PROGRESS_EVERY:
+            click.echo(f"  Still minting ({_duration(now - started)}).")
+            last_report = now
+        _sleep(POLL_INTERVAL)
+        try:
+            status = client.release_status(spl_name, version)
+        except marketplace_api.MarketplaceError as e:
+            if e.dead_token or e.code in _FINAL_CODES:
+                raise
+            # A blip between two questions says nothing about the release,
+            # which carries on in the marketplace either way.
+            if not warned:
+                click.secho(
+                    f"  The marketplace did not answer ({e.reason or e}). "
+                    "Asking again.",
+                    fg="yellow",
+                )
+                warned = True
+
+
+def _come_back_later(spl_name: str, version, state: str) -> None:
+    """What to do about a release that has not settled yet. Always exits."""
+    click.echo()
+    if state == "unknown":
+        click.secho(
+            f"  Release {version} did not report back, so the marketplace is "
+            "looking for its DOI.",
+            fg="yellow",
+        )
+    else:
+        click.secho(
+            f"  Release {version} is still being minted. The marketplace carries "
+            "on with it.",
+            fg="yellow",
+        )
+    click.echo(
+        f"     Run splent spl:publish {spl_name} again later. The same model is "
+        "answered with its DOI once it exists, and is never minted twice."
+    )
+    click.echo("     Nothing was written down locally yet.")
+    click.echo()
+    raise SystemExit(1)
+
+
+# ---------------------------------------------------------------------------
 # Command
 # ---------------------------------------------------------------------------
 
@@ -315,6 +429,7 @@ def spl_publish(spl_name, registry_option, dry_run):
         click.echo()
         click.echo("  Would POST the model to /api/v1/spls/<name>/releases and:")
         click.echo("    - let the marketplace publish or version it on its own key")
+        click.echo("    - wait while it mints the DOI")
         click.echo("    - let it verify the published file byte for byte")
         click.echo("    - record the DOI it reports")
         if metadata_path:
@@ -359,6 +474,36 @@ def spl_publish(spl_name, registry_option, dry_run):
             )
         click.echo()
         raise SystemExit(1)
+
+    if result.get("accepted"):
+        try:
+            result = _wait_for_release(client, spl_name, result)
+        except marketplace_api.MarketplaceError as e:
+            handle_error(e, url=target.url, forget=not cred.from_environment)
+            click.echo()
+            raise SystemExit(1)
+        except KeyboardInterrupt:
+            click.echo()
+            click.secho("  Stopped waiting.", fg="yellow")
+            click.echo(
+                f"     The marketplace carries on with release {result.get('version')}. "
+                f"Run splent spl:publish {spl_name} again to pick up its DOI."
+            )
+            raise SystemExit(130)
+        state = str(result.get("state") or "")
+        if state == "failed":
+            click.secho(
+                f"  Release {result.get('version')} was refused. Nothing was minted.",
+                fg="red",
+            )
+            detail = str(result.get("detail") or "").strip()
+            if detail:
+                click.echo(f"     {detail}")
+            click.echo("     Fix the model and publish it again.")
+            click.echo()
+            raise SystemExit(1)
+        if state != "published":
+            _come_back_later(spl_name, result.get("version"), state)
 
     doi, remote_file = _pointer(result)
     concept_doi = _concept_doi(result)
