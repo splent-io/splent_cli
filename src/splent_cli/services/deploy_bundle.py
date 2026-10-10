@@ -21,9 +21,12 @@ release, and ``product:deploy`` is the same ``docker compose up`` run from a
 workspace.
 
 Settings with nothing sensible to default to (secrets, an API key issued
-elsewhere) are empty in ``.env.example`` and required by the compose file
-through ``${VAR:?...}``, so ``docker compose up`` refuses to start anything
-until they are set and names the one that is missing. A placeholder the
+elsewhere) are empty in ``.env.example`` and listed under ``x-required`` in
+the compose file as ``${VAR:?...}``, so ``docker compose up`` refuses to start
+anything until they are set and names the one that is missing. The list only
+checks: every container takes its values from ``env_file`` and nowhere else,
+so a variable the shell happens to export cannot hand the web container one
+password and the database another. A placeholder the
 operator forgets to change would otherwise become a real value, and MariaDB
 initialises its volume with whatever password it is first given.
 """
@@ -58,6 +61,11 @@ HOST_DEPLOY_DIR_VAR = "SPLENT_HOST_DEPLOY_DIR"
 #: A comment line starting with this marks the key on the next line as one the
 #: operator has to set before the first start.
 REQUIRED_MARKER = "required"
+
+#: The compose extension field that lists the required settings. Compose
+#: interpolates it like the rest of the file, so a missing one stops
+#: ``docker compose up``, and otherwise ignores it.
+REQUIRED_SECTION = "x-required"
 
 #: The value product and feature templates write for a setting nobody can
 #: choose for the operator.
@@ -297,31 +305,18 @@ def make_self_contained(
             web["build"] = dict(build)
         else:
             web.pop("build", None)
-        if required:
-            environment = web.get("environment")
-            if isinstance(environment, list):
-                present = {str(e).split("=", 1)[0] for e in environment}
-                environment += [
-                    f"{key}={required_check(key)}"
-                    for key in required
-                    if key not in present
-                ]
-            else:
-                environment = dict(environment or {})
-                for key in required:
-                    environment.setdefault(key, required_check(key))
-            web["environment"] = environment
-
     db = services.get(f"{product}_db_deploy")
     if isinstance(db, dict):
         _loopback_database(db)
         _parametrise_port(db, "3306", "SPLENT_DB_PORT")
 
-    # The project name first, where a reader looks for it.
-    return {
-        "name": project_name(product),
-        **{k: v for k, v in data.items() if k != "name"},
-    }
+    # The project name first, where a reader looks for it, then what has to
+    # be set before anything starts.
+    head = {"name": project_name(product)}
+    if required:
+        head[REQUIRED_SECTION] = {key: required_check(key) for key in required}
+    rest = {k: v for k, v in data.items() if k not in ("name", REQUIRED_SECTION)}
+    return {**head, **rest}
 
 
 def build_override(product: str, version: str) -> dict:

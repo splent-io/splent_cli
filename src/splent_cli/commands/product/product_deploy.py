@@ -389,6 +389,34 @@ def migrate_legacy_env(product_path: str) -> bool:
     return True
 
 
+def compose_environment(
+    workspace: str, product: str, env_paths=(), image: str | None = None
+) -> dict:
+    """The environment ``docker compose`` runs with for the deploy bundle.
+
+    The shell's, minus every variable the deployment's env files set: Compose
+    lets the shell beat --env-file when it interpolates, and the CLI has the
+    product's development .env loaded into its own process. Left in, a
+    development value could reach a production setting. Only ``image`` (from
+    --image) is put back, on purpose.
+    """
+    from splent_cli.utils.io_utils import parse_env_line
+
+    owned: set = set()
+    for path in env_paths:
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    parsed = parse_env_line(line)
+                    if parsed:
+                        owned.add(parsed[0])
+    env = {k: v for k, v in os.environ.items() if k not in owned}
+    env.update(host_deploy_dir_env(workspace, product))
+    if image:
+        env["SPLENT_IMAGE"] = image
+    return env
+
+
 def _compose_cmd(product: str, product_path: str, env_path: str, *args) -> list:
     """``docker compose`` aimed at the deploy bundle, as a host would run it."""
     return [
@@ -442,12 +470,6 @@ def product_deploy(down, ci, image):
     compose_path = deploy_bundle.compose_file(product_path)
     env_path = deploy_bundle.env_file(product_path)
     env_example_path = deploy_bundle.env_example(product_path)
-    compose_env = {**os.environ, **host_deploy_dir_env(workspace, product)}
-    if image:
-        # The shell environment beats the env file in Compose's interpolation,
-        # so this reaches the web service and nothing in deploy/.env changes.
-        compose_env["SPLENT_IMAGE"] = image
-
     if migrate_legacy_env(product_path):
         click.echo(
             click.style("  env      ", dim=True)
@@ -468,6 +490,7 @@ def product_deploy(down, ci, image):
         require_docker()
 
         click.echo(click.style("  stopping ", dim=True) + f"{product} (prod)...")
+        compose_env = compose_environment(workspace, product, (env_path,))
         args = ["down"]
         cmd = (
             _compose_cmd(product, product_path, env_path, *args)
@@ -607,6 +630,11 @@ def product_deploy(down, ci, image):
         force_mode=True,
     )
     write_base(env_path, example_vars)
+    # The shell environment beats the env file in Compose's interpolation, so
+    # --image reaches the web service and nothing in deploy/.env changes.
+    compose_env = compose_environment(
+        workspace, product, (env_path, env_example_path), image
+    )
 
     # ---------------------------------------------------------
     # Say when the app will not believe its proxy
@@ -650,7 +678,7 @@ def product_deploy(down, ci, image):
     own_projects = frozenset({deploy_bundle.project_name(product)})
     port_conflicts = []
     for host_port, svc_name in _extract_host_ports(
-        compose_path, ["--env-file", env_path]
+        compose_path, ["--env-file", env_path], env=compose_env
     ):
         blocking = _containers_using_port(host_port, own_projects)
         if blocking:

@@ -21,7 +21,7 @@ from splent_cli.commands.product.product_deploy import product_deploy
 
 
 def _extract_host_ports(
-    compose_file: str, env_args: list[str] | None = None
+    compose_file: str, env_args: list[str] | None = None, env: dict | None = None
 ) -> list[tuple[int, str]]:
     """Return [(host_port, service_name)] declared in a docker-compose file.
 
@@ -29,7 +29,8 @@ def _extract_host_ports(
     its host port from a variable that only the product's merged .env defines,
     with this product's offset already applied, so without it the port this
     check compares against running containers is not the one that will be
-    published.
+    published. ``env`` is the environment to resolve it in, when the caller
+    has one (product:deploy keeps the shell's values out of it).
     """
     result = subprocess.run(
         [
@@ -44,6 +45,7 @@ def _extract_host_ports(
         ],
         capture_output=True,
         text=True,
+        **({"env": env} if env is not None else {}),
     )
     if result.returncode != 0:
         return []

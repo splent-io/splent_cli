@@ -106,11 +106,18 @@ class TestMakeSelfContained:
         }
 
     def test_compose_refuses_to_start_without_the_required_settings(self):
-        web = self._bundle()["services"][f"{APP}_web_deploy"]
-        assert web["environment"]["SECRET_KEY"] == (
+        bundle = self._bundle()
+        assert list(bundle)[:2] == ["name", "x-required"]
+        assert bundle["x-required"]["SECRET_KEY"] == (
             "${SECRET_KEY:?SECRET_KEY is required, set it in .env}"
         )
-        assert "MARIADB_PASSWORD" in web["environment"]
+        assert "MARIADB_PASSWORD" in bundle["x-required"]
+
+    def test_containers_take_their_values_from_env_file_only(self):
+        """The checks never set a value: the shell cannot hand the web
+        container one password and the database another."""
+        for svc in self._bundle()["services"].values():
+            assert "environment" not in svc or "SECRET_KEY" not in svc["environment"]
 
     def test_the_database_is_on_loopback_by_default(self):
         db = self._bundle()["services"][f"{APP}_db_deploy"]
@@ -232,8 +239,7 @@ class TestProductBuild:
         compose_data = yaml.safe_load(
             (built / "deploy" / "docker-compose.yml").read_text()
         )
-        env = compose_data["services"][f"{APP}_web_deploy"]["environment"]
-        assert set(env) == {"SECRET_KEY", "MARIADB_PASSWORD"}
+        assert set(compose_data["x-required"]) == {"SECRET_KEY", "MARIADB_PASSWORD"}
 
     def test_the_framework_and_the_cli_are_pinned(self, built):
         text = (built / "docker" / "requirements.prod.txt").read_text()
@@ -341,6 +347,35 @@ def _deploy_ready(tmp_path, monkeypatch):
         f"services:\n  {APP}_web_deploy:\n    image: x\n"
     )
     return product
+
+
+class TestComposeEnvironment:
+    def test_the_deploy_settings_come_from_the_file_not_the_shell(
+        self, tmp_path, monkeypatch
+    ):
+        """The CLI has the development .env loaded. Its database password
+        reached the web container while the database got the production one."""
+        env_file = tmp_path / ".env"
+        env_file.write_text("MARIADB_PASSWORD=prod\nSECRET_KEY=s\n")
+        monkeypatch.setenv("MARIADB_PASSWORD", "dev")
+        monkeypatch.setenv("UNRELATED", "kept")
+        monkeypatch.delenv("SPLENT_HOST_PROJECT_DIR", raising=False)
+
+        env = deploy_module.compose_environment(str(tmp_path), APP, (str(env_file),))
+
+        assert "MARIADB_PASSWORD" not in env
+        assert env["UNRELATED"] == "kept"
+
+    def test_image_is_the_one_variable_put_back(self, tmp_path, monkeypatch):
+        env_file = tmp_path / ".env"
+        env_file.write_text("SPLENT_IMAGE=registry/x:stable\n")
+        monkeypatch.setenv("SPLENT_IMAGE", "stale")
+
+        env = deploy_module.compose_environment(
+            str(tmp_path), APP, (str(env_file),), image="x:latest"
+        )
+
+        assert env["SPLENT_IMAGE"] == "x:latest"
 
 
 class TestProductDeploy:
