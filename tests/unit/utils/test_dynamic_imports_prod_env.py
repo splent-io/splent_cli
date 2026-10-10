@@ -1,9 +1,11 @@
-"""While production is deployed, the CLI builds the app from .env.deploy.
+"""While production is deployed, the CLI builds the app from deploy/.env.
 
 product:deploy writes SPLENT_ENV=prod into the product's docker/.env. The CLI
 used to pick which env file to read before reading that line, so it built a
 ProductionConfig app from the development .env, which has no SECRET_KEY, and
-every command that builds the app died. It now reads .env.deploy as well.
+every command that builds the app died. It now reads the deployment's
+settings as well: deploy/.env, or docker/.env.deploy for a deployment made
+before the deploy bundle.
 """
 
 import os
@@ -23,6 +25,7 @@ KEYS = ("SPLENT_ENV", "SECRET_KEY", "MARIADB_HOSTNAME", "MARIADB_PASSWORD")
 def product(tmp_path, monkeypatch):
     docker = tmp_path / "app" / "docker"
     docker.mkdir(parents=True)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     monkeypatch.setenv("SPLENT_APP", "app")
     for key in KEYS:
@@ -60,6 +63,16 @@ def test_prod_reads_the_deploy_env_over_the_dev_one(product):
     assert os.environ["MARIADB_PASSWORD"] == "prod"
 
 
+def test_prod_reads_the_deploy_bundle_env(product):
+    (product / ".env").write_text("SPLENT_ENV=prod\nMARIADB_HOSTNAME=app_db\n")
+    (product.parent / "deploy" / ".env").write_text(
+        "SECRET_KEY=s3cret\nMARIADB_HOSTNAME=app_db_deploy\n"
+    )
+    path = dynamic_imports._load_product_env()
+    assert path.endswith("deploy/.env")
+    assert os.environ["MARIADB_HOSTNAME"] == "app_db_deploy"
+
+
 def test_the_shell_still_wins(product, monkeypatch):
     monkeypatch.setenv("MARIADB_HOSTNAME", "mine")
     monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(os.environ))
@@ -78,7 +91,7 @@ def test_missing_secret_key_is_a_clean_message(monkeypatch):
     monkeypatch.setattr(dynamic_imports, "_join_the_products_network", lambda: None)
     with pytest.raises(click.ClickException) as e:
         dynamic_imports.get_app()
-    assert ".env.deploy" in e.value.message
+    assert "deploy/.env" in e.value.message
     assert "product:up --dev" in e.value.message
 
 

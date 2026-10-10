@@ -263,14 +263,17 @@ def product_env_file(product_path: str, env: str = "dev") -> str | None:
 
     Which file that is depends on the environment: ``product:env --merge``
     writes development values to ``docker/.env`` and production values to
-    ``docker/.env.deploy``. Handing the development file to a production
+    ``deploy/.env`` (``docker/.env.deploy`` before the deploy bundle).
+    Handing the development file to a production
     stack, which is what a single hardcoded path did, published nginx on the
     development port and gave the search node the development heap, silently
     and in production only.
     """
-    candidate = os.path.join(
-        product_path, "docker", ".env.deploy" if env == "prod" else ".env"
-    )
+    if env == "prod":
+        from splent_cli.services import deploy_bundle
+
+        return deploy_bundle.operator_env_file(product_path)
+    candidate = os.path.join(product_path, "docker", ".env")
     return candidate if os.path.isfile(candidate) else None
 
 
@@ -305,10 +308,10 @@ def missing_env_file_notice(product_path: str, env: str = "dev") -> str | None:
     """
     if product_env_file(product_path, env) is not None:
         return None
-    name = ".env.deploy" if env == "prod" else ".env"
+    name = "deploy/.env" if env == "prod" else "docker/.env"
     flag = " --prod" if env == "prod" else " --dev"
     return (
-        f"  docker/{name} does not exist, so the product and its feature stacks "
+        f"  {name} does not exist, so the product and its feature stacks "
         f"start without this product's values: host ports fall back to "
         f"whatever is free.\n"
         f"  Run: splent product:env --merge{flag}"
@@ -346,7 +349,7 @@ def product_compose_args(
     and its compose file (``resolve_file`` unless one is given). Compose
     interpolates the compose file from the env file it is handed, and without
     ``--env-file`` it reads ``docker/.env``, the development values. In prod
-    that meant the bind hosts and paths set in ``.env.deploy`` never applied,
+    that meant the bind hosts and paths set in ``deploy/.env`` never applied,
     so the web and database ports were published on every interface.
 
     Every command that starts, stops or enters the product stack should

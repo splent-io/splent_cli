@@ -260,10 +260,17 @@ def product_env(generate, merge, env_name, process_all):
 
         # Each environment writes to its own file so a `--prod` merge never
         # clobbers the development `.env` (which the dev containers read via
-        # env_file). dev → .env, prod → .env.deploy.
-        target_env = os.path.join(
-            docker_dir, ".env.deploy" if env_name == "prod" else ".env"
-        )
+        # env_file). dev → docker/.env, prod → deploy/.env, the deploy
+        # bundle's own settings.
+        if env_name == "prod":
+            from splent_cli.commands.product.product_deploy import migrate_legacy_env
+            from splent_cli.services import deploy_bundle
+
+            migrate_legacy_env(product_path)
+            target_env = deploy_bundle.env_file(product_path)
+            os.makedirs(os.path.dirname(target_env), exist_ok=True)
+        else:
+            target_env = os.path.join(docker_dir, ".env")
 
         # Everything is read and merged in memory before the target is
         # touched, so a broken pyproject leaves the previous file as it was.
@@ -383,7 +390,7 @@ def product_env(generate, merge, env_name, process_all):
                 product_replaced.append(k)
 
         if env_name == "prod":
-            # .env.deploy is the operator's file: it holds the passwords and
+            # deploy/.env is the operator's file: it holds the passwords and
             # the SECRET_KEY the running database was created with. The same
             # three-way merge product:deploy uses keeps every value the
             # operator set and takes every one the template changed.

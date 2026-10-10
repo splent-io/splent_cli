@@ -3,7 +3,8 @@ import subprocess
 import click
 import tomllib
 from splent_cli.services import compose, context
-from splent_cli.commands.product.product_build import host_docker_dir_env
+from splent_cli.commands.product.product_build import host_deploy_dir_env
+from splent_cli.services import deploy_bundle
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.proc import require_docker
 
@@ -20,7 +21,7 @@ def product_down(dev, prod, v):
 
     \b
     --dev   stops the development containers (features + product).
-    --prod  stops the production deployment (docker-compose.deploy.yml) and
+    --prod  stops the production deployment (deploy/docker-compose.yml) and
             the stacks product:up --prod started (<product>_prod).
 
     If neither flag is given, stops whichever is currently running.
@@ -39,11 +40,17 @@ def product_down(dev, prod, v):
     # The deployment runs under its own project and env file (product:deploy).
     # Without them Compose named the project after the directory, "docker",
     # found nothing to stop, and this still reported the deployment stopped.
-    deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
-    deploy_env = os.path.join(docker_dir, ".env.deploy")
+    deploy_dir = deploy_bundle.bundle_dir(product_path)
+    deploy_compose = deploy_bundle.compose_file(product_path)
+    if not os.path.isfile(deploy_compose):
+        # A product built before the deploy bundle.
+        legacy_compose = os.path.join(docker_dir, deploy_bundle.LEGACY_COMPOSE)
+        if os.path.isfile(legacy_compose):
+            deploy_compose, deploy_dir = legacy_compose, docker_dir
+    deploy_env = deploy_bundle.operator_env_file(product_path)
     deploy_project = compose.deploy_project_name(product)
     deploy_cmd = ["docker", "compose", "-p", deploy_project]
-    if os.path.isfile(deploy_env):
+    if deploy_env:
         deploy_cmd += ["--env-file", deploy_env]
     deploy_cmd += ["-f", deploy_compose]
     has_deploy = os.path.isfile(deploy_compose)
@@ -94,7 +101,7 @@ def product_down(dev, prod, v):
         if not prod_projects:
             click.secho(
                 f"  No production stack found for {product}: neither "
-                "docker-compose.deploy.yml nor docker-compose.prod.yml exists.",
+                "deploy/docker-compose.yml nor docker/docker-compose.prod.yml exists.",
                 fg="yellow",
             )
             return
@@ -192,8 +199,8 @@ def product_down(dev, prod, v):
             if _down(
                 deploy_project,
                 deploy_cmd + ["down"],
-                cwd=docker_dir,
-                env={**os.environ, **host_docker_dir_env(workspace, product)},
+                cwd=deploy_dir,
+                env={**os.environ, **host_deploy_dir_env(workspace, product)},
             ):
                 click.echo(f"🛑  {deploy_project}: stopped successfully")
         if prod_cmd:

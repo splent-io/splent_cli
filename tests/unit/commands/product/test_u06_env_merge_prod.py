@@ -65,19 +65,20 @@ def test_merge_prod_preserves_operator_values(runner, product_workspace):
     docker = product_workspace / APP / "docker"
     _pyproject(product_workspace)
     (docker / ".env.prod.example").write_text(PROD_TEMPLATE)
-    (docker / ".env.deploy").write_text(OPERATOR_FILE)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
+    (docker.parent / "deploy" / ".env").write_text(OPERATOR_FILE)
 
     result = runner.invoke(product_env, ["--merge", "--prod"])
 
     assert result.exit_code == 0, result.output + result.stderr
-    values = dotenv_values(docker / ".env.deploy")
+    values = dotenv_values(docker.parent / "deploy" / ".env")
     assert values["SECRET_KEY"] == "realkey"
     assert values["DB_PASSWORD"] == "real pw#1"
     assert values["BIND_HOST"] == "10.0.0.5"
     assert values["FLASK_APP"] == "app"
     assert values["SPLENT_ENV"] == "prod"
-    assert (docker / ".env.deploy.bak").read_text() == OPERATOR_FILE
-    assert stat.S_IMODE(os.stat(docker / ".env.deploy").st_mode) == 0o600
+    assert (docker.parent / "deploy" / ".env.bak").read_text() == OPERATOR_FILE
+    assert stat.S_IMODE(os.stat(docker.parent / "deploy" / ".env").st_mode) == 0o600
 
 
 def test_merge_prod_without_existing_file_starts_from_template(
@@ -90,10 +91,10 @@ def test_merge_prod_without_existing_file_starts_from_template(
     result = runner.invoke(product_env, ["--merge", "--prod"])
 
     assert result.exit_code == 0, result.output
-    values = dotenv_values(docker / ".env.deploy")
+    values = dotenv_values(docker.parent / "deploy" / ".env")
     assert values["SECRET_KEY"] == "<SET>"
     assert values["BIND_HOST"] == "127.0.0.1"
-    assert not (docker / ".env.deploy.bak").exists()
+    assert not (docker.parent / "deploy" / ".env.bak").exists()
 
 
 @pytest.mark.parametrize("flag,target", [("--prod", ".env.deploy"), ("--dev", ".env")])
@@ -167,7 +168,7 @@ def test_build_and_merge_agree_on_cross_feature_keys(runner, product_workspace):
     assert built.exit_code == 0, built.output + built.stderr
 
     dev = dotenv_values(docker / ".env")
-    prod = dotenv_values(docker / ".env.deploy.example")
+    prod = dotenv_values(docker.parent / "deploy" / ".env.example")
     for key in ("SHARED", "SHARED2", "ONLY_A"):
         assert dev[key] == prod[key], key
     # One rule: every feature env file, then every feature pyproject, and the
@@ -222,12 +223,16 @@ def test_merge_prod_backup_of_world_readable_file_is_private(runner, product_wor
     docker = product_workspace / APP / "docker"
     _pyproject(product_workspace)
     (docker / ".env.prod.example").write_text(PROD_TEMPLATE)
-    (docker / ".env.deploy").write_text(OPERATOR_FILE)
-    os.chmod(docker / ".env.deploy", 0o644)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
+    (docker.parent / "deploy" / ".env").write_text(OPERATOR_FILE)
+    os.chmod(docker.parent / "deploy" / ".env", 0o644)
 
     result = runner.invoke(product_env, ["--merge", "--prod"])
 
     assert result.exit_code == 0, result.output + result.stderr
-    assert stat.S_IMODE(os.stat(docker / ".env.deploy").st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(docker / ".env.deploy.bak").st_mode) & 0o077 == 0
-    assert (docker / ".env.deploy.bak").read_text() == OPERATOR_FILE
+    assert stat.S_IMODE(os.stat(docker.parent / "deploy" / ".env").st_mode) == 0o600
+    assert (
+        stat.S_IMODE(os.stat(docker.parent / "deploy" / ".env.bak").st_mode) & 0o077
+        == 0
+    )
+    assert (docker.parent / "deploy" / ".env.bak").read_text() == OPERATOR_FILE

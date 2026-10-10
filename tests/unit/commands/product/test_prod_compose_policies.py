@@ -255,9 +255,9 @@ def test_product_build_gives_an_existing_product_the_policies(product_workspace)
     )
 
     assert result.exit_code == 0, result.output + result.stderr
-    services = yaml.safe_load(
-        (ws / APP / "docker" / "docker-compose.deploy.yml").read_text()
-    )["services"]
+    services = yaml.safe_load((ws / APP / "deploy" / "docker-compose.yml").read_text())[
+        "services"
+    ]
     assert services[f"{APP}_web_deploy"]["restart"] == "unless-stopped"
     assert services[f"{APP}_db_deploy"]["restart"] == "unless-stopped"
     assert services["splent_feature_redis"]["restart"] == "unless-stopped"
@@ -280,7 +280,7 @@ def test_the_written_deploy_compose_keeps_compose_escapes(product_workspace):
         product_build, ["--skip-preflight", "--no-image"]
     )
     assert result.exit_code == 0, result.output + result.stderr
-    text = (ws / APP / "docker" / "docker-compose.deploy.yml").read_text()
+    text = (ws / APP / "deploy" / "docker-compose.yml").read_text()
     assert "-u$${MARIADB_USER}" in text
 
 

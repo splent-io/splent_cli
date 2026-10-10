@@ -228,9 +228,9 @@ def product_derive(mode):
             workspace, product, product_dir, features, mode
         )
     elif mode == "prod":
-        deploy_compose = os.path.join(
-            product_dir, "docker", "docker-compose.deploy.yml"
-        )
+        from splent_cli.services import deploy_bundle
+
+        deploy_compose = deploy_bundle.compose_file(product_dir)
         prod_compose = os.path.join(product_dir, "docker", "docker-compose.prod.yml")
         compose_to_check = None
         if os.path.isfile(deploy_compose):
@@ -238,7 +238,7 @@ def product_derive(mode):
         elif os.path.isfile(prod_compose):
             compose_to_check = prod_compose
         if compose_to_check:
-            # The ports .env.deploy publishes, and only containers that are
+            # The ports deploy/.env publishes, and only containers that are
             # not this product's own deployment: on a redeploy those hold the
             # same ports and Compose replaces them.
             own_projects = frozenset({compose.deploy_project_name(product)})
@@ -366,7 +366,9 @@ def product_derive(mode):
         step(product_build, no_image=False, skip_preflight=True)
 
         click.echo("  deploy   starting production containers")
-        step(product_deploy, down=False)
+        # The image the build just made, not the one deploy/.env names: a
+        # derive rehearses what this workspace has, before any release.
+        step(product_deploy, down=False, image=f"{product}:latest")
 
     click.echo()
     click.secho(f"  {product} ({mode}) derived successfully.", fg="green")

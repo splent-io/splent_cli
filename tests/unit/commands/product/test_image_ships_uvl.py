@@ -275,42 +275,27 @@ def _release_ready(ws, monkeypatch):
 
 
 class TestEveryImageBuildStagesTheModel:
-    def test_release_stages_the_model_before_docker_build(
-        self, product_workspace, monkeypatch
-    ):
+    def test_the_release_commit_stages_the_model(self, product_workspace, monkeypatch):
+        """Written and staged before the release commit, so the tag carries it."""
         from unittest.mock import patch
 
-        from splent_cli.commands.product import product_build as build_mod
         from splent_cli.commands.product import product_release
 
         ws = product_workspace
         docker = _release_ready(ws, monkeypatch)
-        seen = {}
+        with patch.object(product_release.subprocess, "run") as git:
+            product_release.write_release_artifacts(str(ws), APP, str(ws / APP))
 
-        def docker_build(cmd, **kwargs):
-            staged = docker / "spl" / SPL / f"{SPL}.uvl"
-            seen["uvl"] = staged.read_text() if staged.is_file() else None
+        assert (docker / "spl" / SPL / f"{SPL}.uvl").read_text() == UVL
+        added = git.call_args.args[0]
+        assert added[:3] == ["git", "add", "--"]
+        assert "docker/spl" in added
 
-        with (
-            patch.object(product_release, "require_docker"),
-            patch.object(product_release, "run"),
-            patch.object(build_mod.subprocess, "run", side_effect=docker_build),
-        ):
-            product_release.release_docker_image(
-                APP,
-                "1.2.3",
-                str(docker),
-                image_registry.image_targets(APP, "1.2.3", "splent-io"),
-            )
-
-        assert seen == {"uvl": UVL}
-
-    def test_release_replaces_a_model_staged_for_an_older_pin(
+    def test_the_release_replaces_a_model_staged_for_an_older_pin(
         self, product_workspace, monkeypatch
     ):
         from unittest.mock import patch
 
-        from splent_cli.commands.product import product_build as build_mod
         from splent_cli.commands.product import product_release
 
         ws = product_workspace
@@ -318,6 +303,26 @@ class TestEveryImageBuildStagesTheModel:
         old = docker / "spl" / SPL
         old.mkdir(parents=True)
         (old / f"{SPL}.uvl").write_text("features\n    Old\n")
+
+        with patch.object(product_release.subprocess, "run"):
+            product_release.write_release_artifacts(str(ws), APP, str(ws / APP))
+
+        assert (old / f"{SPL}.uvl").read_text() == UVL
+
+    def test_the_release_image_is_built_from_what_was_committed(
+        self, product_workspace, monkeypatch
+    ):
+        """The image step does not stage again: it builds the commit."""
+        from unittest.mock import patch
+
+        from splent_cli.commands.product import product_build as build_mod
+        from splent_cli.commands.product import product_release
+
+        ws = product_workspace
+        docker = _release_ready(ws, monkeypatch)
+        committed = docker / "spl" / SPL
+        committed.mkdir(parents=True)
+        (committed / f"{SPL}.uvl").write_text("features\n    Committed\n")
 
         with (
             patch.object(product_release, "require_docker"),
@@ -331,7 +336,7 @@ class TestEveryImageBuildStagesTheModel:
                 image_registry.image_targets(APP, "1.2.3", "splent-io"),
             )
 
-        assert (old / f"{SPL}.uvl").read_text() == UVL
+        assert (committed / f"{SPL}.uvl").read_text() == "features\n    Committed\n"
 
     def test_product_build_stages_once(self, product_workspace, monkeypatch):
         from unittest.mock import patch

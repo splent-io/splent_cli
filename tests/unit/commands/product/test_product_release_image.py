@@ -33,6 +33,7 @@ def product_ws(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     docker = tmp_path / "my_app" / "docker"
     docker.mkdir(parents=True)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
     (docker / "Dockerfile.my_app.prod").write_text("FROM scratch\n")
     return tmp_path
 
@@ -61,14 +62,16 @@ def _pushed(run):
 
 
 class TestReleaseDockerImage:
-    def test_builds_the_prod_dockerfile_with_the_workspace_as_context(self, product_ws):
+    def test_builds_the_prod_dockerfile_with_the_product_as_its_only_context(
+        self, product_ws
+    ):
         run, build = _release(product_ws, _targets())
         cmd = build.call_args.args[0]
         assert cmd[:2] == ["docker", "build"]
         assert cmd[cmd.index("-f") + 1] == str(
             product_ws / "my_app" / "docker" / "Dockerfile.my_app.prod"
         )
-        assert cmd[-1] == str(product_ws)
+        assert cmd[-1] == str(product_ws / "my_app")
         tags = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-t"]
         assert tags == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]
         assert _pushed(run) == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]

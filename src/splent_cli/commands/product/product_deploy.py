@@ -7,10 +7,11 @@ import click
 
 from splent_cli.utils.io_utils import atomic_write, env_line
 import yaml
-from splent_cli.services import compose, context
+from splent_cli.services import compose, context, deploy_bundle
 from splent_cli.commands.product.product_build import (
+    _DATABASE_NAMES,
     OPTIONAL_DEPLOY_KEYS,
-    host_docker_dir_env,
+    host_deploy_dir_env,
     is_user_tunable_marker,
     load_env_file_with_markers,
     render_deploy_env,
@@ -22,11 +23,7 @@ from splent_cli.utils.proc import require_docker
 # right answer. TURNSTILE_SITE_KEY and friends end in _KEY too, but they are
 # issued by a third party, so only the generic secret words qualify.
 _GENERATED_SUFFIXES = ("_PASSWORD", "_SECRET", "_ROOT_PASSWORD")
-_DATABASE_DEFAULTS = {
-    "MARIADB_DATABASE": "{product}_db",
-    "MARIADB_USER": "{product}_db_user",
-    "MARIADB_TEST_DATABASE": "{product}_db_test",
-}
+_DATABASE_DEFAULTS = _DATABASE_NAMES
 
 
 def suggest_value(key: str, product: str) -> str | None:
@@ -41,13 +38,13 @@ def suggest_value(key: str, product: str) -> str | None:
     return None
 
 
-# .env.deploy holds the database passwords and the SECRET_KEY, so only its
+# deploy/.env holds the database passwords and the SECRET_KEY, so only its
 # owner may read it. Compose reads it as that owner (or as root in the CLI
 # container), so nothing else needs to.
 ENV_DEPLOY_MODE = 0o600
 
 
-#: The template product:deploy merged into .env.deploy last time, kept next to
+#: The template product:deploy merged into deploy/.env last time, kept next to
 #: it. Comparing against it is how a deploy tells a value the operator edited
 #: from one the template changed: without it, both look like "the file differs
 #: from the template". Ignored by git and by the image like every .env.*.
@@ -101,6 +98,36 @@ def derived_keys(product: str) -> frozenset:
     return frozenset(keys)
 
 
+def required_keys(example_path: str) -> set:
+    """The keys the example marks as required (see deploy_bundle.REQUIRED_MARKER)."""
+    keys: set = set()
+    if not os.path.isfile(example_path):
+        return keys
+    marked = False
+    with open(example_path, encoding="utf-8") as fh:
+        for line in fh:
+            stripped = line.strip()
+            if deploy_bundle.is_required_marker(stripped):
+                marked = True
+                continue
+            if stripped.startswith("#") or "=" not in stripped:
+                if stripped and not stripped.startswith("#"):
+                    marked = False
+                continue
+            if marked:
+                keys.add(stripped.split("=", 1)[0].strip().removeprefix("export "))
+            marked = False
+    return keys
+
+
+def is_unset(key: str, value: str, required: set) -> bool:
+    """A value the operator still has to give: <SET>, or empty and required."""
+    stripped = (value or "").strip()
+    return stripped == deploy_bundle.SET_PLACEHOLDER or (
+        key in required and not stripped
+    )
+
+
 def base_path(env_path: str) -> str:
     """Where the template behind ``env_path`` is recorded."""
     return env_path + ENV_DEPLOY_BASE_SUFFIX
@@ -132,6 +159,7 @@ def sync_with_template(
     existing_vars: dict,
     base_vars: dict | None = None,
     derived: frozenset = frozenset(),
+    required: frozenset | set = frozenset(),
 ) -> TemplateSync:
     """Bring an operator's env file up to date with its template.
 
@@ -156,7 +184,7 @@ def sync_with_template(
     operator's in every case, and a tunable the operator deleted stays
     deleted. Keys the template no longer names are dropped and reported.
 
-    product:deploy and product:env --merge --prod both write .env.deploy
+    product:deploy and product:env --merge --prod both write deploy/.env
     through this, so one cannot undo what the other kept.
     """
     result = TemplateSync(env={})
@@ -178,9 +206,9 @@ def sync_with_template(
         if k in tunable_keys:
             # Operator-owned value, kept exactly as they wrote it.
             result.env[k] = mine
-        elif v.strip() == "<SET>":
-            # A secret, filled in unless the file still says <SET>.
-            result.env[k] = v if mine.strip() == "<SET>" else mine
+        elif v.strip() == "<SET>" or k in required:
+            # A secret, filled in unless the file still says <SET> or nothing.
+            result.env[k] = v if is_unset(k, mine, set(required)) else mine
         elif base_vars is not None and k in base_vars:
             if mine == base_vars[k]:
                 result.env[k] = v
@@ -198,7 +226,7 @@ def sync_with_template(
 
     # Optional operator settings (GUNICORN_WORKERS and the like) are not
     # live lines in any template, so the loop above never sees them. One the
-    # operator set is theirs and stays, or uncommenting it in .env.deploy
+    # operator set is theirs and stays, or uncommenting it in deploy/.env
     # would last until the next deploy.
     for k in sorted(OPTIONAL_DEPLOY_KEYS):
         if (
@@ -311,31 +339,97 @@ def _warn_unmounted_persistence_dirs(compose_path: str, env_vars: dict) -> None:
             continue
         click.secho(
             f"  {var} is set to '{value}' but no volume in "
-            f"docker-compose.deploy.yml mounts that path.\n"
+            f"deploy/docker-compose.yml mounts that path.\n"
             f"  Files written there are lost on every redeploy. Add a named "
             f"volume for it to the product's docker/docker-compose.prod.yml "
             f"and run 'splent product:build' again,\n"
-            f"  or remove {var} from .env.deploy if the app does not use it.",
+            f"  or remove {var} from deploy/.env if the app does not use it.",
             fg="yellow",
         )
 
 
+def _published_web_port(compose_path: str, env_vars: dict) -> str | None:
+    """The host port the web service publishes, with the deployment's values."""
+    try:
+        with open(compose_path, encoding="utf-8") as cf:
+            compose_data = yaml.safe_load(cf) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    for svc in (compose_data.get("services") or {}).values():
+        for p in (svc or {}).get("ports", []) or []:
+            # "5123:5000" or "<bind host>:<port>:5000", either part possibly a
+            # ${VAR:-default}: resolve first, then read from the right.
+            parts = _expand_compose_vars(str(p), env_vars).split(":")
+            if len(parts) >= 2 and parts[-1] == "5000":
+                return parts[-2]
+    return None
+
+
+def migrate_legacy_env(product_path: str) -> bool:
+    """Move the settings of a deployment made before the bundle into deploy/.env.
+
+    ``docker/.env.deploy`` held them. It moves with its passwords and its
+    permissions, the record of the last merged template moves with it, and a
+    link is left where it was for a docker-compose.prod.yml that still names
+    it. Returns True when it moved anything.
+    """
+    legacy = deploy_bundle.legacy_env_file(product_path)
+    target = deploy_bundle.env_file(product_path)
+    if os.path.islink(legacy) or not os.path.isfile(legacy) or os.path.exists(target):
+        return False
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    os.rename(legacy, target)
+    legacy_base = base_path(legacy)
+    if os.path.isfile(legacy_base) and not os.path.exists(base_path(target)):
+        os.rename(legacy_base, base_path(target))
+    try:
+        os.symlink(os.path.relpath(target, os.path.dirname(legacy)), legacy)
+    except OSError:
+        pass
+    return True
+
+
+def _compose_cmd(product: str, product_path: str, env_path: str, *args) -> list:
+    """``docker compose`` aimed at the deploy bundle, as a host would run it."""
+    return [
+        "docker",
+        "compose",
+        "-p",
+        deploy_bundle.project_name(product),
+        "--project-directory",
+        deploy_bundle.bundle_dir(product_path),
+        "-f",
+        deploy_bundle.compose_file(product_path),
+        "--env-file",
+        env_path,
+        *args,
+    ]
+
+
 @click.command(
     "product:deploy",
-    short_help="Deploy or stop the product using docker-compose.deploy.yml.",
+    short_help="Deploy or stop the product from its deploy/ bundle.",
 )
 @click.option("--down", is_flag=True, help="Stop the running deployment.")
 @click.option("--ci", is_flag=True, help="Non-interactive mode for CI/CD pipelines.")
-def product_deploy(down, ci):
+@click.option(
+    "--image",
+    default=None,
+    metavar="REF",
+    help="Run this image instead of SPLENT_IMAGE in deploy/.env, for example "
+    "the one product:build just made (<product>:latest).",
+)
+def product_deploy(down, ci, image):
     """
-    Deploy the SPLENT product:
+    Deploy the SPLENT product with its deploy/ bundle.
 
     \b
-    - Ensures .env exists (creates it from .env.deploy.example if missing).
-    - Prompts interactively for variables with <SET> values.
+    The same docker compose up a host runs after cloning the product:
+    - Creates deploy/.env from deploy/.env.example, or brings it up to date.
+    - Asks for every required value that is still empty (--ci generates the
+      secrets and takes the rest from the environment).
     - Checks for port conflicts before starting containers.
-    - Writes final .env.
-    - Executes `docker compose up -d` with docker-compose.deploy.yml.
+    - Runs `docker compose up -d` in deploy/.
 
     Use --down to stop a running deployment.
     """
@@ -343,36 +437,58 @@ def product_deploy(down, ci):
     workspace = str(context.workspace())
     product_path = os.path.join(workspace, product)
     docker_dir = os.path.join(product_path, "docker")
+    bundle_path = deploy_bundle.bundle_dir(product_path)
 
-    compose_path = os.path.join(docker_dir, "docker-compose.deploy.yml")
-    env_path = os.path.join(docker_dir, ".env.deploy")
-    env_example_path = os.path.join(docker_dir, ".env.deploy.example")
+    compose_path = deploy_bundle.compose_file(product_path)
+    env_path = deploy_bundle.env_file(product_path)
+    env_example_path = deploy_bundle.env_example(product_path)
+    compose_env = {**os.environ, **host_deploy_dir_env(workspace, product)}
+    if image:
+        # The shell environment beats the env file in Compose's interpolation,
+        # so this reaches the web service and nothing in deploy/.env changes.
+        compose_env["SPLENT_IMAGE"] = image
+
+    if migrate_legacy_env(product_path):
+        click.echo(
+            click.style("  env      ", dim=True)
+            + "moved docker/.env.deploy to deploy/.env, with every value in it"
+        )
 
     # ---------------------------------------------------------
     # --down: stop deployment
     # ---------------------------------------------------------
     if down:
         if not os.path.isfile(compose_path):
-            click.secho("  docker-compose.deploy.yml not found.", fg="red")
+            click.secho(
+                "  deploy/docker-compose.yml not found. Run 'splent product:build' first.",
+                fg="red",
+            )
             raise SystemExit(1)
 
         require_docker()
 
         click.echo(click.style("  stopping ", dim=True) + f"{product} (prod)...")
+        args = ["down"]
+        cmd = (
+            _compose_cmd(product, product_path, env_path, *args)
+            if os.path.isfile(env_path)
+            else [
+                "docker",
+                "compose",
+                "-p",
+                deploy_bundle.project_name(product),
+                "-f",
+                compose_path,
+                *args,
+            ]
+        )
         try:
-            # Same project and same env file the deploy used, so this stops
-            # what it started and nothing else. Without --env-file, Compose
-            # would read the development .env sitting in this directory and
-            # resolve the network to a different name than the one running.
-            cmd = ["docker", "compose", "-p", compose.deploy_project_name(product)]
-            if os.path.isfile(env_path):
-                cmd += ["--env-file", env_path]
             subprocess.run(
-                cmd + ["-f", compose_path, "down"],
+                cmd,
                 check=True,
                 capture_output=True,
-                cwd=docker_dir,
-                env={**os.environ, **host_docker_dir_env(workspace, product)},
+                cwd=bundle_path,
+                env=compose_env,
             )
             click.secho("  done.", fg="green")
         except subprocess.CalledProcessError:
@@ -383,34 +499,28 @@ def product_deploy(down, ci):
     # ---------------------------------------------------------
     # Validate required build artifacts
     # ---------------------------------------------------------
-    if not os.path.isfile(env_example_path):
-        click.secho(
-            "  .env.deploy.example not found. Run 'splent product:build' first.",
-            fg="red",
-        )
-        raise SystemExit(1)
-
-    if not os.path.isfile(compose_path):
-        click.secho(
-            "  docker-compose.deploy.yml not found. Run 'splent product:build' first.",
-            fg="red",
-        )
-        raise SystemExit(1)
+    for path in (env_example_path, compose_path):
+        if not os.path.isfile(path):
+            click.secho(
+                f"  {os.path.relpath(path, product_path)} not found. "
+                "Run 'splent product:build' first.",
+                fg="red",
+            )
+            raise SystemExit(1)
 
     # ---------------------------------------------------------
-    # Create or sync .env.deploy from template
+    # Create or sync deploy/.env from the example
     # ---------------------------------------------------------
     if not os.path.isfile(env_path):
         click.echo(
-            click.style("  env      ", dim=True) + "creating .env.deploy from template"
+            click.style("  env      ", dim=True)
+            + "creating deploy/.env from deploy/.env.example"
         )
         with open(env_example_path, "r", encoding="utf-8") as src:
             content = src.read()
         atomic_write(env_path, content, dir_owner=True, mode=ENV_DEPLOY_MODE)
 
-    # ---------------------------------------------------------
-    # Sync .env.deploy with template (see sync_with_template)
-    # ---------------------------------------------------------
+    required = required_keys(env_example_path)
     existing_vars, _ = load_env_file_with_markers(env_path)
     example_vars, tunable_keys = load_env_file_with_markers(env_example_path)
     sync = sync_with_template(
@@ -419,16 +529,17 @@ def product_deploy(down, ci):
         existing_vars,
         base_vars=read_base(env_path),
         derived=derived_keys(product),
+        required=required,
     )
     env_vars = sync.env
-    report_sync(sync, "docker/.env.deploy")
+    report_sync(sync, "deploy/.env")
 
     # ---------------------------------------------------------
-    # Ask interactively for missing (<SET>) values
+    # Ask for the values still missing (<SET>, or required and empty)
     # ---------------------------------------------------------
     missing_vars = []
     for key, value in env_vars.items():
-        if value.strip() == "<SET>":
+        if is_unset(key, value, required):
             if key == "SECRET_KEY":
                 # Nobody should have to invent this one; a random value is
                 # the right answer every time, and it stays put on redeploys
@@ -444,8 +555,9 @@ def product_deploy(down, ci):
                 # The environment first. Without it, whatever the interactive
                 # deploy would offer as a default is taken (a random string
                 # for a secret, the conventional database names), so a feature
-                # that ships a <SET> secret does not stop an unattended deploy.
-                # What only the operator knows still has to come from them.
+                # that ships a required secret does not stop an unattended
+                # deploy. What only the operator knows still has to come from
+                # them.
                 env_value = os.getenv(key) or suggest_value(key, product)
                 if env_value:
                     env_vars[key] = env_value
@@ -480,15 +592,15 @@ def product_deploy(down, ci):
         raise SystemExit(1)
 
     # ---------------------------------------------------------
-    # Save updated .env.deploy
+    # Save deploy/.env
     # ---------------------------------------------------------
     # The marker comments are carried over so the file itself tells the
-    # operator which keys are theirs to edit.
+    # operator which keys are theirs to edit and which ones it needs.
     # As the directory's owner: the CLI runs as root in its container, and a
-    # root-owned .env.deploy is a file the user cannot edit on the host.
+    # root-owned deploy/.env is a file the user cannot edit on the host.
     atomic_write(
         env_path,
-        render_deploy_env(env_vars, tunable_keys),
+        render_deploy_env(env_vars, tunable_keys, required=required),
         dir_owner=True,
         # Also for a file an earlier version wrote world-readable.
         mode=ENV_DEPLOY_MODE,
@@ -507,7 +619,7 @@ def product_deploy(down, ci):
     proxies_unset = "SPLENT_TRUSTED_PROXIES" not in env_vars
     if proxies_unset:
         click.secho(
-            "  SPLENT_TRUSTED_PROXIES is not set in .env.deploy, so the app "
+            "  SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the app "
             "believes no X-Forwarded header.\n"
             "  Behind a reverse proxy set it to the number of proxies (1 behind "
             "the usual TLS front). Set it to 0 when nothing is in front.",
@@ -532,10 +644,10 @@ def product_deploy(down, ci):
         _containers_using_port,
     )
 
-    # The ports .env.deploy publishes, and only containers that are not this
+    # The ports deploy/.env publishes, and only containers that are not this
     # product's own deployment: on a redeploy those hold the same ports and
     # Compose replaces them.
-    own_projects = frozenset({compose.deploy_project_name(product)})
+    own_projects = frozenset({deploy_bundle.project_name(product)})
     port_conflicts = []
     for host_port, svc_name in _extract_host_ports(
         compose_path, ["--env-file", env_path]
@@ -598,7 +710,7 @@ def product_deploy(down, ci):
     # Not before the port conflicts are settled: written earlier, a deploy
     # refused over a conflict left the dev product marked prod.
     # Created when missing: a fresh clone has no docker/.env (it is not
-    # versioned), and without the mark the CLI does not read .env.deploy, so
+    # versioned), and without the mark the CLI does not read deploy/.env, so
     # commands such as feature:auth create-user would miss the production
     # database.
     product_env_path = os.path.join(docker_dir, ".env")
@@ -628,42 +740,32 @@ def product_deploy(down, ci):
         click.secho(legacy, fg="yellow")
         click.echo()
 
-    # The network the product's containers meet on, one per product. Declared
-    # external in every compose file, so it must exist before the first
-    # container starts.
-    compose.ensure_network(compose.network_name(product))
-
-    # A registry image (SPLENT_IMAGE) is pulled first: Compose only pulls an
-    # image it does not have, so a host that already ran an older build of
-    # the same tag would otherwise redeploy that one.
-    image = (env_vars.get("SPLENT_IMAGE") or "").strip()
-    if "/" in image:
-        click.echo(click.style("  image    ", dim=True) + f"pulling {image}")
+    # A registry image is pulled first: Compose only pulls an image it does
+    # not have, so a host that already ran an older build of the same tag
+    # would otherwise redeploy that one.
+    run_image = (image or env_vars.get("SPLENT_IMAGE") or "").strip()
+    if "/" in run_image:
+        click.echo(click.style("  image    ", dim=True) + f"pulling {run_image}")
         pulled = subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-p",
-                compose.deploy_project_name(product),
-                "-f",
-                compose_path,
-                "--env-file",
+            _compose_cmd(
+                product,
+                product_path,
                 env_path,
                 "pull",
-                f"{product}_web_deploy",
-            ],
+                deploy_bundle.web_service(product),
+            ),
             capture_output=True,
             text=True,
-            cwd=docker_dir,
-            env={**os.environ, **host_docker_dir_env(workspace, product)},
+            cwd=bundle_path,
+            env=compose_env,
         )
         if pulled.returncode != 0:
-            click.secho(f"  Could not pull {image}.", fg="red")
+            click.secho(f"  Could not pull {run_image}.", fg="red")
             detail = (pulled.stderr or pulled.stdout or "").strip().splitlines()
             for line in detail[-5:]:
                 click.echo(f"    {line}")
             click.echo(
-                "  Check SPLENT_IMAGE in docker/.env.deploy, and docker login to "
+                "  Check SPLENT_IMAGE in deploy/.env, and docker login to "
                 "that registry when the image is private."
             )
             raise SystemExit(1)
@@ -672,47 +774,20 @@ def product_deploy(down, ci):
 
     try:
         subprocess.run(
-            [
-                "docker",
-                "compose",
-                # Without this, Compose names the project after the directory
-                # holding the compose file, which is 'docker' in every product.
-                "-p",
-                compose.deploy_project_name(product),
-                "-f",
-                compose_path,
-                "--env-file",
-                env_path,
-                "up",
-                "-d",
-                "--build",
-            ],
+            _compose_cmd(product, product_path, env_path, "up", "-d", "--build"),
             check=True,
             capture_output=True,
             text=True,
-            cwd=docker_dir,
-            # The deploy compose addresses its bind mounts through
-            # SPLENT_HOST_DOCKER_DIR. From inside the CLI container that has
-            # to be the host path of <product>/docker; on a plain host it
-            # stays unset and Compose resolves them next to the compose file.
-            env={**os.environ, **host_docker_dir_env(workspace, product)},
+            cwd=bundle_path,
+            # The bundle addresses its bind mounts through SPLENT_HOST_DEPLOY_DIR.
+            # From inside the CLI container that has to be the host path of
+            # <product>/deploy; on a plain host it stays unset and Compose
+            # resolves them next to the compose file.
+            env=compose_env,
         )
 
         # Show access URL
-        app_port = None
-        with open(compose_path) as cf:
-            compose_data = yaml.safe_load(cf)
-        for svc in compose_data.get("services", {}).values():
-            for p in svc.get("ports", []):
-                # Entries may be "5123:5000" or "<bind host>:5123:5000", and
-                # the bind host may itself contain ":" when written as
-                # ${VAR:-default}, so read the mapping from the right-hand end.
-                parts = str(p).split(":")
-                if len(parts) >= 2 and parts[-1] == "5000":
-                    app_port = parts[-2]
-                    break
-            if app_port:
-                break
+        app_port = _published_web_port(compose_path, env_vars)
 
         click.echo()
         if app_port:
@@ -795,7 +870,7 @@ def product_deploy(down, ci):
     if proxies_unset:
         click.echo()
         click.secho(
-            "  SPLENT_TRUSTED_PROXIES is not set in docker/.env.deploy, so the "
+            "  SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the "
             "app believes no X-Forwarded header.\n"
             "  Uncomment '# SPLENT_TRUSTED_PROXIES=1' there (2 with the nginx "
             "feature behind the TLS front, 0 when nothing is in front) and run "

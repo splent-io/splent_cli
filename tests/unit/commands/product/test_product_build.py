@@ -15,7 +15,7 @@ from splent_cli.commands.product.product_build import (
     merge_env_dicts,
     load_compose_file,
     merge_compose,
-    host_docker_dir_env,
+    host_deploy_dir_env,
     production_dockerfile,
     production_image_build_command,
 )
@@ -115,7 +115,7 @@ class TestMergeCompose:
         """The deploy compose is versioned and cloned onto hosts that only
         have git and docker, so a feature bind mount must not carry the
         absolute path of the machine that built it. It is addressed through
-        SPLENT_HOST_DOCKER_DIR, defaulting to the compose file's directory."""
+        SPLENT_HOST_DEPLOY_DIR, defaulting to the compose file's directory."""
         override = {
             "services": {
                 "splent_feature_nginx": {
@@ -131,21 +131,21 @@ class TestMergeCompose:
         vols = result["services"]["splent_feature_nginx"]["volumes"]
         assert vols[0] == "letsencrypt:/etc/letsencrypt:ro"
         assert vols[1] == (
-            "${SPLENT_HOST_DOCKER_DIR:-.}/features/splent_feature_nginx"
+            "${SPLENT_HOST_DEPLOY_DIR:-.}/features/splent_feature_nginx"
             "/nginx/locations:/etc/nginx/conf.d/locations:ro"
         )
         assert "/Users/" not in vols[1] and "/home/" not in vols[1]
 
 
-class TestHostDockerDirEnv:
+class TestHostDeployDirEnv:
     def test_unset_outside_the_cli_container(self, monkeypatch):
         monkeypatch.delenv("SPLENT_HOST_PROJECT_DIR", raising=False)
-        assert host_docker_dir_env("/workspace", "my_app") == {}
+        assert host_deploy_dir_env("/workspace", "my_app") == {}
 
     def test_host_path_inside_the_cli_container(self, monkeypatch):
         monkeypatch.setenv("SPLENT_HOST_PROJECT_DIR", "/Users/dev/splent_workspace")
-        assert host_docker_dir_env("/workspace", "my_app") == {
-            "SPLENT_HOST_DOCKER_DIR": "/Users/dev/splent_workspace/my_app/docker"
+        assert host_deploy_dir_env("/workspace", "my_app") == {
+            "SPLENT_HOST_DEPLOY_DIR": "/Users/dev/splent_workspace/my_app/deploy"
         }
 
 
@@ -157,7 +157,7 @@ class TestHostDockerDirEnv:
 class TestProductionImageBuildCommand:
     """The one docker build that product:build and product:release share."""
 
-    def test_builds_the_prod_dockerfile_with_the_workspace_as_context(
+    def test_builds_the_prod_dockerfile_with_the_product_as_its_only_context(
         self, monkeypatch
     ):
         for var in (
@@ -181,7 +181,7 @@ class TestProductionImageBuildCommand:
             "my_app:latest",
             "-f",
             "/ws/my_app/docker/Dockerfile.my_app.prod",
-            "/ws",
+            "/ws/my_app",
         ]
         assert production_dockerfile("my_app", "/ws/my_app/docker") == cmd[-2]
 
@@ -227,7 +227,7 @@ class TestProductBuildCommand:
 
         result = runner.invoke(product_build, ["--skip-preflight"])
         assert result.exit_code == 0
-        env_file = docker_dir / ".env.deploy.example"
+        env_file = docker_dir.parent / "deploy" / ".env.example"
         assert env_file.exists()
         content = env_file.read_text()
         assert "API_KEY=secret" in content
@@ -239,7 +239,7 @@ class TestProductBuildCommand:
 
         result = runner.invoke(product_build, ["--skip-preflight"])
         assert result.exit_code == 0
-        deploy_file = docker_dir / "docker-compose.deploy.yml"
+        deploy_file = docker_dir.parent / "deploy" / "docker-compose.yml"
         assert deploy_file.exists()
         data = yaml.safe_load(deploy_file.read_text())
         assert "web" in data.get("services", {})
@@ -252,7 +252,7 @@ class TestProductBuildCommand:
 
         result = runner.invoke(product_build, ["--skip-preflight"])
         assert result.exit_code == 0
-        content = (docker_dir / ".env.deploy.example").read_text()
+        content = (docker_dir.parent / "deploy" / ".env.example").read_text()
         assert "MY_VAR=hello" in content
 
     def test_merges_feature_env(self, runner, product_workspace):
@@ -277,7 +277,7 @@ class TestProductBuildCommand:
 
         result = runner.invoke(product_build, ["--skip-preflight"], input="y\n")
         assert result.exit_code == 0
-        content = (docker_dir / ".env.deploy.example").read_text()
+        content = (docker_dir.parent / "deploy" / ".env.example").read_text()
         assert "AUTH_SECRET=abc" in content
 
     def test_web_placeholder_names_the_prod_container(self, runner, product_workspace):
@@ -298,7 +298,7 @@ class TestProductBuildCommand:
         result = runner.invoke(product_build, ["--skip-preflight"], input="y\n")
 
         assert result.exit_code == 0
-        content = (docker_dir / ".env.deploy.example").read_text()
+        content = (docker_dir.parent / "deploy" / ".env.example").read_text()
         assert "NGINX_UPSTREAM_HOST=test_app_web_deploy" in content
         assert "NGINX_SERVER_NAME=test_app.local" in content
 
@@ -334,7 +334,7 @@ class TestProductBuildCommand:
         result = runner.invoke(product_build, ["--skip-preflight"], input="y\n")
 
         assert result.exit_code == 0
-        content = (docker_dir / ".env.deploy.example").read_text()
+        content = (docker_dir.parent / "deploy" / ".env.example").read_text()
         assert "COURSES_NAME_PREFIX=ISIA" in content
         assert "COURSES_NAME_PREFIX=\n" not in content
         # A key the product says nothing about still comes from the feature.
@@ -353,7 +353,8 @@ class TestProductBuildCommand:
 
         assert result.exit_code == 0
         assert (
-            "REDIS_HOST_PORT=6399" in (docker_dir / ".env.deploy.example").read_text()
+            "REDIS_HOST_PORT=6399"
+            in (docker_dir.parent / "deploy" / ".env.example").read_text()
         )
 
     def test_a_feature_port_default_is_still_offset(self, runner, product_workspace):
@@ -366,6 +367,6 @@ class TestProductBuildCommand:
         result = runner.invoke(product_build, ["--skip-preflight"], input="y\n")
 
         assert result.exit_code == 0
-        content = (docker_dir / ".env.deploy.example").read_text()
+        content = (docker_dir.parent / "deploy" / ".env.example").read_text()
         assert "REDIS_HOST_PORT=" in content
         assert "REDIS_HOST_PORT=6379\n" not in content

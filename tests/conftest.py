@@ -268,6 +268,20 @@ def splent_env_is_not_inherited(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pypi_is_not_asked(monkeypatch):
+    """No test asks PyPI whether the framework or the CLI is published.
+
+    product:build and product:release check the versions the production image
+    installs. Here that answer is "could not ask", which neither warns nor
+    refuses; tests of the check give their own answer.
+    """
+    monkeypatch.setattr(
+        "splent_cli.commands.product.product_build.pypi_serves",
+        lambda package, version: None,
+    )
+
+
+@pytest.fixture(autouse=True)
 def no_builtin_spl_pins(monkeypatch):
     """Tests see only the SPLs their own workspace holds.
 

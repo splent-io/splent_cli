@@ -27,9 +27,10 @@ def _deploy(tmp_path, monkeypatch, env_text, pull_rc=0):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
-    (docker_dir / ".env.deploy.example").write_text("FLASK_APP=app\n")
-    (docker_dir / ".env.deploy").write_text(env_text)
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+    (docker_dir.parent / "deploy" / ".env.example").write_text("FLASK_APP=app\n")
+    (docker_dir.parent / "deploy" / ".env").write_text(env_text)
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         "services:\n  test_app_web_deploy:\n    image: ${SPLENT_IMAGE:-test_app:latest}\n"
     )
     calls = []

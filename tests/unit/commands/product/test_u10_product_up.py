@@ -41,6 +41,7 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_ENV", "dev")
     docker = tmp_path / "test_app" / "docker"
     docker.mkdir(parents=True)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
     (tmp_path / "test_app" / "pyproject.toml").write_text(
         '[project]\nname = "test_app"\nversion = "1.0.0"\n'
         "[tool.splent]\nfeatures = []\n"
@@ -58,6 +59,7 @@ def _declare_feature(ws, compose_text="services:\n  redis:\n    image: redis\n")
     )
     docker = ws / ".splent_cache" / "features" / FEATURE / "docker"
     docker.mkdir(parents=True)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
     for env in ("dev", "prod"):
         (docker / f"docker-compose.{env}.yml").write_text(compose_text)
     return docker
@@ -98,7 +100,7 @@ class TestProductStackEnvFile:
             result = runner.invoke(product_up, ["--prod"])
 
         assert result.exit_code == 0
-        assert "docker/.env.deploy does not exist" in result.output
+        assert "deploy/.env does not exist" in result.output
         assert "splent product:env --merge --prod" in result.output
         assert "--env-file" not in _ups(run)[-1]
 

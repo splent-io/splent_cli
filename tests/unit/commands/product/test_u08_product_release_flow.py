@@ -40,6 +40,9 @@ def ws(tmp_path, monkeypatch):
     # The hook is called after the command returns, so the stand-in for the
     # image build has to outlive the invocation.
     monkeypatch.setattr(mod, "release_docker_image", MagicMock())
+    # Validation, PyPI and git are the guard's own tests' business.
+    monkeypatch.setattr(mod, "_guard_deployable", MagicMock())
+    monkeypatch.setattr(mod, "write_release_artifacts", MagicMock())
     return tmp_path
 
 
@@ -71,6 +74,33 @@ class TestGuardOrder:
         mocks["repo"].assert_not_called()
         mocks["creds"].assert_not_called()
         mocks["pipeline"].assert_not_called()
+
+
+class TestDeployableGuard:
+    def test_a_product_that_would_not_deploy_is_refused_before_credentials(
+        self, ws, monkeypatch
+    ):
+        monkeypatch.setattr(
+            mod, "_guard_deployable", MagicMock(side_effect=SystemExit(1))
+        )
+
+        result, mocks = _invoke(["1.0.1"])
+
+        assert result.exit_code == 1
+        mocks["creds"].assert_not_called()
+        mocks["pipeline"].assert_not_called()
+
+    def test_the_release_commit_carries_the_deploy_bundle(self, ws, monkeypatch):
+        written = MagicMock()
+        monkeypatch.setattr(mod, "write_release_artifacts", written)
+
+        result, mocks = _invoke(["1.0.1"])
+
+        assert result.exit_code == 0, result.output
+        hook = mocks["pipeline"].call_args.kwargs["pre_commit_hook"]
+        hook(str(ws / "my_app"), "1.0.1")
+        written.assert_called_once()
+        assert written.call_args.args[1:] == ("my_app", str(ws / "my_app"))
 
 
 class TestDockerChannel:

@@ -164,10 +164,14 @@ def product_docker(env_dev, env_prod):
     docker_dir = os.path.join(product_path, "docker")
 
     # In prod/deploy: everything runs under one compose project per product
-    # (docker-compose.deploy.yml). The name used to be the literal "docker",
+    # (deploy/docker-compose.yml). The name used to be the literal "docker",
     # which is what Compose derives from the directory when no -p is given,
     # and which every product on the host therefore shared.
-    deploy_compose = os.path.join(docker_dir, "docker-compose.deploy.yml")
+    from splent_cli.services import deploy_bundle
+
+    deploy_compose = deploy_bundle.compose_file(product_path)
+    if not os.path.isfile(deploy_compose):
+        deploy_compose = os.path.join(docker_dir, deploy_bundle.LEGACY_COMPOSE)
     if env == "prod" and os.path.isfile(deploy_compose):
         deploy_project = compose.deploy_project_name(product)
         env_args = compose.env_file_args(product_path, env)

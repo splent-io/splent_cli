@@ -126,10 +126,11 @@ def _deploy_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
-    (docker_dir / ".env.deploy.example").write_text(
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+    (docker_dir.parent / "deploy" / ".env.example").write_text(
         'MAP_QUERY="a b#c"\nDB_PASSWORD=<SET>\nPLAIN=1\n'
     )
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         "services:\n  web:\n    image: test\n"
     )
     return docker_dir
@@ -163,7 +164,7 @@ def _run_deploy(args=(), input=None):
 
 def test_three_deploys_keep_quoted_template_and_operator_values(tmp_path, monkeypatch):
     docker_dir = _deploy_workspace(tmp_path, monkeypatch)
-    env_deploy = docker_dir / ".env.deploy"
+    env_deploy = docker_dir.parent / "deploy" / ".env"
 
     first = _run_deploy(input="my pass#1\n")
     assert first.exit_code == 0, first.output
@@ -187,6 +188,6 @@ def test_build_does_not_requote_a_quoted_product_value(product_workspace):
         product_build, ["--skip-preflight", "--no-image"]
     )
     assert result.exit_code == 0, result.output
-    example = docker_dir / ".env.deploy.example"
+    example = docker_dir.parent / "deploy" / ".env.example"
     assert 'SITE_TITLE="My Lab Site"\n' in example.read_text()
     assert dotenv_values(example)["SITE_TITLE"] == "My Lab Site"

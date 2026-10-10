@@ -36,16 +36,19 @@ def _deploy_workspace(tmp_path, monkeypatch):
 
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
 
     # Build artifacts required before deploy proceeds. No <SET> values so the
     # command never blocks on an interactive prompt.
-    (docker_dir / ".env.deploy.example").write_text(
+    (docker_dir.parent / "deploy" / ".env.example").write_text(
         "FLASK_APP=app\nMYSQL_DATABASE=splent\n"
     )
-    (docker_dir / ".env.deploy").write_text("FLASK_APP=app\nMYSQL_DATABASE=splent\n")
+    (docker_dir.parent / "deploy" / ".env").write_text(
+        "FLASK_APP=app\nMYSQL_DATABASE=splent\n"
+    )
     # A compose file with an app port so the access-URL branch has something to
     # read; the deploy fails before it gets there in the failure tests.
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         'services:\n  web:\n    image: test\n    ports:\n      - "8080:5000"\n'
     )
     return docker_dir
@@ -180,7 +183,7 @@ class TestDockerMissing:
     def test_docker_missing_on_down(self, runner, tmp_path, monkeypatch):
         docker_dir = _deploy_workspace(tmp_path, monkeypatch)
         # --down only needs the compose file to exist (it does).
-        assert (docker_dir / "docker-compose.deploy.yml").exists()
+        assert (docker_dir.parent / "deploy" / "docker-compose.yml").exists()
 
         with patch("splent_cli.utils.proc.shutil.which", return_value=None):
             result = runner.invoke(product_deploy, ["--down"])
@@ -205,7 +208,7 @@ class TestDownMissingComposeFile:
 
         result = runner.invoke(product_deploy, ["--down"])
         assert result.exit_code == 1
-        assert "docker-compose.deploy.yml not found" in result.output
+        assert "deploy/docker-compose.yml not found" in result.output
         assert "Traceback" not in result.output
 
 
@@ -232,7 +235,7 @@ class TestMissingBuildArtifacts:
 
         result = runner.invoke(product_deploy, [])
         assert result.exit_code == 1
-        assert ".env.deploy.example not found" in result.output
+        assert "deploy/.env.example not found" in result.output
         assert "product:build" in result.output
 
     def test_missing_compose_tells_user_to_build(self, runner, tmp_path, monkeypatch):
@@ -240,12 +243,13 @@ class TestMissingBuildArtifacts:
         monkeypatch.setenv("SPLENT_APP", "test_app")
         docker_dir = tmp_path / "test_app" / "docker"
         docker_dir.mkdir(parents=True)
-        (docker_dir / ".env.deploy.example").write_text("FOO=bar\n")
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+        (docker_dir.parent / "deploy" / ".env.example").write_text("FOO=bar\n")
         # compose file missing
 
         result = runner.invoke(product_deploy, [])
         assert result.exit_code == 1
-        assert "docker-compose.deploy.yml not found" in result.output
+        assert "deploy/docker-compose.yml not found" in result.output
         assert "product:build" in result.output
 
 
@@ -341,14 +345,15 @@ def _tunable_workspace(tmp_path, monkeypatch, env_deploy, compose=None):
 
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
 
-    (docker_dir / ".env.deploy.example").write_text(
+    (docker_dir.parent / "deploy" / ".env.example").write_text(
         "FLASK_APP=app\n"
         "# user-tunable: yours to edit.\n"
         "SPLENT_WEB_BIND_HOST=127.0.0.1\n"
     )
-    (docker_dir / ".env.deploy").write_text(env_deploy)
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy" / ".env").write_text(env_deploy)
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         compose
         or 'services:\n  web:\n    image: test\n    ports:\n      - "8080:5000"\n'
     )
@@ -391,7 +396,7 @@ class TestUserTunableEnvVars:
         result = _run_deploy(runner)
 
         assert result.exit_code == 0
-        written = (docker_dir / ".env.deploy").read_text()
+        written = (docker_dir.parent / "deploy" / ".env").read_text()
         assert "SPLENT_WEB_BIND_HOST=10.0.0.5" in written
         assert "SPLENT_WEB_BIND_HOST=127.0.0.1" not in written
 
@@ -403,7 +408,7 @@ class TestUserTunableEnvVars:
         result = _run_deploy(runner)
 
         assert result.exit_code == 0
-        written = (docker_dir / ".env.deploy").read_text()
+        written = (docker_dir.parent / "deploy" / ".env").read_text()
         assert "SPLENT_WEB_BIND_HOST" not in written
 
     def test_untunable_infra_value_still_updated(self, runner, tmp_path, monkeypatch):
@@ -417,7 +422,7 @@ class TestUserTunableEnvVars:
         result = _run_deploy(runner)
 
         assert result.exit_code == 0
-        written = (docker_dir / ".env.deploy").read_text()
+        written = (docker_dir.parent / "deploy" / ".env").read_text()
         assert "FLASK_APP=app" in written
         assert "FLASK_APP=stale" not in written
 
@@ -431,7 +436,7 @@ class TestUserTunableEnvVars:
         result = _run_deploy(runner)
 
         assert result.exit_code == 0
-        written = (docker_dir / ".env.deploy").read_text()
+        written = (docker_dir.parent / "deploy" / ".env").read_text()
         assert "user-tunable" in written
 
 
@@ -444,7 +449,7 @@ class TestPersistenceDirWarning:
             monkeypatch,
             "FLASK_APP=app\nPROTECTED_UPLOADS_DIR=/workspace/test_app/protected\n",
         )
-        (docker_dir / ".env.deploy.example").write_text(
+        (docker_dir.parent / "deploy" / ".env.example").write_text(
             "FLASK_APP=app\nPROTECTED_UPLOADS_DIR=/workspace/test_app/protected\n"
         )
 
@@ -469,7 +474,7 @@ class TestPersistenceDirWarning:
             "FLASK_APP=app\nPROTECTED_UPLOADS_DIR=/workspace/test_app/protected\n",
             compose=compose,
         )
-        (docker_dir / ".env.deploy.example").write_text(
+        (docker_dir.parent / "deploy" / ".env.example").write_text(
             "FLASK_APP=app\nPROTECTED_UPLOADS_DIR=/workspace/test_app/protected\n"
         )
 

@@ -10,10 +10,22 @@ import tempfile
 
 import click
 from splent_cli.commands.product.product_build import (
+    CONTRACTS_SNAPSHOT,
+    REQUIREMENTS_FILE,
+    SPL_STAGING_DIR,
     build_production_image,
     production_dockerfile,
+    unpublished_runtime_pins,
+    unresolved_pins,
+    write_deploy_artifacts,
 )
-from splent_cli.services import context, image_registry, release, release_gate
+from splent_cli.services import (
+    context,
+    deploy_bundle,
+    image_registry,
+    release,
+    release_gate,
+)
 from splent_cli.utils.proc import run, require_docker
 
 
@@ -105,6 +117,108 @@ def _login(target, env=None) -> bool:
     return True
 
 
+#: What a release commits besides the version bump, so a clone of the tag
+#: deploys with docker compose alone and builds the image the release pushed.
+RELEASE_ARTIFACTS = (
+    # Directories end in "/", so git matches directory rules against them
+    # before they exist.
+    f"{deploy_bundle.BUNDLE_DIR}/",
+    f"docker/{REQUIREMENTS_FILE}",
+    CONTRACTS_SNAPSHOT,
+    f"docker/{SPL_STAGING_DIR}/",
+)
+
+
+def _guard_deployable(workspace: str, product: str, product_path: str) -> None:
+    """Refuse, before anything changes, a release a clone could not deploy.
+
+    Each of these is cheaper to hear about now than after the version is
+    bumped: a product that does not validate or pins a feature nobody
+    published, a pinned feature that is not in the cache to read its contract
+    and services from, a framework or CLI version PyPI does not serve, and a
+    .gitignore that would keep the deploy bundle out of the commit.
+    """
+    from splent_cli.services.preflight import run_preflight
+    from splent_cli.utils.feature_utils import read_features_from_data
+    from splent_cli.utils.io_utils import load_toml
+
+    # What product:build checks before it builds anything: the UVL
+    # configuration is satisfiable, the contracts and refiners agree, and every
+    # pinned feature is published (PyPI or a tag on the forge). A release
+    # publishes the image that build would make, so it checks the same.
+    selected = os.environ.get("SPLENT_APP")
+    os.environ["SPLENT_APP"] = product
+    try:
+        valid = run_preflight(interactive=True, build_mode=True)
+    finally:
+        if selected is None:
+            os.environ.pop("SPLENT_APP", None)
+        else:
+            os.environ["SPLENT_APP"] = selected
+    if not valid:
+        click.secho(
+            "  Cannot release: the product does not validate (see above).", fg="red"
+        )
+        raise SystemExit(1)
+
+    data = load_toml(os.path.join(product_path, "pyproject.toml"))
+    features = read_features_from_data(data, "prod")
+    unresolved = unresolved_pins(workspace, product, features)
+    if unresolved:
+        click.secho(
+            "  Cannot release: the deploy bundle is written from the pinned "
+            "releases, and these are not resolved in this workspace.",
+            fg="red",
+        )
+        for name, why in unresolved:
+            click.echo(f"    {name}  {why}")
+        click.echo("  Run splent product:resolve and release again.")
+        raise SystemExit(1)
+
+    unpublished = unpublished_runtime_pins(workspace)
+    if unpublished:
+        click.secho(
+            f"  Cannot release: PyPI does not serve {', '.join(unpublished)}, and "
+            "the image installs it from there. Release it first.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", *RELEASE_ARTIFACTS],
+        capture_output=True,
+        text=True,
+        cwd=product_path,
+    ).stdout.split()
+    if ignored:
+        click.secho(
+            f"  Cannot release: .gitignore leaves out {', '.join(ignored)}, which "
+            "a clone needs to deploy and to build the image. Remove the rules "
+            "that match them from the product's .gitignore.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+
+def write_release_artifacts(workspace: str, product: str, product_path: str) -> None:
+    """Rewrite the deploy bundle and the pins for the version being released,
+    and stage them, so the release commit carries them."""
+    from splent_cli.utils.feature_utils import read_features_from_data
+    from splent_cli.utils.io_utils import load_toml
+
+    data = load_toml(os.path.join(product_path, "pyproject.toml"))
+    bundle = write_deploy_artifacts(
+        workspace, product, read_features_from_data(data, "prod")
+    )
+    subprocess.run(
+        ["git", "add", "--", *bundle.paths],
+        cwd=product_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
 def release_docker_image(product: str, version: str, docker_dir: str, targets):
     """Build the production image once and push it to every registry.
 
@@ -113,10 +227,8 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
     irreversible.
 
     The image is the one product:build makes, docker/Dockerfile.<product>.prod
-    built with the workspace as context, so what a registry serves is what a
-    deploy runs. build_production_image stages the SPL's UVL model first, so
-    the pushed image ships the model the product pins even from a clean clone
-    where product:build never ran.
+    built with the product's repository as its only context, so what a
+    registry serves is what a clone of the release tag builds.
 
     Each registry gets the version tag and the ``stable`` channel tag (Docker
     Hub also ``latest``). A required registry that refuses the login or the
@@ -158,7 +270,11 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
         refs = [ref for target in usable for ref in target.refs]
         click.echo("  docker   building image...")
         try:
-            build_production_image(product, str(context.workspace()), docker_dir, refs)
+            # From what the release committed: the model and the pins were
+            # written before the commit, and are not rewritten here.
+            build_production_image(
+                product, str(context.workspace()), docker_dir, refs, stage_model=False
+            )
         except subprocess.CalledProcessError:
             click.secho("  error: Docker image build failed.", fg="red")
             raise SystemExit(1)
@@ -256,6 +372,7 @@ def product_release(
         raise SystemExit(1)
 
     _guard_all_features_pinned(product_path)
+    _guard_deployable(str(context.workspace()), product, product_path)
 
     # Determine org/repo for the semver wizard
     repo = release.get_repo_from_path(product_path)
@@ -329,6 +446,9 @@ def product_release(
         image_targets=release_targets(product, version, product_path, org)
         if release_gate.DOCKER in channels
         else None,
+        pre_commit_hook=lambda _path, _ver: write_release_artifacts(
+            str(context.workspace()), product, product_path
+        ),
         post_pypi_hook=_docker_hook,
         wait=wait,
     )

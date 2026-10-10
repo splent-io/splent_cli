@@ -193,10 +193,11 @@ def _deploy(tmp_path, monkeypatch, example, existing=None):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True, exist_ok=True)
-    (docker_dir / ".env.deploy.example").write_text(example)
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+    (docker_dir.parent / "deploy" / ".env.example").write_text(example)
     if existing is not None:
-        (docker_dir / ".env.deploy").write_text(existing)
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+        (docker_dir.parent / "deploy" / ".env").write_text(existing)
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         "services:\n  web:\n    image: test\n"
     )
     with (
@@ -214,7 +215,7 @@ def _deploy(tmp_path, monkeypatch, example, existing=None):
     ):
         result = CliRunner(mix_stderr=False).invoke(product_deploy, ["--ci"])
     assert result.exit_code == 0, result.output + result.stderr
-    values, _ = load_env_file_with_markers(docker_dir / ".env.deploy")
+    values, _ = load_env_file_with_markers(docker_dir.parent / "deploy" / ".env")
     return result, values, docker_dir
 
 
@@ -236,7 +237,7 @@ class TestProductDeploy:
 
     def test_it_records_the_template_it_merged(self, tmp_path, monkeypatch):
         _, _, docker_dir = _deploy(tmp_path, monkeypatch, "SITE_NAME=One\n")
-        base, _ = load_env_file_with_markers(docker_dir / ".env.deploy.base")
+        base, _ = load_env_file_with_markers(docker_dir.parent / "deploy" / ".env.base")
         assert base == {"SITE_NAME": "One"}
 
     def test_a_product_setting_change_reaches_the_next_deploy(
@@ -251,7 +252,7 @@ class TestProductDeploy:
         _, _, docker_dir = _deploy(
             tmp_path, monkeypatch, "SPL_REGISTRY_PUBLISHING_ENABLED=false\n"
         )
-        env_file = docker_dir / ".env.deploy"
+        env_file = docker_dir.parent / "deploy" / ".env"
         env_file.write_text(
             env_file.read_text().replace(
                 "SPL_REGISTRY_PUBLISHING_ENABLED=false",

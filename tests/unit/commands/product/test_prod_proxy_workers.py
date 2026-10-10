@@ -156,9 +156,10 @@ def _deploy(tmp_path, monkeypatch, deploy_env):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
-    (docker_dir / ".env.deploy.example").write_text("FLASK_APP=app\n")
-    (docker_dir / ".env.deploy").write_text(deploy_env)
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+    (docker_dir.parent / "deploy" / ".env.example").write_text("FLASK_APP=app\n")
+    (docker_dir.parent / "deploy" / ".env").write_text(deploy_env)
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         "services:\n  web:\n    image: test\n"
     )
     with (
@@ -176,7 +177,7 @@ def _deploy(tmp_path, monkeypatch, deploy_env):
     ):
         result = CliRunner(mix_stderr=False).invoke(product_deploy, ["--ci"])
     assert result.exit_code == 0, result.output + result.stderr
-    return result, docker_dir / ".env.deploy"
+    return result, docker_dir.parent / "deploy" / ".env"
 
 
 class TestProductDeploy:
@@ -196,7 +197,7 @@ class TestProductDeploy:
         result, _ = _deploy(tmp_path, monkeypatch, "FLASK_APP=app\n")
         tail = result.output[result.output.index("deploying") :]
         assert "SPLENT_TRUSTED_PROXIES is not set" in tail
-        assert "docker/.env.deploy" in tail
+        assert "deploy/.env" in tail
         assert tail.rstrip().endswith("product:deploy again.")
 
     def test_operator_values_survive_and_silence_the_notice(

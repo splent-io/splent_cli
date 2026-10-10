@@ -1,0 +1,444 @@
+"""The deploy bundle: a clone of the product, Docker, and nothing else.
+
+A host clones the product's repository and runs, from deploy/,
+
+    cp .env.example .env
+    docker compose up -d
+
+So the compose file names its own project, owns its network, pulls the image
+a release published, refuses to start until the required settings are set,
+and needs no path outside deploy/. The image builds from the product alone,
+with the framework and the CLI pinned on PyPI.
+"""
+
+import os
+import subprocess
+from unittest.mock import MagicMock, patch
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from splent_cli.commands.product import product_build as build_module
+from splent_cli.commands.product import product_deploy as deploy_module
+from splent_cli.commands.product import product_release as release_module
+from splent_cli.services import deploy_bundle
+
+APP = "test_app"
+IMAGE = "git.example.org/org/test_app:stable"
+
+
+def _merged():
+    """A merged deploy compose the way product:build had it before the bundle."""
+    return {
+        "services": {
+            f"{APP}_web_deploy": {
+                "image": f"{APP}:latest",
+                "env_file": ["./.env.deploy"],
+                "ports": ["${SPLENT_WEB_BIND_HOST:-0.0.0.0}:5123:5000"],
+                "volumes": [
+                    "uploads:/workspace/x",
+                    "${SPLENT_HOST_DOCKER_DIR:-.}/.env.deploy:/workspace/test_app/docker/.env.deploy:ro",
+                ],
+                "networks": ["splent_network"],
+            },
+            f"{APP}_db_deploy": {
+                "image": "mariadb:11.4",
+                "env_file": ["./.env.deploy"],
+                "ports": ["${SPLENT_DB_BIND_HOST:-0.0.0.0}:33123:3306"],
+                "networks": ["splent_network"],
+            },
+            "splent_feature_autodeploy": {
+                "build": {"context": "features/splent_feature_autodeploy"},
+                "networks": ["splent_network"],
+            },
+        },
+        "volumes": {"uploads": None},
+        "networks": {
+            "splent_network": {
+                "external": True,
+                "name": "${SPLENT_NETWORK:-splent_network}",
+            }
+        },
+    }
+
+
+class TestMakeSelfContained:
+    def _bundle(self, **kw):
+        kw.setdefault("image", IMAGE)
+        kw.setdefault("build", None)
+        kw.setdefault("required", ["SECRET_KEY", "MARIADB_PASSWORD"])
+        return deploy_bundle.make_self_contained(_merged(), APP, **kw)
+
+    def test_the_file_names_its_project_first(self):
+        bundle = self._bundle()
+        assert list(bundle)[0] == "name"
+        assert bundle["name"] == f"{APP}_deploy"
+
+    def test_no_network_has_to_exist_beforehand(self):
+        bundle = self._bundle()
+        assert "networks" not in bundle
+        for svc in bundle["services"].values():
+            assert "networks" not in svc
+
+    def test_every_service_reads_the_bundles_env(self):
+        services = self._bundle()["services"]
+        assert services[f"{APP}_web_deploy"]["env_file"] == [".env"]
+        assert services[f"{APP}_db_deploy"]["env_file"] == [".env"]
+
+    def test_no_path_outside_the_bundle_is_mounted(self):
+        web = self._bundle()["services"][f"{APP}_web_deploy"]
+        assert web["volumes"] == ["uploads:/workspace/x"]
+
+    def test_the_web_service_runs_the_published_image(self):
+        web = self._bundle()["services"][f"{APP}_web_deploy"]
+        assert web["image"] == "${SPLENT_IMAGE:-" + IMAGE + "}"
+        assert "build" not in web
+
+    def test_without_a_registry_it_builds_from_the_repository(self):
+        web = self._bundle(image=f"{APP}:1.0.0", build=deploy_bundle.local_build(APP))[
+            "services"
+        ][f"{APP}_web_deploy"]
+        assert web["image"] == "${SPLENT_IMAGE:-test_app:1.0.0}"
+        assert web["build"] == {
+            "context": "..",
+            "dockerfile": f"docker/Dockerfile.{APP}.prod",
+        }
+
+    def test_compose_refuses_to_start_without_the_required_settings(self):
+        web = self._bundle()["services"][f"{APP}_web_deploy"]
+        assert web["environment"]["SECRET_KEY"] == (
+            "${SECRET_KEY:?SECRET_KEY is required, set it in .env}"
+        )
+        assert "MARIADB_PASSWORD" in web["environment"]
+
+    def test_the_database_is_on_loopback_by_default(self):
+        db = self._bundle()["services"][f"{APP}_db_deploy"]
+        assert db["ports"] == [
+            "${SPLENT_DB_BIND_HOST:-127.0.0.1}:${SPLENT_DB_PORT:-33123}:3306"
+        ]
+
+    def test_the_web_port_is_a_setting_with_the_old_port_as_default(self):
+        web = self._bundle()["services"][f"{APP}_web_deploy"]
+        assert web["ports"] == [
+            "${SPLENT_WEB_BIND_HOST:-0.0.0.0}:${SPLENT_WEB_PORT:-5123}:5000"
+        ]
+
+    def test_docker_compose_accepts_it(self, tmp_path):
+        """The real Compose, when the machine has one: config validates the file."""
+        try:
+            subprocess.run(
+                ["docker", "compose", "version"], capture_output=True, check=True
+            )
+        except (OSError, subprocess.CalledProcessError):
+            pytest.skip("no docker compose here")
+        (tmp_path / "docker-compose.yml").write_text(
+            yaml.safe_dump(self._bundle(), sort_keys=False)
+        )
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("SECRET_KEY", "MARIADB_PASSWORD")
+        }
+
+        def config():
+            return subprocess.run(
+                ["docker", "compose", "config", "-q"],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+
+        (tmp_path / ".env").write_text("MARIADB_PASSWORD=y\n")
+        missing = config()
+        (tmp_path / ".env").write_text("SECRET_KEY=x\nMARIADB_PASSWORD=y\n")
+        ok = config()
+
+        assert missing.returncode != 0
+        assert "SECRET_KEY is required" in missing.stderr
+        assert ok.returncode == 0, ok.stderr
+
+
+class TestReadme:
+    def test_it_says_the_three_commands_and_what_is_required(self):
+        text = deploy_bundle.readme(
+            APP, image=IMAGE, published=True, required=["SECRET_KEY"]
+        )
+        assert "cp .env.example .env" in text
+        assert "docker compose up -d" in text
+        assert "- `SECRET_KEY`" in text
+        assert "docker-compose.build.yml" in text
+        assert "docker compose pull" in text
+
+    def test_a_product_with_no_registry_builds_on_up(self):
+        text = deploy_bundle.readme(APP, image=f"{APP}:1", published=False, required=[])
+        assert "built from this repository" in text
+        assert "docker compose up -d --build" in text
+
+
+# ── product:build writes it ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def built(product_workspace, monkeypatch):
+    """Run product:build --no-image on a product with a template and a feature secret."""
+    docker = product_workspace / APP / "docker"
+    (docker / ".env.prod.example").write_text(
+        "SECRET_KEY=<SET>\nMARIADB_DATABASE=<SET>\nMARIADB_USER=<SET>\n"
+        "MARIADB_PASSWORD=<SET>\nFLASK_APP=app\n"
+    )
+    (docker / "docker-compose.prod.yml").write_text(
+        f"services:\n  {APP}_web_deploy:\n    image: {APP}:latest\n"
+        "    env_file:\n      - ../deploy/.env\n"
+        '    ports:\n      - "${SPLENT_WEB_BIND_HOST:-0.0.0.0}:5123:5000"\n'
+    )
+    monkeypatch.setattr(build_module, "_published_image", lambda *a: IMAGE)
+    result = CliRunner(mix_stderr=False).invoke(
+        build_module.product_build, ["--skip-preflight", "--no-image"]
+    )
+    assert result.exit_code == 0, result.output + result.stderr
+    return product_workspace / APP
+
+
+class TestProductBuild:
+    def test_the_bundle_is_written_in_deploy(self, built):
+        bundle = built / "deploy"
+        for name in (
+            "docker-compose.yml",
+            "docker-compose.build.yml",
+            ".env.example",
+            "README.md",
+        ):
+            assert (bundle / name).is_file(), name
+
+    def test_secrets_are_empty_and_marked_required(self, built):
+        lines = (built / "deploy" / ".env.example").read_text().splitlines()
+        i = lines.index("SECRET_KEY=")
+        assert deploy_bundle.is_required_marker(lines[i - 1])
+        assert "MARIADB_PASSWORD=" in lines
+
+    def test_database_names_are_filled_in(self, built):
+        text = (built / "deploy" / ".env.example").read_text()
+        assert f"MARIADB_DATABASE={APP}_db\n" in text
+        assert f"MARIADB_USER={APP}_db_user\n" in text
+
+    def test_the_image_to_run_is_a_live_setting(self, built):
+        """The autodeploy agent reads it and has no default of its own."""
+        text = (built / "deploy" / ".env.example").read_text()
+        assert f"\nSPLENT_IMAGE={IMAGE}\n" in "\n" + text
+
+    def test_the_compose_requires_what_the_example_leaves_empty(self, built):
+        compose_data = yaml.safe_load(
+            (built / "deploy" / "docker-compose.yml").read_text()
+        )
+        env = compose_data["services"][f"{APP}_web_deploy"]["environment"]
+        assert set(env) == {"SECRET_KEY", "MARIADB_PASSWORD"}
+
+    def test_the_framework_and_the_cli_are_pinned(self, built):
+        text = (built / "docker" / "requirements.prod.txt").read_text()
+        assert f"splent_cli=={build_module.cli_version()}\n" in text
+        assert "splent_framework==" in text
+        assert build_module.GUNICORN_REQUIREMENT in text
+
+    def test_the_old_docker_artifacts_go(self, product_workspace, monkeypatch):
+        docker = product_workspace / APP / "docker"
+        (docker / "docker-compose.deploy.yml").write_text("services: {}\n")
+        (docker / ".env.deploy.example").write_text("A=1\n")
+        (docker / ".env.deploy").write_text("SECRET_KEY=keep\n")
+        (docker / "features" / "x").mkdir(parents=True)
+        monkeypatch.setattr(build_module, "_published_image", lambda *a: None)
+        result = CliRunner(mix_stderr=False).invoke(
+            build_module.product_build, ["--skip-preflight", "--no-image"]
+        )
+        assert result.exit_code == 0, result.output
+        assert not (docker / "docker-compose.deploy.yml").exists()
+        assert not (docker / ".env.deploy.example").exists()
+        assert not (docker / "features").exists()
+        # The operator's settings are product:deploy's to move, never deleted.
+        assert (docker / ".env.deploy").read_text() == "SECRET_KEY=keep\n"
+
+
+class TestFrameworkVersion:
+    def test_the_workspace_checkout_decides(self, tmp_path):
+        fw = tmp_path / "splent_framework"
+        fw.mkdir()
+        (fw / "pyproject.toml").write_text(
+            '[project]\nname = "splent_framework"\nversion = "9.8.7"\n'
+        )
+        assert build_module.framework_version(str(tmp_path)) == "9.8.7"
+
+
+# ── product:deploy runs it ────────────────────────────────────────────────────
+
+
+class TestLegacyMigration:
+    def test_the_old_settings_move_with_their_values(self, tmp_path):
+        product = tmp_path / APP
+        (product / "docker").mkdir(parents=True)
+        legacy = product / "docker" / ".env.deploy"
+        legacy.write_text("SECRET_KEY=keep\n")
+        os.chmod(legacy, 0o600)
+        (product / "docker" / ".env.deploy.base").write_text("SECRET_KEY=<SET>\n")
+
+        assert deploy_module.migrate_legacy_env(str(product)) is True
+
+        target = product / "deploy" / ".env"
+        assert target.read_text() == "SECRET_KEY=keep\n"
+        assert oct(os.stat(target).st_mode & 0o777) == oct(0o600)
+        assert (product / "deploy" / ".env.base").is_file()
+        # A docker-compose.prod.yml that still names the old file finds it.
+        assert legacy.is_symlink()
+        assert legacy.read_text() == "SECRET_KEY=keep\n"
+
+    def test_nothing_moves_when_the_bundle_has_its_own(self, tmp_path):
+        product = tmp_path / APP
+        (product / "docker").mkdir(parents=True)
+        (product / "deploy").mkdir()
+        (product / "docker" / ".env.deploy").write_text("A=old\n")
+        (product / "deploy" / ".env").write_text("A=new\n")
+        assert deploy_module.migrate_legacy_env(str(product)) is False
+        assert (product / "deploy" / ".env").read_text() == "A=new\n"
+
+
+class TestRequiredKeys:
+    def test_the_marker_names_the_next_key(self, tmp_path):
+        example = tmp_path / ".env.example"
+        example.write_text(
+            f"{deploy_bundle.REQUIRED_COMMENT}\nSECRET_KEY=\nFLASK_APP=app\n"
+            "# a comment\nOTHER=\n"
+        )
+        assert deploy_module.required_keys(str(example)) == {"SECRET_KEY"}
+
+    def test_empty_and_required_is_unset(self):
+        assert deploy_module.is_unset("K", "", {"K"})
+        assert deploy_module.is_unset("K", "<SET>", set())
+        assert not deploy_module.is_unset("K", "", set())
+        assert not deploy_module.is_unset("K", "v", {"K"})
+
+    def test_an_operator_value_survives_a_required_key(self):
+        sync = deploy_module.sync_with_template(
+            {"SECRET_KEY": ""},
+            set(),
+            {"SECRET_KEY": "mine"},
+            base_vars={"SECRET_KEY": ""},
+            required={"SECRET_KEY"},
+        )
+        assert sync.env["SECRET_KEY"] == "mine"
+
+
+def _deploy_ready(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setenv("SPLENT_APP", APP)
+    monkeypatch.delenv("SPLENT_HOST_PROJECT_DIR", raising=False)
+    product = tmp_path / APP
+    (product / "docker").mkdir(parents=True)
+    (product / "deploy").mkdir()
+    (product / "deploy" / ".env.example").write_text(
+        f"{deploy_bundle.REQUIRED_COMMENT}\nMAIL_PASSWORD=\nSPLENT_IMAGE={IMAGE}\n"
+    )
+    (product / "deploy" / "docker-compose.yml").write_text(
+        f"services:\n  {APP}_web_deploy:\n    image: x\n"
+    )
+    return product
+
+
+class TestProductDeploy:
+    def _run(self, args, fake):
+        with (
+            patch.object(deploy_module, "require_docker"),
+            patch(
+                "splent_cli.commands.product.product_derive._extract_host_ports",
+                return_value=[],
+            ),
+            patch.object(deploy_module.subprocess, "run", side_effect=fake),
+        ):
+            return CliRunner(mix_stderr=False).invoke(
+                deploy_module.product_deploy, args
+            )
+
+    def test_ci_generates_a_required_secret(self, tmp_path, monkeypatch):
+        product = _deploy_ready(tmp_path, monkeypatch)
+        fake = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+
+        result = self._run(["--ci"], fake)
+
+        assert result.exit_code == 0, result.output + result.stderr
+        written = (product / "deploy" / ".env").read_text()
+        line = next(
+            ln for ln in written.splitlines() if ln.startswith("MAIL_PASSWORD=")
+        )
+        assert len(line.split("=", 1)[1]) > 16
+
+    def test_compose_runs_in_the_bundle(self, tmp_path, monkeypatch):
+        product = _deploy_ready(tmp_path, monkeypatch)
+        fake = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+
+        self._run(["--ci"], fake)
+
+        up = next(c.args[0] for c in fake.call_args_list if "up" in c.args[0])
+        assert up[up.index("--project-directory") + 1] == str(product / "deploy")
+        assert up[up.index("-f") + 1] == str(product / "deploy" / "docker-compose.yml")
+        assert up[up.index("--env-file") + 1] == str(product / "deploy" / ".env")
+
+    def test_image_overrides_the_setting_without_touching_it(
+        self, tmp_path, monkeypatch
+    ):
+        product = _deploy_ready(tmp_path, monkeypatch)
+        fake = MagicMock(return_value=MagicMock(returncode=0, stdout="", stderr=""))
+
+        self._run(["--ci", "--image", f"{APP}:latest"], fake)
+
+        up = next(c for c in fake.call_args_list if "up" in c.args[0])
+        assert up.kwargs["env"]["SPLENT_IMAGE"] == f"{APP}:latest"
+        assert f"SPLENT_IMAGE={IMAGE}" in (product / "deploy" / ".env").read_text()
+        # A local image is not pulled.
+        assert not any("pull" in c.args[0] for c in fake.call_args_list)
+
+
+# ── product:release refuses what a clone could not deploy ─────────────────────
+
+
+class TestReleaseGuard:
+    def _guard(self, tmp_path, monkeypatch, **overrides):
+        product = tmp_path / APP
+        product.mkdir()
+        (product / "pyproject.toml").write_text(
+            f'[project]\nname = "{APP}"\nversion = "1.0.0"\n[tool.splent]\nfeatures = []\n'
+        )
+        subprocess.run(["git", "init", "-q"], cwd=product, check=True)
+        monkeypatch.setattr(
+            "splent_cli.services.preflight.run_preflight",
+            overrides.get("preflight", lambda **kw: True),
+        )
+        monkeypatch.setattr(
+            release_module,
+            "unpublished_runtime_pins",
+            overrides.get("unpublished", lambda ws: []),
+        )
+        return lambda: release_module._guard_deployable(
+            str(tmp_path), APP, str(product)
+        )
+
+    def test_a_clean_product_passes(self, tmp_path, monkeypatch):
+        self._guard(tmp_path, monkeypatch)()
+
+    def test_a_product_that_does_not_validate_is_refused(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        guard = self._guard(tmp_path, monkeypatch, preflight=lambda **kw: False)
+        with pytest.raises(SystemExit):
+            guard()
+
+    def test_an_unpublished_framework_is_refused(self, tmp_path, monkeypatch):
+        guard = self._guard(
+            tmp_path, monkeypatch, unpublished=lambda ws: ["splent_framework==9.9.9"]
+        )
+        with pytest.raises(SystemExit):
+            guard()
+
+    def test_an_ignored_bundle_is_refused(self, tmp_path, monkeypatch):
+        guard = self._guard(tmp_path, monkeypatch)
+        (tmp_path / APP / ".gitignore").write_text("docker/spl/\n")
+        with pytest.raises(SystemExit):
+            guard()

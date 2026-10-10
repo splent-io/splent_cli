@@ -1,8 +1,8 @@
 """The deploy files product:build and product:deploy write belong to the user.
 
-The CLI runs as root in its container, and .env.deploy,
-.env.deploy.example and docker-compose.deploy.yml used to come out owned by
-root in the user's product, where they could not be edited from the host.
+The CLI runs as root in its container, and the deploy bundle's .env,
+.env.example and docker-compose.yml used to come out owned by root in the
+user's product, where they could not be edited from the host.
 """
 
 import subprocess
@@ -35,8 +35,9 @@ def test_build_writes_its_files_as_the_directory_owner(product_workspace, monkey
     (docker_dir / ".env.prod.example").write_text("A=1\n")
     result = CliRunner().invoke(build_module.product_build, ["--skip-preflight"])
     assert result.exit_code == 0, result.output
-    assert (".env.deploy.example", True) in calls
-    assert ("docker-compose.deploy.yml", True) in calls
+    assert (".env.example", True) in calls
+    assert ("docker-compose.yml", True) in calls
+    assert ("requirements.prod.txt", True) in calls
 
 
 def test_deploy_writes_env_files_as_the_directory_owner(tmp_path, monkeypatch):
@@ -44,9 +45,10 @@ def test_deploy_writes_env_files_as_the_directory_owner(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
-    (docker_dir / ".env.deploy.example").write_text("FLASK_APP=app\n")
+    (docker_dir.parent / "deploy").mkdir(exist_ok=True)
+    (docker_dir.parent / "deploy" / ".env.example").write_text("FLASK_APP=app\n")
     (docker_dir / ".env").write_text("SPLENT_ENV=dev\n")
-    (docker_dir / "docker-compose.deploy.yml").write_text(
+    (docker_dir.parent / "deploy" / "docker-compose.yml").write_text(
         'services:\n  web:\n    image: test\n    ports:\n      - "8080:5000"\n'
     )
     calls = _recording(monkeypatch, deploy_module)
@@ -65,8 +67,8 @@ def test_deploy_writes_env_files_as_the_directory_owner(tmp_path, monkeypatch):
         patch.object(deploy_module.subprocess, "run", side_effect=error),
     ):
         CliRunner().invoke(deploy_module.product_deploy, [])
-    assert (".env.deploy", True) in calls
     assert (".env", True) in calls
+    assert (".env.base", True) in calls
 
 
 def test_dir_owner_wins_over_a_root_owned_file(tmp_path, monkeypatch):

@@ -33,6 +33,7 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.delenv("SPLENT_ENV", raising=False)
     docker = tmp_path / PRODUCT / "docker"
     docker.mkdir(parents=True)
+    (docker.parent / "deploy").mkdir(exist_ok=True)
     (tmp_path / PRODUCT / "pyproject.toml").write_text(
         '[project]\nname = "test_app"\nversion = "1.0.0"\n'
         "[tool.splent]\nfeatures = []\n"
@@ -241,8 +242,8 @@ class TestPortCheck:
 
     def test_prod_own_deployment_is_not_a_conflict(self, ws, rec, runner, monkeypatch):
         docker = ws / PRODUCT / "docker"
-        (docker / "docker-compose.deploy.yml").write_text("services: {}\n")
-        (docker / ".env.deploy").write_text("WEB_PORT=8080\n")
+        (docker.parent / "deploy" / "docker-compose.yml").write_text("services: {}\n")
+        (docker.parent / "deploy" / ".env").write_text("WEB_PORT=8080\n")
         own = compose.deploy_project_name(PRODUCT)
         seen = []
         _no_docker(
@@ -258,11 +259,13 @@ class TestPortCheck:
         assert "ports    no conflicts detected" in result.output
         config = next(c for c in seen if "config" in c)
         # The ports are the ones .env.deploy publishes.
-        assert config[config.index("--env-file") + 1] == str(docker / ".env.deploy")
+        assert config[config.index("--env-file") + 1] == str(
+            docker.parent / "deploy" / ".env"
+        )
 
     def test_prod_foreign_container_is_a_conflict(self, ws, rec, runner, monkeypatch):
         docker = ws / PRODUCT / "docker"
-        (docker / "docker-compose.deploy.yml").write_text("services: {}\n")
+        (docker.parent / "deploy" / "docker-compose.yml").write_text("services: {}\n")
         _no_docker(
             monkeypatch,
             ports=[8080],

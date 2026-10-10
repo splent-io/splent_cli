@@ -261,7 +261,7 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
         "docker/Dockerfile.{name}.dev": "product/product_Dockerfile.dev.j2",
         "docker/Dockerfile.{name}.dev.dockerignore": "product/product_Dockerfile.dev.dockerignore.j2",
         "docker/Dockerfile.{name}.prod": "product/product_Dockerfile.prod.j2",
-        # Keeps docker/.env and .env.deploy (credentials) out of the image
+        # Keeps the env files (credentials) out of the image
         # product:release pushes. BuildKit reads it instead of the workspace
         # .dockerignore, so it repeats that file's exclusions too.
         "docker/Dockerfile.{name}.prod.dockerignore": "product/product_Dockerfile.prod.dockerignore.j2",

@@ -59,12 +59,15 @@ def _load_product_env() -> str:
     # .env: no SECRET_KEY, the dev database credentials, and every command
     # that builds the app, down to `splent db:seed --help`, died with
     # "SECRET_KEY must be set in production". While production is what is
-    # deployed, its environment is .env.deploy, and the CLI reads it too.
-    deploy_env = os.path.join(os.path.dirname(path), ".env.deploy")
+    # deployed, its environment is deploy/.env, and the CLI reads it too.
+    from splent_cli.services import deploy_bundle
+
+    product_dir = os.path.dirname(os.path.dirname(path))
+    deploy_env = deploy_bundle.operator_env_file(product_dir) or ""
     if (
         production_active()
-        and os.path.abspath(path) != os.path.abspath(deploy_env)
-        and os.path.exists(deploy_env)
+        and deploy_env
+        and os.path.realpath(path) != os.path.realpath(deploy_env)
     ):
         load_dotenv(deploy_env, override=True)
         os.environ.update(kept)
@@ -145,7 +148,7 @@ def _production_without_deploy_env() -> str:
     product = module_name or "the product"
     return (
         f"{product} is marked as deployed to production (SPLENT_ENV=prod in "
-        f"{product}/docker/.env), but there is no {product}/docker/.env.deploy "
+        f"{product}/docker/.env), but there is no {product}/deploy/.env "
         "to read its SECRET_KEY and database settings from.\n"
         "  Deploy it again (splent product:deploy), or go back to development "
         "(splent product:down --prod, then splent product:up --dev)."
@@ -158,6 +161,12 @@ def _join_the_products_network() -> None:
 
         if module_name:
             compose.attach_self_to_network(compose.network_name(module_name))
+            if production_active():
+                # The deploy bundle runs on a network of its own, which
+                # Compose creates for its project.
+                from splent_cli.services import deploy_bundle
+
+                compose.attach_self_to_network(deploy_bundle.network_name(module_name))
     except Exception:
         pass
 

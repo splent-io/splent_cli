@@ -37,9 +37,10 @@ def docker_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("SPLENT_HOST_PROJECT_DIR", raising=False)
     d = tmp_path / APP / "docker"
     d.mkdir(parents=True)
-    (d / ".env.deploy.example").write_text("FLASK_APP=app\nWEB_PORT=8080\n")
+    (d.parent / "deploy").mkdir(exist_ok=True)
+    (d.parent / "deploy" / ".env.example").write_text("FLASK_APP=app\nWEB_PORT=8080\n")
     (d / ".env").write_text("SPLENT_ENV=dev\n")
-    (d / "docker-compose.deploy.yml").write_text(
+    (d.parent / "deploy" / "docker-compose.yml").write_text(
         f"services:\n  {APP}_web_deploy:\n    image: test\n"
         '    ports:\n      - "${WEB_PORT}:5000"\n'
     )
@@ -124,7 +125,9 @@ def test_port_check_reads_env_deploy(docker_dir):
     config_calls = [c for c in fake.calls if "config" in c]
     assert config_calls
     cmd = config_calls[0]
-    assert cmd[cmd.index("--env-file") + 1] == str(docker_dir / ".env.deploy")
+    assert cmd[cmd.index("--env-file") + 1] == str(
+        docker_dir.parent / "deploy" / ".env"
+    )
 
 
 def test_ci_with_real_conflict_fails_without_prompt(docker_dir):
@@ -198,13 +201,13 @@ def test_successful_deploy_marks_dev_env_prod(docker_dir):
 
 def _with_set(docker_dir, keys):
     body = "FLASK_APP=app\nWEB_PORT=8080\n" + "".join(f"{k}=<SET>\n" for k in keys)
-    (docker_dir / ".env.deploy.example").write_text(body)
+    (docker_dir.parent / "deploy" / ".env.example").write_text(body)
 
 
 def _read(docker_dir):
     from dotenv import dotenv_values
 
-    return dotenv_values(docker_dir / ".env.deploy")
+    return dotenv_values(docker_dir.parent / "deploy" / ".env")
 
 
 def test_ci_reads_set_values_from_environment(docker_dir, monkeypatch):
@@ -255,7 +258,7 @@ def test_secret_key_generated_once_and_kept(docker_dir):
 
 def test_filled_set_value_preserved(docker_dir):
     _with_set(docker_dir, ["DB_PASSWORD"])
-    (docker_dir / ".env.deploy").write_text(
+    (docker_dir.parent / "deploy" / ".env").write_text(
         'FLASK_APP=stale\nDB_PASSWORD="my pass#1"\n'
     )
     result = deploy(FakeDocker(), ["--ci"])
@@ -271,11 +274,11 @@ def test_filled_set_value_preserved(docker_dir):
 def test_env_deploy_is_private(docker_dir):
     result = deploy(FakeDocker(), ["--ci"])
     assert result.exit_code == 0, result.output
-    assert stat.S_IMODE(os.stat(docker_dir / ".env.deploy").st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(docker_dir.parent / "deploy" / ".env").st_mode) == 0o600
 
 
 def test_existing_world_readable_env_deploy_is_tightened(docker_dir):
-    env_deploy = docker_dir / ".env.deploy"
+    env_deploy = docker_dir.parent / "deploy" / ".env"
     env_deploy.write_text("FLASK_APP=app\nWEB_PORT=8080\n")
     os.chmod(env_deploy, 0o644)
     result = deploy(FakeDocker(), ["--ci"])

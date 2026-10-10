@@ -121,6 +121,7 @@ class TestEnvFileArgs:
     def test_points_at_the_product_env_when_it_exists(self, tmp_path):
         docker_dir = tmp_path / "egc_wiki" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("ELASTICSEARCH_HOST_PORT=9604\n")
 
         assert compose.env_file_args(str(tmp_path / "egc_wiki")) == [
@@ -143,6 +144,7 @@ class TestFeatureComposeCmd:
     def test_carries_project_and_env_file(self, tmp_path):
         docker_dir = tmp_path / "egc_wiki" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("ELASTICSEARCH_HOST_PORT=9604\n")
 
         cmd = compose.feature_compose_cmd(
@@ -261,6 +263,7 @@ class TestResolveFile:
     def test_prefers_env_specific_file(self, tmp_path):
         docker_dir = tmp_path / "my_app" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / "docker-compose.dev.yml").touch()
         (docker_dir / "docker-compose.yml").touch()
 
@@ -271,6 +274,7 @@ class TestResolveFile:
     def test_falls_back_to_generic(self, tmp_path):
         docker_dir = tmp_path / "my_app" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / "docker-compose.yml").touch()
 
         result = compose.resolve_file(str(tmp_path / "my_app"), "dev")
@@ -401,18 +405,20 @@ class TestEnvFileFollowsTheEnvironment:
         development port and gave the search node the development heap."""
         docker_dir = tmp_path / "egc_wiki" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("NGINX_HTTP_HOST_PORT=361\n")
-        (docker_dir / ".env.deploy").write_text("NGINX_HTTP_HOST_PORT=80\n")
+        (docker_dir.parent / "deploy" / ".env").write_text("NGINX_HTTP_HOST_PORT=80\n")
 
         product = str(tmp_path / "egc_wiki")
         assert compose.product_env_file(product, "dev") == str(docker_dir / ".env")
         assert compose.product_env_file(product, "prod") == str(
-            docker_dir / ".env.deploy"
+            docker_dir.parent / "deploy" / ".env"
         )
 
     def test_a_missing_deploy_file_is_not_silently_the_dev_one(self, tmp_path):
         docker_dir = tmp_path / "egc_wiki" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("X=1\n")
 
         assert compose.env_file_args(str(tmp_path / "egc_wiki"), "prod") == []
@@ -428,12 +434,13 @@ class TestMissingEnvFileNotice:
     def test_it_names_the_prod_command_in_prod(self, tmp_path):
         (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
         notice = compose.missing_env_file_notice(str(tmp_path / "egc_wiki"), "prod")
-        assert ".env.deploy" in notice
+        assert "deploy/.env" in notice
         assert "--merge --prod" in notice
 
     def test_silent_when_the_file_is_there(self, tmp_path):
         docker_dir = tmp_path / "egc_wiki" / "docker"
         docker_dir.mkdir(parents=True)
+        (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("X=1\n")
         assert compose.missing_env_file_notice(str(tmp_path / "egc_wiki")) is None
 

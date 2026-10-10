@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import yaml
 import click
-from splent_cli.services import context, compose
+from splent_cli.services import context, compose, deploy_bundle
 from splent_cli.services.preflight import run_preflight
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import (
@@ -27,7 +27,7 @@ from splent_cli.commands.product.product_env import (
 # A comment line starting with "user-tunable" marks the key on the NEXT
 # key=value line as belonging to the deployment operator, not to the template.
 # The marker travels from any product/feature .env.*.example into the generated
-# .env.deploy.example, and product:deploy honours it: a marked key the operator
+# deploy/.env.example, and product:deploy honours it: a marked key the operator
 # edited is kept, and one they deleted is not put back. Without the marker the
 # template stays the source of truth, which is the historical behaviour.
 USER_TUNABLE_MARKER = "user-tunable"
@@ -38,8 +38,24 @@ USER_TUNABLE_MARKER = "user-tunable"
 CONTRACTS_SNAPSHOT = "splent.contracts.json"
 CONTRACTS_FORMAT = 1
 
+# The framework, the CLI and the WSGI server the production image installs,
+# pinned. Written by product:build into docker/, read by the production
+# Dockerfile, versioned with the product, so a clone builds the image a release
+# published.
+REQUIREMENTS_FILE = "requirements.prod.txt"
+GUNICORN_REQUIREMENT = "gunicorn>=23,<24"
+
+# Database settings every product names the same way. A template writes <SET>
+# for them, and the CLI fills them in rather than ask: nobody needs to choose
+# what the database is called.
+_DATABASE_NAMES = {
+    "MARIADB_DATABASE": "{product}_db",
+    "MARIADB_USER": "{product}_db_user",
+    "MARIADB_TEST_DATABASE": "{product}_db_test",
+}
+
 # Text appended after the marker in generated files, so an operator reading
-# .env.deploy.example or .env.deploy knows what the marker means.
+# deploy/.env.example or deploy/.env knows what the marker means.
 USER_TUNABLE_COMMENT = (
     f"# {USER_TUNABLE_MARKER}: yours to edit. "
     "product:deploy keeps your value and does not re-add the key if you delete it."
@@ -51,7 +67,7 @@ USER_TUNABLE_COMMENT = (
 # without: nothing has to be chosen for a first deploy, so a template need not
 # carry them as live lines. Each one is the operator's, like a user-tunable
 # key. When a deploy env file does not set one, it is written at the end as a
-# commented line with its explanation, so the operator editing .env.deploy on
+# commented line with its explanation, so the operator editing deploy/.env on
 # the server sees what exists and what it does. Once uncommented it is kept on
 # every later deploy, even though the template never names it.
 OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -92,10 +108,21 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "SPLENT_IMAGE",
         "git.splent.io/<org>/<product>:stable",
         (
-            "Image the web service runs. Unset means the image built on this",
-            "host. Set it to the image a release publishes, tagged stable, to",
-            "run releases without building here. Every deploy pulls it, and the",
-            "autodeploy feature follows it.",
+            "Image the web service runs instead of the one docker-compose.yml",
+            "names. The autodeploy feature follows it.",
+        ),
+    ),
+    (
+        "SPLENT_WEB_PORT",
+        "8080",
+        ("Host port of the web app. Unset means the one docker-compose.yml names.",),
+    ),
+    (
+        "SPLENT_DB_PORT",
+        "33060",
+        (
+            "Host port of the database, on loopback unless SPLENT_DB_BIND_HOST",
+            "says otherwise. Unset means the one docker-compose.yml names.",
         ),
     ),
     (
@@ -110,20 +137,28 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 OPTIONAL_DEPLOY_KEYS = frozenset(key for key, _, _ in OPTIONAL_DEPLOY_SETTINGS)
 
 
-def render_deploy_env(env_vars: dict, tunable_keys: set) -> str:
-    """The text of .env.deploy or .env.deploy.example.
+def render_deploy_env(
+    env_vars: dict, tunable_keys: set, required: set | frozenset = frozenset()
+) -> str:
+    """The text of deploy/.env or deploy/.env.example.
 
-    One ``KEY=value`` line per variable, each operator-owned key preceded by
-    the user-tunable marker, then every optional setting the file does not
+    One ``KEY=value`` line per variable. A key docker compose up refuses to
+    start without is preceded by the required marker, an operator-owned key by
+    the user-tunable marker. Then every optional setting the file does not
     set, commented out with its explanation. product:build, product:deploy
-    and product:env --merge --prod all write through this, so the three files
-    never disagree on what the operator is told.
+    and product:env --merge --prod all write through this, so the files never
+    disagree on what the operator is told.
     """
     owned = set(tunable_keys) | OPTIONAL_DEPLOY_KEYS
-    text = "".join(
-        (f"{USER_TUNABLE_COMMENT}\n" if k in owned else "") + env_line(k, v)
-        for k, v in env_vars.items()
-    )
+
+    def marker(key: str) -> str:
+        if key in required:
+            return f"{deploy_bundle.REQUIRED_COMMENT}\n"
+        if key in owned:
+            return f"{USER_TUNABLE_COMMENT}\n"
+        return ""
+
+    text = "".join(marker(k) + env_line(k, v) for k, v in env_vars.items())
     unset = [item for item in OPTIONAL_DEPLOY_SETTINGS if item[0] not in env_vars]
     if unset:
         text += "\n# Optional settings. Uncomment a line to use it.\n"
@@ -286,10 +321,10 @@ def load_compose_file(path):
 # Interpolation variable the deploy compose uses to locate the product's
 # docker/ directory on the docker host. Unset means "next to the compose
 # file", the ordinary case on a production host.
-HOST_DOCKER_DIR_VAR = "SPLENT_HOST_DOCKER_DIR"
+HOST_DEPLOY_DIR_VAR = deploy_bundle.HOST_DEPLOY_DIR_VAR
 
 
-def host_docker_dir_env(workspace: str, product: str) -> dict:
+def host_deploy_dir_env(workspace: str, product: str) -> dict:
     """Environment for running the deploy compose from the CLI container.
 
     Inside the container the compose file sits under /workspace/<product>/docker
@@ -302,7 +337,11 @@ def host_docker_dir_env(workspace: str, product: str) -> dict:
     host_project_dir = os.getenv("SPLENT_HOST_PROJECT_DIR")
     if not host_project_dir:
         return {}
-    return {HOST_DOCKER_DIR_VAR: os.path.join(host_project_dir, product, "docker")}
+    return {
+        HOST_DEPLOY_DIR_VAR: os.path.join(
+            host_project_dir, product, deploy_bundle.BUNDLE_DIR
+        )
+    }
 
 
 # Build args the production Dockerfile accepts, so a feature that is not on
@@ -317,6 +356,97 @@ FORGE_BUILD_ARG_VARS = (
     "SPLENT_FORGE_SSH_PORT",
     "SPLENT_FORGE_API",
 )
+
+
+# ── What the production image installs from PyPI ─────────────────────────────
+
+
+def framework_version(workspace: str) -> str:
+    """The splent_framework version this product is developed against.
+
+    The workspace's checkout when there is one, which is what development ran,
+    else the installed package. Its version only moves when the framework is
+    released, so this is always a version PyPI serves or is about to.
+    """
+    pyproject = os.path.join(workspace, "splent_framework", "pyproject.toml")
+    if os.path.isfile(pyproject):
+        declared = load_toml(pyproject).get("project", {}).get("version")
+        if declared:
+            return str(declared)
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("splent_framework")
+    except PackageNotFoundError:
+        raise click.ClickException(
+            "splent_framework is neither in the workspace nor installed, so the "
+            "image cannot be told which version to install."
+        )
+
+
+def cli_version() -> str:
+    """The version of the CLI that is running, the one the image installs too.
+
+    Read from the source tree it runs from when that is a checkout: an
+    editable install records its version once, when it is installed, and the
+    checkout moves on with every release.
+    """
+    from importlib.metadata import version
+    from pathlib import Path
+
+    import splent_cli
+
+    pyproject = Path(splent_cli.__file__).resolve().parents[2] / "pyproject.toml"
+    if pyproject.is_file():
+        project = load_toml(str(pyproject)).get("project", {})
+        if project.get("name") == "splent_cli" and project.get("version"):
+            return str(project["version"])
+    return version("splent_cli")
+
+
+def runtime_pins(workspace: str) -> dict:
+    """{package: version} the production image installs from PyPI."""
+    return {
+        "splent_framework": framework_version(workspace),
+        "splent_cli": cli_version(),
+    }
+
+
+def runtime_requirements(workspace: str) -> str:
+    """The text of docker/requirements.prod.txt."""
+    pins = runtime_pins(workspace)
+    return (
+        "# What the production image installs from PyPI besides the features,\n"
+        "# which pyproject.toml pins. Written by splent product:build from the\n"
+        "# framework and the CLI this product was built with. Do not edit it.\n"
+        + "".join(f"{name}=={version}\n" for name, version in pins.items())
+        + f"{GUNICORN_REQUIREMENT}\n"
+    )
+
+
+def pypi_serves(package: str, version: str) -> bool | None:
+    """Whether PyPI serves ``package==version``. None when it could not be asked."""
+    import requests
+
+    url = f"https://pypi.org/pypi/{package}/{version.lstrip('v')}/json"
+    try:
+        response = requests.get(url, timeout=10)
+    except requests.RequestException:
+        return None
+    if response.status_code == 200:
+        return True
+    if response.status_code == 404:
+        return False
+    return None
+
+
+def unpublished_runtime_pins(workspace: str) -> list[str]:
+    """``name==version`` of every runtime pin PyPI says it does not serve."""
+    return [
+        f"{name}=={version}"
+        for name, version in runtime_pins(workspace).items()
+        if pypi_serves(name, version) is False
+    ]
 
 
 def production_dockerfile(product: str, docker_path: str) -> str:
@@ -340,16 +470,20 @@ def production_image_build_command(
     """The ``docker build`` that produces the product's production image.
 
     The Dockerfile is docker/Dockerfile.<product>.prod and the build context
-    is the WORKSPACE, not the product: the Dockerfile copies <product>/ and
-    splent_framework/ from there. product:build and product:release share
-    this, so the image a release pushes to Docker Hub is the image a deploy
-    runs.
+    is the product's own repository and nothing else: whatever else the image
+    needs it installs from PyPI, at pinned versions. product:build and
+    product:release share this, so the image a release pushes is the image a
+    clone of the repository builds.
     """
     cmd = ["docker", "build"]
     for tag in tags:
         cmd += ["-t", tag]
     cmd += forge_build_args()
-    cmd += ["-f", production_dockerfile(product, docker_path), workspace]
+    cmd += [
+        "-f",
+        production_dockerfile(product, docker_path),
+        os.path.join(workspace, product),
+    ]
     return cmd
 
 
@@ -402,7 +536,7 @@ def merge_compose(
     right on any host that runs Compose natively. Only ``product:deploy``
     from inside the CLI container sets SPLENT_HOST_DOCKER_DIR, because there
     the compose file lives at /workspace/... while the daemon mounts host
-    paths (see ``host_docker_dir_env``).
+    paths (see ``host_deploy_dir_env``).
     """
     if build_services is None:
         build_services = set()
@@ -454,7 +588,7 @@ def merge_compose(
                                     else host_path
                                 )
                             new_vols.append(
-                                f"${{{HOST_DOCKER_DIR_VAR}:-.}}/features/{svc}/{relative}{rest}"
+                                f"${{{HOST_DEPLOY_DIR_VAR}:-.}}/features/{svc}/{relative}{rest}"
                             )
                         else:
                             new_vols.append(vol)
@@ -568,7 +702,7 @@ def resolve_product_placeholders(value: str, product: str, *, prod: bool) -> str
     ``<product>_web`` in development and ``<product>_web_deploy`` in
     production (the prod compose template names it). Every other
     ``__PRODUCT__`` is the product name. product:build and
-    product:env --merge --prod both write .env.deploy, so both go through
+    product:env --merge --prod both write deploy/.env, so both go through
     this: the merge used to replace the plain name only and point a feature
     at the development container's name in production.
     """
@@ -605,7 +739,7 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
     )
     if web_name and isinstance(services[web_name], dict):
         services[web_name].setdefault("healthcheck", dict(WEB_HEALTHCHECK))
-        # The local build, unless .env.deploy names a registry image. Only the
+        # The local build, unless deploy/.env names a registry image. Only the
         # plain local name is rewritten: an image the product chose on purpose
         # is left alone.
         if services[web_name].get("image") == f"{product}:latest":
@@ -843,6 +977,14 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
     return {"format": CONTRACTS_FORMAT, "features": features}
 
 
+def _not_shipped(directory, names):
+    """Bytecode a local run of a feature left behind, never part of the bundle."""
+    return {n for n in names if n == "__pycache__" or n.endswith(".pyc")}
+
+
+_NOT_SHIPPED = _not_shipped
+
+
 def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env="prod"):
     """Copy feature Dockerfiles into the product's docker/features/ directory.
 
@@ -908,7 +1050,7 @@ def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env=
                 if os.path.isfile(src_item) and not os.path.exists(dest_item):
                     shutil.copy2(src_item, dest_item)
                 elif os.path.isdir(src_item) and not os.path.exists(dest_item):
-                    shutil.copytree(src_item, dest_item)
+                    shutil.copytree(src_item, dest_item, ignore=_NOT_SHIPPED)
 
             build_services[svc_name] = dockerfile
 
@@ -916,7 +1058,7 @@ def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env=
             click.echo(
                 click.style("  copy  ", dim=True)
                 + f"{short}/Dockerfile"
-                + click.style(f" → docker/features/{svc_name}/", dim=True)
+                + click.style(f" → deploy/features/{svc_name}/", dim=True)
             )
 
     return build_services
@@ -971,7 +1113,7 @@ def _collect_feature_assets(workspace, declared_features, docker_path, env="prod
             if os.path.isfile(src_item):
                 shutil.copy2(src_item, dest_item)
             elif os.path.isdir(src_item):
-                shutil.copytree(src_item, dest_item)
+                shutil.copytree(src_item, dest_item, ignore=_NOT_SHIPPED)
             copied += 1
 
     return copied
@@ -1008,62 +1150,106 @@ def unresolved_pins(
     return problems
 
 
-@click.command(
-    "product:build",
-    short_help="Build deployment artifacts: env, compose, and Docker image.",
-)
-@click.option("--no-image", is_flag=True, help="Skip Docker image build.")
-@click.option(
-    "--skip-preflight",
-    is_flag=True,
-    hidden=True,
-    help="Skip pre-flight checks (used internally by product:derive).",
-)
-def product_build(no_image, skip_preflight):
-    product = context.require_app()
-    workspace = str(context.workspace())
+@dataclass
+class DeployArtifacts:
+    """What write_deploy_artifacts wrote, for the commands that call it."""
+
+    version: str
+    #: The image the bundle runs, a published one when ``published``.
+    image: str
+    published: bool
+    #: Settings docker compose up refuses to start without.
+    required: list = field(default_factory=list)
+    #: Files and directories written, relative to the product.
+    paths: list = field(default_factory=list)
+
+
+def _published_image(product: str, product_path: str) -> str | None:
+    """The image a release of this product publishes on the stable channel.
+
+    None for a product no release can publish yet: one whose repository has
+    no remote to name the organisation the registry files it under.
+    """
+    from splent_cli.services import image_registry, release
+
+    try:
+        repo = release.get_repo_from_path(product_path)
+    except (click.ClickException, SystemExit):
+        return None
+    org = repo.split("/")[0] if "/" in repo else ""
+    if not org:
+        return None
+    try:
+        registries, mirrors = image_registry.declared_registries(
+            os.path.join(product_path, "pyproject.toml")
+        )
+    except image_registry.RegistryDeclarationError:
+        return None
+    targets = [
+        t
+        for t in image_registry.image_targets(product, "0", org, registries, mirrors)
+        if not t.mirror
+    ]
+    if not targets:
+        return None
+    return f"{targets[0].repository}:{image_registry.CHANNEL_TAG}"
+
+
+def _remove_legacy_bundle(docker_path: str) -> list[str]:
+    """Delete what product:build wrote into docker/ before the bundle.
+
+    Only generated files. docker/.env.deploy holds an operator's passwords
+    and is product:deploy's to move, never this command's to delete.
+    """
+    import shutil
+
+    removed = []
+    for name in (deploy_bundle.LEGACY_COMPOSE, deploy_bundle.LEGACY_ENV_EXAMPLE):
+        path = os.path.join(docker_path, name)
+        if os.path.isfile(path):
+            os.remove(path)
+            removed.append(f"docker/{name}")
+    legacy_features = os.path.join(docker_path, "features")
+    if os.path.islink(legacy_features):
+        os.unlink(legacy_features)
+        removed.append("docker/features")
+    elif os.path.isdir(legacy_features):
+        shutil.rmtree(legacy_features)
+        removed.append("docker/features")
+    return removed
+
+
+def write_deploy_artifacts(
+    workspace: str, product: str, declared_features: Sequence[str]
+) -> DeployArtifacts:
+    """Write everything a host and an image build need, from the pinned releases.
+
+    * ``deploy/``, the bundle a host runs with docker compose alone (see
+      :mod:`splent_cli.services.deploy_bundle`);
+    * ``docker/requirements.prod.txt``, the framework and CLI the image
+      installs from PyPI;
+    * ``splent.contracts.json`` and ``docker/spl/``, the refinement metadata
+      and the UVL model the image reads.
+
+    All of them are versioned with the product. product:build and
+    product:release both go through here, so a release commits exactly what
+    its image was built from.
+    """
     product_path = os.path.join(workspace, product)
     docker_path = os.path.join(product_path, "docker")
     pyproject_path = os.path.join(product_path, "pyproject.toml")
+    bundle_path = deploy_bundle.bundle_dir(product_path)
+    os.makedirs(bundle_path, exist_ok=True)
+    give_tree_to_its_owner(bundle_path, owner_of=product_path)
+    written: list[str] = []
 
-    if not os.path.isdir(docker_path):
-        click.echo("❌ Product has no docker/ directory.")
-        raise SystemExit(1)
-
-    click.echo(f"🏗️  Building deployment artifacts for product: {product}\n")
-
-    # Read declared features from pyproject.toml (not glob)
-    pydata = load_toml(pyproject_path, what="pyproject.toml")
-    declared_features = read_features_from_data(pydata, "prod")
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    version = str(data.get("project", {}).get("version") or "latest")
 
     # ---------------------------------------------------------
-    # The releases the product pins, on disk
+    # 1) deploy/.env.example (product + features merged)
     # ---------------------------------------------------------
-    unresolved = unresolved_pins(workspace, product, declared_features)
-    if unresolved:
-        click.secho(
-            "  The build reads the releases pyproject.toml pins, and these are "
-            "not resolved in this workspace.",
-            fg="red",
-        )
-        width = max(len(name) for name, _ in unresolved)
-        for name, why in unresolved:
-            click.echo(f"    {name.ljust(width)}  {why}")
-        click.echo()
-        click.echo("  Run splent product:resolve and build again.")
-        raise SystemExit(1)
-
-    # ---------------------------------------------------------
-    # Pre-flight checks (UVL + feature contracts)
-    # ---------------------------------------------------------
-    if not skip_preflight:
-        if not run_preflight(interactive=True, build_mode=True):
-            raise SystemExit(1)
-
-    # ---------------------------------------------------------
-    # 1) .env.deploy.example (product + features merged)
-    # ---------------------------------------------------------
-    click.echo("📦 Generating .env.deploy.example...")
+    click.echo("📦 Generating deploy/.env.example...")
 
     product_env_file = (
         os.path.join(docker_path, ".env.prod.example")
@@ -1078,44 +1264,6 @@ def product_build(no_image, skip_preflight):
     # and the deploy template came out with it empty, which would have created
     # unnamed courses with no categories in production.
     product_env, tunable_keys = load_env_file_with_markers(product_env_file)
-
-    # Unversioned features, and what actually happens to them.
-    #
-    # This warning used to say the build would fail. It does not, and that is
-    # worse. The production image runs `splent feature:pip-install`, which
-    # turns each entry in [tool.splent].features into a pip requirement: with a
-    # version it becomes `name==version`, and WITHOUT one it becomes a bare
-    # `name`. A bare name resolves to whatever PyPI happens to be serving under
-    # that package, which is not the code in your workspace and may be years
-    # old. The image builds, the app starts, and it is running something else.
-    #
-    # The local checkout is not consulted here. Only the dev path installs from
-    # disk: scripts/00_install_features.sh does `pip install -e` against
-    # <product>/features/<org>/<name>, which product:resolve fills by cloning
-    # from GitHub at the tag, and entrypoint.dev.sh is the only thing that runs
-    # that script.
-    editable = [f for f in declared_features if "@" not in f.split("/")[-1]]
-    if editable:
-        names = ", ".join(f.split("/")[-1] if "/" in f else f for f in editable)
-        click.secho(
-            f"  The following features are declared without a version:\n"
-            f"    {names}\n\n"
-            f"  The production image installs features with pip, from PyPI, in\n"
-            f"  the Dockerfile.{product}.prod builder stage. Without a version\n"
-            f"  the requirement is a bare package name, so pip installs whatever\n"
-            f"  PyPI already has under that name and NOT your local checkout.\n"
-            f"  If the name was never published, that step fails; if it was, the\n"
-            f"  image quietly ships a different version of the feature.\n\n"
-            f"  Your local code only reaches a container in dev, where\n"
-            f"  scripts/00_install_features.sh runs pip install -e against\n"
-            f"  {product}/features/, which product:resolve fills from the forge.\n\n"
-            f"  Release them first (splent feature:release) or remove them\n"
-            f"  from the product (splent feature:remove).",
-            fg="yellow",
-        )
-        if not click.confirm("\n  Continue anyway?", default=False):
-            raise SystemExit(1)
-        click.echo()
 
     def prod_env_file(clean: str) -> str | None:
         f_docker = compose.feature_docker_dir(workspace, clean)
@@ -1173,49 +1321,71 @@ def product_build(no_image, skip_preflight):
     # advertises a tunable that is not in the file.
     tunable_keys &= set(env_result)
 
-    env_deploy_path = os.path.join(docker_path, ".env.deploy.example")
+    # Settings nobody can choose for the operator. A name the CLI derives for
+    # every product (the database and its user) is written out; a secret is
+    # left empty, because a value committed in an example is no secret, and
+    # the compose file refuses to start until the operator sets it.
+    required: list[str] = []
+    for key, value in list(env_result.items()):
+        if value.strip() != deploy_bundle.SET_PLACEHOLDER:
+            continue
+        derived = _DATABASE_NAMES.get(key)
+        if derived:
+            env_result[key] = derived.format(product=product)
+        else:
+            env_result[key] = ""
+            required.append(key)
+
+    published_image = _published_image(product, product_path)
+    image = published_image or f"{product}:{version}"
+    if published_image:
+        # Live, not commented: the web service and the autodeploy agent both
+        # read it, and the agent has no default of its own.
+        env_result["SPLENT_IMAGE"] = published_image
+        tunable_keys.add("SPLENT_IMAGE")
+
+    env_example_path = deploy_bundle.env_example(product_path)
     # Written as the directory's owner, not as root: the CLI runs as root in
     # its container and these files live in the user's product.
     atomic_write(
-        env_deploy_path,
-        render_deploy_env(env_result, tunable_keys),
+        env_example_path,
+        render_deploy_env(env_result, tunable_keys, required=set(required)),
         dir_owner=True,
     )
-
-    click.echo(f"✅ Created: {env_deploy_path}")
+    written.append(f"{deploy_bundle.BUNDLE_DIR}/{deploy_bundle.ENV_EXAMPLE}")
+    click.echo(f"✅ Created: {env_example_path}")
 
     # ---------------------------------------------------------
-    # 2) Copy feature Dockerfiles into product docker/features/
+    # 2) Feature services' files into deploy/features/
     # ---------------------------------------------------------
     # Rebuilt from scratch, once, before both collectors: they share the
     # per-service directories and skip whatever is already there.
-    _reset_features_dir(docker_path)
+    _reset_features_dir(bundle_path)
     build_services = _collect_feature_dockerfiles(
-        workspace, declared_features, docker_path, "prod"
+        workspace, declared_features, bundle_path, "prod"
     )
     if build_services:
         click.echo(
             f"✅ Copied Dockerfiles for {len(build_services)} feature service(s)."
         )
-
-    # Copy supporting files (config templates, etc.) for ALL features with docker/
     assets_copied = _collect_feature_assets(
-        workspace, declared_features, docker_path, "prod"
+        workspace, declared_features, bundle_path, "prod"
     )
     if assets_copied:
         click.echo(
-            f"✅ Copied {assets_copied} supporting asset(s) to docker/features/."
+            f"✅ Copied {assets_copied} supporting asset(s) to deploy/features/."
         )
     # The CLI runs as root in its container: the tree it just recreated goes
-    # back to the owner of docker/, or the user can no longer git pull it.
-    features_dir = os.path.join(docker_path, "features")
-    if os.path.isdir(features_dir) and not os.path.islink(features_dir):
-        give_tree_to_its_owner(features_dir, owner_of=docker_path)
+    # back to the owner of the product, or the user can no longer git pull it.
+    bundle_features = deploy_bundle.features_dir(product_path)
+    if os.path.isdir(bundle_features) and not os.path.islink(bundle_features):
+        give_tree_to_its_owner(bundle_features, owner_of=product_path)
+        written.append(f"{deploy_bundle.BUNDLE_DIR}/{deploy_bundle.FEATURES_DIR}")
 
     # ---------------------------------------------------------
-    # 3) docker-compose.deploy.yml (product + features merged)
+    # 3) deploy/docker-compose.yml (product + features merged)
     # ---------------------------------------------------------
-    click.echo("\n🐳 Generating docker-compose.deploy.yml...")
+    click.echo("\n🐳 Generating deploy/docker-compose.yml...")
 
     product_compose_file = (
         os.path.join(docker_path, "docker-compose.prod.yml")
@@ -1270,64 +1440,211 @@ def product_build(no_image, skip_preflight):
                 fg="yellow",
             )
 
-    # Inject .env.deploy volume mount into the web service so the
-    # entrypoint can sync deploy vars over the baked dev .env. The prod
-    # template names that service <product>_web_deploy; <product>_web is what
-    # compose files generated before that rename still call it.
-    env_deploy_mount = (
-        f"${{{HOST_DOCKER_DIR_VAR}:-.}}/.env.deploy"
-        f":/workspace/{product}/docker/.env.deploy:ro"
-    )
-    services = compose_result.get("services") or {}
-    web_name = next(
-        (n for n in (f"{product}_web_deploy", f"{product}_web") if n in services),
-        None,
-    )
-    if web_name is None:
-        click.secho(
-            f"  No {product}_web_deploy service in the deploy compose, so "
-            ".env.deploy is not mounted into the app container.",
-            fg="yellow",
-        )
-    else:
-        web_def = services[web_name]
-        volumes = web_def.get("volumes") or []
-        if env_deploy_mount not in volumes:
-            web_def["volumes"] = [*volumes, env_deploy_mount]
-
     # Restart policies and healthchecks, for the product's services and for
-    # every service a feature added (see apply_production_policies).
+    # every service a feature added (see apply_production_policies), then
+    # everything that lets a host run it with nothing but Docker.
     apply_production_policies(compose_result, product)
+    compose_result = deploy_bundle.make_self_contained(
+        compose_result,
+        product,
+        image=image,
+        build=None if published_image else deploy_bundle.local_build(product),
+        required=required,
+    )
 
-    deploy_compose_path = os.path.join(docker_path, "docker-compose.deploy.yml")
+    compose_path = deploy_bundle.compose_file(product_path)
     atomic_write(
-        deploy_compose_path,
+        compose_path,
         yaml.safe_dump(compose_result, sort_keys=False),
         dir_owner=True,
     )
+    written.append(f"{deploy_bundle.BUNDLE_DIR}/{deploy_bundle.COMPOSE_FILE}")
+    click.echo(f"✅ Created: {compose_path}")
 
-    click.echo(f"✅ Created: {deploy_compose_path}")
+    override_path = deploy_bundle.build_override_file(product_path)
+    if published_image:
+        atomic_write(
+            override_path,
+            yaml.safe_dump(
+                deploy_bundle.build_override(product, version), sort_keys=False
+            ),
+            dir_owner=True,
+        )
+        written.append(
+            f"{deploy_bundle.BUNDLE_DIR}/{deploy_bundle.BUILD_OVERRIDE_FILE}"
+        )
+    elif os.path.isfile(override_path):
+        os.remove(override_path)
+
+    atomic_write(
+        deploy_bundle.readme_file(product_path),
+        deploy_bundle.readme(
+            product, image=image, published=bool(published_image), required=required
+        ),
+        dir_owner=True,
+    )
+    written.append(f"{deploy_bundle.BUNDLE_DIR}/{deploy_bundle.README_FILE}")
+
+    for legacy in _remove_legacy_bundle(docker_path):
+        click.echo(click.style("  removed  ", dim=True) + f"{legacy}, now in deploy/")
 
     # ---------------------------------------------------------
-    # 4) splent.contracts.json, before the image that ships it
+    # 4) What the image installs and reads, pinned
     # ---------------------------------------------------------
+    requirements_path = os.path.join(docker_path, REQUIREMENTS_FILE)
+    atomic_write(requirements_path, runtime_requirements(workspace), dir_owner=True)
+    written.append(f"docker/{REQUIREMENTS_FILE}")
+    click.echo(f"✅ Created: {requirements_path}")
+    unpublished = unpublished_runtime_pins(workspace)
+    if unpublished:
+        click.secho(
+            f"  PyPI does not serve {', '.join(unpublished)}, so the image cannot "
+            "install it. Release it first.",
+            fg="yellow",
+        )
+
     contracts_path = os.path.join(product_path, CONTRACTS_SNAPSHOT)
     atomic_write(
         contracts_path,
         json.dumps(_contracts_snapshot(workspace, declared_features), indent=2) + "\n",
         dir_owner=True,
     )
+    written.append(CONTRACTS_SNAPSHOT)
     click.echo(f"✅ Created: {contracts_path}")
 
-    # ---------------------------------------------------------
-    # 4b) The SPL's UVL model, before the image that ships it
-    # ---------------------------------------------------------
     staged_model = stage_spl_model(workspace, product, docker_path)
     if staged_model:
+        written.append(f"docker/{SPL_STAGING_DIR}")
         click.echo(f"✅ Staged the UVL model: {staged_model}")
 
+    _warn_ignored(product_path, written)
+
+    return DeployArtifacts(
+        version=version,
+        image=image,
+        published=bool(published_image),
+        required=required,
+        paths=written,
+    )
+
+
+def _warn_ignored(product_path: str, paths: Sequence[str]) -> None:
+    """Say when git ignores a file a clean clone needs to deploy or build."""
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", *paths],
+            capture_output=True,
+            text=True,
+            cwd=product_path,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    ignored = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if ignored:
+        click.secho(
+            "  .gitignore leaves out what a clean clone needs to deploy and build "
+            f"the image: {', '.join(ignored)}.\n"
+            "  Remove the rules that match them from the product's .gitignore.",
+            fg="yellow",
+        )
+
+
+@click.command(
+    "product:build",
+    short_help="Build deployment artifacts: env, compose, and Docker image.",
+)
+@click.option("--no-image", is_flag=True, help="Skip Docker image build.")
+@click.option(
+    "--skip-preflight",
+    is_flag=True,
+    hidden=True,
+    help="Skip pre-flight checks (used internally by product:derive).",
+)
+def product_build(no_image, skip_preflight):
+    product = context.require_app()
+    workspace = str(context.workspace())
+    product_path = os.path.join(workspace, product)
+    docker_path = os.path.join(product_path, "docker")
+    pyproject_path = os.path.join(product_path, "pyproject.toml")
+
+    if not os.path.isdir(docker_path):
+        click.echo("❌ Product has no docker/ directory.")
+        raise SystemExit(1)
+
+    click.echo(f"🏗️  Building deployment artifacts for product: {product}\n")
+
+    # Read declared features from pyproject.toml (not glob)
+    pydata = load_toml(pyproject_path, what="pyproject.toml")
+    declared_features = read_features_from_data(pydata, "prod")
+
     # ---------------------------------------------------------
-    # 5) Docker image build
+    # The releases the product pins, on disk
+    # ---------------------------------------------------------
+    unresolved = unresolved_pins(workspace, product, declared_features)
+    if unresolved:
+        click.secho(
+            "  The build reads the releases pyproject.toml pins, and these are "
+            "not resolved in this workspace.",
+            fg="red",
+        )
+        width = max(len(name) for name, _ in unresolved)
+        for name, why in unresolved:
+            click.echo(f"    {name.ljust(width)}  {why}")
+        click.echo()
+        click.echo("  Run splent product:resolve and build again.")
+        raise SystemExit(1)
+
+    # ---------------------------------------------------------
+    # Pre-flight checks (UVL + feature contracts)
+    # ---------------------------------------------------------
+    if not skip_preflight:
+        if not run_preflight(interactive=True, build_mode=True):
+            raise SystemExit(1)
+
+    # Features declared without a version would ship whatever PyPI serves.
+    # Unversioned features, and what actually happens to them.
+    #
+    # This warning used to say the build would fail. It does not, and that is
+    # worse. The production image runs `splent feature:pip-install`, which
+    # turns each entry in [tool.splent].features into a pip requirement: with a
+    # version it becomes `name==version`, and WITHOUT one it becomes a bare
+    # `name`. A bare name resolves to whatever PyPI happens to be serving under
+    # that package, which is not the code in your workspace and may be years
+    # old. The image builds, the app starts, and it is running something else.
+    #
+    # The local checkout is not consulted here. Only the dev path installs from
+    # disk: scripts/00_install_features.sh does `pip install -e` against
+    # <product>/features/<org>/<name>, which product:resolve fills by cloning
+    # from GitHub at the tag, and entrypoint.dev.sh is the only thing that runs
+    # that script.
+    editable = [f for f in declared_features if "@" not in f.split("/")[-1]]
+    if editable:
+        names = ", ".join(f.split("/")[-1] if "/" in f else f for f in editable)
+        click.secho(
+            f"  The following features are declared without a version:\n"
+            f"    {names}\n\n"
+            f"  The production image installs features with pip, from PyPI, in\n"
+            f"  the Dockerfile.{product}.prod builder stage. Without a version\n"
+            f"  the requirement is a bare package name, so pip installs whatever\n"
+            f"  PyPI already has under that name and NOT your local checkout.\n"
+            f"  If the name was never published, that step fails; if it was, the\n"
+            f"  image quietly ships a different version of the feature.\n\n"
+            f"  Your local code only reaches a container in dev, where\n"
+            f"  scripts/00_install_features.sh runs pip install -e against\n"
+            f"  {product}/features/, which product:resolve fills from the forge.\n\n"
+            f"  Release them first (splent feature:release) or remove them\n"
+            f"  from the product (splent feature:remove).",
+            fg="yellow",
+        )
+        if not click.confirm("\n  Continue anyway?", default=False):
+            raise SystemExit(1)
+        click.echo()
+
+    bundle = write_deploy_artifacts(workspace, product, declared_features)
+
+    # ---------------------------------------------------------
+    # The image
     # ---------------------------------------------------------
     if no_image:
         click.echo("\n⏩ Skipping Docker image build (--no-image).")
@@ -1340,20 +1657,16 @@ def product_build(no_image, skip_preflight):
                 fg="yellow",
             )
         else:
-            data = load_toml(pyproject_path, what="pyproject.toml")
-            version = data.get("project", {}).get("version", "latest")
-
-            click.echo(f"\n🐳 Building Docker image: {product}:{version}...")
-
+            click.echo(f"\n🐳 Building Docker image: {product}:{bundle.version}...")
             try:
                 build_production_image(
                     product,
                     workspace,
                     docker_path,
-                    [f"{product}:{version}", f"{product}:latest"],
+                    [f"{product}:{bundle.version}", f"{product}:latest"],
                     stage_model=False,
                 )
-                click.echo(f"✅ Image built: {product}:{version}")
+                click.echo(f"✅ Image built: {product}:{bundle.version}")
             except subprocess.CalledProcessError:
                 click.secho("❌ Docker image build failed.", fg="red")
                 raise SystemExit(1)
