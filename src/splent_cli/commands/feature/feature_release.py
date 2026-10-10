@@ -3,6 +3,7 @@ feature:release — Release a feature: bump version, tag, publish to the git for
 """
 
 import ast
+import json
 import os
 import re
 import shutil
@@ -363,6 +364,83 @@ def _extract_commands(commands_path: Path) -> list[str]:
     return sorted(set(re.findall(r"""@click\.command\s*\(\s*['"]([^'"]+)['"]""", text)))
 
 
+def _call_name(node) -> str:
+    """``click.command`` for the decorator call ``@click.command(...)``."""
+    func = node.func if isinstance(node, ast.Call) else node
+    parts = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
+    if isinstance(func, ast.Name):
+        parts.append(func.id)
+    return ".".join(reversed(parts))
+
+
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, SyntaxError, TypeError):
+        return None
+
+
+def _first_line(text) -> str:
+    for line in (text or "").strip().splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _extract_command_help(commands_path: Path) -> dict:
+    """What each command a feature adds is for, and how it is called.
+
+    ``{name: {"usage": "EMAIL ROLE [OPTIONS]", "help": "..."}}``, read from
+    the source without importing it: the arguments in the order they are
+    declared, in click's uppercase, ``[OPTIONS]`` when there are any, and the
+    first line of ``short_help``, ``help`` or the docstring. The marketplace
+    shows it next to each command, which used to be a bare name.
+    """
+    if not commands_path.exists():
+        return {}
+    try:
+        tree = ast.parse(commands_path.read_text())
+    except SyntaxError:
+        return {}
+    found = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        name, help_text, usage, has_options = None, "", [], False
+        for deco in node.decorator_list:
+            if not isinstance(deco, ast.Call):
+                continue
+            kind = _call_name(deco)
+            if kind.endswith("command") and deco.args:
+                name = _literal(deco.args[0])
+                kwargs = {k.arg: _literal(k.value) for k in deco.keywords}
+                help_text = kwargs.get("short_help") or kwargs.get("help") or ""
+            elif kind.endswith("argument") and deco.args:
+                arg = _literal(deco.args[0])
+                if not isinstance(arg, str):
+                    continue
+                kwargs = {k.arg: _literal(k.value) for k in deco.keywords}
+                metavar = arg.upper().replace("-", "_")
+                if kwargs.get("nargs") == -1:
+                    metavar += "..."
+                optional = kwargs.get("required") is False or "default" in kwargs
+                usage.append(f"[{metavar}]" if optional else metavar)
+            elif kind.endswith("option"):
+                has_options = True
+        if not isinstance(name, str):
+            continue
+        if has_options:
+            usage.append("[OPTIONS]")
+        found[name] = {
+            "usage": " ".join(usage),
+            "help": _first_line(help_text) or _first_line(ast.get_docstring(node)),
+        }
+    return dict(sorted(found.items()))
+
+
 def _feature_sources(src_dir: Path):
     """The feature's own Python files, without its tests.
 
@@ -693,6 +771,7 @@ def infer_contract(
     templates = _extract_templates(src_dir)
     template_hook_slots = _extract_template_hook_slots(src_dir)
     commands = _extract_commands(src_dir / "commands.py")
+    commands_help = _extract_command_help(src_dir / "commands.py")
     docker = _extract_docker(feature_root)
     docker_contract = _extract_docker_contract(feature_root)
     req_features, env_vars = _scan_dependencies(src_dir, feature_name)
@@ -751,6 +830,7 @@ def infer_contract(
         "blueprints": blueprints,
         "models": models,
         "commands": commands,
+        "commands_help": commands_help,
         "hooks": hooks,
         "services": services,
         "signals": signals_provided,
@@ -945,7 +1025,8 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
         f"signals    = {_toml_value(contract.get('signals', []))}\n"
         f"translations = {_toml_value(contract.get('translations', []))}\n"
         f"docker     = {_toml_value(contract['docker'])}\n"
-        "\n"
+        + _commands_help_block(contract.get("commands_help") or {})
+        + "\n"
         "[tool.splent.contract.requires]\n"
         f"features = {_toml_value(contract['requires_features'])}\n"
         + (
@@ -987,6 +1068,20 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
         )
 
     path.write_text(text + contract_block + refinement_block)
+
+
+def _commands_help_block(commands_help: dict) -> str:
+    """The ``[tool.splent.contract.provides.commands_help]`` table, or nothing."""
+    if not commands_help:
+        return ""
+    lines = ["\n[tool.splent.contract.provides.commands_help]\n"]
+    for name, entry in commands_help.items():
+        key = name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
+        lines.append(
+            f"{key} = {{ usage = {json.dumps(entry.get('usage', ''))}, "
+            f"help = {json.dumps(entry.get('help', ''))} }}\n"
+        )
+    return "".join(lines)
 
 
 # ── Compile assets ────────────────────────────────────────────────────

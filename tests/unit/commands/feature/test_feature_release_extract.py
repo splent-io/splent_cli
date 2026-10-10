@@ -384,3 +384,82 @@ class TestExtractDocker:
     def test_no_docker_dir(self, tmp_path):
         assert _extract_docker(tmp_path) == []
         assert _extract_docker_contract(tmp_path)["services"] == []
+
+
+# ── commands_help: how each command is called and what it is for ──────
+
+
+COMMANDS_PY = '''
+import click
+
+
+@click.command("set-role")
+@click.argument("email")
+@click.argument("role")
+def set_role(email, role):
+    """Change a user's role, by email.
+
+    More detail the marketplace does not need.
+    """
+
+
+@click.command("create-user", short_help="Create a user who can sign in.")
+@click.argument("email")
+@click.option("--role", default="user")
+def create_user(email, role):
+    """A longer docstring that short_help wins over."""
+
+
+@click.command("prune", help="Delete old rows.\\nSecond line.")
+@click.argument("names", nargs=-1)
+@click.argument("since", required=False)
+def prune(names, since):
+    pass
+
+
+def not_a_command():
+    """Ignored."""
+'''
+
+
+def test_command_help_reads_usage_and_help(tmp_path):
+    from splent_cli.commands.feature.feature_release import _extract_command_help
+
+    path = tmp_path / "commands.py"
+    path.write_text(COMMANDS_PY)
+    found = _extract_command_help(path)
+    assert found == {
+        "create-user": {
+            "usage": "EMAIL [OPTIONS]",
+            "help": "Create a user who can sign in.",
+        },
+        "prune": {"usage": "NAMES... [SINCE]", "help": "Delete old rows."},
+        "set-role": {"usage": "EMAIL ROLE", "help": "Change a user's role, by email."},
+    }
+
+
+def test_command_help_of_a_missing_or_broken_file_is_empty(tmp_path):
+    from splent_cli.commands.feature.feature_release import _extract_command_help
+
+    assert _extract_command_help(tmp_path / "commands.py") == {}
+    (tmp_path / "commands.py").write_text("def broken(:\n")
+    assert _extract_command_help(tmp_path / "commands.py") == {}
+
+
+def test_the_commands_help_table_is_valid_toml():
+    import tomllib
+
+    from splent_cli.commands.feature.feature_release import _commands_help_block
+
+    block = _commands_help_block(
+        {
+            "set-role": {
+                "usage": "EMAIL ROLE",
+                "help": 'Quote "this" and a \\\\ backslash',
+            }
+        }
+    )
+    data = tomllib.loads("[tool.splent.contract.provides]\nx = 1\n" + block)
+    entry = data["tool"]["splent"]["contract"]["provides"]["commands_help"]["set-role"]
+    assert entry == {"usage": "EMAIL ROLE", "help": 'Quote "this" and a \\\\ backslash'}
+    assert _commands_help_block({}) == ""
