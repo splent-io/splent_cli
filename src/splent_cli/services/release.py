@@ -31,6 +31,7 @@ def validate_release_env(
     require_docker: bool = False,
     require_forge: bool = True,
     require_github: bool | None = None,
+    image_targets=None,
 ):
     """Check that the required credentials are present in the environment.
 
@@ -58,10 +59,12 @@ def validate_release_env(
             missing.append("TWINE_PASSWORD or PYPI_PASSWORD")
 
     if require_docker:
-        if not os.getenv("DOCKERHUB_USERNAME"):
-            missing.append("DOCKERHUB_USERNAME")
-        if not os.getenv("DOCKERHUB_PASSWORD"):
-            missing.append("DOCKERHUB_PASSWORD")
+        # The registries the image must reach. A mirror is best effort and is
+        # never required here; the gate says when it will be left out.
+        for target in [t for t in image_targets or [] if not t.mirror]:
+            for name, value in zip(target.credential_names(), target.credentials()):
+                if not value and name not in missing:
+                    missing.append(name)
 
     if missing:
         click.secho("  Missing required environment variables:", fg="red")
@@ -1436,7 +1439,7 @@ def run_release_pipeline(
     channels=None,
     resume_target: str | None = None,
     allow_unfinished: bool = False,
-    docker_image: str | None = None,
+    image_targets=None,
     pre_commit_hook=None,
     post_pypi_hook=None,
     wait: bool = False,
@@ -1500,6 +1503,7 @@ def run_release_pipeline(
         require_pypi=to_pypi,
         require_docker=require_docker and to_docker,
         require_forge=to_forge,
+        image_targets=image_targets,
     )
 
     # Validate git availability + origin remote up front, before any
@@ -1530,7 +1534,7 @@ def run_release_pipeline(
             package=package,
             version=normalized,
             channels=channels,
-            docker_image=docker_image,
+            image_targets=image_targets,
             deep=deep,
             allow_unfinished=allow_unfinished,
         )

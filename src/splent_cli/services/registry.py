@@ -25,6 +25,7 @@ import dataclasses
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from splent_cli.utils import forge
@@ -705,6 +706,105 @@ def dockerhub_tag_exists(
             return False
         raise RegistryError(
             f"Docker Hub API error (HTTP {e.code})",
+            status=e.code,
+            rate_limited=e.code == 429,
+        )
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
+
+
+# ── A forge's container registry (Forgejo, Gitea) ─────────────────────
+
+#: What a manifest request accepts, so a multi-arch index answers too.
+_MANIFEST_TYPES = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class RegistryLogin:
+    """Outcome of exchanging credentials for a container registry token."""
+
+    status: int
+    token: str = ""
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return 200 <= self.status < 300 and bool(self.token)
+
+
+def registry_login(
+    host: str,
+    username: str,
+    secret: str,
+    *,
+    scope: str | None = None,
+    timeout: int = 10,
+) -> RegistryLogin:
+    """Exchange credentials for a token at ``https://<host>/v2/token``.
+
+    The Docker token flow every registry built into a forge speaks. It pushes
+    nothing. ``200`` with a token means ``docker login`` would work, ``401``
+    means the credentials are wrong.
+    """
+    query = "service=container_registry"
+    if scope:
+        query += "&scope=" + urllib.parse.quote(scope, safe=":,/")
+    basic = base64.b64encode(f"{username}:{secret}".encode()).decode()
+    req = urllib.request.Request(
+        f"https://{host}/v2/token?{query}",
+        headers={"Authorization": f"Basic {basic}", "User-Agent": USER_AGENT},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = _status_of(resp)
+            try:
+                data = json.loads(resp.read() or b"{}")
+            except ValueError:
+                data = {}
+            token = str(data.get("token") or data.get("access_token") or "")
+            return RegistryLogin(status=status, token=token)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = (e.read() or b"").decode("utf-8", errors="replace")[:200].strip()
+        except Exception:
+            detail = ""
+        return RegistryLogin(status=e.code, detail=detail)
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
+
+
+def registry_tag_exists(
+    host: str, repository: str, tag: str, token: str, timeout: int = 10
+) -> bool:
+    """Whether ``<host>/<repository>:<tag>`` is already in the registry.
+
+    Raises :class:`RegistryError` rather than guessing, so "not published" is
+    never invented out of a failed read.
+    """
+    req = urllib.request.Request(
+        f"https://{host}/v2/{repository}/manifests/{tag}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": _MANIFEST_TYPES,
+            "User-Agent": USER_AGENT,
+        },
+        method="HEAD",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= _status_of(resp) < 300
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise RegistryError(
+            f"registry error (HTTP {e.code})",
             status=e.code,
             rate_limited=e.code == 429,
         )

@@ -65,10 +65,30 @@ class TestValidateReleaseEnv:
         monkeypatch.setenv("TWINE_USERNAME", "__token__")
         monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_abc")
-        monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
+        monkeypatch.delenv("SPLENT_FORGE_USER", raising=False)
+        monkeypatch.delenv("GITHUB_USER", raising=False)
+        monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        from splent_cli.services import image_registry
+
+        targets = image_registry.image_targets("app", "1.0.0", "org")
         with pytest.raises(SystemExit) as exc:
-            validate_release_env(require_docker=True)
+            validate_release_env(require_docker=True, image_targets=targets)
         assert exc.value.code == 1
+
+    def test_a_mirror_is_never_required(self, monkeypatch):
+        monkeypatch.setenv("TWINE_USERNAME", "__token__")
+        monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
+        monkeypatch.setenv("SPLENT_FORGE_USER", "bot")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "tok")
+        monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
+        monkeypatch.delenv("DOCKERHUB_PASSWORD", raising=False)
+        from splent_cli.services import image_registry
+
+        targets = image_registry.image_targets(
+            "app", "1.0.0", "org", ("forge",), ("dockerhub",)
+        )
+        validate_release_env(require_docker=True, image_targets=targets)
 
 
 # ---------------------------------------------------------------------------

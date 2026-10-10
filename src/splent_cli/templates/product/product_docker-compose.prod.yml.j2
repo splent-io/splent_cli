@@ -1,7 +1,10 @@
 services:
 
   {{ product_name }}_web_deploy:
-    image: {{ product_name }}:latest
+    # The image product:build made on this host, unless SPLENT_IMAGE in
+    # .env.deploy names one a release published to a registry (for example
+    # the stable channel, which the autodeploy feature follows).
+    image: ${SPLENT_IMAGE:-{{ product_name }}:latest}
     container_name: {{ product_name }}_web_deploy
     # Back up after a host reboot, a docker daemon restart or an OOM kill.
     # Only an explicit `docker stop` (or product:deploy --down) keeps it down.

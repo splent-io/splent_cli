@@ -135,7 +135,8 @@ class TestNamedProductTarget:
 
         assert result.exit_code == 0, result.output
         assert mocks["gate"].call_args.kwargs["package"] == "other_app"
-        assert mocks["gate"].call_args.kwargs["docker_image"] == "me/other_app"
+        targets = mocks["gate"].call_args.kwargs["image_targets"]
+        assert [t.path for t in targets] == ["org/other_app"]
         assert mocks["docker"].call_args.args[0] == "other_app"
         assert "Resuming other_app v1.0.0" in result.output
 
@@ -152,7 +153,7 @@ class TestNoDocker:
         assert result.exit_code == 0, result.output
         channels = mocks["gate"].call_args.kwargs["channels"]
         assert release_gate.DOCKER not in channels
-        assert mocks["gate"].call_args.kwargs["docker_image"] is None
+        assert mocks["gate"].call_args.kwargs["image_targets"] is None
         mocks["docker"].assert_not_called()
 
     def test_without_the_flag_the_image_is_still_covered(self, ws):

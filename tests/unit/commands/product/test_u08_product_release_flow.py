@@ -147,7 +147,10 @@ class TestDockerChannel:
         kwargs = mocks["pipeline"].call_args.kwargs
         assert release_gate.DOCKER in kwargs["channels"]
         assert kwargs["require_docker"] is True
-        assert kwargs["docker_image"] == "me/my_app"
+        targets = kwargs["image_targets"]
+        assert [(t.registry, t.path, t.mirror) for t in targets] == [
+            ("forge", "org/my_app", False)
+        ]
 
         kwargs["post_pypi_hook"]("unused", "1.0.1")
         mocks["docker"].assert_called_once()
@@ -166,7 +169,7 @@ class TestProductOverride:
         assert call.args[1] == str(ws / "other_app")
         assert call.kwargs["kind"] == "product"
         assert call.kwargs["resume_target"] == "product:other_app"
-        assert call.kwargs["docker_image"] == "me/other_app"
+        assert [t.path for t in call.kwargs["image_targets"]] == ["org/other_app"]
 
         call.kwargs["post_pypi_hook"]("unused", "1.0.1")
         assert mocks["docker"].call_args.args[0] == "other_app"

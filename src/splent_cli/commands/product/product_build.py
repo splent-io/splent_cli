@@ -89,6 +89,16 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "SPLENT_IMAGE",
+        "git.splent.io/<org>/<product>:stable",
+        (
+            "Image the web service runs. Unset means the image built on this",
+            "host. Set it to the image a release publishes, tagged stable, to",
+            "run releases without building here. Every deploy pulls it, and the",
+            "autodeploy feature follows it.",
+        ),
+    ),
+    (
         "MAX_CONTENT_LENGTH",
         "64M",
         (
@@ -551,9 +561,16 @@ def _apply_restart_policy(svc_def: dict) -> None:
     svc_def["restart"] = RESTART_POLICY
 
 
+def local_or_registry_image(product: str) -> str:
+    """The web image of a deploy: ``SPLENT_IMAGE`` when set, else the local build."""
+    return "${SPLENT_IMAGE:-" + product + ":latest}"
+
+
 def apply_production_policies(compose_data: dict, product: str) -> dict:
     """Give every deployed service a restart policy, and the web and database
-    services a healthcheck, unless the compose file already set one.
+    services a healthcheck, unless the compose file already set one. The web
+    image becomes ``${SPLENT_IMAGE:-<product>:latest}``, so a host can run the
+    image a release published instead of building its own.
 
     Applied by product:build to the merged deploy compose, so every product
     gets it on its next build, whatever its docker-compose.prod.yml says and
@@ -570,6 +587,11 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
     )
     if web_name and isinstance(services[web_name], dict):
         services[web_name].setdefault("healthcheck", dict(WEB_HEALTHCHECK))
+        # The local build, unless .env.deploy names a registry image. Only the
+        # plain local name is rewritten: an image the product chose on purpose
+        # is left alone.
+        if services[web_name].get("image") == f"{product}:latest":
+            services[web_name]["image"] = local_or_registry_image(product)
 
     db_name = next(
         (n for n in (f"{product}_db_deploy", f"{product}_db") if n in services),

@@ -574,11 +574,15 @@ class TestRunGate:
         self, gh, pypi, monkeypatch
     ):
         """The image is published last, so it is the channel most able to diverge."""
+        from splent_cli.services import image_registry
+
+        monkeypatch.setenv("SPLENT_FORGE_USER", "u")
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "p")
         monkeypatch.setattr(
             registry,
-            "dockerhub_login_probe",
-            lambda u, p, timeout=10: registry.DockerProbe(
-                status=401, rate_limited=False
+            "registry_login",
+            lambda host, u, p, scope=None, timeout=10: registry.RegistryLogin(
+                status=401
             ),
         )
         report = release_gate.run_gate(
@@ -589,9 +593,7 @@ class TestRunGate:
             token="tok",
             pypi_username="u",
             pypi_password="p",
-            docker_image="me/app",
-            docker_username="u",
-            docker_password="p",
+            image_targets=image_registry.image_targets("app", "1.0.0", "org"),
         )
         assert report.ok is False
         assert [st.channel for st in report.blocked] == [release_gate.DOCKER]

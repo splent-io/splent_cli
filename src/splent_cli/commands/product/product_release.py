@@ -1,5 +1,5 @@
 """
-product:release — Release a product with version bump, tag, GitHub/PyPI/Docker Hub.
+product:release, a product release: version bump, tag, forge, PyPI and the image.
 """
 
 import os
@@ -10,7 +10,7 @@ from splent_cli.commands.product.product_build import (
     build_production_image,
     production_dockerfile,
 )
-from splent_cli.services import context, release, release_gate
+from splent_cli.services import context, image_registry, release, release_gate
 from splent_cli.utils.proc import run, require_docker
 
 
@@ -51,19 +51,48 @@ def _guard_all_features_pinned(product_path: str):
     raise SystemExit(1)
 
 
-def release_docker_image(product: str, version: str, docker_dir: str):
-    """Build the production image and push it to Docker Hub.
+def release_targets(product: str, version: str, product_path: str, org: str):
+    """The registries this release pushes the image to, from the product's pyproject."""
+    try:
+        registries, mirrors = image_registry.declared_registries(
+            os.path.join(product_path, "pyproject.toml")
+        )
+    except image_registry.RegistryDeclarationError as e:
+        click.secho(f"  error: {e}", fg="red")
+        raise SystemExit(1)
+    return image_registry.image_targets(product, version, org, registries, mirrors)
+
+
+def _login(target) -> bool:
+    user, secret = target.credentials()
+    if not user or not secret:
+        return False
+    command = ["docker", "login", "-u", user, "--password-stdin"]
+    if target.host:
+        command.insert(2, target.host)
+    try:
+        run(command, input=secret, capture=True)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def release_docker_image(product: str, version: str, docker_dir: str, targets):
+    """Build the production image once and push it to every registry.
 
     Public because release:resume has to be able to finish this channel too:
     the image is pushed last, after the forge and PyPI are already
     irreversible.
 
     The image is the one product:build makes, docker/Dockerfile.<product>.prod
-    built with the workspace as context, so what Docker Hub serves is what a
-    deploy runs. Building ``docker_dir`` with no Dockerfile named would look
-    for docker/Dockerfile, which products do not have. build_production_image
-    stages the SPL's UVL model first, so the pushed image ships the model the
-    product pins even from a clean clone where product:build never ran.
+    built with the workspace as context, so what a registry serves is what a
+    deploy runs. build_production_image stages the SPL's UVL model first, so
+    the pushed image ships the model the product pins even from a clean clone
+    where product:build never ran.
+
+    Each registry gets the version tag and the ``stable`` channel tag (Docker
+    Hub also ``latest``). A required registry that refuses the login or the
+    push stops the release here; a mirror that does is reported and skipped.
     """
     require_docker()
 
@@ -76,50 +105,51 @@ def release_docker_image(product: str, version: str, docker_dir: str):
         )
         raise SystemExit(1)
 
-    username = os.getenv("DOCKERHUB_USERNAME")
-    password = os.getenv("DOCKERHUB_PASSWORD")
-    missing = [
-        name
-        for name, value in (
-            ("DOCKERHUB_USERNAME", username),
-            ("DOCKERHUB_PASSWORD", password),
-        )
-        if not value
-    ]
-    if missing:
+    usable = []
+    for target in targets:
+        click.echo(f"  docker   logging into {target.label}...")
+        if _login(target):
+            usable.append(target)
+            continue
+        if target.mirror:
+            click.secho(
+                f"  docker   the {target.label} mirror is left out, its login failed "
+                f"or {' / '.join(target.credential_names())} are not set",
+                fg="yellow",
+            )
+            continue
+        user_env, secret_env = target.credential_names()
         click.secho(
-            "  error: missing Docker Hub credentials: "
-            + ", ".join(missing)
-            + "\n  Set them in your environment (e.g. export DOCKERHUB_USERNAME=... "
-            "DOCKERHUB_PASSWORD=...) before releasing.",
+            f"  error: could not log into {target.label}. Check {user_env} and "
+            f"{secret_env}.",
             fg="red",
         )
         raise SystemExit(1)
 
-    image_name = f"{username}/{product}"
-
-    click.echo("  docker   logging into Docker Hub...")
-    run(
-        ["docker", "login", "-u", username, "--password-stdin"],
-        input=password,
-        capture=True,
-    )
-
+    refs = [ref for target in usable for ref in target.refs]
     click.echo("  docker   building image...")
     try:
-        build_production_image(
-            product,
-            str(context.workspace()),
-            docker_dir,
-            [f"{image_name}:{version}", f"{image_name}:latest"],
-        )
+        build_production_image(product, str(context.workspace()), docker_dir, refs)
     except subprocess.CalledProcessError:
         click.secho("  error: Docker image build failed.", fg="red")
         raise SystemExit(1)
 
-    click.echo("  docker   pushing images...")
-    run(["docker", "push", f"{image_name}:{version}"])
-    run(["docker", "push", f"{image_name}:latest"])
+    for target in usable:
+        click.echo(f"  docker   pushing to {target.label}...")
+        try:
+            for ref in target.refs:
+                run(["docker", "push", ref])
+        except subprocess.CalledProcessError:
+            if target.mirror:
+                click.secho(
+                    f"  docker   the push to the {target.label} mirror failed and is "
+                    "left out",
+                    fg="yellow",
+                )
+                continue
+            click.secho(f"  error: the push to {target.label} failed.", fg="red")
+            raise SystemExit(1)
+        click.echo(f"  docker   {', '.join(target.refs)}")
 
     click.echo("  docker   push complete")
 
@@ -139,7 +169,7 @@ def _left_out_flags(channels) -> list[str]:
 
 @click.command(
     "product:release",
-    short_help="Release a product: version bump, tag, forge/PyPI/Docker Hub.",
+    short_help="Release a product: version bump, tag, forge, PyPI and image registries.",
 )
 @click.argument("version", required=False, default=None)
 @click.option("--product", default=None, help="Override SPLENT_APP.")
@@ -210,7 +240,7 @@ def product_release(
         raise SystemExit(1)
     org, repo_name = parts
 
-    # Docker Hub is a third channel, and it is the one that publishes LAST, so
+    # The image is a third channel, and it is the one that publishes LAST, so
     # it is the one most able to diverge. It goes through the gate with the
     # others instead of being discovered at the end.
     channels = release.resolve_channels(
@@ -250,7 +280,12 @@ def product_release(
 
     def _docker_hook(_path, ver):
         if release_gate.DOCKER in channels:
-            release_docker_image(product, ver, docker_dir)
+            release_docker_image(
+                product,
+                ver,
+                docker_dir,
+                release_targets(product, ver, product_path, org),
+            )
 
     release.run_release_pipeline(
         product,
@@ -262,8 +297,9 @@ def product_release(
         channels=channels,
         resume_target=resume_target,
         allow_unfinished=allow_unfinished,
-        docker_image=f"{os.getenv('DOCKERHUB_USERNAME', '')}/{product}".lstrip("/")
-        or None,
+        image_targets=release_targets(product, version, product_path, org)
+        if release_gate.DOCKER in channels
+        else None,
         post_pypi_hook=_docker_hook,
         wait=wait,
     )

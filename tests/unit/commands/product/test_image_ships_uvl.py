@@ -23,7 +23,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.product.product_build import product_build
-from splent_cli.services import spl_store
+from splent_cli.services import image_registry, spl_store
 from splent_cli.utils.template_drift import (
     PRODUCT_GROUPS,
     product_ctx,
@@ -269,8 +269,8 @@ def _release_ready(ws, monkeypatch):
     make_spl_cache_entry(ws, SPL, UVL, version="4", doi=DOI)
     docker = ws / APP / "docker"
     (docker / f"Dockerfile.{APP}.prod").write_text("FROM scratch\n")
-    monkeypatch.setenv("DOCKERHUB_USERNAME", "me")
-    monkeypatch.setenv("DOCKERHUB_PASSWORD", "hunter2")
+    monkeypatch.setenv("SPLENT_FORGE_USER", "me")
+    monkeypatch.setenv("SPLENT_FORGE_TOKEN", "hunter2")
     return docker
 
 
@@ -296,7 +296,12 @@ class TestEveryImageBuildStagesTheModel:
             patch.object(product_release, "run"),
             patch.object(build_mod.subprocess, "run", side_effect=docker_build),
         ):
-            product_release.release_docker_image(APP, "1.2.3", str(docker))
+            product_release.release_docker_image(
+                APP,
+                "1.2.3",
+                str(docker),
+                image_registry.image_targets(APP, "1.2.3", "splent-io"),
+            )
 
         assert seen == {"uvl": UVL}
 
@@ -319,7 +324,12 @@ class TestEveryImageBuildStagesTheModel:
             patch.object(product_release, "run"),
             patch.object(build_mod.subprocess, "run"),
         ):
-            product_release.release_docker_image(APP, "1.2.3", str(docker))
+            product_release.release_docker_image(
+                APP,
+                "1.2.3",
+                str(docker),
+                image_registry.image_targets(APP, "1.2.3", "splent-io"),
+            )
 
         assert (old / f"{SPL}.uvl").read_text() == UVL
 

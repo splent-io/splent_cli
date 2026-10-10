@@ -304,6 +304,8 @@ def _write_product(env, name, base_path, template_ctx):
         "scripts/05_0_start_app_dev.sh": "product/product_05_0_start_app_dev.sh.j2",
         "scripts/05_1_start_app_prod.sh": "product/product_05_1_start_app_prod.sh.j2",
         ".gitignore": "product/product_.gitignore.j2",
+        ".forgejo/workflows/splent-validate.yml": "product/product_ci_validate.yml.j2",
+        ".forgejo/workflows/splent-upgrade.yml": "product/product_ci_upgrade.yml.j2",
         "LICENSE": "product/product_LICENSE.j2",
         "package.json": "product/product_package.json.j2",
         "pyproject.toml": "product/product_pyproject.toml.j2",

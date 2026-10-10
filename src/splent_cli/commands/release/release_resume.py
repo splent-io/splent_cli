@@ -350,7 +350,11 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         )
         raise SystemExit(1)
 
-    docker_image = _docker_image(label) if release_gate.DOCKER in channels else None
+    image_targets = (
+        _image_targets(label, normalized, path, repo)
+        if release_gate.DOCKER in channels
+        else None
+    )
 
     click.echo()
     click.secho(f"  Resuming {label} {tag}", bold=True)
@@ -377,7 +381,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         version=normalized,
         channels=channels,
         resume=True,
-        docker_image=docker_image,
+        image_targets=image_targets,
     )
     release_gate.render(report)
 
@@ -526,7 +530,8 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
     if make_release:
         steps.append(f"create the release for {tag} on the forge")
     if push_image:
-        steps.append(f"build and push the Docker image {docker_image}:{normalized}")
+        refs = ", ".join(f"{t.repository}:{normalized}" for t in image_targets or [])
+        steps.append(f"build and push the Docker image {refs}")
     if make_snapshot:
         steps.append(f"create the local snapshot for {tag}")
 
@@ -670,7 +675,9 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         from splent_cli.commands.product.product_release import release_docker_image
 
         product = label.split("/")[-1]
-        release_docker_image(product, normalized, os.path.join(path, "docker"))
+        release_docker_image(
+            product, normalized, os.path.join(path, "docker"), image_targets
+        )
 
     if make_snapshot:
         from splent_cli.commands.feature.feature_release import (
@@ -750,11 +757,11 @@ def _declares_pypi(pyproject: str) -> bool:
     return release_gate.PYPI in {release_gate.canonical_channel(c) for c in channels}
 
 
-def _docker_image(label: str) -> str | None:
-    username = os.getenv("DOCKERHUB_USERNAME")
-    if not username:
-        return None
-    return f"{username}/{label.split('/')[-1]}"
+def _image_targets(label: str, version: str, path: str, repo: str):
+    """The registries the product's image goes to, as product:release names them."""
+    from splent_cli.commands.product.product_release import release_targets
+
+    return release_targets(label.split("/")[-1], version, path, repo.split("/")[0])
 
 
 cli_command = release_resume

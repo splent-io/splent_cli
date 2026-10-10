@@ -195,7 +195,7 @@ def canonical_channel(name) -> str:
     return CHANNEL_ALIASES.get(key, key)
 
 
-_RELEASE_KEYS = {"channels"}
+_RELEASE_KEYS = {"channels", "registries", "mirrors"}
 
 
 def declared_channels(pyproject_path: str) -> tuple[str, ...]:
@@ -234,7 +234,8 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
         raise ChannelDeclarationError(
             "[tool.splent.release] has unknown key(s) "
             + ", ".join(unknown)
-            + ". The only key is 'channels', so this was ignored silently before."
+            + ". The keys are 'channels', 'registries' and 'mirrors', so this was "
+            "ignored silently before."
         )
 
     if "channels" not in section:
@@ -804,6 +805,108 @@ def check_docker(
     return st
 
 
+# ── Image registries (the docker channel) ──────────────────────────────
+
+
+def _check_target(target, version: str) -> tuple[bool, bool | None, str, list[str]]:
+    """``(ready, already_published, summary, hints)`` for one registry."""
+    normalized = version.lstrip("v")
+    user, secret = target.credentials()
+    if not user or not secret:
+        names = [n for n, v in zip(target.credential_names(), (user, secret)) if not v]
+        return (
+            False,
+            None,
+            f"{target.label} credentials are not set",
+            ["Missing " + ", ".join(names) + ". " + _TOKENS_HINT],
+        )
+    if target.registry == "dockerhub":
+        st = check_docker(target.repository, version, username=user, password=secret)
+        return st.ok, st.already_published, st.summary.removeprefix("ready, "), st.hints
+    try:
+        login = registry.registry_login(
+            target.host, user, secret, scope=f"repository:{target.path}:pull,push"
+        )
+    except registry.RegistryError as e:
+        return False, None, f"{target.label} could not be reached ({e})", []
+    if login.status in (401, 403):
+        return (
+            False,
+            None,
+            f"{target.label} rejected the credentials (HTTP {login.status})",
+            [
+                f"{target.credential_names()[1]} is invalid, expired or lacks the "
+                "package scope. " + _TOKENS_HINT
+            ],
+        )
+    if not login.ok:
+        hints = [login.detail] if login.detail else []
+        return (
+            False,
+            None,
+            f"{target.label} answered HTTP {login.status} to the login, which is "
+            "not a usable answer",
+            hints,
+        )
+    try:
+        exists = registry.registry_tag_exists(
+            target.host, target.path, normalized, login.token
+        )
+    except registry.RegistryError as e:
+        return (
+            False,
+            None,
+            f"{target.label} would not say whether {target.repository}:{normalized} "
+            f"exists ({e})",
+            [],
+        )
+    if exists:
+        return True, True, f"{target.repository}:{normalized} is already pushed", []
+    return True, False, f"credentials accepted for {target.repository}", []
+
+
+def check_images(targets, version: str, *, resume: bool = False) -> ChannelStatus:
+    """Establish that every registry the image goes to will accept it.
+
+    The image is published LAST, after the forge and PyPI are already
+    irreversible, so it is verified with the others, before anything moves.
+    Every required registry must be ready. A mirror that is not is named in
+    the hints and left out of the push, and does not stop the release.
+    """
+    st = ChannelStatus(DOCKER)
+    required = [t for t in targets or [] if not t.mirror]
+    if not required:
+        st.summary = "blocked, the product names no registry to publish the image to"
+        st.hints.append(
+            'Set registries = ["forge"] under [tool.splent.release], or release '
+            "with --no-docker."
+        )
+        return st
+
+    blocked, published, lines = [], [], []
+    for target in required:
+        ready, exists, summary, hints = _check_target(target, version)
+        lines.append(summary)
+        st.hints.extend(hints)
+        if not ready:
+            blocked.append(summary)
+        published.append(bool(exists))
+    for target in [t for t in targets if t.mirror]:
+        ready, _exists, summary, hints = _check_target(target, version)
+        if not ready:
+            st.hints.append(
+                f"The {target.label} mirror is left out of this release, {summary}."
+            )
+
+    if blocked:
+        st.summary = "blocked, " + "; ".join(blocked)
+        return st
+    st.ok = True
+    st.already_published = all(published)
+    st.summary = "ready, " + "; ".join(lines)
+    return st
+
+
 # ── The gate ──────────────────────────────────────────────────────────
 
 
@@ -817,9 +920,7 @@ def run_gate(
     token: str | None = None,
     pypi_username: str | None = None,
     pypi_password: str | None = None,
-    docker_image: str | None = None,
-    docker_username: str | None = None,
-    docker_password: str | None = None,
+    image_targets=None,
     deep: bool = True,
     allow_unfinished: bool = False,
 ) -> GateReport:
@@ -837,10 +938,6 @@ def run_gate(
         env_user, env_password = pypi_credentials()
         pypi_username = pypi_username or env_user
         pypi_password = pypi_password or env_password
-    if docker_username is None or docker_password is None:
-        env_user, env_password = docker_credentials()
-        docker_username = docker_username or env_user
-        docker_password = docker_password or env_password
 
     # Channels nobody asked about are not reported at all. Docker only applies
     # to products, so a feature release must not announce that it is "off".
@@ -869,15 +966,7 @@ def run_gate(
                 )
             )
         else:
-            report.statuses.append(
-                check_docker(
-                    docker_image,
-                    version,
-                    username=docker_username,
-                    password=docker_password,
-                    resume=resume,
-                )
-            )
+            report.statuses.append(check_images(image_targets, version, resume=resume))
 
     # Bumping past a release that never finished is how version numbers get
     # burned. It is checked here, in the gate, so it applies to every path,

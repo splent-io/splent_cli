@@ -45,11 +45,23 @@ def render_template(template_name: str, ctx: dict) -> str:
 # ── Template context builders ─────────────────────────────────────────────────
 
 
+#: When the scheduled feature-upgrade workflow runs, unless the product sets
+#: upgrade_schedule under [tool.splent.ci]. Mondays at 06:00 UTC.
+DEFAULT_UPGRADE_SCHEDULE = "0 6 * * 1"
+
+
+def _forge_host() -> str:
+    from splent_cli.utils import forge
+
+    return forge.host()
+
+
 def product_ctx(product_name: str) -> dict:
     offset = zlib.crc32(product_name.encode("utf-8")) % 1000
 
-    # Read spl from product's pyproject if available
+    # Read spl and the CI settings from product's pyproject if available
     spl_name = ""
+    upgrade_schedule = DEFAULT_UPGRADE_SCHEDULE
     try:
         import tomllib
 
@@ -64,6 +76,9 @@ def product_ctx(product_name: str) -> dict:
         except OSError:
             data = {}
         spl_name = data.get("tool", {}).get("splent", {}).get("spl", "")
+        ci = data.get("tool", {}).get("splent", {}).get("ci", {})
+        if isinstance(ci, dict) and str(ci.get("upgrade_schedule") or "").strip():
+            upgrade_schedule = str(ci["upgrade_schedule"]).strip()
     except Exception:
         pass
 
@@ -78,6 +93,8 @@ def product_ctx(product_name: str) -> dict:
         "cli_version": CLI_VERSION,
         "network_name": "splent_network",
         "spl_name": spl_name,
+        "forge_host": _forge_host(),
+        "upgrade_schedule": upgrade_schedule,
         # Production persistence context, mirroring product:create. The prod
         # compose template is not drift-synced, but keeping both contexts in
         # step means any template renders the same from either path.
@@ -251,12 +268,19 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
         "docker/.env.dev.example": "product/product_.env.dev.example.j2",
         "docker/.env.prod.example": "product/product_.env.prod.example.j2",
     },
+    # Continuous integration on the forge (Forgejo Actions). Validation on
+    # every push, and a scheduled pull request with feature upgrades.
+    "ci": {
+        ".forgejo/workflows/splent-validate.yml": "product/product_ci_validate.yml.j2",
+        ".forgejo/workflows/splent-upgrade.yml": "product/product_ci_upgrade.yml.j2",
+    },
 }
 
 GROUP_LABELS = {
     "scripts": "scripts/",
     "entrypoints": "entrypoints/",
     "docker": "docker/",
+    "ci": ".forgejo/workflows/",
 }
 
 

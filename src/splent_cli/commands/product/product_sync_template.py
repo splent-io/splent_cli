@@ -38,6 +38,12 @@ from splent_cli.utils.template_drift import (
     help="Update only docker/ files.",
 )
 @click.option(
+    "--ci",
+    "only_ci",
+    is_flag=True,
+    help="Update only the forge workflows in .forgejo/workflows/.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     help="Show what would change without writing any files.",
@@ -48,6 +54,7 @@ def product_sync_template(
     only_scripts,
     only_entrypoints,
     only_docker,
+    only_ci,
     dry_run,
     yes,
 ):
@@ -60,6 +67,7 @@ def product_sync_template(
         splent product:sync-template myapp
         splent product:sync-template myapp --scripts
         splent product:sync-template myapp --docker
+        splent product:sync-template myapp --ci
         splent product:sync-template myapp --dry-run
         splent product:sync-template myapp --yes
     """
@@ -72,7 +80,7 @@ def product_sync_template(
     product_path = resolve_product_dir(workspace, product_name)
 
     # Select which groups to process
-    filter_active = only_scripts or only_entrypoints or only_docker
+    filter_active = only_scripts or only_entrypoints or only_docker or only_ci
     groups_to_run: dict[str, dict] = {}
     if not filter_active or only_scripts:
         groups_to_run["scripts"] = PRODUCT_GROUPS["scripts"]
@@ -80,6 +88,8 @@ def product_sync_template(
         groups_to_run["entrypoints"] = PRODUCT_GROUPS["entrypoints"]
     if not filter_active or only_docker:
         groups_to_run["docker"] = PRODUCT_GROUPS["docker"]
+    if not filter_active or only_ci:
+        groups_to_run["ci"] = PRODUCT_GROUPS["ci"]
 
     ctx = product_ctx(product_name)
 

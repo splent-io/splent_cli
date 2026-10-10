@@ -624,6 +624,41 @@ def product_deploy(down, ci):
     # container starts.
     compose.ensure_network(compose.network_name(product))
 
+    # A registry image (SPLENT_IMAGE) is pulled first: Compose only pulls an
+    # image it does not have, so a host that already ran an older build of
+    # the same tag would otherwise redeploy that one.
+    image = (env_vars.get("SPLENT_IMAGE") or "").strip()
+    if "/" in image:
+        click.echo(click.style("  image    ", dim=True) + f"pulling {image}")
+        pulled = subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                compose.deploy_project_name(product),
+                "-f",
+                compose_path,
+                "--env-file",
+                env_path,
+                "pull",
+                f"{product}_web_deploy",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=docker_dir,
+            env={**os.environ, **host_docker_dir_env(workspace, product)},
+        )
+        if pulled.returncode != 0:
+            click.secho(f"  Could not pull {image}.", fg="red")
+            detail = (pulled.stderr or pulled.stdout or "").strip().splitlines()
+            for line in detail[-5:]:
+                click.echo(f"    {line}")
+            click.echo(
+                "  Check SPLENT_IMAGE in docker/.env.deploy, and docker login to "
+                "that registry when the image is private."
+            )
+            raise SystemExit(1)
+
     click.echo(click.style("  deploying ", dim=True) + f"{product} (prod)...")
 
     try:
