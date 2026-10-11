@@ -65,6 +65,11 @@ class FakeDocker:
             return MagicMock(returncode=self.restart_rc, stdout="", stderr="boom")
         if "pip" in cmd and "list" in cmd:
             return MagicMock(returncode=0, stdout="[]", stderr="")
+        if cmd[:2] == ["docker", "inspect"]:
+            return MagicMock(returncode=0, stdout="running 0 0", stderr="")
+        if any("curl" in part for part in cmd):
+            # The restarted app answers its start probe.
+            return MagicMock(returncode=0, stdout="200", stderr="")
         return MagicMock(returncode=0, stdout="", stderr="")
 
     def joined(self):

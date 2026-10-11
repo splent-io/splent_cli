@@ -216,8 +216,22 @@ class TestGiveTreeToItsOwner:
     ):
         (tmp_path / "templates" / "hooks").mkdir(parents=True)
         (tmp_path / "templates" / "hooks" / "a.html").write_text("x")
-        owner = tmp_path.stat()
         calls = []
+
+        # The root directory is the user's, whoever runs the tests. Run as
+        # root (the CLI container, the release gate) tmp_path is root's, and
+        # the function rightly does nothing with a tree root already owns.
+        real_stat = os.stat
+        user = (1000, 1000)
+
+        def users_root_dir(p, *a, **kw):
+            r = real_stat(p, *a, **kw)
+            if os.path.abspath(p) != str(tmp_path):
+                return r
+            return os.stat_result(
+                (r.st_mode, r.st_ino, r.st_dev, r.st_nlink, *user)
+                + (r.st_size, r.st_atime, r.st_mtime, r.st_ctime)
+            )
 
         real_lstat = os.lstat
 
@@ -229,6 +243,7 @@ class TestGiveTreeToItsOwner:
                 + (r.st_size, r.st_atime, r.st_mtime, r.st_ctime)
             )
 
+        monkeypatch.setattr(io_utils.os, "stat", users_root_dir)
         monkeypatch.setattr(io_utils.os, "lstat", root_owned)
         monkeypatch.setattr(io_utils.os, "geteuid", lambda: 0)
         monkeypatch.setattr(
@@ -241,7 +256,7 @@ class TestGiveTreeToItsOwner:
             os.path.join("templates", "hooks"),
             os.path.join("templates", "hooks", "a.html"),
         }
-        assert all((u, g) == (owner.st_uid, owner.st_gid) for _, u, g in calls)
+        assert all((u, g) == user for _, u, g in calls)
 
     def test_does_nothing_when_not_root(self, tmp_path, monkeypatch):
         (tmp_path / "f").write_text("x")

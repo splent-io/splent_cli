@@ -38,6 +38,13 @@ def _noop_sync(force, yes):  # pragma: no cover - body never matters
     return None
 
 
+def _app_answers(cmd, *a, **k):
+    """docker as it looks once the app is up: the start probe gets a 200."""
+    if any("curl" in part for part in cmd):
+        return MagicMock(returncode=0, stdout="200", stderr="")
+    return MagicMock(returncode=0, stdout="", stderr="")
+
+
 def _make_pyproject_with_feature(tmp_path, entry):
     """Rewrite test_app's pyproject.toml to declare a single feature."""
     pyproject = tmp_path / "test_app" / "pyproject.toml"
@@ -100,7 +107,7 @@ class TestFeatureInstallFailureSurfaced:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--dev"])
@@ -142,7 +149,7 @@ class TestFeatureInstallFailureSurfaced:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--dev"])
@@ -179,7 +186,7 @@ class TestAppStartFailureSurfaced:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--dev"])
@@ -211,7 +218,7 @@ class TestAppStartFailureSurfaced:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--full", "--dev"])
@@ -247,7 +254,7 @@ class TestHappyPath:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--dev"])
@@ -277,7 +284,7 @@ class TestHappyPath:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, ["--dev"])
@@ -316,7 +323,7 @@ class TestHappyPath:
             ),
             patch(
                 "splent_cli.commands.product.product_restart.subprocess.run",
-                return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                side_effect=_app_answers,
             ),
         ):
             result = runner.invoke(product_restart, ["--full", "--dev"])
@@ -368,7 +375,7 @@ class TestStartScriptPerEnv:
                 ),
                 patch(
                     "splent_cli.commands.product.product_restart.subprocess.run",
-                    return_value=MagicMock(returncode=0, stdout="", stderr=""),
+                    side_effect=_app_answers,
                 ),
             ):
                 result = runner.invoke(product_restart, args)
@@ -394,7 +401,9 @@ class TestStartScriptPerEnv:
 
         def fake_run(cmd, *a, **k):
             calls.append(list(cmd))
-            return MagicMock(returncode=0, stdout="", stderr="")
+            if cmd[:2] == ["docker", "inspect"]:
+                return MagicMock(returncode=0, stdout="running 0 0", stderr="")
+            return _app_answers(cmd)
 
         patchers = _patch_boundaries([])
         for p in patchers:

@@ -47,6 +47,42 @@ def _container_running(name: str) -> bool:
 
 _PASSTHROUGH_ENV = ("PYTEST_ADDOPTS", "PYTHONDONTWRITEBYTECODE")
 
+# One test run at a time in a product's container: the runs share its test
+# database, and two at once fail each other's tests.
+TEST_LOCK = "/tmp/splent-feature-test.lock"
+
+
+def _tied_to_the_cli(command: str, lock: str = TEST_LOCK) -> str:
+    """``command`` as a script that stops when the CLI that started it does.
+
+    A docker exec without a terminal forwards no signal, so a Ctrl-C, or a
+    release stopped halfway, used to kill only the CLI. The tests went on in
+    the container against the test database, and the next run, started
+    beside them, failed in ways the code under test had nothing to do with.
+
+    The CLI holds the exec's stdin open while it runs (see
+    _delegate_to_web_container). When the CLI goes, stdin closes, and the
+    watcher stops the whole run. A run that finds another one holding the
+    lock waits for it instead of running beside it.
+    """
+    return f"""set -m
+exec 3<&0
+if command -v flock >/dev/null 2>&1; then
+  exec 9>{lock}
+  if ! flock -n 9; then
+    echo "  Another test run is using this product's test database. Waiting for it to finish..."
+    flock 9
+  fi
+fi
+( {command} ) </dev/null &
+run=$!
+( exec 9>&-; cat <&3 >/dev/null; kill -TERM -- -$run 2>/dev/null ) &
+watch=$!
+wait $run
+rc=$?
+kill -- -$watch 2>/dev/null
+exit $rc"""
+
 
 def _delegate_to_web_container(argv: list[str]) -> None:
     """Re-run this command inside the product's web container, and exit.
@@ -80,20 +116,29 @@ def _delegate_to_web_container(argv: list[str]) -> None:
         value = os.environ.get(var)
         if value:
             passthrough += ["-e", f"{var}={value}"]
-    result = run(
-        [
-            "docker",
-            "exec",
-            "-e",
-            f"SPLENT_APP={context.require_app()}",
-            *passthrough,
-            name,
-            "bash",
-            "-lc",
-            command,
-        ],
-        check=False,
-    )
+    # The exec reads a pipe only this process writes to, so it sees the end
+    # of its input exactly when this process ends, however it ends.
+    read_end, write_end = os.pipe()
+    try:
+        result = run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "-e",
+                f"SPLENT_APP={context.require_app()}",
+                *passthrough,
+                name,
+                "bash",
+                "-lc",
+                _tied_to_the_cli(command),
+            ],
+            check=False,
+            stdin=read_end,
+        )
+    finally:
+        os.close(read_end)
+        os.close(write_end)
     raise SystemExit(result.returncode)
 
 

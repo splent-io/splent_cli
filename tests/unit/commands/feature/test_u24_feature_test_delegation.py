@@ -70,10 +70,18 @@ def test_the_docker_exec_argv(monkeypatch, delegating):
         feature_test._delegate_to_web_container(argv)
 
     cmd, kwargs = calls[0]
-    assert cmd[:6] == ["docker", "exec", "-e", "SPLENT_APP=app", "app_web", "bash"]
-    assert cmd[6] == "-lc"
-    assert len(cmd) == 8
-    assert shlex.split(cmd[7]) == [
+    assert cmd[:7] == [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        "SPLENT_APP=app",
+        "app_web",
+        "bash",
+    ]
+    assert cmd[7] == "-lc"
+    assert len(cmd) == 9
+    assert _the_command_in(cmd[8]) == [
         "splent",
         "feature:test",
         "auth",
@@ -84,6 +92,12 @@ def test_the_docker_exec_argv(monkeypatch, delegating):
         "--load",
     ]
     assert kwargs.get("check") is False
+
+
+def _the_command_in(script):
+    """The feature:test command line the in-container script runs."""
+    line = next(s for s in script.splitlines() if s.endswith(" ) </dev/null &"))
+    return shlex.split(line.removeprefix("( ").removesuffix(" ) </dev/null &"))
 
 
 def test_passthrough_args_without_anything():

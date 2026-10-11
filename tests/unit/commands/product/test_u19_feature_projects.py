@@ -67,6 +67,11 @@ def _run(command, args):
 
     def fake(cmd, *a, **k):
         calls.append(list(cmd))
+        if cmd[:2] == ["docker", "inspect"]:
+            return MagicMock(returncode=0, stdout="running 0 0", stderr="")
+        if any("curl" in part for part in cmd):
+            # product:restart waits for the app, which answers.
+            return MagicMock(returncode=0, stdout="200", stderr="")
         return _ok()
 
     with (
