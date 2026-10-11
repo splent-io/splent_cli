@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -46,6 +47,23 @@ def render_and_write_file(env, template_name, filename, context):
     os.makedirs(os.path.dirname(filename), exist_ok=True)
     with open(filename, "w") as f:
         f.write(content)
+
+
+# Written verbatim (never through Jinja) next to pyproject.toml, which names
+# them as the feature's license files.
+LICENSE_FILES = {
+    "COPYING": "licenses/COPYING",
+    "COPYING.LESSER": "licenses/COPYING.LESSER",
+}
+
+
+def write_license_files(feature_dir: str) -> None:
+    """The texts of LGPL-3.0-or-later, the license a new feature starts with."""
+    templates = PathUtils.get_splent_cli_templates_dir()
+    for filename, source in LICENSE_FILES.items():
+        shutil.copyfile(
+            os.path.join(templates, source), os.path.join(feature_dir, filename)
+        )
 
 
 def _build_file_map(feature_type, short_name, docker=False):
@@ -276,6 +294,8 @@ def make_feature(full_name, feature_type, docker):
         else:
             os.makedirs(os.path.dirname(full_path), exist_ok=True)
             Path(full_path).touch()
+
+    write_license_files(feature_dir)
 
     # --- src/__init__.py (namespace root) ---
     src_root = os.path.join(feature_dir, "src")

@@ -20,4 +20,13 @@ Full docs, tutorials, and command reference at **[docs.splent.io](https://docs.s
 
 ## License
 
-Creative Commons CC BY 4.0 - SPLENT - Diverso Lab
+splent_cli is free software under the GNU Lesser General Public License,
+version 3 or any later version (LGPL-3.0-or-later). See `COPYING.LESSER`,
+and `COPYING` for the GNU General Public License it builds on.
+
+What splent writes into your products from its templates (product:create,
+product:sync-template, product:build and the rest) is yours, under whatever
+license you choose, and the LGPL of splent_cli does not extend to it. A feature
+created with feature:create starts under LGPL-3.0-or-later, the license of
+the SPLENT catalog, in its own `COPYING.LESSER` and `pyproject.toml`; change
+both to publish it under another one.

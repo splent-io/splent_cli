@@ -9,7 +9,8 @@ description = "SPLENT-CLI is a CLI to be able to work on your development more e
 readme = "README.md"
 requires-python = ">=3.13"
 authors = [{ name = "DiversoLab", email = "diversolab@us.es" }]
-license-files = ["LICENSE"]
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.LESSER"]
 
 # Everything the CLI imports at module level must be listed here (or come
 # with splent_framework, see tests/unit/test_declared_dependencies.py):
@@ -71,6 +72,11 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# The templates product:create, feature:create and the rest render. They are
+# data, not modules, so without this a wheel from PyPI shipped none of them.
+[tool.setuptools.package-data]
+splent_cli = ["templates/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
