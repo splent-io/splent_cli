@@ -13,6 +13,7 @@ with the framework and the CLI pinned on PyPI.
 
 import os
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -243,11 +244,21 @@ class TestProductBuild:
         )
         assert set(compose_data["x-required"]) == {"SECRET_KEY", "MARIADB_PASSWORD"}
 
-    def test_the_framework_and_the_cli_are_pinned(self, built):
-        text = (built / "docker" / "requirements.prod.txt").read_text()
-        assert f"splent_cli=={build_module.cli_version()}\n" in text
-        assert "splent_framework==" in text
-        assert build_module.GUNICORN_REQUIREMENT in text
+    def test_the_framework_and_the_cli_are_pinned_in_pyproject(self, built):
+        import tomllib
+
+        runtime = tomllib.loads((built / "pyproject.toml").read_text())["tool"][
+            "splent"
+        ]["runtime"]
+        assert runtime["splent_cli"] == build_module.cli_version()
+        assert runtime["splent_framework"]
+        assert runtime["gunicorn"] == ">=23,<24"
+        assert not (built / "docker" / "requirements.prod.txt").exists()
+
+    def test_the_table_says_what_it_is(self, built):
+        text = (built / "pyproject.toml").read_text()
+        header = text.index("[tool.splent.runtime]")
+        assert "What the production image installs" in text[header - 300 : header]
 
     def test_the_old_docker_artifacts_go(self, product_workspace, monkeypatch):
         docker = product_workspace / APP / "docker"
@@ -480,6 +491,19 @@ class TestReleaseGuard:
         with pytest.raises(SystemExit):
             guard()
 
+    def test_a_dockerfile_from_an_older_cli_is_refused(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        guard = self._guard(tmp_path, monkeypatch)
+        docker = tmp_path / APP / "docker"
+        docker.mkdir()
+        (docker / f"Dockerfile.{APP}.prod").write_text(
+            "RUN pip install -r test_app/docker/requirements.prod.txt\n"
+        )
+        with pytest.raises(SystemExit):
+            guard()
+        assert f"splent product:sync-template {APP} --docker" in capsys.readouterr().out
+
 
 class TestWhichImageTheBundleRuns:
     """A product runs the published image only once a release published one."""
@@ -644,7 +668,9 @@ class TestTheLock:
         text = render_template("product/product_Dockerfile.prod.j2", product_ctx(APP))
         constraint = "ENV PIP_CONSTRAINT=/tmp/constraints.txt"
         assert constraint in text
-        assert text.index(constraint) < text.index("RUN pip install --no-cache-dir -r")
+        assert text.index(constraint) < text.index(
+            "pip install --no-cache-dir -r /tmp/runtime.txt"
+        )
         assert text.index(constraint) < text.index("RUN splent feature:pip-install")
 
     def test_a_fresh_resolution_builds_the_build_stage_without_it(self, monkeypatch):
@@ -685,3 +711,90 @@ class TestTheLock:
 
         assert order == ["lock", "git add"]
         assert "docker/requirements.lock" in release_module.RELEASE_ARTIFACTS
+
+
+class TestRuntimeTable:
+    PYPROJECT = (
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
+        "[tool.splent]\n"
+        "# kept\n"
+        'features = ["splent-io/splent_feature_auth@v1.0.0"]\n'
+    )
+
+    def _pins(self, monkeypatch, framework="1.18.1", cli="1.33.0"):
+        monkeypatch.setattr(build_module, "framework_version", lambda ws: framework)
+        monkeypatch.setattr(build_module, "cli_version", lambda: cli)
+
+    def test_it_is_added_with_its_explanation_and_nothing_else_moves(
+        self, tmp_path, monkeypatch
+    ):
+        self._pins(monkeypatch)
+        path = tmp_path / "pyproject.toml"
+        path.write_text(self.PYPROJECT)
+
+        build_module.write_runtime_pins(str(path), str(tmp_path))
+
+        text = path.read_text()
+        assert text.startswith(self.PYPROJECT)
+        assert (
+            build_module.RUNTIME_COMMENT
+            + "[tool.splent.runtime]\n"
+            + 'splent_framework = "1.18.1"\n'
+            + 'splent_cli = "1.33.0"\n'
+            + 'gunicorn = ">=23,<24"\n'
+        ) in text
+
+    def test_an_unchanged_build_does_not_write(self, tmp_path, monkeypatch):
+        self._pins(monkeypatch)
+        path = tmp_path / "pyproject.toml"
+        path.write_text(self.PYPROJECT)
+        build_module.write_runtime_pins(str(path), str(tmp_path))
+        first = path.read_text()
+
+        assert build_module.write_runtime_pins(str(path), str(tmp_path)) is None
+        assert path.read_text() == first
+
+    def test_a_new_cli_moves_only_its_pin(self, tmp_path, monkeypatch):
+        self._pins(monkeypatch)
+        path = tmp_path / "pyproject.toml"
+        path.write_text(self.PYPROJECT)
+        build_module.write_runtime_pins(str(path), str(tmp_path))
+        text = path.read_text().replace(
+            'gunicorn = ">=23,<24"', 'gunicorn = "==23.0.0"'
+        )
+        path.write_text(text)
+
+        self._pins(monkeypatch, cli="1.34.0")
+        build_module.write_runtime_pins(str(path), str(tmp_path))
+
+        after = path.read_text()
+        assert after == text.replace('splent_cli = "1.33.0"', 'splent_cli = "1.34.0"')
+
+    def test_the_current_dockerfile_is_not_stale(self, tmp_path):
+        template = (
+            Path(build_module.__file__).parents[2]
+            / "templates"
+            / "product"
+            / "product_Dockerfile.prod.j2"
+        )
+        dockerfile = tmp_path / "Dockerfile"
+        dockerfile.write_text(template.read_text())
+        assert build_module.stale_dockerfile(str(dockerfile)) is None
+
+    def test_older_dockerfiles_are_stale(self, tmp_path):
+        dockerfile = tmp_path / "Dockerfile"
+        dockerfile.write_text("COPY splent_framework/ splent_framework/\n")
+        assert "workspace" in build_module.stale_dockerfile(str(dockerfile))
+        dockerfile.write_text("RUN pip install -r app/docker/requirements.prod.txt\n")
+        assert "[tool.splent.runtime]" in build_module.stale_dockerfile(str(dockerfile))
+        assert build_module.stale_dockerfile(str(tmp_path / "missing")) is None
+
+    def test_entries_read_as_pip_requirements(self):
+        assert (
+            build_module.runtime_requirement("splent_cli", "1.33.0")
+            == "splent_cli==1.33.0"
+        )
+        assert (
+            build_module.runtime_requirement("gunicorn", ">=23,<24")
+            == "gunicorn>=23,<24"
+        )

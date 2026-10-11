@@ -37,7 +37,8 @@ def test_build_writes_its_files_as_the_directory_owner(product_workspace, monkey
     assert result.exit_code == 0, result.output
     assert (".env.example", True) in calls
     assert ("docker-compose.yml", True) in calls
-    assert ("requirements.prod.txt", True) in calls
+    # pyproject.toml keeps the owner it has: it is edited, not regenerated.
+    assert ("pyproject.toml", None) in calls
 
 
 def test_deploy_writes_env_files_as_the_directory_owner(tmp_path, monkeypatch):

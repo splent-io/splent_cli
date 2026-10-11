@@ -12,12 +12,12 @@ import click
 from splent_cli.commands.product.product_build import (
     CONTRACTS_SNAPSHOT,
     LOCK_FILE,
-    REQUIREMENTS_FILE,
     SPL_STAGING_DIR,
     build_production_image,
     production_dockerfile,
     unpublished_runtime_pins,
     resolve_lock,
+    stale_dockerfile,
     unresolved_pins,
     write_deploy_artifacts,
 )
@@ -125,7 +125,6 @@ RELEASE_ARTIFACTS = (
     # Directories end in "/", so git matches directory rules against them
     # before they exist.
     f"{deploy_bundle.BUNDLE_DIR}/",
-    f"docker/{REQUIREMENTS_FILE}",
     f"docker/{LOCK_FILE}",
     CONTRACTS_SNAPSHOT,
     f"docker/{SPL_STAGING_DIR}/",
@@ -183,6 +182,17 @@ def _guard_deployable(workspace: str, product: str, product_path: str) -> None:
         click.secho(
             f"  Cannot release: PyPI does not serve {', '.join(unpublished)}, and "
             "the image installs it from there. Release it first.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    dockerfile = production_dockerfile(product, os.path.join(product_path, "docker"))
+    stale = stale_dockerfile(dockerfile)
+    if stale:
+        click.secho(
+            f"  Cannot release: docker/{os.path.basename(dockerfile)} comes from "
+            f"an older CLI, it {stale}. Run splent product:sync-template "
+            f"{product} --docker, commit it and release again.",
             fg="red",
         )
         raise SystemExit(1)

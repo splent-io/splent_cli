@@ -31,6 +31,27 @@ except Exception:
 PRODUCT_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
+def _runtime_versions() -> tuple[str, str]:
+    """The framework and CLI versions a new product's image installs.
+
+    The ones product:build pins, so the first build leaves them as they are.
+    Empty when one cannot be read, which installs whatever PyPI serves until
+    that first build pins it.
+    """
+    from splent_cli.commands.product.product_build import (
+        cli_version,
+        framework_version,
+    )
+
+    versions = []
+    for read in (lambda: framework_version(str(context.workspace())), cli_version):
+        try:
+            versions.append(read())
+        except Exception:  # noqa: BLE001 - only the default runtime pins depend on it
+            versions.append("")
+    return versions[0], versions[1]
+
+
 def validate_product_name(name: str) -> None:
     """Refuse a name that cannot be a Python package.
 
@@ -202,6 +223,7 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         except Exception:
             pass
 
+    runtime_framework, runtime_cli = _runtime_versions()
     template_ctx = {
         "product_name": name,
         "pascal_name": pascalcase(name),
@@ -212,6 +234,11 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         "mailhog_port_one": mailhog_port_one,
         "mailhog_port_two": mailhog_port_two,
         "cli_version": _CLI_VERSION,
+        # [tool.splent.runtime]: what the production image installs. The
+        # same versions product:build would write, so a new product's image
+        # builds before its first product:build.
+        "runtime_framework": runtime_framework,
+        "runtime_cli": runtime_cli,
         "network_name": "splent_network",
         "spl_name": spl_name or "",
         "spl_mirror": pin.mirror,

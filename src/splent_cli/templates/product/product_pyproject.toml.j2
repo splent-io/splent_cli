@@ -62,6 +62,14 @@ version = "{{ spl_version | default('') }}"
 file = "{{ spl_file }}"
 {%- endif %}
 
+# What the production image installs besides the features. splent
+# product:build keeps splent_framework and splent_cli at the versions this
+# product is built with; a bare version means exactly that version.
+[tool.splent.runtime]
+splent_framework = "{{ runtime_framework }}"
+splent_cli = "{{ runtime_cli }}"
+gunicorn = ">=23,<24"
+
 # Layout hooks declared in base_template.html.
 # Features register callbacks to these hooks via register_template_hook().
 [tool.splent.layout]

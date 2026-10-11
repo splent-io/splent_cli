@@ -175,7 +175,7 @@ class TestTheProdDockerignoreTemplate:
             "entrypoints/entrypoint.prod.sh",
             "scripts/05_1_start_app_prod.sh",
             # What the image installs and reads, pinned by product:build.
-            "docker/requirements.prod.txt",
+            "docker/requirements.lock",
             "splent.contracts.json",
             "docker/spl/probe_spl@v1/probe_spl.uvl",
             "uvl/probe_spl.uvl",
@@ -313,13 +313,11 @@ class TestNothingFromOutsideTheProduct:
         ]
         assert copies == ["COPY . probe_app/"]
 
-    def test_the_framework_and_the_cli_come_from_the_pinned_requirements(self):
-        instructions = self._instructions()
-        assert (
-            "RUN pip install --no-cache-dir -r probe_app/docker/requirements.prod.txt"
-            in instructions
-        )
-        joined = "\n".join(instructions)
+    def test_the_framework_and_the_cli_come_from_the_pyproject_pins(self):
+        joined = "\n".join(self._instructions())
+        assert "tomllib.load(open('probe_app/pyproject.toml', 'rb'))" in joined
+        assert ".get('runtime')" in joined
+        assert "pip install --no-cache-dir -r /tmp/runtime.txt" in joined
         assert "splent_framework/" not in joined
         assert "--upgrade splent_cli" not in joined
 

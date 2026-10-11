@@ -38,17 +38,28 @@ USER_TUNABLE_MARKER = "user-tunable"
 CONTRACTS_SNAPSHOT = "splent.contracts.json"
 CONTRACTS_FORMAT = 1
 
-# The framework, the CLI and the WSGI server the production image installs,
-# pinned. Written by product:build into docker/, read by the production
-# Dockerfile, versioned with the product, so a clone builds the image a release
-# published.
-REQUIREMENTS_FILE = "requirements.prod.txt"
-GUNICORN_REQUIREMENT = "gunicorn>=23,<24"
+# What the production image installs besides the features, in the product's
+# pyproject.toml beside the feature pins, where pip does not read it: the
+# framework and the CLI as [project] dependencies would replace the editable
+# workspace checkouts development runs on. product:build keeps the framework
+# and the CLI at the versions the product is built with; the production
+# Dockerfile reads the table with tomllib. A bare version means exactly that
+# version, anything else is a pip specifier.
+RUNTIME_TABLE = ("tool", "splent", "runtime")
+RUNTIME_DEFAULTS = {"gunicorn": ">=23,<24"}
+RUNTIME_COMMENT = (
+    "# What the production image installs besides the features. splent\n"
+    "# product:build keeps splent_framework and splent_cli at the versions this\n"
+    "# product is built with; a bare version means exactly that version.\n"
+)
+# Where those pins lived before, in a file of their own. Removed by the build
+# that moves them into pyproject.toml.
+LEGACY_REQUIREMENTS_FILE = "requirements.prod.txt"
 
 # Every third-party package the production image installs, at the version the
 # last build resolved, read back from the image with pip freeze. The
 # Dockerfile applies it as a constraint on every pip install, so two builds of
-# one commit install the same set. Versioned beside requirements.prod.txt.
+# one commit install the same set. Versioned in docker/.
 LOCK_FILE = "requirements.lock"
 LOCK_HEADER = (
     "# Every third-party package the production image installs, at the version\n"
@@ -423,16 +434,43 @@ def runtime_pins(workspace: str) -> dict:
     }
 
 
-def runtime_requirements(workspace: str) -> str:
-    """The text of docker/requirements.prod.txt."""
-    pins = runtime_pins(workspace)
-    return (
-        "# What the production image installs from PyPI besides the features,\n"
-        "# which pyproject.toml pins. Written by splent product:build from the\n"
-        "# framework and the CLI this product was built with. Do not edit it.\n"
-        + "".join(f"{name}=={version}\n" for name, version in pins.items())
-        + f"{GUNICORN_REQUIREMENT}\n"
-    )
+def runtime_requirement(name: str, spec: str) -> str:
+    """One entry of [tool.splent.runtime] as a pip requirement."""
+    spec = str(spec).strip()
+    return f"{name}=={spec}" if spec[:1].isdigit() else f"{name}{spec}"
+
+
+def write_runtime_pins(pyproject_path: str, workspace: str) -> dict | None:
+    """Keep [tool.splent.runtime] at the framework and CLI of this build.
+
+    Other entries (gunicorn, anything the product added) are left as they are,
+    and the file is only written when something changes, through the editor
+    that keeps comments and layout. Returns the table when it changed.
+    """
+    from splent_cli.utils.toml_edit import edit_toml
+
+    with open(pyproject_path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    splent = data.setdefault("tool", {}).setdefault("splent", {})
+    current = dict(splent.get("runtime") or {})
+    # The framework and the CLI first, where a reader of a new table looks.
+    wanted = dict(runtime_pins(workspace))
+    for name, spec in {**RUNTIME_DEFAULTS, **current}.items():
+        wanted.setdefault(name, spec)
+    if wanted == current:
+        return None
+    splent["runtime"] = wanted
+    result = edit_toml(text, data)
+    header = "[" + ".".join(RUNTIME_TABLE) + "]"
+    lines = result.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.strip() == header and not (i and lines[i - 1].lstrip().startswith("#")):
+            newline = "\r\n" if line.endswith("\r\n") else "\n"
+            lines[i:i] = [c + newline for c in RUNTIME_COMMENT.splitlines()]
+            break
+    atomic_write(pyproject_path, "".join(lines), newline="")
+    return wanted
 
 
 def _canonical(name: str) -> str:
@@ -446,8 +484,8 @@ def lock_text(freeze_output: str, product: str) -> str:
 
     SPLENT's own packages (the framework, the CLI, every feature) and the
     product are left out: their versions are pinned where they are chosen, in
-    requirements.prod.txt and pyproject.toml, and a feature installed from its
-    git tag is not something a constraints file can name.
+    pyproject.toml, and a feature installed from its git tag is not something
+    a constraints file can name.
     """
     product_name = _canonical(product)
     kept = []
@@ -532,6 +570,35 @@ def unpublished_runtime_pins(workspace: str) -> list[str]:
 def production_dockerfile(product: str, docker_path: str) -> str:
     """Path of the product's production Dockerfile, docker/Dockerfile.<product>.prod."""
     return os.path.join(docker_path, f"Dockerfile.{product}.prod")
+
+
+# What a production Dockerfile from an older CLI does that this one cannot
+# feed, each with what it says about it.
+STALE_DOCKERFILE_MARKERS = (
+    (
+        "COPY splent_framework",
+        "copies splent_framework/ from the workspace, which the product's own "
+        "build context does not have",
+    ),
+    (
+        LEGACY_REQUIREMENTS_FILE,
+        f"installs docker/{LEGACY_REQUIREMENTS_FILE}, which [tool.splent.runtime] "
+        "in pyproject.toml replaces",
+    ),
+)
+
+
+def stale_dockerfile(dockerfile: str) -> str | None:
+    """Why the production Dockerfile predates this CLI, or None when it does not."""
+    try:
+        with open(dockerfile, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    for marker, why in STALE_DOCKERFILE_MARKERS:
+        if marker in text:
+            return why
+    return None
 
 
 def forge_build_args() -> list[str]:
@@ -1387,8 +1454,8 @@ def write_deploy_artifacts(
 
     * ``deploy/``, the bundle a host runs with docker compose alone (see
       :mod:`splent_cli.services.deploy_bundle`);
-    * ``docker/requirements.prod.txt``, the framework and CLI the image
-      installs from PyPI;
+    * ``[tool.splent.runtime]`` in pyproject.toml, the framework and CLI the
+      image installs from PyPI;
     * ``splent.contracts.json`` and ``docker/spl/``, the refinement metadata
       and the UVL model the image reads.
 
@@ -1654,10 +1721,21 @@ def write_deploy_artifacts(
     # ---------------------------------------------------------
     # 4) What the image installs and reads, pinned
     # ---------------------------------------------------------
-    requirements_path = os.path.join(docker_path, REQUIREMENTS_FILE)
-    atomic_write(requirements_path, runtime_requirements(workspace), dir_owner=True)
-    written.append(f"docker/{REQUIREMENTS_FILE}")
-    click.echo(f"✅ Created: {requirements_path}")
+    pins = write_runtime_pins(pyproject_path, workspace)
+    written.append("pyproject.toml")
+    if pins:
+        click.echo(
+            "✅ Pinned "
+            + ", ".join(f"{name} {spec}" for name, spec in pins.items())
+            + " in pyproject.toml [tool.splent.runtime]"
+        )
+    legacy_requirements = os.path.join(docker_path, LEGACY_REQUIREMENTS_FILE)
+    if os.path.isfile(legacy_requirements):
+        os.remove(legacy_requirements)
+        click.echo(
+            click.style("  removed  ", dim=True)
+            + f"docker/{LEGACY_REQUIREMENTS_FILE}, now [tool.splent.runtime]"
+        )
     ensure_lock(docker_path)
     written.append(f"docker/{LOCK_FILE}")
     unpublished = unpublished_runtime_pins(workspace)
@@ -1821,6 +1899,15 @@ def product_build(no_image, skip_preflight):
                 f"   Run 'splent product:sync-template' to generate it.",
                 fg="yellow",
             )
+        elif stale := stale_dockerfile(dockerfile):
+            click.secho(
+                f"\n❌ docker/{os.path.basename(dockerfile)} comes from an older "
+                f"CLI, it {stale}.\n"
+                f"   Run 'splent product:sync-template {product} --docker' and "
+                "build again.",
+                fg="red",
+            )
+            raise SystemExit(1)
         else:
             click.echo(f"\n🐳 Building Docker image: {product}:{bundle.version}...")
             try:
