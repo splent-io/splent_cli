@@ -38,7 +38,14 @@ class TestTheCli:
         assert project["license-files"] == ["COPYING", "COPYING.LESSER"]
         assert _md5(REPO / "COPYING") == GPL_3
         assert _md5(REPO / "COPYING.LESSER") == LGPL_3
-        assert not (REPO / "LICENSE").exists()
+
+    def test_a_license_file_stays_for_older_dev_dockerfiles(self):
+        """A product's development Dockerfile from an older CLI copies
+        splent_cli/LICENSE by name, and the build fails without it."""
+        notice = (REPO / "LICENSE").read_text()
+
+        assert "LGPL-3.0-or-later" in notice
+        assert "COPYING.LESSER" in notice
 
     def test_the_wheel_carries_every_template(self):
         """The templates are data, so the package has to declare them."""
@@ -60,6 +67,21 @@ class TestTheCli:
         ]
 
         assert stamped == []
+
+
+class TestTheDevImage:
+    def test_it_copies_license_files_that_may_not_exist_by_pattern(self):
+        """A new product has no LICENSE, and the projects name theirs
+        COPYING and COPYING.LESSER. A COPY of a missing file by name fails."""
+        dockerfile = (TEMPLATES / "product" / "product_Dockerfile.dev.j2").read_text()
+        copies = [line for line in dockerfile.splitlines() if line.startswith("COPY ")]
+
+        licensed = [line for line in copies if "LICENSE" in line or "COPYING" in line]
+        assert len(licensed) == 3
+        for line in licensed:
+            for source in line.split()[1:-1]:
+                if "LICENSE" in source or "COPYING" in source:
+                    assert source.endswith("*"), source
 
 
 class TestAProduct:
