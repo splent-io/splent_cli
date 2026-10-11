@@ -9,6 +9,7 @@ import click
 from splent_cli.services import context, compose, deploy_bundle
 from splent_cli.services.preflight import run_preflight
 from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.running_version import cli_version
 from splent_cli.utils.io_utils import (
     atomic_write,
     env_line,
@@ -404,26 +405,6 @@ def framework_version(workspace: str) -> str:
             "splent_framework is neither in the workspace nor installed, so the "
             "image cannot be told which version to install."
         )
-
-
-def cli_version() -> str:
-    """The version of the CLI that is running, the one the image installs too.
-
-    Read from the source tree it runs from when that is a checkout: an
-    editable install records its version once, when it is installed, and the
-    checkout moves on with every release.
-    """
-    from importlib.metadata import version
-    from pathlib import Path
-
-    import splent_cli
-
-    pyproject = Path(splent_cli.__file__).resolve().parents[2] / "pyproject.toml"
-    if pyproject.is_file():
-        project = load_toml(str(pyproject)).get("project", {})
-        if project.get("name") == "splent_cli" and project.get("version"):
-            return str(project["version"])
-    return version("splent_cli")
 
 
 def runtime_pins(workspace: str) -> dict:

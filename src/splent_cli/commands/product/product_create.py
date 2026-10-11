@@ -20,12 +20,9 @@ from splent_cli.utils.template_drift import (
 )
 from splent_cli.utils.template_drift import _forge_host as _template_forge_host
 
-try:
-    from importlib.metadata import version as _pkg_version
+from splent_cli.utils.running_version import cli_version as _running_cli_version
 
-    _CLI_VERSION = _pkg_version("splent_cli")
-except Exception:
-    _CLI_VERSION = "dev"
+_CLI_VERSION = _running_cli_version()
 
 
 PRODUCT_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")

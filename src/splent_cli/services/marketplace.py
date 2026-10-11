@@ -568,16 +568,12 @@ def build_published_spls(workspace: str, lines: list[dict]) -> list[dict]:
 def assemble_index(features: list[dict], spls: list[dict], sources: dict) -> dict:
     compute_used_by(features)
     features = sorted(features, key=lambda e: e["short"])
-    try:
-        import importlib.metadata
+    from splent_cli.utils.running_version import cli_version
 
-        cli_version = importlib.metadata.version("splent_cli")
-    except Exception:
-        cli_version = "unknown"
     return {
         "schema": INDEX_SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "generator": f"splent_cli/{cli_version}",
+        "generator": f"splent_cli/{cli_version()}",
         "sources": sources,
         "features": features,
         "spls": spls,

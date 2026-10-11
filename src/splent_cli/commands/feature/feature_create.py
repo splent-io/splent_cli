@@ -10,12 +10,9 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.services import context
 
-try:
-    from importlib.metadata import version as _pkg_version
+from splent_cli.utils.running_version import cli_version as _running_cli_version
 
-    _CLI_VERSION = _pkg_version("splent_cli")
-except Exception:
-    _CLI_VERSION = "dev"
+_CLI_VERSION = _running_cli_version()
 
 
 FEATURE_TYPES = ("full", "light", "config", "service")

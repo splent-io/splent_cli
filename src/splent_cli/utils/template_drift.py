@@ -10,12 +10,9 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-try:
-    from importlib.metadata import version as _pkg_version
+from splent_cli.utils.running_version import cli_version
 
-    CLI_VERSION = _pkg_version("splent_cli")
-except Exception:
-    CLI_VERSION = "dev"
+CLI_VERSION = cli_version()
 
 
 # ── Jinja helpers ─────────────────────────────────────────────────────────────
