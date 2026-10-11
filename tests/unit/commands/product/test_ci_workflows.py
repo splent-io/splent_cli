@@ -155,3 +155,19 @@ def test_product_create_renders_the_workflows_with_the_forge_and_the_schedule(
     assert triggers["schedule"] == [{"cron": DEFAULT_UPGRADE_SCHEDULE}]
     validate = yaml.safe_load(rendered[VALIDATE])
     assert validate["jobs"]["validate"]["env"]["SPLENT_FORGE_HOST"]
+
+
+def test_the_upgrade_pull_request_targets_the_default_branch():
+    """A product on master got a pull request against a main it does not have."""
+    from pathlib import Path
+
+    import splent_cli
+
+    template = (
+        Path(splent_cli.__file__).parent
+        / "templates"
+        / "product"
+        / "product_ci_upgrade.yml.j2"
+    ).read_text()
+    assert '"base": "main"' not in template
+    assert "default_branch" in template

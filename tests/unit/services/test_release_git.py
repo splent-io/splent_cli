@@ -247,3 +247,62 @@ class TestBuildTree:
         import os
 
         assert not os.path.exists(built)
+
+
+# ── The release goes to the branch origin calls its default ───────────
+
+
+class TestReleaseBranch:
+    @pytest.fixture
+    def master_repo(self, tmp_path):
+        """A product whose forge repository has master as its default branch."""
+        remote = tmp_path / "remote.git"
+        remote.mkdir()
+        _git(remote, "init", "--bare", "-b", "master")
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        _git(seed, "init", "-b", "master")
+        _git(seed, "config", "user.email", "test@example.com")
+        _git(seed, "config", "user.name", "Test")
+        (seed / "pyproject.toml").write_text(
+            '[project]\nname = "pkg"\nversion = "1.0.0"\n'
+        )
+        _git(seed, "add", "-A")
+        _git(seed, "commit", "-m", "initial")
+        _git(seed, "remote", "add", "origin", str(remote))
+        _git(seed, "push", "-u", "origin", "master")
+        work = tmp_path / "work"
+        _git(tmp_path, "clone", "-q", str(remote), str(work))
+        _git(work, "config", "user.email", "test@example.com")
+        _git(work, "config", "user.name", "Test")
+        release._RELEASE_BRANCHES.clear()
+        return work, remote
+
+    def test_a_master_repository_is_released_on_master(self, master_repo):
+        """The bug: HEAD:main made a second branch, and a server pulling master
+        never saw the release commit or the bundle it carries."""
+        work, remote = master_repo
+        (work / "pyproject.toml").write_text(
+            '[project]\nname = "pkg"\nversion = "1.1.0"\n'
+        )
+        _git(work, "commit", "-am", "chore: release pkg to v1.1.0")
+
+        result = _run(lambda: release.push_main(str(work)))
+
+        assert result.exit_code == 0, result.output
+        assert "origin/master updated" in result.output
+        assert _git(remote, "rev-parse", "refs/heads/master") == _git(
+            work, "rev-parse", "HEAD"
+        )
+        branches = _git(remote, "for-each-ref", "--format=%(refname)", "refs/heads")
+        assert branches.split() == ["refs/heads/master"]
+
+    def test_without_a_recorded_origin_head_origin_is_asked(self, master_repo):
+        work, _remote = master_repo
+        _git(work, "remote", "set-head", "origin", "--delete")
+        assert release.release_branch(str(work)) == "master"
+
+    def test_a_main_repository_stays_on_main(self, repo):
+        release._RELEASE_BRANCHES.clear()
+        work, _remote = repo
+        assert release.release_branch(str(work)) == "main"

@@ -21,7 +21,7 @@ something is already wrong:
 
 and two more keep what it publishes equal to what the tag says:
 
-  * origin/main only ever receives the commit the tag describes, as a
+  * the release branch on origin only ever receives the commit the tag describes, as a
     fast-forward. A divergence leaves the forge half stuck, never a tag on a
     commit no remote branch contains
   * nothing is built from uncommitted changes, and the Docker image, whose
@@ -153,25 +153,26 @@ def _is_ancestor(path: str, ancestor: str, descendant: str) -> bool:
 
 
 def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
-    """How origin/main comes to carry the commit *tag* describes.
+    """How the release branch on origin comes to carry the commit *tag* describes.
 
     Returns ``(state, sha)``, where *sha* is the commit that is or will be
     tagged: the tag's commit when the tag exists locally, otherwise HEAD,
     because that is where the tag will be created. Never HEAD when a tag
     exists, since the operator may have committed more work since.
 
-    ``contained``  origin/main already has it, nothing to push
-    ``push``       pushing it is a fast-forward of origin/main
+    ``contained``  origin already has it on the branch, nothing to push
+    ``push``       pushing it is a fast-forward of that branch
     ``diverged``   it is neither, so no tag can be published on it
-    ``unknown``    there is no origin/main to compare with, nothing is pushed
+    ``unknown``    origin has no such branch to compare with, nothing is pushed
     ``timeout``    origin did not answer in time, so nothing can be compared
     """
+    branch = release.release_branch(path)
     ref = (
         f"refs/tags/{tag}^{{commit}}" if release.local_tag_exists(path, tag) else "HEAD"
     )
     try:
         subprocess.run(
-            ["git", "fetch", "origin", "main"],
+            ["git", "fetch", "origin", branch],
             cwd=path,
             capture_output=True,
             env=_non_interactive_env(),
@@ -180,7 +181,7 @@ def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
     except subprocess.TimeoutExpired:
         return "timeout", _git_out(path, ["rev-parse", "--verify", ref])
     sha = _git_out(path, ["rev-parse", "--verify", ref])
-    remote = _git_out(path, ["rev-parse", "--verify", "refs/remotes/origin/main"])
+    remote = _git_out(path, ["rev-parse", "--verify", f"refs/remotes/origin/{branch}"])
     if not sha or not remote:
         return "unknown", sha
     if sha == remote or _is_ancestor(path, sha, remote):
@@ -191,10 +192,11 @@ def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
 
 
 def push_commit_to_main(path: str, sha: str) -> str | None:
-    """Fast-forward origin/main to *sha*. None on success, else the reason."""
+    """Fast-forward the release branch on origin to *sha*. None on success, else the reason."""
+    branch = release.release_branch(path)
     try:
         r = subprocess.run(
-            ["git", "push", "origin", f"{sha}:refs/heads/main"],
+            ["git", "push", "origin", f"{sha}:refs/heads/{branch}"],
             cwd=path,
             capture_output=True,
             text=True,
@@ -207,7 +209,7 @@ def push_commit_to_main(path: str, sha: str) -> str | None:
         )
     if r.returncode != 0:
         return (r.stderr or "").strip() or f"git push exited {r.returncode}"
-    click.echo(f"  push     origin/main updated to {sha[:12]}")
+    click.echo(f"  push     origin/{branch} updated to {sha[:12]}")
     return None
 
 
@@ -419,7 +421,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
             push_tag = make_release = False
             main_sha = None
             summary = (
-                f"origin/main and the commit {tag} describes have diverged, so "
+                f"origin/{release.release_branch(path)} and the commit {tag} describes have diverged, so "
                 "the tag was not pushed"
                 if main_state == "diverged"
                 else "origin did not answer 'git fetch' within "
@@ -522,7 +524,9 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
 
     steps = []
     if main_sha:
-        steps.append(f"push {main_sha[:12]} to origin/main, the commit {tag} describes")
+        steps.append(
+            f"push {main_sha[:12]} to origin/{release.release_branch(path)}, the commit {tag} describes"
+        )
     if upload:
         steps.append(f"build and upload {package} {normalized} to PyPI")
     if push_tag:
@@ -590,9 +594,9 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
             stuck.append(
                 release_gate.ChannelStatus(
                     release_gate.FORGE,
-                    summary=f"could not push {main_sha[:12]} to origin/main, {failure}",
+                    summary=f"could not push {main_sha[:12]} to origin/{release.release_branch(path)}, {failure}",
                     hints=[
-                        "Fix the push to origin/main, then run "
+                        f"Fix the push to origin/{release.release_branch(path)}, then run "
                         f"'splent release:resume {hint_target}' again.",
                     ],
                 )
@@ -604,7 +608,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
                     push_image=push_image,
                     summary=f"not built, there is no {tag} to build it from",
                     hint=f"Nothing is built before {tag} exists. Fix the push "
-                    f"to origin/main, then run 'splent release:resume "
+                    f"to origin/{release.release_branch(path)}, then run 'splent release:resume "
                     f"{hint_target}' again.",
                 )
                 upload = push_image = False

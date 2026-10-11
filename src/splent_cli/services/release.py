@@ -302,17 +302,61 @@ def _git_out(cwd: str, args: list[str]) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+_RELEASE_BRANCHES: dict[str, str] = {}
+
+
+def release_branch(cwd: str) -> str:
+    """The branch a release pushes to: the one origin calls its default.
+
+    A repository whose default branch is master would otherwise get a second
+    branch called main that no clone checks out, and a server pulling master
+    would never see the release. Origin's HEAD as this clone recorded it,
+    else as origin reports it, else the branch checked out here, else main.
+    """
+    key = os.path.realpath(cwd)
+    if key in _RELEASE_BRANCHES:
+        return _RELEASE_BRANCHES[key]
+    branch = None
+    ref = _git_out(
+        cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]
+    )
+    if ref and ref.startswith("origin/"):
+        branch = ref[len("origin/") :]
+    if not branch:
+        try:
+            r = subprocess.run(
+                ["git", "ls-remote", "--symref", "origin", "HEAD"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                env=_non_interactive_env(),
+                timeout=GIT_NETWORK_TIMEOUT,
+            )
+            out = r.stdout if isinstance(r.stdout, str) else ""
+            m = re.search(r"^ref: refs/heads/(\S+)\s+HEAD", out, re.M)
+            branch = m.group(1) if m else None
+        except subprocess.TimeoutExpired:
+            branch = None
+    if not branch:
+        current = _git_out(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
+        if current and current != "HEAD":
+            branch = current
+    _RELEASE_BRANCHES[key] = branch or "main"
+    return _RELEASE_BRANCHES[key]
+
+
 def push_main(cwd: str) -> None:
-    """Push HEAD to origin/main and verify that origin/main really carries it.
+    """Push HEAD to the release branch and verify that origin really carries it.
 
     Pushing is not the same as having pushed. A tag whose commit is on no remote
     branch shows up on the git host as a release of source nobody can find, and
     that is what happens when a clean working tree is read as "nothing to do".
     """
     env = _non_interactive_env()
+    branch = release_branch(cwd)
     try:
         subprocess.run(
-            ["git", "push", "origin", "HEAD:main"],
+            ["git", "push", "origin", f"HEAD:{branch}"],
             cwd=cwd,
             check=True,
             capture_output=True,
@@ -322,11 +366,11 @@ def push_main(cwd: str) -> None:
         )
     except subprocess.CalledProcessError as e:
         stderr = e.stderr.strip() if e.stderr else str(e)
-        click.secho(f"  error: could not push to origin/main: {stderr}", fg="red")
+        click.secho(f"  error: could not push to origin/{branch}: {stderr}", fg="red")
         raise SystemExit(1)
     except subprocess.TimeoutExpired:
         click.secho(
-            "  error: the push to origin/main did not finish within "
+            f"  error: the push to origin/{branch} did not finish within "
             f"{GIT_NETWORK_TIMEOUT // 60} minutes.",
             fg="red",
         )
@@ -335,7 +379,7 @@ def push_main(cwd: str) -> None:
     head = _git_out(cwd, ["rev-parse", "HEAD"])
     try:
         subprocess.run(
-            ["git", "fetch", "origin", "main"],
+            ["git", "fetch", "origin", branch],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -343,21 +387,21 @@ def push_main(cwd: str) -> None:
             timeout=GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        # The push itself moved origin/main in this clone, which is what the
+        # The push itself moved the remote branch in this clone, which is what the
         # check below reads.
         pass
-    remote = _git_out(cwd, ["rev-parse", "origin/main"])
+    remote = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
     if head and remote and head != remote:
         # Not necessarily wrong (someone else may have pushed on top), but the
         # tag must describe a commit the remote branch contains.
         contains = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", head, "origin/main"],
+            ["git", "merge-base", "--is-ancestor", head, f"origin/{branch}"],
             cwd=cwd,
             capture_output=True,
         )
         if contains.returncode != 0:
             click.secho(
-                "  error: origin/main does not contain the commit being released.",
+                f"  error: origin/{branch} does not contain the commit being released.",
                 fg="red",
             )
             click.secho(
@@ -366,7 +410,7 @@ def push_main(cwd: str) -> None:
                 fg="yellow",
             )
             raise SystemExit(1)
-    click.echo("  push     origin/main updated")
+    click.echo(f"  push     origin/{branch} updated")
 
 
 def git_is_clean(cwd: str) -> bool:
@@ -420,7 +464,7 @@ def read_project_version(pyproject_path: str) -> str | None:
 
 
 def sync_main_if_needed(cwd: str) -> None:
-    """Make sure origin/main carries the commit that is about to be tagged.
+    """Make sure the release branch on origin carries the commit about to be tagged.
 
     A resume can run on a repository where the release commit was made and
     never pushed, which is exactly the state a failed upload leaves behind.
@@ -429,9 +473,10 @@ def sync_main_if_needed(cwd: str) -> None:
     left alone, because a recovery command must not resolve a divergence in
     someone's branch on its own.
     """
+    branch = release_branch(cwd)
     try:
         subprocess.run(
-            ["git", "fetch", "origin", "main"],
+            ["git", "fetch", "origin", branch],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -441,7 +486,7 @@ def sync_main_if_needed(cwd: str) -> None:
     except subprocess.TimeoutExpired:
         pass
     head = _git_out(cwd, ["rev-parse", "HEAD"])
-    remote = _git_out(cwd, ["rev-parse", "origin/main"])
+    remote = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
     if not head or not remote or head == remote:
         return
 
@@ -455,13 +500,13 @@ def sync_main_if_needed(cwd: str) -> None:
             == 0
         )
 
-    if _is_ancestor(head, "origin/main"):
+    if _is_ancestor(head, f"origin/{branch}"):
         return
     if _is_ancestor(remote, "HEAD"):
         push_main(cwd)
         return
     click.secho(
-        "  warn: origin/main and this checkout have diverged, so the commit "
+        f"  warn: origin/{branch} and this checkout have diverged, so the commit "
         "being tagged was not pushed. Reconcile the branch yourself.",
         fg="yellow",
     )
@@ -1698,7 +1743,7 @@ def run_release_pipeline(
     try:
         if to_forge:
             push_main(path)
-            accepted.append("origin/main")
+            accepted.append(f"origin/{release_branch(path)}")
             create_and_push_tag(path, tag)
             accepted.append(f"the {tag} tag on the forge")
             failure = create_github_release(
