@@ -355,7 +355,7 @@ class TestPipResolution:
         assert resolved["splent-cli"].url.endswith("splent_cli-1.27.1.whl")
         cmd = fake.calls[0]
         assert cmd[1:4] == ["-m", "pip", "install"]
-        for flag in ("--dry-run", "--ignore-installed", "--report"):
+        for flag in ("--dry-run", "--ignore-installed", "--report", "--no-cache-dir"):
             assert flag in cmd
         assert cmd[-2:] == ["splent_feature_auth>=1.6.2", "splent_cli"]
 

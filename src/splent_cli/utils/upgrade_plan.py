@@ -399,6 +399,9 @@ def resolve_with_pip(
             "install",
             "--dry-run",
             "--ignore-installed",
+            # pip's HTTP cache keeps PyPI's index for minutes, so a version
+            # released moments ago would be missing from the plan.
+            "--no-cache-dir",
             "--quiet",
             "--disable-pip-version-check",
             "--no-input",
