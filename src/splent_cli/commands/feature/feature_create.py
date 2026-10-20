@@ -9,6 +9,7 @@ from splent_cli.utils.feature_utils import (
     require_valid_feature_ref,
 )
 from splent_cli.services import context
+from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
 
 from splent_cli.utils.running_version import cli_version as _running_cli_version
 
@@ -223,6 +224,12 @@ def make_feature(full_name, feature_type, docker):
 
     # --- Target directory (workspace root for editable features) ---
     workspace = str(context.workspace())
+
+    product = product_suffix(feature_name, workspace)
+    if product:
+        click.secho(f"❌ {product_suffix_message(feature_name, product)}", fg="red")
+        raise SystemExit(1)
+
     feature_dir = os.path.join(workspace, feature_name)
     src_path = os.path.join(feature_dir, "src", org_safe, feature_name)
 

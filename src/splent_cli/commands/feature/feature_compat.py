@@ -522,6 +522,30 @@ def network_findings(workspace: str, product_dir: str) -> list[dict]:
     return findings
 
 
+def naming_findings(workspace: str, product_dir: str) -> list[dict]:
+    """Features named after a product (auth_uvlhub). A warning, so the debt
+    shows in every validation until the product drops them."""
+    from splent_framework.utils.pyproject_reader import PyprojectReader
+
+    from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
+
+    reader = PyprojectReader.for_product(product_dir)
+    findings = []
+    for entry in reader.features + reader.features_dev + reader.features_prod:
+        _, name, _ = _parse_pyproject_entry(entry)
+        product = product_suffix(name, workspace)
+        if product:
+            findings.append(
+                {
+                    "severity": "warning",
+                    "field": "name",
+                    "message": product_suffix_message(name, product),
+                    "features": [name.removeprefix("splent_feature_")],
+                }
+            )
+    return findings
+
+
 def run_all_product_check(workspace: str, product_dir: str) -> list[dict]:
     """Run the full product compatibility check. Returns findings list."""
     try:

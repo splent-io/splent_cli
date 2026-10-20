@@ -14,6 +14,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
 from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
 from splent_cli.utils.refinement_facts import (
     FeatureSource,
@@ -1008,6 +1009,12 @@ def feature_refinement(refiner_name):
 
     # A feature other features refine cannot refine anything (a chain)
     _refuse_if_refined(_get_product_features(workspace, product), refiner_name)
+
+    # A refiner named after a product is a product patch, not variability.
+    named_after = product_suffix(refiner_name, workspace)
+    if named_after:
+        click.secho(f"  {product_suffix_message(refiner_name, named_after)}", fg="red")
+        raise SystemExit(1)
 
     # Check if refinement already configured
     refiner_data = load_toml(refiner_pyproject, what=f"{refiner_name} pyproject.toml")
