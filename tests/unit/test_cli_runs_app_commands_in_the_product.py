@@ -29,18 +29,25 @@ def from_the_cli_container(monkeypatch):
     return delegated
 
 
-def _app_must_not_be_built(monkeypatch):
-    def fail():
-        raise AssertionError("the app was built in the CLI container")
+def _app_needs(monkeypatch, module="authlib"):
+    """Building the app fails the way it does without a feature's package."""
 
-    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", fail)
+    def build():
+        try:
+            raise ModuleNotFoundError(f"No module named '{module}'", name=module)
+        except ModuleNotFoundError as e:
+            raise RuntimeError(
+                "Cannot import splent_io.splent_feature_identities"
+            ) from e
+
+    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", build)
 
 
-def test_an_app_command_runs_in_the_running_web_container(
+def test_an_app_command_runs_in_the_web_container_when_a_package_is_missing_here(
     from_the_cli_container, monkeypatch
 ):
     monkeypatch.setattr(web_container, "running", lambda name: name == "hub_app_web")
-    _app_must_not_be_built(monkeypatch)
+    _app_needs(monkeypatch)
 
     result = CliRunner().invoke(cli_module.cli, ["db:status"])
 
@@ -50,11 +57,30 @@ def test_an_app_command_runs_in_the_running_web_container(
 
 def test_its_arguments_go_along(from_the_cli_container, monkeypatch):
     monkeypatch.setattr(web_container, "running", lambda name: True)
-    _app_must_not_be_built(monkeypatch)
+    _app_needs(monkeypatch)
 
     CliRunner().invoke(cli_module.cli, ["db:reset", "-y"])
 
     assert from_the_cli_container == [("hub_app", ["db:reset", "-y"])]
+
+
+def test_an_app_that_builds_here_runs_here(from_the_cli_container, monkeypatch):
+    """db:migrate formats the migrations it writes with the CLI's ruff, which
+    the product's image does not have."""
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    built = []
+
+    class _App:
+        def app_context(self):
+            built.append(True)
+            raise SystemExit(0)
+
+    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", lambda: _App())
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == []
+    assert built == [True]
 
 
 def test_a_feature_command_this_container_cannot_see_is_delegated(
@@ -73,16 +99,7 @@ def test_without_the_web_container_a_missing_dependency_says_what_to_do(
     from_the_cli_container, monkeypatch
 ):
     monkeypatch.setattr(web_container, "running", lambda name: False)
-
-    def build():
-        try:
-            raise ModuleNotFoundError("No module named 'authlib'", name="authlib")
-        except ModuleNotFoundError as e:
-            raise RuntimeError(
-                "Cannot import splent_io.splent_feature_identities"
-            ) from e
-
-    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", build)
+    _app_needs(monkeypatch)
 
     result = CliRunner().invoke(cli_module.cli, ["db:status"])
 
@@ -97,16 +114,9 @@ def test_inside_the_product_container_nothing_is_delegated(
 ):
     monkeypatch.setenv("SPLENT_CONTAINER", "product")
     monkeypatch.setattr(web_container, "running", lambda name: True)
-    built = []
+    _app_needs(monkeypatch)
 
-    class _App:
-        def app_context(self):
-            built.append(True)
-            raise SystemExit(0)
-
-    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", lambda: _App())
-
-    CliRunner().invoke(cli_module.cli, ["db:status"])
+    result = CliRunner().invoke(cli_module.cli, ["db:status"])
 
     assert from_the_cli_container == []
-    assert built == [True]
+    assert "authlib" in result.output

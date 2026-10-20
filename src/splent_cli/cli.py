@@ -111,12 +111,12 @@ class SPLENTCLI(click.Group):
     # ── App context injection ─────────────────────────────────────
 
     def _delegate_to_the_product(self, ctx) -> None:
-        """Run this command in the product's web container when that is where
-        it can run, and exit with its code; return otherwise.
+        """Run this command in the product's web container, and exit with its
+        code; return when that container is not running.
 
-        Building the product's app imports what its features declare, which
-        is installed in the product's image and not in the CLI's (see
-        services/web_container.py).
+        Called only when the app cannot be built here: building it imports
+        what the features declare, which the product's image installs and the
+        CLI's may not (see services/web_container.py).
         """
         from splent_cli.services import web_container
 
@@ -141,13 +141,15 @@ class SPLENTCLI(click.Group):
             from splent_cli.utils.dynamic_imports import get_app
             from splent_cli.utils.db_utils import check_db_connection
 
-            self._delegate_to_the_product(ctx)
             try:
                 app = get_app()
             except Exception as exc:
                 missing = _missing_module(exc)
                 if missing is None:
                     raise
+                # Only then: where the app builds here, the command runs here
+                # with the tools the CLI image has (ruff formats migrations).
+                self._delegate_to_the_product(ctx)
                 product = os.getenv("SPLENT_APP", "The product")
                 raise click.ClickException(
                     f"{product}'s features need {missing}, which the product's "
