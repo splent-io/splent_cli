@@ -88,10 +88,10 @@ def test_a_feature_command_this_container_cannot_see_is_delegated(
 ):
     monkeypatch.setattr(web_container, "running", lambda name: True)
 
-    CliRunner().invoke(cli_module.cli, ["feature:auth", "set-role", "a@b.c", "admin"])
+    CliRunner().invoke(cli_module.cli, ["feature:hubcatalog", "rebuild", "--all"])
 
     assert from_the_cli_container == [
-        ("hub_app", ["feature:auth", "set-role", "a@b.c", "admin"])
+        ("hub_app", ["feature:hubcatalog", "rebuild", "--all"])
     ]
 
 
