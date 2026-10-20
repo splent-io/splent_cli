@@ -24,7 +24,7 @@ from splent_cli.utils.manifest import (
 
 @click.command(
     "feature:remove",
-    short_help="Unregister an editable feature from the active product (keeps files).",
+    short_help="Remove a feature from the active product, pinned or editable (keeps files).",
 )
 @click.argument("feature_name", required=True)
 @click.option("--namespace", "-n", help="Namespace (defaults to 'splent-io').")
@@ -47,9 +47,10 @@ from splent_cli.utils.manifest import (
 )
 def feature_remove(feature_name, namespace, env_scope, force):
     """
-    Removes a local feature (no version, no repo) from the current SPLENT product:
-    - Removes entry from [features] in pyproject.toml
-    - Removes symlink under /workspace/<product>/features/<namespace>/<feature_name>
+    Removes a feature from the current SPLENT product, pinned or editable:
+    - Removes its entry from the feature lists in pyproject.toml
+    - Removes its symlink under /workspace/<product>/features/<namespace>/
+    The checkout and the cached release stay on disk.
 
     \b
     Without flags every list is searched (features, features_dev, features_prod).

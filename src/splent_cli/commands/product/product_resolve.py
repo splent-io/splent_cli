@@ -9,7 +9,7 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     read_features_from_data,
 )
-from splent_cli.utils.cache_utils import make_feature_writable
+from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
 
 
 def _splent_list(data: dict, key: str) -> list[str]:
@@ -194,11 +194,18 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
                         failed += 1
                         continue
 
+            restored = [] if cloned else restore_snapshot(cache_dir)
             _create_symlink(cache_dir, product_features_dir, link_path)
             marker = click.style("  ✓", fg="green")
             label = f"  {short:<{max_w_r}}"
             ver = click.style(f"  {version}", dim=True)
             src = click.style("  cached" if not cloned else "  cloned", dim=True)
+            if restored:
+                src += click.style(
+                    f"  restored {len(restored)} file(s) to the release: "
+                    + ", ".join(restored),
+                    fg="yellow",
+                )
             tag = _feature_env_tag(entry, dev_set, prod_set)
             click.echo(f"  {marker}{label}{ver}{src}{tag}")
 

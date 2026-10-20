@@ -207,7 +207,7 @@ class TestEnvCopyGuard:
     def test_copy_oserror_surfaced_cleanly(self, tmp_path, monkeypatch, runner):
         _make_env_product(tmp_path, monkeypatch)
         with patch(
-            "splent_cli.commands.feature.feature_env.shutil.copy",
+            "splent_cli.commands.feature.feature_env.shutil.copyfile",
             side_effect=OSError("disk full"),
         ):
             result = runner.invoke(

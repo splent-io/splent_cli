@@ -83,9 +83,9 @@ def resolve_pip_env(product: str, product_path: str, env: str) -> dict:
       container or its package list cannot be read. The pip checks are then
       not verified, neither passed nor failed.
     """
-    from splent_cli.commands.feature.feature_test import _is_product_container
+    from splent_cli.services.web_container import is_product_container
 
-    if _is_product_container():
+    if is_product_container():
         installed = _read_pip_list(
             [sys.executable, "-m", "pip", "list", "--format=json"]
         )

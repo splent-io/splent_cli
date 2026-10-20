@@ -25,7 +25,7 @@ from splent_cli.utils.manifest import (
 
 @click.command(
     "feature:detach",
-    short_help="Unregister a versioned feature from the active product (cache is kept).",
+    short_help="Unpin a released version: the entry goes back to editable (cache is kept).",
 )
 @click.argument("feature_identifier", required=True)
 @click.argument("version", required=True)
@@ -36,9 +36,10 @@ from splent_cli.utils.manifest import (
 )
 def feature_detach(feature_identifier, version, force):
     """
-    Detach a versioned feature from the active product.
+    Unpin a released version, the reverse of feature:attach.
 
-    - Removes namespace/feature@version from pyproject.toml
+    - Drops @version from the entry in pyproject.toml, which stays as the
+      bare, editable namespace/feature (feature:remove takes it out)
     - Removes symlink in features/<namespace>/
     - Leaves .splent_cache intact
     """

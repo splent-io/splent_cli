@@ -171,3 +171,18 @@ def test_the_upgrade_pull_request_targets_the_default_branch():
     ).read_text()
     assert '"base": "main"' not in template
     assert "default_branch" in template
+
+
+class TestDeployArtifactsDrift:
+    """SD-06: the build regenerated deploy/ and the CI never compared it with
+    the versioned copy, so a stale bundle passed."""
+
+    def test_the_build_output_is_compared_with_the_versioned_files(self):
+        job, runs = _steps(_workflow(VALIDATE))
+        build = runs.index("splent product:build --no-image")
+        check = next(i for i, run in enumerate(runs) if "git status --porcelain" in run)
+        assert check > build
+        for path in ("deploy", "docker/requirements.lock", "splent.contracts.json"):
+            assert path in runs[check]
+        assert "exit 1" in runs[check]
+        assert job["steps"][check]["working-directory"] == "test_app"

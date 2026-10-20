@@ -411,6 +411,117 @@ def _analyse_all(labeled_contracts: list[tuple[str, dict]]) -> list[dict]:
     return sorted(findings, key=lambda f: SEVERITY_ORDER[f["severity"]])
 
 
+def _contract_env(path: Path) -> str | None:
+    """The environment a feature's contract confines it to, if any."""
+    pyproject = path / "pyproject.toml"
+    if not pyproject.exists():
+        return None
+    data = load_toml(pyproject, what=f"pyproject.toml for {path.name}")
+    return data.get("tool", {}).get("splent", {}).get("contract", {}).get("env")
+
+
+def env_scope_findings(workspace: str, product_dir: str) -> list[dict]:
+    """Features confined to one environment, in a list that installs them in
+    the other.
+
+    mailhog and phpmyadmin declare env = "dev" in their contract. In the base
+    list the production image installed them too, phpMyAdmin with autologin
+    to the database, and nothing said so.
+    """
+    from splent_framework.utils.pyproject_reader import PyprojectReader
+
+    reader = PyprojectReader.for_product(product_dir)
+    lists = {
+        "features": reader.features,
+        "features_dev": reader.features_dev,
+        "features_prod": reader.features_prod,
+    }
+    findings = []
+    for key, entries in lists.items():
+        for entry in entries:
+            ns, name, version = _parse_pyproject_entry(entry)
+            path = product_feature_dir(workspace, product_dir, ns, name, version)
+            if path is None:
+                continue
+            scope = _contract_env(path)
+            short = name.removeprefix("splent_feature_")
+            if scope == "dev" and key != "features_dev":
+                message = (
+                    f"{short} is a development tool (its contract says env = "
+                    f'"dev"), but [tool.splent] {key} puts it in the production '
+                    "image too. Move it to features_dev."
+                )
+            elif scope == "prod" and key == "features_dev":
+                message = (
+                    f"{short} only runs in production (its contract says env = "
+                    '"prod"), but it is in [tool.splent] features_dev. Move it '
+                    "to features_prod."
+                )
+            else:
+                continue
+            findings.append(
+                {
+                    "severity": "error",
+                    "field": "env",
+                    "message": message,
+                    "features": [short],
+                }
+            )
+    return findings
+
+
+def _joins_the_shared_network(compose_file: Path) -> bool:
+    """Whether a compose file puts its services on the shared splent_network
+    instead of the product's own (``name: ${SPLENT_NETWORK:-splent_network}``)."""
+    import yaml
+
+    try:
+        data = yaml.safe_load(compose_file.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    networks = data.get("networks") or {}
+    spec = networks.get("splent_network")
+    if not isinstance(spec, dict) or not spec.get("external"):
+        return False
+    return "SPLENT_NETWORK" not in str(spec.get("name", ""))
+
+
+def network_findings(workspace: str, product_dir: str) -> list[dict]:
+    """Feature services the product cannot reach.
+
+    Each product has a network of its own, and a feature's services join it
+    through SPLENT_NETWORK. mailhog and phpmyadmin named the shared network
+    instead, so the app could not send mail to Mailhog and phpMyAdmin could
+    not reach the database, and nothing said why.
+    """
+    from splent_framework.utils.pyproject_reader import PyprojectReader
+
+    reader = PyprojectReader.for_product(product_dir)
+    findings = []
+    for entry in reader.features + reader.features_dev + reader.features_prod:
+        ns, name, version = _parse_pyproject_entry(entry)
+        path = product_feature_dir(workspace, product_dir, ns, name, version)
+        if path is None:
+            continue
+        files = sorted((path / "docker").glob("docker-compose*.yml"))
+        if any(_joins_the_shared_network(f) for f in files):
+            short = name.removeprefix("splent_feature_")
+            findings.append(
+                {
+                    "severity": "error",
+                    "field": "docker",
+                    "message": (
+                        f"{short}'s services join the shared splent_network, "
+                        "where the product's app cannot reach them. Its compose "
+                        "file needs name: ${SPLENT_NETWORK:-splent_network} "
+                        "under networks.splent_network."
+                    ),
+                    "features": [short],
+                }
+            )
+    return findings
+
+
 def run_all_product_check(workspace: str, product_dir: str) -> list[dict]:
     """Run the full product compatibility check. Returns findings list."""
     try:

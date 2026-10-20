@@ -119,7 +119,10 @@ def feature_env(feature_name, generate, env_name):
 
     if selected:
         try:
-            shutil.copy(selected, env_file)
+            # copyfile, not copy: a pinned feature's cache is read-only, and
+            # copying the mode made its .env read-only too, so product:env
+            # --merge failed writing __FEATURE_HOST_DIR__ into it.
+            shutil.copyfile(selected, env_file)
         except OSError as exc:
             click.echo(f"❌ Failed to create {env_file} from {selected}: {exc}")
             raise SystemExit(1)

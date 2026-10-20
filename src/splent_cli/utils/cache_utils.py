@@ -58,6 +58,40 @@ def make_feature_readonly(path: str) -> None:
             _chmod(os.path.join(root, name), lambda m: m & ~_WRITE_BITS)
 
 
+def restore_snapshot(path: str) -> list[str]:
+    """Put back what in a cached feature differs from its tag; the paths restored.
+
+    A snapshot is its tag, read-only, but files can still drift: a CLI that
+    copied snapshots without their modes left nginx 1.2.0's entrypoint script
+    without its exec bit, and nginx restarted in a loop while every check
+    said the release was in place. Untracked files (the docker/.env a product
+    generates) are left alone. Only the restored files are made read-only
+    again, so that .env stays writable for product:env.
+    """
+    import subprocess
+
+    if not os.path.isdir(os.path.join(path, ".git")):
+        return []
+    status = subprocess.run(
+        ["git", "-C", path, "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode != 0:
+        return []
+    changed = [line[3:] for line in status.stdout.splitlines() if line.strip()]
+    if not changed:
+        return []
+    subprocess.run(
+        ["git", "-C", path, "checkout", "--", *changed],
+        capture_output=True,
+        text=True,
+    )
+    for rel in changed:
+        _chmod(os.path.join(path, rel), lambda m: m & ~_WRITE_BITS)
+    return changed
+
+
 def make_feature_writable(path: str) -> None:
     """Restore write permissions across a cached feature so it can be edited
     or deleted.

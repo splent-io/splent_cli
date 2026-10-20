@@ -11,6 +11,15 @@ from splent_cli.utils.command_loader import load_commands
 load_dotenv()
 
 
+def _missing_module(exc: BaseException) -> str | None:
+    """The module whose absence made building the app fail, if that is why."""
+    while exc is not None:
+        if isinstance(exc, ModuleNotFoundError) and exc.name:
+            return exc.name
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 class SPLENTCLI(click.Group):
     """
     Main SPLENT CLI class.
@@ -101,15 +110,51 @@ class SPLENTCLI(click.Group):
 
     # ── App context injection ─────────────────────────────────────
 
+    def _delegate_to_the_product(self, ctx) -> None:
+        """Run this command in the product's web container when that is where
+        it can run, and exit with its code; return otherwise.
+
+        Building the product's app imports what its features declare, which
+        is installed in the product's image and not in the CLI's (see
+        services/web_container.py).
+        """
+        from splent_cli.services import web_container
+
+        product = os.getenv("SPLENT_APP")
+        if not product or web_container.is_product_container():
+            return
+        if not web_container.running(web_container.name(product)):
+            return
+        argv = [*ctx.protected_args, *ctx.args]
+        raise SystemExit(web_container.delegate(product, argv))
+
     def invoke(self, ctx):
         cmd_name = ctx.protected_args[0] if ctx.protected_args else None
         command = self.get_command(ctx, cmd_name)
+
+        # A feature's own commands are only found by building the app, so
+        # here they may be missing although the product has them.
+        if command is None and cmd_name and cmd_name.startswith("feature:"):
+            self._delegate_to_the_product(ctx)
 
         if command and getattr(command, "requires_app", False):
             from splent_cli.utils.dynamic_imports import get_app
             from splent_cli.utils.db_utils import check_db_connection
 
-            app = get_app()
+            self._delegate_to_the_product(ctx)
+            try:
+                app = get_app()
+            except Exception as exc:
+                missing = _missing_module(exc)
+                if missing is None:
+                    raise
+                product = os.getenv("SPLENT_APP", "The product")
+                raise click.ClickException(
+                    f"{product}'s features need {missing}, which the product's "
+                    "image installs and the CLI's does not.\n"
+                    "  Start the product (splent product:up --dev) and run the "
+                    "command again: it then runs in the product's web container."
+                ) from exc
             if getattr(command, "requires_db", False):
                 if not check_db_connection(app):
                     raise SystemExit(1)

@@ -110,9 +110,15 @@ def _run_sat_check(workspace, app_name, data, feature_list, print_config):
 
 def _run_compat_check(workspace, product_dir):
     """Run contract compatibility check. Returns (findings, errors, warnings)."""
-    from splent_cli.commands.feature.feature_compat import run_all_product_check
+    from splent_cli.commands.feature.feature_compat import (
+        env_scope_findings,
+        network_findings,
+        run_all_product_check,
+    )
 
     findings = run_all_product_check(workspace, product_dir)
+    findings += env_scope_findings(workspace, product_dir)
+    findings += network_findings(workspace, product_dir)
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warning"]
     return findings, errors, warnings

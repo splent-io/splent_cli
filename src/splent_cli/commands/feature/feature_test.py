@@ -13,7 +13,7 @@ from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     parse_feature_entry,
 )
-from splent_cli.services import context
+from splent_cli.services import context, web_container
 
 
 # Test levels in execution order (default = first three)
@@ -21,28 +21,13 @@ TEST_LEVELS = ("unit", "integration", "functional", "e2e", "load")
 DEFAULT_LEVELS = ("unit", "integration", "functional")
 
 
-def _is_product_container() -> bool:
-    """Whether this process already runs inside the product's web container.
-
-    SPLENT_CONTAINER is the explicit answer when set (the CLI container says
-    "cli", product images say "product"); /.dockerenv covers containers older
-    than the variable.
-    """
-    container = os.getenv("SPLENT_CONTAINER")
-    if container:
-        return container != "cli"
-    return os.path.exists("/.dockerenv")
+# Shared with every command that needs the product's app (see cli.py).
+_is_product_container = web_container.is_product_container
+_container_running = web_container.running
 
 
 def _web_container() -> str:
-    return f"{context.require_app()}_web"
-
-
-def _container_running(name: str) -> bool:
-    result = run(
-        ["docker", "ps", "-q", "-f", f"name=^{name}$"], check=False, capture=True
-    )
-    return result.returncode == 0 and bool(result.stdout.strip())
+    return web_container.name(context.require_app())
 
 
 _PASSTHROUGH_ENV = ("PYTEST_ADDOPTS", "PYTHONDONTWRITEBYTECODE")

@@ -60,3 +60,33 @@ def test_drift_reports_a_file_a_newer_cli_added(product_workspace):
     assert "Dockerfile.test_app.dev.dockerignore" in result.output
     assert "missing" in result.output
     assert "sync-template" in result.output
+
+
+def _stored_cli_version(product_workspace):
+    import tomllib
+
+    pyproject = product_workspace / "test_app" / "pyproject.toml"
+    return tomllib.loads(pyproject.read_text())["tool"]["splent"].get("cli_version")
+
+
+def test_a_full_sync_records_the_cli_version(product_workspace):
+    """drift kept saying "generated with" the CLI the product was created
+    with, however many times it was brought up to date."""
+    from splent_cli.utils.template_drift import CLI_VERSION
+
+    result = CliRunner().invoke(product_sync_template, ["--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert _stored_cli_version(product_workspace) == CLI_VERSION
+
+
+def test_a_partial_sync_leaves_the_cli_version(product_workspace):
+    CliRunner().invoke(product_sync_template, ["--docker", "--yes"])
+
+    assert _stored_cli_version(product_workspace) is None
+
+
+def test_a_dry_run_leaves_the_cli_version(product_workspace):
+    CliRunner().invoke(product_sync_template, ["--dry-run"])
+
+    assert _stored_cli_version(product_workspace) is None

@@ -2,8 +2,9 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
-from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.io_utils import atomic_write, load_toml
 from splent_cli.utils.template_drift import (
+    CLI_VERSION,
     PRODUCT_GROUPS,
     count_changed_lines,
     file_diff,
@@ -12,6 +13,23 @@ from splent_cli.utils.template_drift import (
     resolve_product_dir,
     resolve_product_rel,
 )
+from splent_cli.utils.toml_edit import write_toml
+
+
+def _record_cli_version(product_path: Path) -> None:
+    """Store the CLI whose templates the product now matches.
+
+    product:drift reports it as "generated with CLI vX". Only product:create
+    wrote it, so a product brought fully up to date kept naming the CLI it was
+    created with. A partial sync (--scripts, --docker...) leaves it alone,
+    because the other groups may still be older.
+    """
+    pyproject = product_path / "pyproject.toml"
+    data = load_toml(pyproject, what="pyproject.toml")
+    splent = data.setdefault("tool", {}).setdefault("splent", {})
+    if splent.get("cli_version") != CLI_VERSION:
+        splent["cli_version"] = CLI_VERSION
+        write_toml(pyproject, data)
 
 
 @click.command(
@@ -112,6 +130,8 @@ def product_sync_template(
                 changes[rel_path] = (abs_path, expected, n)
 
     if not changes:
+        if not filter_active and not dry_run:
+            _record_cli_version(product_path)
         click.echo()
         click.secho("  ✅ All SPLENT-owned files are already up to date.", fg="green")
         click.echo()
@@ -138,6 +158,8 @@ def product_sync_template(
         # Atomic: an interrupted run never leaves a half-written script.
         atomic_write(abs_path, expected)
         click.secho(f"  ✔  {rel_path}", fg="green")
+    if not filter_active:
+        _record_cli_version(product_path)
 
     click.echo()
     click.secho("  Done.", fg="cyan")
