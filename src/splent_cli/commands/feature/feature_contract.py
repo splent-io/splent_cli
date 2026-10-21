@@ -26,11 +26,8 @@ from splent_cli.commands.feature.feature_release import (
     requirement_problems,
     write_contract,
 )
-from splent_cli.commands.feature.feature_drift import _resolve_feature_dir
-from splent_cli.utils.feature_utils import (
-    get_normalize_feature_name_in_splent_format,
-    normalize_namespace,
-)
+from splent_cli.utils.feature_resolution import package_identifier, resolve_feature_ref
+from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 
@@ -60,25 +57,14 @@ def update_contract(feature_path: str, namespace: str, feature_name: str) -> dic
 
 
 def _resolve_feature(feature_ref: str, workspace: str) -> tuple[Path, str, str]:
-    """Resolve a feature the way feature:drift does.
-
-    ``notes``, ``splent_feature_notes``, ``splent-io/notes`` and
-    ``splent_io/splent_feature_notes`` all name the same feature. The
-    editable copy at the workspace root comes first, then a legacy editable
-    copy in the cache, then a snapshot: the version the reference names,
-    else the one the active product pins, else the highest one. A short name
-    used to be looked up as a directory of that very name, and failed for
-    every feature the workspace had only in the cache.
-    """
-    base, at, version = feature_ref.partition("@")
-    ns_raw, slash, name = base.rpartition("/")
-    name = get_normalize_feature_name_in_splent_format(name)
-    identifier = f"{ns_raw}/{name}" if slash else name
-    if at:
-        identifier += f"@{version}"
-
-    found = _resolve_feature_dir(identifier, Path(workspace))
+    """Resolve a feature as feature:drift does, see
+    :mod:`splent_cli.utils.feature_resolution`, or exit naming where it was
+    looked for."""
+    found = resolve_feature_ref(feature_ref, Path(workspace))
     if found is None:
+        identifier = package_identifier(feature_ref)
+        base, at, version = identifier.partition("@")
+        ns_raw, slash, name = base.rpartition("/")
         ns = normalize_namespace(ns_raw) if slash else DEFAULT_NAMESPACE
         wanted = f"{name}@{version}" if at else name
         raise SystemExit(

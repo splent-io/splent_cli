@@ -11,10 +11,10 @@ from splent_cli.utils.template_drift import (
     resolve_feature_rel,
 )
 from splent_cli.commands.feature.feature_drift import (
-    _resolve_feature_dir,
     is_snapshot,
     writable_feature_dir,
 )
+from splent_cli.utils.feature_resolution import resolve_feature_ref
 
 
 @click.command(
@@ -38,13 +38,17 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     .splent_cache is never modified: run feature:unlock first.
 
     \b
+    FEATURE_IDENTIFIER is a short name (auth), a package name
+    (splent_feature_auth), or either one under a namespace (splent-io/auth).
+
+    \b
     Examples:
-        splent feature:sync-template splent_feature_auth
+        splent feature:sync-template auth
         splent feature:sync-template splent_feature_auth --dry-run
         splent feature:sync-template splent_feature_auth --yes
     """
     workspace = context.workspace()
-    result = _resolve_feature_dir(feature_identifier, workspace)
+    result = resolve_feature_ref(feature_identifier, workspace)
     if result is None:
         click.secho(
             f"  Feature '{feature_identifier}' not found at the workspace root "

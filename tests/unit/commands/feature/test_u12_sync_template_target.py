@@ -13,6 +13,7 @@ from click.testing import CliRunner
 
 from splent_cli.commands.feature import feature_drift as fd
 from splent_cli.commands.feature import feature_sync_template as fst
+from splent_cli.utils import feature_resolution as fres
 
 NAME = "splent_feature_auth"
 ORG = "splent_io"
@@ -104,7 +105,7 @@ def test_sync_template_reports_write_errors(ws, monkeypatch):
 def test_drift_resolves_root_editable(ws):
     root = _feature(ws / NAME)
     _snapshot(ws, "v1.9.0")
-    found = fd._resolve_feature_dir(NAME, ws)
+    found = fres.resolve_feature_dir(NAME, ws)
     assert found is not None and found[0] == root
     result = _drift([NAME])
     assert result.exit_code == 0, result.output
@@ -116,14 +117,14 @@ def test_drift_finds_a_root_only_feature(ws):
     pkg = ws / other / "src" / ORG / other
     pkg.mkdir(parents=True)
     (ws / other / "pyproject.toml").write_text('[project]\nname = "x"\n')
-    found = fd._resolve_feature_dir(other, ws)
+    found = fres.resolve_feature_dir(other, ws)
     assert found is not None and found[0] == ws / other
 
 
 def test_drift_picks_snapshot_by_semver(ws):
     _snapshot(ws, "v1.9.0")
     newest = _snapshot(ws, "v1.10.0")
-    found = fd._resolve_feature_dir(NAME, ws)
+    found = fres.resolve_feature_dir(NAME, ws)
     assert found is not None and found[0] == newest
 
 
@@ -131,16 +132,42 @@ def test_drift_prefers_the_product_pin(ws):
     pinned = _snapshot(ws, "v1.9.0")
     _snapshot(ws, "v1.10.0")
     _pin(ws, f"splent-io/{NAME}@v1.9.0")
-    found = fd._resolve_feature_dir(NAME, ws)
+    found = fres.resolve_feature_dir(NAME, ws)
     assert found is not None and found[0] == pinned
 
 
 def test_drift_reads_an_explicit_version(ws):
     _feature(ws / NAME)
     pinned = _snapshot(ws, "v1.9.0")
-    found = fd._resolve_feature_dir(f"{NAME}@v1.9.0", ws)
+    found = fres.resolve_feature_dir(f"{NAME}@v1.9.0", ws)
     assert found is not None and found[0] == pinned
-    assert fd._resolve_feature_dir(f"{NAME}@v9.9.9", ws) is None
+    assert fres.resolve_feature_dir(f"{NAME}@v9.9.9", ws) is None
+
+
+@pytest.mark.parametrize("ref", ["auth", "splent-io/auth", "splent_io/auth"])
+def test_drift_takes_a_short_name(ws, ref):
+    """Only feature:contract accepted one; drift looked for a directory
+    called auth and reported the feature missing."""
+    _feature(ws / NAME)
+    result = _drift([ref])
+    assert result.exit_code == 0, result.output
+    assert f"Drift report for {ORG}/{NAME}" in result.output
+
+
+def test_sync_template_takes_a_short_name(ws):
+    root = _feature(ws / NAME)
+    result = _sync(["auth", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert (root / ".gitignore").read_text() != STALE
+
+
+def test_a_short_name_reaches_a_snapshot_and_its_version(ws):
+    _snapshot(ws, "v1.9.0")
+    newest = _snapshot(ws, "v1.10.0")
+    assert fres.resolve_feature_ref("auth", ws)[0] == newest
+    assert fres.resolve_feature_ref("splent-io/auth@v1.9.0", ws)[0] == (
+        ws / ".splent_cache" / "features" / ORG / f"{NAME}@v1.9.0"
+    )
 
 
 def test_drift_reports_a_missing_feature(ws):
@@ -191,7 +218,7 @@ def test_resolver_ignores_a_legacy_cache_symlink_out_of_the_workspace(ws):
     ns_dir = ws / ".splent_cache" / "features" / ORG
     ns_dir.mkdir(parents=True)
     (ns_dir / NAME).symlink_to(ws / "my_app", target_is_directory=True)
-    assert fd._resolve_feature_dir(NAME, ws) is None
+    assert fres.resolve_feature_dir(NAME, ws) is None
     result = _sync([NAME, "--yes"])
     assert result.exit_code == 1
     assert (ws / "my_app" / ".gitignore").read_text() == PRODUCT_GITIGNORE
@@ -218,6 +245,6 @@ def test_writable_feature_dir(ws):
 
 
 def test_is_plain_name():
-    assert fd._is_plain_name(NAME)
+    assert fres.is_plain_name(NAME)
     for bad in ("", ".", "..", "a/b", "a\\b", "../x", "a\0b"):
-        assert not fd._is_plain_name(bad)
+        assert not fres.is_plain_name(bad)
