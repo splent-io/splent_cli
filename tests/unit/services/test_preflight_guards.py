@@ -310,6 +310,24 @@ class TestSatCheckFollowsTheTargetEnvironment:
         with patch(COMPAT, return_value=([], [], [])):
             assert run_preflight(interactive=False, env="prod") is False
 
+    def test_the_contract_check_sees_the_environment_too(self, env_lists, monkeypatch):
+        """Its version floors read features_<env> through SPLENT_ENV."""
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        run_preflight = _import_preflight()
+        seen = []
+
+        def compat(workspace, product_dir):
+            import os
+
+            seen.append(os.environ.get("SPLENT_ENV"))
+            return [], [], []
+
+        with patch(SAT, return_value=(True, [], None, None)), patch(COMPAT, compat):
+            with patch(READY, return_value=True):
+                run_preflight(interactive=False, build_mode=True)
+
+        assert seen == ["prod"]
+
     def test_splent_env_is_left_as_it_was(self, env_lists, monkeypatch):
         monkeypatch.setenv("SPLENT_ENV", "dev")
         run_preflight = _import_preflight()

@@ -273,8 +273,16 @@ def _resolve_all_product_features(
     if not features_raw:
         raise SystemExit("  No features declared in pyproject.toml.")
 
+    return _resolve_entries(features_raw, product_dir, workspace)
+
+
+def _resolve_entries(
+    entries: list[str], product_dir: str, workspace: str
+) -> list[tuple[str, Path]]:
+    """Feature entries of the product as ``(label, path)``, skipping, with a
+    warning, those that are not in the workspace."""
     resolved = []
-    for entry in features_raw:
+    for entry in entries:
         ns, name, version = _parse_pyproject_entry(entry)
         label = f"{name}@{version}" if version else name
         if version:
@@ -679,16 +687,46 @@ def version_floor_findings(labeled_paths: list[tuple[str, Path]]) -> list[dict]:
     return findings
 
 
-def run_all_product_check(workspace: str, product_dir: str) -> list[dict]:
-    """Run the full product compatibility check. Returns findings list."""
+def _environment_only_features(
+    product_dir: str, workspace: str, env: str | None
+) -> list[tuple[str, Path]]:
+    """The features ``features_<env>`` adds to the base list, resolved."""
+    from splent_framework.utils.pyproject_reader import PyprojectReader
+
+    env = context.normalize_env(env)
+    if not env:
+        return []
+    try:
+        reader = PyprojectReader.for_product(product_dir)
+        base = set(reader.features)
+        extra = [e for e in reader.features_for_env(env) if e not in base]
+    except (FileNotFoundError, ValueError):
+        return []
+    return _resolve_entries(extra, product_dir, workspace)
+
+
+def run_all_product_check(
+    workspace: str, product_dir: str, env: str | None = None
+) -> list[dict]:
+    """Run the full product compatibility check. Returns findings list.
+
+    The collisions are checked between the base features. The version
+    floors are checked across the features the product loads in ``env``
+    (SPLENT_ENV when None, ``dev`` when that is unset too), base plus
+    ``features_dev`` or ``features_prod``, the selection phase 1 checks.
+    """
     try:
         labeled_paths = _resolve_all_product_features(product_dir, workspace)
     except SystemExit:
         return []
     if not labeled_paths:
         return []
+    if env is None:
+        env = os.getenv("SPLENT_ENV") or "dev"
     labeled_contracts = [(lbl, _read_contract(path)) for lbl, path in labeled_paths]
-    findings = _analyse_all(labeled_contracts) + version_floor_findings(labeled_paths)
+    findings = _analyse_all(labeled_contracts) + version_floor_findings(
+        labeled_paths + _environment_only_features(product_dir, workspace, env)
+    )
     return sorted(findings, key=lambda f: SEVERITY_ORDER[f["severity"]])
 
 

@@ -326,9 +326,11 @@ def run_preflight(
                 )
             failed = True
 
-    # Phase 2: Contracts
+    # Phase 2: Contracts. The version floors follow SPLENT_ENV too, so they
+    # are checked across the features of the environment being built.
     try:
-        findings, errors, warnings = _run_compat_check(workspace, product_dir)
+        with _splent_env(env):
+            findings, errors, warnings = _run_compat_check(workspace, product_dir)
     except Exception as exc:
         # An empty `errors` list reads as a clean PASS — a checker crash must
         # never be swallowed into that. Treat the crash as a failure and say so.

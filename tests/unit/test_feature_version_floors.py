@@ -269,6 +269,53 @@ class TestTheProductsVersionIsChecked:
         assert [f["severity"] for f in findings] == ["error"]
         assert "not a PEP 440 version specifier" in findings[0]["message"]
 
+    def _declare_with_dev(self, ws, base, dev):
+        with open(ws / "test_app" / "pyproject.toml", "wb") as f:
+            tomli_w.dump(
+                {
+                    "project": {"name": "test_app"},
+                    "tool": {"splent": {"features": base, "features_dev": dev}},
+                },
+                f,
+            )
+
+    def test_a_feature_of_the_environment_is_checked(self, ws):
+        """Only the base list was read, so a floor a features_dev entry set,
+        or one set on it, went unchecked although the product loads it."""
+        _snapshot(ws, PROFILE, "v1.0.0", {"features": ["auth>=1.20.0"]})
+        _snapshot(ws, AUTH, "v1.19.0")
+        self._declare_with_dev(
+            ws, [f"splent-io/{AUTH}@v1.19.0"], [f"splent-io/{PROFILE}@v1.0.0"]
+        )
+
+        findings = _floor_findings(ws)
+
+        assert [f["severity"] for f in findings] == ["error"]
+        assert "profile requires auth>=1.20.0" in findings[0]["message"]
+
+    def test_a_floor_on_a_feature_of_the_environment_is_checked(self, ws):
+        _snapshot(ws, PROFILE, "v1.0.0", {"features": ["auth>=1.20.0"]})
+        _snapshot(ws, AUTH, "v1.19.0")
+        self._declare_with_dev(
+            ws, [f"splent-io/{PROFILE}@v1.0.0"], [f"splent-io/{AUTH}@v1.19.0"]
+        )
+
+        errors = [f["message"] for f in _floor_findings(ws) if f["severity"] == "error"]
+        assert errors == [
+            "profile requires auth>=1.20.0, but the product pins auth at v1.19.0. "
+            "Pin a release of auth that satisfies it."
+        ]
+
+    def test_another_environments_features_are_not(self, ws, monkeypatch):
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        _snapshot(ws, PROFILE, "v1.0.0", {"features": ["auth>=1.20.0"]})
+        _snapshot(ws, AUTH, "v1.19.0")
+        self._declare_with_dev(
+            ws, [f"splent-io/{AUTH}@v1.19.0"], [f"splent-io/{PROFILE}@v1.0.0"]
+        )
+
+        assert _floor_findings(ws) == []
+
     def test_the_name_still_matches_the_feature_in_the_product(self, ws):
         """No "requires auth>=1.20.0 but it is not in the product"."""
         _snapshot(ws, PROFILE, "v1.0.0", {"features": ["auth>=1.20.0"]})
