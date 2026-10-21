@@ -296,6 +296,17 @@ class TestImportedByName:
         )
         assert _requires(_infer(tmp_path)) == ([], ["auth"])
 
+    def test_a_find_spec_check_does_not_make_it_optional(self, tmp_path):
+        """Only a tolerant try does, as the contract page says."""
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "import importlib\n"
+            "import importlib.util\n"
+            'if importlib.util.find_spec("splent_io.splent_feature_mail"):\n'
+            '    mail = importlib.import_module("splent_io.splent_feature_mail")\n'
+        )
+        assert _requires(_infer(tmp_path)) == (["mail"], [])
+
     def test_its_own_package_and_unknown_modules_are_ignored(self, tmp_path):
         src = _src(tmp_path)
         (src / "tasks.py").write_text(
