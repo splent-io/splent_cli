@@ -116,6 +116,7 @@ def _read_current_contract(pyproject_path: Path) -> dict:
         "blueprints": raw.get("provides", {}).get("blueprints", []),
         "models": raw.get("provides", {}).get("models", []),
         "commands": raw.get("provides", {}).get("commands", []),
+        "commands_help": raw.get("provides", {}).get("commands_help", {}),
         "hooks": raw.get("provides", {}).get("hooks", []),
         "services": raw.get("provides", {}).get("services", []),
         "signals": raw.get("provides", {}).get("signals", []),
@@ -150,6 +151,44 @@ def _diff_field(label: str, old: list, new: list) -> list[str]:
         lines.append(click.style(f"    + {label}: {item}", fg="green"))
     for item in removed:
         lines.append(click.style(f"    - {label}: {item}", fg="red"))
+    return lines
+
+
+def _help_entries(table) -> dict[str, tuple[str, str]]:
+    """``provides.commands_help`` as ``{name: (usage, help)}``."""
+    if not isinstance(table, dict):
+        return {}
+    entries = {}
+    for name, entry in table.items():
+        entry = entry if isinstance(entry, dict) else {}
+        entries[str(name)] = (
+            str(entry.get("usage", "") or ""),
+            str(entry.get("help", "") or ""),
+        )
+    return entries
+
+
+def _diff_commands_help(old_table, new_table) -> list[str]:
+    """What a rewrite changes in ``provides.commands_help``: the usage and
+    the help line of each command, which come from its decorators and its
+    docstring."""
+    old, new = _help_entries(old_table), _help_entries(new_table)
+    label = "provides.commands_help"
+    lines = []
+    for name in sorted(set(old) | set(new)):
+        if name not in old:
+            lines.append(click.style(f"    + {label}: {name}", fg="green"))
+        elif name not in new:
+            lines.append(click.style(f"    - {label}: {name}", fg="red"))
+        else:
+            for field, before, after in zip(("usage", "help"), old[name], new[name]):
+                if before != after:
+                    lines.append(
+                        click.style(
+                            f"    ~ {label}.{name}.{field}: {before!r} → {after!r}",
+                            fg="green",
+                        )
+                    )
     return lines
 
 
@@ -264,6 +303,13 @@ def _print_diff(current: dict, inferred: dict) -> bool:
         diff_lines.extend(
             _diff_field(label, current.get(key, []), inferred.get(key, []))
         )
+    # A changed docstring changes only this table, which --write rewrites
+    # too: compared here, or the contract never got it.
+    diff_lines.extend(
+        _diff_commands_help(
+            current.get("commands_help", {}), inferred.get("commands_help", {})
+        )
+    )
 
     if not diff_lines:
         return False
