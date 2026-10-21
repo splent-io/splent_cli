@@ -94,8 +94,15 @@ jobs:
   # it pins and the refiners it selects. This job stands in for the
   # product's web container, with a database of its own, so feature:test
   # runs here instead of delegating to {{ product_name }}_web. A product whose
-  # features have no tests passes. tests = false under [tool.splent.ci]
-  # leaves the job out.
+  # features have no tests passes. Each server a feature runs in its docker
+  # compose file runs here too, under the same name. tests = false under
+  # [tool.splent.ci] leaves the job out.
+{%- if ci_notes %}
+  #
+{%- for line in ci_notes %}
+  # {{ line|safe }}
+{%- endfor %}
+{%- endif %}
   test:
     needs: validate
     runs-on: ubuntu-latest
@@ -110,6 +117,22 @@ jobs:
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 30
+{%- for service in ci_services %}
+      {{ service.name }}:
+        image: {{ service.image|safe }}
+{%- if service.env %}
+        env:
+{%- for key, value in service.env %}
+          {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
+{%- endif %}
+{%- if service.options %}
+        options: >-
+{%- for line in service.options %}
+          {{ line|safe }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
     env:
 {% raw %}      WORKING_DIR: ${{ github.workspace }}
 {% endraw %}      SPLENT_APP: {{ product_name }}
@@ -124,6 +147,9 @@ jobs:
       MARIADB_TEST_DATABASE: {{ product_name }}_db_test
       MARIADB_USER: {{ product_name }}_db_user
       MARIADB_PASSWORD: {{ product_name }}_db_password
+{%- for key, value in ci_env %}
+      {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,4 +191,8 @@ jobs:
 
       - name: Run the features' tests
         run: splent feature:test
+{%- elif ci_notes %}
+{% for line in ci_notes %}
+  # {{ line|safe }}
+{%- endfor %}
 {%- endif %}

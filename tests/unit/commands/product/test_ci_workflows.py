@@ -7,6 +7,7 @@ releases that install together and keep the product valid. Neither releases
 or deploys anything: the release stays a person's decision.
 """
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
@@ -311,3 +312,294 @@ def test_every_splent_command_the_workflows_run_exists(product_workspace):
                     for word in words[2:]:
                         if word.startswith("-"):
                             assert word in options, line
+
+
+# ── The servers the features' tests need ─────────────────────────────
+
+
+REDIS_COMPOSE = """services:
+  splent_feature_redis:
+    image: redis:7.4
+    ports:
+      - "${REDIS_HOST_PORT}:6379"
+"""
+
+ES_DEV_COMPOSE = """services:
+  splent_feature_elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.18.4
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms256m -Xmx512m
+      - ES_PATH_CONF=${ES_CONF:-/etc}
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+volumes:
+  elasticsearch_data:
+"""
+
+
+def _feature(root, name, files):
+    for rel, text in files.items():
+        path = root / name / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    (root / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+
+
+def _comment_text(text):
+    """The comments at the level of the jobs, as one line."""
+    return " ".join(
+        line.strip().lstrip("#").strip()
+        for line in text.splitlines()
+        if line.startswith("  # ")
+    )
+
+
+class TestTheFeaturesServers:
+    """The test job had MariaDB alone, so every product whose features need
+    redis or elasticsearch in their tests (diversolab, innosoft, uvlhub, the
+    wikis) got a red CI by default."""
+
+    @pytest.fixture
+    def ws(self, product_workspace):
+        ws = product_workspace
+        _feature(
+            ws,
+            "splent_feature_redis",
+            {
+                "docker/docker-compose.yml": REDIS_COMPOSE,
+                "docker/.env.example": "REDIS_HOST_PORT=6380\n"
+                "REDIS_URL=redis://splent_feature_redis:6379\n",
+            },
+        )
+        _feature(
+            ws / ".splent_cache" / "features" / "splent_io",
+            "splent_feature_elasticsearch@v0.1.2",
+            {
+                "docker/docker-compose.dev.yml": ES_DEV_COMPOSE,
+                "docker/docker-compose.prod.yml": "services:\n  other:\n"
+                "    image: unknown/thing:1\n",
+                "docker/.env.example": "ELASTICSEARCH_HOST_PORT=9201\n"
+                "ELASTICSEARCH_URL=http://splent_feature_elasticsearch:9200\n"
+                "ELASTICSEARCH_INDEX_PREFIX=__PRODUCT__\n",
+            },
+        )
+        _feature(
+            ws,
+            "splent_feature_nginx",
+            {
+                "docker/docker-compose.dev.yml": "services:\n  web_proxy:\n    image: nginx:1.27\n"
+            },
+        )
+        _feature(
+            ws,
+            "splent_feature_autodeploy",
+            {"docker/docker-compose.prod.yml": "services:\n  agent:\n    build: .\n"},
+        )
+        _feature(ws, "splent_feature_notes", {"src/x.py": ""})
+        _feature(
+            ws,
+            "splent_feature_mailhog",
+            {
+                "docker/docker-compose.yml": "services:\n  splent_feature_mailhog:\n"
+                "    image: mailhog/mailhog:latest\n",
+                "docker/.env.example": "MAILHOG_HOST=splent_feature_mailhog\n"
+                "MAILHOG_SMTP_PORT=1025\n",
+            },
+        )
+        _feature(
+            ws,
+            "splent_feature_ldap",
+            {
+                "docker/docker-compose.yml": "services:\n  splent_feature_ldap:\n"
+                "    image: osixia/openldap:1.5.0\n",
+                "docker/.env.example": "LDAP_URL=ldap://splent_feature_ldap:389\n",
+            },
+        )
+        return ws
+
+    def _product(self, ws, features, dev=(), prod=(), extra=""):
+        def toml_list(entries):
+            return "[" + ", ".join(f'"{e}"' for e in entries) + "]"
+
+        (ws / "test_app" / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+            f"[tool.splent]\nfeatures = {toml_list(features)}\n"
+            f"features_dev = {toml_list(dev)}\n"
+            f"features_prod = {toml_list(prod)}\n" + extra
+        )
+
+    def _render(self):
+        return render_template(VALIDATE, product_ctx("test_app"))
+
+    BASE = [
+        "splent-io/splent_feature_redis",
+        "splent-io/splent_feature_elasticsearch@v0.1.2",
+        "splent-io/splent_feature_nginx",
+        "splent-io/splent_feature_autodeploy",
+        "splent-io/splent_feature_notes",
+    ]
+
+    def test_each_server_runs_under_its_compose_name(self, ws):
+        self._product(ws, self.BASE)
+
+        test = yaml.safe_load(self._render())["jobs"]["test"]
+
+        assert list(test["services"]) == [
+            "db",
+            "splent_feature_redis",
+            "splent_feature_elasticsearch",
+        ]
+        redis = test["services"]["splent_feature_redis"]
+        assert redis["image"] == "redis:7.4"
+        assert "redis-cli ping" in redis["options"]
+        es = test["services"]["splent_feature_elasticsearch"]
+        assert es["image"] == "docker.elastic.co/elasticsearch/elasticsearch:8.18.4"
+        # What the compose file sets, without what it interpolates.
+        assert es["env"] == {
+            "discovery.type": "single-node",
+            "xpack.security.enabled": "false",
+            "ES_JAVA_OPTS": "-Xms256m -Xmx512m",
+        }
+        assert "_cluster/health" in es["options"]
+
+    def test_the_job_gets_the_urls_the_features_read(self, ws):
+        self._product(ws, self.BASE)
+
+        env = yaml.safe_load(self._render())["jobs"]["test"]["env"]
+
+        assert env["REDIS_URL"] == "redis://splent_feature_redis:6379"
+        assert env["ELASTICSEARCH_URL"] == "http://splent_feature_elasticsearch:9200"
+        # Only what names the server, not the host ports or the settings.
+        assert "REDIS_HOST_PORT" not in env
+        assert "ELASTICSEARCH_INDEX_PREFIX" not in env
+
+    def test_a_url_the_example_does_not_give_comes_from_the_cli(self, ws):
+        (ws / "splent_feature_redis" / "docker" / ".env.example").unlink()
+        self._product(ws, ["splent-io/splent_feature_redis"])
+
+        env = yaml.safe_load(self._render())["jobs"]["test"]["env"]
+
+        assert env["REDIS_URL"] == "redis://splent_feature_redis:6379"
+
+    def test_the_development_features_count_and_production_ones_do_not(self, ws):
+        self._product(
+            ws,
+            ["splent-io/splent_feature_redis"],
+            dev=["splent-io/splent_feature_mailhog"],
+            prod=["splent-io/splent_feature_ldap"],
+        )
+
+        test = yaml.safe_load(self._render())["jobs"]["test"]
+
+        assert list(test["services"]) == [
+            "db",
+            "splent_feature_redis",
+            "splent_feature_mailhog",
+        ]
+        assert test["env"]["MAILHOG_HOST"] == "splent_feature_mailhog"
+
+    def test_a_server_the_ci_cannot_run_leaves_the_job_out(self, ws):
+        self._product(ws, [*self.BASE, "splent-io/splent_feature_ldap"])
+
+        text = self._render()
+        jobs = yaml.safe_load(text)["jobs"]
+
+        assert list(jobs) == ["validate", "lint"]
+        comment = _comment_text(text)
+        assert "The test job is left out." in comment
+        assert (
+            "splent_feature_ldap runs splent_feature_ldap (image "
+            "osixia/openldap:1.5.0)" in comment
+        )
+        assert "set tests = true under [tool.splent.ci]" in comment
+        assert "[tool.splent.ci.services.splent_feature_ldap]" in comment
+        assert 'image = "osixia/openldap:1.5.0"' in comment
+
+    def test_sync_template_says_which_feature_and_how_to_opt_in(self, ws):
+        self._product(ws, ["splent-io/splent_feature_ldap"])
+
+        result = CliRunner().invoke(product_sync_template, ["--ci", "--yes"])
+
+        assert result.exit_code == 0, result.output
+        out = " ".join(result.output.split())
+        assert (
+            "The test job is left out of splent-validate.yml. splent_feature_ldap "
+            "runs splent_feature_ldap (image osixia/openldap:1.5.0), a service "
+            "the CI does not know how to run." in out
+        )
+        assert "set tests = true under [tool.splent.ci]" in out
+        assert "[tool.splent.ci.services.splent_feature_ldap]" in out
+        written = (
+            ws / "test_app" / ".forgejo" / "workflows" / "splent-validate.yml"
+        ).read_text()
+        assert "test" not in yaml.safe_load(written)["jobs"]
+
+    def test_tests_true_runs_the_job_without_it(self, ws):
+        self._product(
+            ws,
+            ["splent-io/splent_feature_redis", "splent-io/splent_feature_ldap"],
+            extra="[tool.splent.ci]\ntests = true\n",
+        )
+
+        text = self._render()
+        test = yaml.safe_load(text)["jobs"]["test"]
+
+        assert list(test["services"]) == ["db", "splent_feature_redis"]
+        assert "runs the tests without what this job cannot provide" in (
+            _comment_text(text)
+        )
+
+    def test_the_product_can_provide_the_server(self, ws):
+        self._product(
+            ws,
+            ["splent-io/splent_feature_ldap"],
+            extra="[tool.splent.ci.services.splent_feature_ldap]\n"
+            'image = "osixia/openldap:1.5.0"\n'
+            'env = { LDAP_ORGANISATION = "Test & Co" }\n'
+            'options = "--health-cmd \\"ldapsearch -x\\""\n',
+        )
+
+        test = yaml.safe_load(self._render())["jobs"]["test"]
+
+        ldap = test["services"]["splent_feature_ldap"]
+        assert ldap == {
+            "image": "osixia/openldap:1.5.0",
+            "env": {"LDAP_ORGANISATION": "Test & Co"},
+            "options": '--health-cmd "ldapsearch -x"',
+        }
+        assert test["env"]["LDAP_URL"] == "ldap://splent_feature_ldap:389"
+
+    def test_a_feature_not_in_the_workspace_leaves_the_job_out(self, ws):
+        self._product(ws, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        jobs = yaml.safe_load(self._render())["jobs"]
+
+        assert list(jobs) == ["validate", "lint"]
+
+    def test_tests_false_still_wins(self, ws):
+        self._product(
+            ws,
+            ["splent-io/splent_feature_redis"],
+            extra="[tool.splent.ci]\ntests = false\n",
+        )
+
+        assert list(yaml.safe_load(self._render())["jobs"]) == ["validate", "lint"]
+
+    def test_nothing_may_take_the_name_of_the_database(self, ws):
+        _feature(
+            ws,
+            "splent_feature_cache",
+            {"docker/docker-compose.yml": "services:\n  db:\n    image: redis:7\n"},
+        )
+        self._product(
+            ws,
+            ["splent-io/splent_feature_cache"],
+            extra='[tool.splent.ci.services.db]\nimage = "postgres:16"\n',
+        )
+
+        text = self._render()
+
+        assert list(yaml.safe_load(text)["jobs"]) == ["validate", "lint"]
+        assert "postgres" not in text

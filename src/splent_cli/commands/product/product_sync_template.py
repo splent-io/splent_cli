@@ -111,6 +111,13 @@ def product_sync_template(
 
     ctx = product_ctx(product_name)
 
+    # Why the workflow has no test job, or runs it without a server a
+    # feature needs. Said on every run, also when the file is up to date.
+    if "ci" in groups_to_run and ctx.get("ci_messages"):
+        click.echo()
+        for line in ctx["ci_messages"]:
+            click.secho(f"  {line}", fg="yellow")
+
     # Collect all changed files
     changes: dict[str, tuple[Path, str, int]] = {}
     for files in groups_to_run.values():

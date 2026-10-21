@@ -19,6 +19,7 @@ from splent_cli.utils.template_drift import (
     is_reserved_repo_name,
     not_a_product_reason,
 )
+from splent_cli.utils.ci_services import ci_test_context
 from splent_cli.utils.template_drift import _forge_host as _template_forge_host
 
 from splent_cli.utils.running_version import cli_version as _running_cli_version
@@ -252,7 +253,9 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         # renders, so a new product does not start out drifted.
         "forge_host": _template_forge_host(),
         "upgrade_schedule": DEFAULT_UPGRADE_SCHEDULE,
-        "ci_tests": True,
+        # A new product has no features yet, so its test job runs with the
+        # database alone.
+        **ci_test_context(None, name, {}),
         "ruff_version": CI_RUFF_VERSION,
         # Production persistence. These switch on the named-volume mounts in
         # the prod compose template so uploads survive redeploys. Products

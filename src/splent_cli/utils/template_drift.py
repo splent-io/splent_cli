@@ -52,13 +52,6 @@ DEFAULT_UPGRADE_SCHEDULE = "0 6 * * 1"
 CI_RUFF_VERSION = "0.11.8"
 
 
-def ci_tests_enabled(data: dict) -> bool:
-    """Whether the product's CI runs its features' tests: ``tests`` under
-    ``[tool.splent.ci]``, on unless it is false."""
-    ci = data.get("tool", {}).get("splent", {}).get("ci", {})
-    return not (isinstance(ci, dict) and ci.get("tests") is False)
-
-
 def _forge_host() -> str:
     from splent_cli.utils import forge
 
@@ -71,15 +64,15 @@ def product_ctx(product_name: str) -> dict:
     # Read spl and the CI settings from product's pyproject if available
     spl_name = ""
     upgrade_schedule = DEFAULT_UPGRADE_SCHEDULE
-    ci_tests = True
+    workspace = None
+    data: dict = {}
     try:
         import tomllib
 
         from splent_cli.utils.path_utils import PathUtils
 
-        pyproject = os.path.join(
-            PathUtils.get_working_dir(), product_name, "pyproject.toml"
-        )
+        workspace = PathUtils.get_working_dir()
+        pyproject = os.path.join(workspace, product_name, "pyproject.toml")
         try:
             with open(pyproject, "rb") as f:
                 data = tomllib.load(f)
@@ -89,9 +82,14 @@ def product_ctx(product_name: str) -> dict:
         ci = data.get("tool", {}).get("splent", {}).get("ci", {})
         if isinstance(ci, dict) and str(ci.get("upgrade_schedule") or "").strip():
             upgrade_schedule = str(ci["upgrade_schedule"]).strip()
-        ci_tests = ci_tests_enabled(data)
     except Exception:
-        pass
+        data = data if isinstance(data, dict) else {}
+
+    # The test job and the servers it runs for the features, see
+    # splent_cli.utils.ci_services.
+    from splent_cli.utils.ci_services import ci_test_context
+
+    ci_context = ci_test_context(workspace, product_name, data)
 
     return {
         "product_name": product_name,
@@ -106,7 +104,7 @@ def product_ctx(product_name: str) -> dict:
         "spl_name": spl_name,
         "forge_host": _forge_host(),
         "upgrade_schedule": upgrade_schedule,
-        "ci_tests": ci_tests,
+        **ci_context,
         "ruff_version": CI_RUFF_VERSION,
         # Production persistence context, mirroring product:create. The prod
         # compose template is not drift-synced, but keeping both contexts in
