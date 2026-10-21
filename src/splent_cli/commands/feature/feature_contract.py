@@ -25,7 +25,11 @@ from splent_cli.commands.feature.feature_release import (
     merge_preserved,
     write_contract,
 )
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.commands.feature.feature_drift import _resolve_feature_dir
+from splent_cli.utils.feature_utils import (
+    get_normalize_feature_name_in_splent_format,
+    normalize_namespace,
+)
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 
@@ -55,39 +59,35 @@ def update_contract(feature_path: str, namespace: str, feature_name: str) -> dic
 
 
 def _resolve_feature(feature_ref: str, workspace: str) -> tuple[Path, str, str]:
-    """Resolve a feature: workspace root first, then cache."""
-    if "/" in feature_ref:
-        ns_raw, rest = feature_ref.split("/", 1)
-        ns = normalize_namespace(ns_raw)
-    else:
-        ns = DEFAULT_NAMESPACE
-        rest = feature_ref
+    """Resolve a feature the way feature:drift does.
 
-    name, _, version = rest.partition("@")
+    ``notes``, ``splent_feature_notes``, ``splent-io/notes`` and
+    ``splent_io/splent_feature_notes`` all name the same feature. The
+    editable copy at the workspace root comes first, then a legacy editable
+    copy in the cache, then a snapshot: the version the reference names,
+    else the one the active product pins, else the highest one. A short name
+    used to be looked up as a directory of that very name, and failed for
+    every feature the workspace had only in the cache.
+    """
+    base, at, version = feature_ref.partition("@")
+    ns_raw, slash, name = base.rpartition("/")
+    name = get_normalize_feature_name_in_splent_format(name)
+    identifier = f"{ns_raw}/{name}" if slash else name
+    if at:
+        identifier += f"@{version}"
 
-    # 1. Workspace root (editable features)
-    workspace_path = Path(workspace) / name
-    if workspace_path.exists():
-        return workspace_path, ns, name
-
-    # 2. Cache (pinned features)
-    cache_base = Path(workspace) / ".splent_cache" / "features" / ns
-
-    if version:
-        cache_path = cache_base / f"{name}@{version}"
-    else:
-        cache_path = cache_base / name
-        if not cache_path.exists():
-            candidates = sorted(cache_base.glob(f"{name}@*"))
-            if candidates:
-                cache_path = candidates[-1]
-
-    if not cache_path.exists():
+    found = _resolve_feature_dir(identifier, Path(workspace))
+    if found is None:
+        ns = normalize_namespace(ns_raw) if slash else DEFAULT_NAMESPACE
+        wanted = f"{name}@{version}" if at else name
         raise SystemExit(
-            f"❌ Feature not found: {cache_path}\n"
+            f"❌ Feature not found: {wanted}\n"
+            f"   Looked for it at the workspace root and in "
+            f".splent_cache/features/{ns}/.\n"
             f"   Run: splent feature:clone {ns.replace('_', '-')}/{name}"
         )
-    return cache_path, ns, name
+    path, ns, name = found
+    return path, ns, name
 
 
 def _in_cache(path: Path, workspace: str) -> bool:
@@ -318,8 +318,13 @@ def feature_contract(feature_ref, write):
     touching version, git tags, or publishing anything.
 
     \b
+    FEATURE_REF is a short name (notes), a package name
+    (splent_feature_notes), either one under a namespace (splent-io/notes),
+    or a pinned snapshot (splent-io/notes@v1.2.0).
+
+    \b
     Examples:
-      splent feature:contract splent_feature_notes
+      splent feature:contract notes
       splent feature:contract splent_feature_notes --write
       splent feature:contract splent-io/splent_feature_notes --write
     """
