@@ -156,6 +156,32 @@ class TestARewriteKeepsTheSpecifier:
         assert "auth>=new" in exc.value.message
         assert (tmp_path / PROFILE / "pyproject.toml").read_text() == before
 
+    def test_one_written_in_features_manual_is_reported_once(self, tmp_path):
+        """merge_preserved copies features_manual into requires.features, and
+        the entry was reported under both."""
+        from splent_cli.commands.feature.feature_release import (
+            merge_preserved,
+            requirement_problems,
+        )
+
+        contract = infer_contract(
+            str(_feature(tmp_path, PROFILE, code=IMPORTS_AUTH)),
+            "splent_io",
+            PROFILE,
+            service_map={},
+            table_map={},
+            signal_map={},
+            slot_map={},
+        )
+        merged = merge_preserved(
+            contract, {"requires": {"features_manual": ["media>=new"]}}
+        )
+
+        problems = requirement_problems(merged)
+
+        assert len(problems) == 1, problems
+        assert problems[0].startswith("requires.features_manual: 'media>=new'")
+
     def test_feature_contract_reports_it_and_exits_1(self, tmp_path, monkeypatch):
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
         monkeypatch.setenv("SPLENT_APP", "test_app")

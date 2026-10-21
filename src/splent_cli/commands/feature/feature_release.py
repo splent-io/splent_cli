@@ -1207,16 +1207,22 @@ def _string_list(table, key: str) -> list[str]:
 
 
 def requirement_problems(contract: dict) -> list[str]:
-    """Why each requires entry of a merged contract does not parse."""
+    """Why each requires entry of a merged contract does not parse, once
+    each: merge_preserved copies features_manual into requires.features,
+    and an entry is reported under the list it was written in."""
     problems = []
+    seen: set[str] = set()
     for key, label in (
-        ("requires_features", "requires.features"),
         ("requires_features_manual", "requires.features_manual"),
+        ("requires_features", "requires.features"),
         ("requires_features_optional", "requires.features_optional"),
     ):
-        problems += [
-            f"{label}: {why}" for why in invalid_requirements(contract.get(key, []))
-        ]
+        entries = contract.get(key, [])
+        for entry in entries if isinstance(entries, list) else []:
+            for why in invalid_requirements([entry]):
+                if why not in seen:
+                    seen.add(why)
+                    problems.append(f"{label}: {why}")
     return problems
 
 

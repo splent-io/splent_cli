@@ -285,7 +285,9 @@ class TestNothingChanges:
         assert (_tree_fingerprint(feat), _git_state(feat)) == before
         assert result.exit_code == 1
         assert "release did not start" in result.output
-        assert "requires.features: 'auth>=soon' carries '>=soon'" in result.output
+        assert (
+            "requires.features_manual: 'auth>=soon' carries '>=soon'" in result.output
+        )
         assert "Nothing was changed." in result.output
         stubs["gate"].assert_not_called()
 
