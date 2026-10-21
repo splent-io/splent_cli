@@ -6,6 +6,9 @@
 # refiners and dependencies of the features have to agree. Then the deploy
 # artifacts are generated, as product:build would on a server. A product that
 # fails here is not a valid product of its line, whatever its own tests say.
+#
+# The product's own code is linted with the Ruff the CLI pins, and, once it
+# validates, the tests of its features run in this configuration.
 name: SPLENT validate
 
 on:
@@ -63,3 +66,103 @@ jobs:
             echo "Run splent product:build and commit them."
             exit 1
           fi
+
+  lint:
+    runs-on: ubuntu-latest
+    env:
+{% raw %}      WORKING_DIR: ${{ github.workspace }}
+{% endraw %}      SPLENT_APP: {{ product_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: {{ product_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install the SPLENT CLI and Ruff
+        run: pip install --quiet --upgrade splent_cli splent_framework "ruff=={{ ruff_version }}"
+
+      # The product's own code, src/{{ product_name }}. Its features were
+      # linted when they were released.
+      - name: Lint the product's code
+        run: splent lint --target app
+{%- if ci_tests %}
+
+  # The tests of every feature the product loads, run against the releases
+  # it pins and the refiners it selects. This job stands in for the
+  # product's web container, with a database of its own, so feature:test
+  # runs here instead of delegating to {{ product_name }}_web. A product whose
+  # features have no tests passes. tests = false under [tool.splent.ci]
+  # leaves the job out.
+  test:
+    needs: validate
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: {{ product_name }}_db_root_password
+          MARIADB_DATABASE: {{ product_name }}_db_test
+          MARIADB_USER: {{ product_name }}_db_user
+          MARIADB_PASSWORD: {{ product_name }}_db_password
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+{% raw %}      WORKING_DIR: ${{ github.workspace }}
+{% endraw %}      SPLENT_APP: {{ product_name }}
+      SPLENT_ENV: dev
+      SPLENT_CONTAINER: product
+      SPLENT_FORGE_HOST: {{ forge_host }}
+      SPLENT_FORGE_TOKEN: ""
+      GITHUB_TOKEN: ""
+      SPLENT_CLONE_TRANSPORT: https
+      MARIADB_HOSTNAME: db
+      MARIADB_DATABASE: {{ product_name }}_db
+      MARIADB_TEST_DATABASE: {{ product_name }}_db_test
+      MARIADB_USER: {{ product_name }}_db_user
+      MARIADB_PASSWORD: {{ product_name }}_db_password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: {{ product_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # The framework and CLI versions [tool.splent.runtime] pins, as the
+      # production image installs them, with the framework's dev extra for
+      # pytest. Third-party packages follow docker/requirements.lock.
+      - name: Install what the product runs
+        run: |
+          lock={{ product_name }}/docker/requirements.lock
+          if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
+          python3 - <<'PY' > runtime.txt
+          import tomllib
+          with open("{{ product_name }}/pyproject.toml", "rb") as f:
+              data = tomllib.load(f)
+          pins = {"splent_framework": "", "splent_cli": ""}
+          runtime = data.get("tool", {}).get("splent", {}).get("runtime") or {}
+          pins.update({name: str(spec) for name, spec in runtime.items()})
+          for name, spec in pins.items():
+              extra = "[dev]" if name == "splent_framework" else ""
+              spec = "==" + spec if spec[:1].isdigit() else spec
+              print(name + extra + spec)
+          PY
+          pip install --quiet -r runtime.txt
+
+      - name: Resolve the features
+        run: splent product:resolve --dev --strict
+
+      - name: Install the features and their dependencies
+        run: |
+          lock={{ product_name }}/docker/requirements.lock
+          if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
+          splent feature:pip-install
+
+      - name: Run the features' tests
+        run: splent feature:test
+{%- endif %}

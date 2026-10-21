@@ -46,6 +46,18 @@ def render_template(template_name: str, ctx: dict) -> str:
 #: upgrade_schedule under [tool.splent.ci]. Mondays at 06:00 UTC.
 DEFAULT_UPGRADE_SCHEDULE = "0 6 * * 1"
 
+#: The Ruff the product's CI lints with: the one the CLI itself pins (dev
+#: extra in its pyproject.toml), so a product formatted with `splent lint
+#: --fix` passes there.
+CI_RUFF_VERSION = "0.11.8"
+
+
+def ci_tests_enabled(data: dict) -> bool:
+    """Whether the product's CI runs its features' tests: ``tests`` under
+    ``[tool.splent.ci]``, on unless it is false."""
+    ci = data.get("tool", {}).get("splent", {}).get("ci", {})
+    return not (isinstance(ci, dict) and ci.get("tests") is False)
+
 
 def _forge_host() -> str:
     from splent_cli.utils import forge
@@ -59,6 +71,7 @@ def product_ctx(product_name: str) -> dict:
     # Read spl and the CI settings from product's pyproject if available
     spl_name = ""
     upgrade_schedule = DEFAULT_UPGRADE_SCHEDULE
+    ci_tests = True
     try:
         import tomllib
 
@@ -76,6 +89,7 @@ def product_ctx(product_name: str) -> dict:
         ci = data.get("tool", {}).get("splent", {}).get("ci", {})
         if isinstance(ci, dict) and str(ci.get("upgrade_schedule") or "").strip():
             upgrade_schedule = str(ci["upgrade_schedule"]).strip()
+        ci_tests = ci_tests_enabled(data)
     except Exception:
         pass
 
@@ -92,6 +106,8 @@ def product_ctx(product_name: str) -> dict:
         "spl_name": spl_name,
         "forge_host": _forge_host(),
         "upgrade_schedule": upgrade_schedule,
+        "ci_tests": ci_tests,
+        "ruff_version": CI_RUFF_VERSION,
         # Production persistence context, mirroring product:create. The prod
         # compose template is not drift-synced, but keeping both contexts in
         # step means any template renders the same from either path.

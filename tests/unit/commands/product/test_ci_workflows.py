@@ -186,3 +186,128 @@ class TestDeployArtifactsDrift:
             assert path in runs[check]
         assert "exit 1" in runs[check]
         assert job["steps"][check]["working-directory"] == "test_app"
+
+
+class TestLintAndTests:
+    """SD-07: the product's CI ran neither a linter nor a single test."""
+
+    def _jobs(self, product_workspace, ci=""):
+        if ci:
+            pyproject = product_workspace / "test_app" / "pyproject.toml"
+            pyproject.write_text(pyproject.read_text() + f"\n[tool.splent.ci]\n{ci}\n")
+        return _workflow(VALIDATE)["jobs"]
+
+    def test_validate_is_untouched_and_comes_first(self, product_workspace):
+        jobs = self._jobs(product_workspace)
+        assert list(jobs) == ["validate", "lint", "test"]
+        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:4] == [
+            'pip install --quiet --upgrade "splent_cli[uvl]" splent_framework',
+            "splent product:resolve --prod --strict",
+            "splent product:validate",
+            "splent product:build --no-image",
+        ]
+
+    def test_lint_runs_the_ruff_the_cli_pins_on_the_products_code(
+        self, product_workspace
+    ):
+        import tomllib
+        from pathlib import Path
+
+        from splent_cli.utils.template_drift import CI_RUFF_VERSION
+
+        lint = self._jobs(product_workspace)["lint"]
+        runs = [s.get("run", "") for s in lint["steps"]]
+        assert any(f'"ruff=={CI_RUFF_VERSION}"' in r for r in runs)
+        assert "splent lint --target app" in runs
+        cli_pyproject = Path(__file__).resolve().parents[4] / "pyproject.toml"
+        with open(cli_pyproject, "rb") as f:
+            dev = tomllib.load(f)["project"]["optional-dependencies"]["dev"]
+        assert f"ruff=={CI_RUFF_VERSION}" in dev
+
+    def test_the_tests_run_after_validate_where_the_web_container_would(
+        self, product_workspace
+    ):
+        test = self._jobs(product_workspace)["test"]
+        assert test["needs"] == "validate"
+        env = test["env"]
+        assert env["SPLENT_CONTAINER"] == "product"
+        assert env["SPLENT_ENV"] == "dev"
+        assert env["MARIADB_HOSTNAME"] == "db"
+        assert "test" in env["MARIADB_TEST_DATABASE"]
+        assert env["MARIADB_TEST_DATABASE"] != env["MARIADB_DATABASE"]
+        db = test["services"]["db"]
+        assert db["env"]["MARIADB_DATABASE"] == env["MARIADB_TEST_DATABASE"]
+        assert db["env"]["MARIADB_USER"] == env["MARIADB_USER"]
+        assert db["env"]["MARIADB_PASSWORD"] == env["MARIADB_PASSWORD"]
+        commands = [
+            line.strip()
+            for step in test["steps"]
+            for line in step.get("run", "").splitlines()
+            if line.strip().startswith("splent ")
+        ]
+        assert commands == [
+            "splent product:resolve --dev --strict",
+            "splent feature:pip-install",
+            "splent feature:test",
+        ]
+
+    def test_the_install_follows_the_runtime_pins(self, product_workspace, tmp_path):
+        """The script the job runs, run here against a product's pyproject."""
+        import subprocess
+        import sys
+
+        test = self._jobs(product_workspace)["test"]
+        install = next(
+            s["run"] for s in test["steps"] if "runtime.txt" in s.get("run", "")
+        )
+        script = install.split("<<'PY' > runtime.txt\n", 1)[1].split("\nPY\n", 1)[0]
+        job_dir = tmp_path / "job"
+        product = job_dir / "test_app"
+        product.mkdir(parents=True)
+        (product / "pyproject.toml").write_text(
+            "[tool.splent.runtime]\n"
+            'splent_framework = "1.18.2"\n'
+            'splent_cli = "1.34.1"\n'
+            'gunicorn = ">=23,<24"\n'
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=job_dir,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        assert out == [
+            "splent_framework[dev]==1.18.2",
+            "splent_cli==1.34.1",
+            "gunicorn>=23,<24",
+        ]
+
+    def test_tests_false_leaves_the_job_out(self, product_workspace):
+        jobs = self._jobs(product_workspace, ci="tests = false")
+        assert list(jobs) == ["validate", "lint"]
+
+
+def test_every_splent_command_the_workflows_run_exists(product_workspace):
+    """A renamed command or option would fail every product's CI."""
+    import shlex
+
+    import click
+
+    from splent_cli.cli import cli
+
+    ctx = click.Context(cli)
+    for template in (VALIDATE, UPGRADE):
+        for job in _workflow(template)["jobs"].values():
+            for step in job["steps"]:
+                for line in step.get("run", "").splitlines():
+                    line = line.strip()
+                    if not line.startswith("splent "):
+                        continue
+                    words = shlex.split(line.split("|")[0].split("2>&1")[0])
+                    command = cli.get_command(ctx, words[1])
+                    assert command is not None, line
+                    options = {o for p in command.params for o in p.opts}
+                    for word in words[2:]:
+                        if word.startswith("-"):
+                            assert word in options, line

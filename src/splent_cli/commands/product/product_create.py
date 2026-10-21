@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context, spl_store
 from splent_cli.utils.template_drift import (
+    CI_RUFF_VERSION,
     DEFAULT_UPGRADE_SCHEDULE,
     is_reserved_repo_name,
     not_a_product_reason,
@@ -251,6 +252,8 @@ def make_product(name, spl_name, spl_doi, features_file, force):
         # renders, so a new product does not start out drifted.
         "forge_host": _template_forge_host(),
         "upgrade_schedule": DEFAULT_UPGRADE_SCHEDULE,
+        "ci_tests": True,
+        "ruff_version": CI_RUFF_VERSION,
         # Production persistence. These switch on the named-volume mounts in
         # the prod compose template so uploads survive redeploys. Products
         # scaffolded before these variables existed render without them and
