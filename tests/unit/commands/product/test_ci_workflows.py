@@ -729,6 +729,26 @@ class TestAFeatureNotFetchedYet:
         )
         assert "run splent product:resolve to compare" in line
 
+    def test_drift_says_it_was_not_compared_instead_of_all_clear(
+        self, product_workspace, runner
+    ):
+        product = product_workspace / "test_app"
+        _pin(product)
+        written = runner.invoke(product_sync_template, ["--yes"])
+        assert written.exit_code == 0, written.output
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_drift, [])
+
+        out = " ".join(result.output.split())
+        assert "All SPLENT-owned files are up to date" not in out
+        assert "The other SPLENT-owned files are up to date." in out
+        assert (
+            "splent-validate.yml was not compared, because splent_feature_ghost "
+            "is not in the workspace. Run splent product:resolve, then splent "
+            "product:drift test_app again." in out
+        )
+
 
 class TestAnEditableFeatureNotClonedYet:
     """product:resolve fetches a pinned feature, but an editable one it

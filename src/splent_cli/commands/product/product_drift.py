@@ -43,6 +43,14 @@ def _fetch(ctx: dict) -> str:
     )
 
 
+def _not_compared(product_path: Path, ctx: dict) -> bool:
+    """splent-validate.yml is there, but its test job depends on features
+    that are not here to read."""
+    return (
+        bool(ctx.get("ci_unresolved")) and (product_path / VALIDATE_WORKFLOW).exists()
+    )
+
+
 def _check_group(
     product_path: Path,
     group_name: str,
@@ -61,8 +69,7 @@ def _check_group(
             # A file a newer CLI added; product:sync-template creates it.
             rows.append((rel_path, "missing"))
             continue
-        if rel_path == VALIDATE_WORKFLOW and ctx.get("ci_unresolved"):
-            # Its test job depends on features that are not here to read.
+        if rel_path == VALIDATE_WORKFLOW and _not_compared(product_path, ctx):
             rows.append((rel_path, "unresolved"))
             continue
         expected = render_template(tpl_name, ctx)
@@ -154,13 +161,29 @@ def product_drift(product_name, verbose):
             any_drift = True
 
     click.echo()
+    # A file that was not compared is not up to date either, so the report
+    # says so instead of all clear.
+    not_compared = _not_compared(product_path, ctx)
     if any_drift:
         click.secho(
             "  Run 'splent product:sync-template' to apply changes.",
             fg="yellow",
         )
+    elif not_compared:
+        click.secho("  The other SPLENT-owned files are up to date.", fg="green")
     else:
         click.secho("  ✅ All SPLENT-owned files are up to date.", fg="green")
+    if not_compared:
+        from splent_cli.utils.ci_services import unresolved_label
+
+        absent = ctx["ci_unresolved"]
+        click.secho(
+            f"  {Path(VALIDATE_WORKFLOW).name} was not compared, because "
+            f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
+            f"not in the workspace. Run {_fetch(ctx)}, then splent "
+            f"product:drift {product_name} again.",
+            fg="yellow",
+        )
     click.echo()
 
 
