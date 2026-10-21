@@ -32,8 +32,8 @@ def _record_cli_version(product_path: Path) -> None:
         write_toml(pyproject, data)
 
 
-def _waiting_message(ctx: dict, product_name: str, only_ci: bool) -> str:
-    """Why the ci group cannot be written, and what to run first."""
+def _waiting_message(ctx: dict, product_name: str, *, again: bool) -> str:
+    """Why the ci group was left as it is, and what to run first."""
     from splent_cli.utils.ci_services import (
         fetch_commands,
         joined,
@@ -52,9 +52,10 @@ def _waiting_message(ctx: dict, product_name: str, only_ci: bool) -> str:
     return (
         f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
         "not in the workspace, so the servers splent-validate.yml has to run "
-        f"for their tests are not known.{note} Run "
-        f"{joined(fetch_commands(absent, editable))}, then splent "
-        f"product:sync-template {product_name}{' --ci' if only_ci else ''} again."
+        "for their tests are not known, and .forgejo/workflows/ was left as "
+        f"it is.{note} Run {joined(fetch_commands(absent, editable))}, then "
+        f"splent product:sync-template {product_name} --ci"
+        f"{' again' if again else ''}."
     )
 
 
@@ -140,8 +141,13 @@ def product_sync_template(
     # The test job runs the servers of the features' compose files. With a
     # feature not fetched yet they cannot be read, and writing the workflow
     # anyway left its tests out for good, with a yellow line nobody acted on.
+    # The ci group waits, and the others are synced all the same.
+    waiting = None
     if "ci" in groups_to_run and ctx.get("ci_unresolved"):
-        raise click.ClickException(_waiting_message(ctx, product_name, only_ci))
+        del groups_to_run["ci"]
+        waiting = _waiting_message(ctx, product_name, again=only_ci)
+        if not groups_to_run:
+            raise click.ClickException(waiting)
 
     # Why the workflow has no test job, or runs it without a server a
     # feature needs. Said on every run, also when the file is up to date.
@@ -169,12 +175,20 @@ def product_sync_template(
                 changes[rel_path] = (abs_path, expected, n)
 
     if not changes:
-        if not filter_active and not dry_run:
+        if not filter_active and not dry_run and waiting is None:
             _record_cli_version(product_path)
         click.echo()
-        click.secho("  ✅ All SPLENT-owned files are already up to date.", fg="green")
+        if waiting is None:
+            click.secho(
+                "  ✅ All SPLENT-owned files are already up to date.", fg="green"
+            )
+            click.echo()
+            return
+        click.secho(
+            "  The other SPLENT-owned files are already up to date.", fg="green"
+        )
         click.echo()
-        return
+        raise click.ClickException(waiting)
 
     click.echo()
     click.echo(click.style(f"  Files to update ({len(changes)}):\n", fg="cyan"))
@@ -186,6 +200,8 @@ def product_sync_template(
     if dry_run:
         click.secho("  (dry-run — no files written)", fg="bright_black")
         click.echo()
+        if waiting is not None:
+            raise click.ClickException(waiting)
         return
 
     if not yes and not click.confirm("  Proceed with update?"):
@@ -197,12 +213,14 @@ def product_sync_template(
         # Atomic: an interrupted run never leaves a half-written script.
         atomic_write(abs_path, expected)
         click.secho(f"  ✔  {rel_path}", fg="green")
-    if not filter_active:
+    if not filter_active and waiting is None:
         _record_cli_version(product_path)
 
     click.echo()
     click.secho("  Done.", fg="cyan")
     click.echo()
+    if waiting is not None:
+        raise click.ClickException(waiting)
 
 
 cli_command = product_sync_template

@@ -749,6 +749,58 @@ class TestAFeatureNotFetchedYet:
             "product:drift test_app again." in out
         )
 
+    def test_sync_template_without_flags_syncs_the_rest(
+        self, product_workspace, runner
+    ):
+        """Only the ci group waits for the features, and the exit code says
+        it did."""
+        product = product_workspace / "test_app"
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_sync_template, ["--yes"])
+
+        assert result.exit_code == 1, result.output
+        assert (product / "scripts" / "00_install_features.sh").is_file()
+        assert (product / "entrypoints" / "entrypoint.dev.sh").is_file()
+        assert not (product / VALIDATE_FILE).exists()
+        assert not (product / ".forgejo" / "workflows" / "splent-upgrade.yml").exists()
+        # The product does not match this CLI's templates yet.
+        assert "cli_version" not in (product / "pyproject.toml").read_text()
+        message = " ".join(result.stderr.split())
+        assert (
+            "splent_feature_ghost is not in the workspace, so the servers "
+            "splent-validate.yml has to run for their tests are not known, and "
+            ".forgejo/workflows/ was left as it is. Run splent product:resolve, "
+            "then splent product:sync-template test_app --ci." in message
+        )
+
+    def test_sync_template_without_flags_with_nothing_else_to_do(
+        self, product_workspace, runner
+    ):
+        product = product_workspace / "test_app"
+        _pin(product)
+        assert runner.invoke(product_sync_template, ["--yes"]).exit_code == 0
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_sync_template, ["--yes"])
+
+        assert result.exit_code == 1
+        assert "All SPLENT-owned files are already up to date" not in result.output
+        assert "The other SPLENT-owned files are already up to date." in (result.output)
+        assert "splent_feature_ghost is not in the workspace" in result.stderr
+
+    def test_a_dry_run_lists_the_rest_and_says_so_too(self, product_workspace, runner):
+        product = product_workspace / "test_app"
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_sync_template, ["--dry-run"])
+
+        assert result.exit_code == 1
+        assert "scripts/00_install_features.sh  (new file)" in result.output
+        assert "splent-validate.yml  (new file)" not in result.output
+        assert not (product / "scripts").exists()
+        assert "splent_feature_ghost is not in the workspace" in result.stderr
+
 
 class TestAnEditableFeatureNotClonedYet:
     """product:resolve fetches a pinned feature, but an editable one it
