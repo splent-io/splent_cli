@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 from pathlib import Path
 import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -62,6 +63,110 @@ def write_license_files(feature_dir: str) -> None:
         shutil.copyfile(
             os.path.join(templates, source), os.path.join(feature_dir, filename)
         )
+
+
+def _git(path: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args], cwd=path, capture_output=True, text=True, check=False
+    )
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1] if lines else "no output"
+
+
+def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
+    """Make the new feature a git repository with the scaffold committed.
+
+    A release commits the version bump, tags it and pushes both, so a
+    feature has to be a repository of its own before its first release, and
+    nothing made it one. Returns ``(state, detail)``:
+
+    - ``committed``: on main, the scaffold its first commit (detail: sha)
+    - ``staged``: on main, the scaffold staged but not committed, because
+      git has no identity or the commit failed (detail: why)
+    - ``inside``: the directory already belongs to a repository (detail:
+      its top level), which is left alone
+    - ``no-git``: git is not installed
+    - ``failed``: git init itself failed (detail: why)
+
+    The commit uses the identity git is configured with (user.name and
+    user.email). None is ever made up.
+    """
+    if shutil.which("git") is None:
+        return "no-git", ""
+
+    top = _git(feature_dir, "rev-parse", "--show-toplevel")
+    if top.returncode == 0 and top.stdout.strip():
+        return "inside", top.stdout.strip()
+
+    init = _git(feature_dir, "init", "-q", "-b", "main")
+    if init.returncode != 0:
+        # git older than 2.28 has no -b
+        init = _git(feature_dir, "init", "-q")
+        if init.returncode == 0:
+            _git(feature_dir, "symbolic-ref", "HEAD", "refs/heads/main")
+    if init.returncode != 0:
+        return "failed", _last_line(init.stderr or init.stdout)
+
+    added = _git(feature_dir, "add", "-A")
+    if added.returncode != 0:
+        return "staged", _last_line(added.stderr or added.stdout)
+
+    # user.useConfigOnly stops git from guessing an identity out of the user
+    # and host names: only the configured one (or GIT_AUTHOR_*/GIT_COMMITTER_*
+    # in the environment) is used.
+    only_configured = ("-c", "user.useConfigOnly=true")
+    if any(
+        _git(feature_dir, *only_configured, "var", ident).returncode != 0
+        for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")
+    ):
+        return "staged", "git has no user.name and user.email to commit with"
+
+    commit = _git(
+        feature_dir,
+        *only_configured,
+        "commit",
+        "-q",
+        "-m",
+        f"feat: scaffold {feature_name} with splent feature:create",
+    )
+    if commit.returncode != 0:
+        return "staged", _last_line(commit.stderr or commit.stdout)
+    sha = _git(feature_dir, "rev-parse", "--short", "HEAD").stdout.strip()
+    return "committed", sha
+
+
+def _report_git(state: str, detail: str, feature_dir: str) -> None:
+    if state == "committed":
+        click.echo(
+            click.style("     git  ", fg="cyan")
+            + f"a repository on main, the scaffold its first commit ({detail})"
+        )
+    elif state == "staged":
+        click.echo(
+            click.style("     git  ", fg="cyan")
+            + "a repository on main, with the scaffold staged and not committed"
+        )
+        click.secho(f"          {detail}.", fg="yellow")
+        click.secho(
+            "          Commit it yourself once git can, for example with\n"
+            f"            git -C {feature_dir} commit -m 'feat: scaffold'",
+            dim=True,
+        )
+    elif state == "inside":
+        click.echo(
+            click.style("     git  ", fg="cyan")
+            + f"inside the repository at {detail}, so it has no repository of its own"
+        )
+    elif state == "no-git":
+        click.secho(
+            "     git  is not installed, so the feature is not a repository yet",
+            fg="yellow",
+        )
+    elif state == "failed":
+        click.secho(f"     git  init failed ({detail})", fg="yellow")
 
 
 def _build_file_map(feature_type, short_name, docker=False):
@@ -183,7 +288,13 @@ def _build_file_map(feature_type, short_name, docker=False):
     default=False,
     help="Also scaffold docker/ for a feature that runs a server of its own.",
 )
-def make_feature(full_name, feature_type, docker):
+@click.option(
+    "--no-git",
+    is_flag=True,
+    default=False,
+    help="Do not make the feature a git repository.",
+)
+def make_feature(full_name, feature_type, docker, no_git):
     """
     Creates a new feature in the workspace.
     The name must follow the pattern <namespace>/<feature_name>.
@@ -200,6 +311,11 @@ def make_feature(full_name, feature_type, docker):
     .env.example that gives it its defaults. Every product that installs the
     feature gets its own instance of that stack. Independent of the type: a
     feature of any archetype may need a server.
+
+    \b
+    The feature becomes a git repository on main, with the scaffold as its
+    first commit made with your git identity, unless it is created inside a
+    repository already or --no-git is given.
 
     \b
     Examples:
@@ -306,6 +422,9 @@ def make_feature(full_name, feature_type, docker):
     os.makedirs(src_root, exist_ok=True)
     open(os.path.join(src_root, "__init__.py"), "a").close()
 
+    # --- A repository of its own, before the ownership pass so .git gets it
+    git_state = None if no_git else init_git_repository(feature_dir, feature_name)
+
     # --- Permissions (UID:GID 1000:1000) ---
     uid, gid = 1000, 1000
     chown_failed = False
@@ -332,6 +451,8 @@ def make_feature(full_name, feature_type, docker):
         + click.style(f"({feature_type})", fg="cyan")
     )
     click.echo(click.style(f"     {feature_dir}", fg="bright_black"))
+    if git_state:
+        _report_git(*git_state, feature_dir)
     click.echo()
 
     if docker:
