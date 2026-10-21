@@ -10,6 +10,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.proc import run, require_docker
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.feature_requirements import requirement_names
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 def _get_required_features(feature_pyproject: str) -> list[str]:
@@ -206,6 +207,9 @@ def _get_available_versions(namespace: str, repo: str, limit: int = 10) -> list[
     default=None,
     help="Version to pin (e.g. v1.2.3). Only for pinned mode.",
 )
+# feature:add and feature:attach run in processes of their own, with their
+# output captured: they write the forge workflows, and this one says so.
+@keeps_ci_workflows
 def feature_install(feature_identifier, env_scope, mode, version):
     """
     Install a feature into the active product in one step.

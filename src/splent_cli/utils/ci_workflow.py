@@ -19,17 +19,35 @@ Nothing is written then, and one line says what brings it in
 (product:resolve, or feature:install --editable for an editable feature),
 which writes the workflow once the features are there.
 
+A command another one runs keeps the workflows in step itself, and every
+line is said once. In the same process (product:derive runs
+product:resolve) the files written or warned about are remembered for the
+run of the outermost command, so the outer one does not say it again. In
+another process (feature:install runs feature:add and feature:attach with
+their output captured) the inner command writes without a word, and the
+outer one, which finds the file written under it, says so.
+
 Nothing here ever fails the command it follows.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
+
+#: The pid of the process whose outermost wrapped command says what
+#: happened to the workflows, for the commands it runs in other processes.
+REPORTER_ENV = "SPLENT_CI_WORKFLOWS_REPORTER"
+
+#: (file, rendering) pairs already written or warned about during the run
+#: of the outermost wrapped command in this process, None outside of one.
+_said: set[tuple[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +63,8 @@ class Expected:
     #: What product:sync-template --ci prints about the test job, such as
     #: why it is left out and how to put it back.
     messages: tuple[str, ...] = ()
+    #: The files as they were on disk when :func:`snapshot` was taken.
+    texts: dict[str, str | None] = field(default_factory=dict)
 
 
 def _workspace() -> Path | None:
@@ -102,16 +122,32 @@ def _present(product_path: Path) -> dict[str, Path]:
     return found
 
 
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _key(path: Path, rendering: str) -> tuple[str, str]:
+    return str(path), hashlib.sha256(rendering.encode("utf-8")).hexdigest()
+
+
 def snapshot(product: str | None = None) -> Expected | None:
     """What the workflows would be before a command changes the features,
-    None when the product has none of them (nothing to keep in step)."""
+    and what they hold, None when the product has none of them (nothing to
+    keep in step)."""
     workspace = _workspace()
     product = product or _product()
     if workspace is None or product is None:
         return None
-    if not _present(workspace / product):
+    present = _present(workspace / product)
+    if not present:
         return None
-    return expected_ci_files(product)
+    return dataclasses.replace(
+        expected_ci_files(product),
+        texts={rel: _read(path) for rel, path in present.items()},
+    )
 
 
 def _waiting_line(after: Expected) -> str:
@@ -135,7 +171,9 @@ def _waiting_line(after: Expected) -> str:
     return f"  {VALIDATE_WORKFLOW} is updated once {joined(clauses)}."
 
 
-def keep_in_step(product: str | None = None, before: Expected | None = None) -> None:
+def keep_in_step(
+    product: str | None = None, before: Expected | None = None, *, report: bool = True
+) -> None:
     """Write the ``ci`` group again where it is SPLENT's own, untouched file.
 
     ``before`` is :func:`snapshot` from before the command. Only a file
@@ -144,6 +182,11 @@ def keep_in_step(product: str | None = None, before: Expected | None = None) -> 
     feature without servers) writes nothing, even when the templates of a
     newer CLI would render the file differently. That is
     product:sync-template's job.
+
+    A file that already holds the new rendering, and did not when
+    ``before`` was taken, was written by a command this one ran in another
+    process, and is reported as written. With ``report`` False the files
+    are written without a word, for the command that ran this one.
     """
     from splent_cli.utils.io_utils import atomic_write
     from splent_cli.utils.template_drift import VALIDATE_WORKFLOW, generated_untouched
@@ -158,34 +201,50 @@ def keep_in_step(product: str | None = None, before: Expected | None = None) -> 
         return
 
     after = expected_ci_files(product)
+    said = _said if _said is not None else set()
     # The files whose rendering the command changed, the only ones it may
-    # write or warn about.
-    moved = {rel for rel in present if before.files.get(rel) != after.files.get(rel)}
+    # write or warn about, less what was already said about them.
+    moved = [
+        rel
+        for rel in sorted(present)
+        if before.files.get(rel) != after.files.get(rel)
+        and after.files.get(rel) is not None
+        and _key(present[rel], after.files[rel]) not in said
+    ]
 
-    untouched: dict[str, str] = {}
+    to_write: dict[str, str] = {}
+    written_under: list[str] = []
     kept: list[tuple[str, bool | None]] = []
-    for rel in sorted(moved):
-        try:
-            text = present[rel].read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+    for rel in moved:
+        text = _read(present[rel])
+        if text is None:
+            continue
+        expected = after.files[rel]
+        if text == expected:
+            if before.texts.get(rel, text) != text:
+                written_under.append(rel)
             continue
         state = generated_untouched(text)
         if state:
-            untouched[rel] = text
-        elif text != after.files.get(rel):
+            to_write[rel] = expected
+        else:
             kept.append((rel, state))
 
     if after.unresolved:
-        if VALIDATE_WORKFLOW in untouched:
-            click.secho(_waiting_line(after), fg="yellow")
+        if VALIDATE_WORKFLOW in to_write or VALIDATE_WORKFLOW in written_under:
+            said.add(_key(present[VALIDATE_WORKFLOW], after.files[VALIDATE_WORKFLOW]))
+            if report:
+                click.secho(_waiting_line(after), fg="yellow")
         return
 
-    written = []
-    for rel, text in untouched.items():
-        expected = after.files.get(rel)
-        if expected is not None and text != expected:
-            atomic_write(present[rel], expected)
-            written.append(rel)
+    for rel, expected in to_write.items():
+        atomic_write(present[rel], expected)
+    written = [rel for rel in moved if rel in to_write or rel in written_under]
+    for rel in written + [rel for rel, _ in kept]:
+        said.add(_key(present[rel], after.files[rel]))
+    if not report:
+        return
+
     if written:
         click.secho(
             f"  Updated {' and '.join(written)} for the product's features.",
@@ -218,37 +277,60 @@ def keeps_ci_workflows(fn):
     once it succeeds, :func:`keep_in_step` brings the workflows along.
 
     It goes directly above the function, under the click decorators. A
-    command another one invokes (product:derive runs product:resolve) keeps
-    them in step itself, and the outer one then finds nothing to do.
+    command another one invokes in the same process (product:derive runs
+    product:resolve) keeps them in step itself, and the outer one then
+    finds nothing left to say. One run in another process
+    (feature:install runs feature:add) writes without a word, and the
+    outer one says what it finds written: :data:`REPORTER_ENV` tells the
+    inner one, through the environment it inherits.
     """
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        product = _product()
+        global _said
+        me = str(os.getpid())
+        reporter = os.environ.get(REPORTER_ENV)
+        report = not reporter or reporter == me
+        outermost = _said is None
+        if outermost:
+            _said = set()
+        if not reporter:
+            os.environ[REPORTER_ENV] = me
         try:
-            before = snapshot(product)
-        except Exception:
-            before = None
-        try:
-            result = fn(*args, **kwargs)
-        except SystemExit as exc:
-            if exc.code not in (None, 0):
-                raise
-            _keep_quietly(product, before)
-            raise
-        _keep_quietly(product, before)
-        return result
+            return _run(fn, args, kwargs, report)
+        finally:
+            if not reporter:
+                os.environ.pop(REPORTER_ENV, None)
+            if outermost:
+                _said = None
 
     return wrapper
 
 
-def _keep_quietly(product: str | None, before: Expected | None) -> None:
+def _run(fn, args, kwargs, report: bool):
+    product = _product()
+    try:
+        before = snapshot(product)
+    except Exception:
+        before = None
+    try:
+        result = fn(*args, **kwargs)
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            raise
+        _keep_quietly(product, before, report)
+        raise
+    _keep_quietly(product, before, report)
+    return result
+
+
+def _keep_quietly(product: str | None, before: Expected | None, report: bool) -> None:
     if product is None or product != _product():
         # The command changed the active product: the snapshot is of
         # another one.
         before = None
     try:
-        keep_in_step(_product(), before)
+        keep_in_step(_product(), before, report=report)
     except Exception as exc:  # never the reason a command fails
         if os.getenv("SPLENT_DEBUG"):
             click.secho(

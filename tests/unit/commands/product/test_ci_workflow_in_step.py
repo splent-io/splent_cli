@@ -431,13 +431,129 @@ class TestAServerTheCICannotRun:
         assert all(line in sync.output for line in messages)
 
 
+# ── One command that runs another ────────────────────────────────────
+
+
+class TestSaidOnce:
+    def test_derive_warns_about_an_edited_workflow_once(
+        self, product_workspace, runner
+    ):
+        """product:resolve warned inside product:derive, and derive warned
+        again about the same file."""
+        from splent_cli.utils.ci_workflow import keeps_ci_workflows
+
+        ws = product_workspace
+        product = ws / "test_app"
+        _pyproject(product)
+        _write_workflows("test_app", runner)
+        path = product / VALIDATE
+        edited = path.read_text() + "# ours\n"
+        path.write_text(edited)
+        _pyproject(product, ["splent-io/splent_feature_redis@v1.0.0"])
+
+        @click.command("product:derive")
+        @click.pass_context
+        @keeps_ci_workflows
+        def derive(ctx):
+            ctx.invoke(product_sync, force=False, mode="dev", strict=True)
+
+        with patch(
+            "splent_cli.commands.product.product_resolve.feature_clone",
+            _cloning_redis(ws),
+        ):
+            result = runner.invoke(derive, [])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert path.read_text() == edited
+        assert result.output.count("was edited by hand") == 1
+
+
+def _child_process(seen):
+    """feature:install's run(), with feature:add in a process of its own
+    as `splent feature:add` is, its output captured."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import splent_cli
+
+    src = str(Path(splent_cli.__file__).resolve().parents[1])
+    bootstrap = (
+        "import sys\n"
+        "from unittest.mock import patch\n"
+        "from splent_cli.commands.feature.feature_add import feature_add\n"
+        "with patch('splent_cli.commands.feature.feature_add.hot_reinstall'):\n"
+        "    feature_add.main(sys.argv[1:], prog_name='splent feature:add')\n"
+    )
+
+    def run(cmd, check=False, capture=False, cwd=None, **kwargs):
+        if list(cmd[:2]) != ["splent", "feature:add"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        child = subprocess.run(
+            [sys.executable, "-c", bootstrap, *cmd[2:]],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": src},
+        )
+        seen.append(child)
+        return child
+
+    return run
+
+
+class TestFeatureInstall:
+    def test_it_says_what_feature_add_wrote_in_its_own_process(
+        self, product_workspace, runner
+    ):
+        """feature:install runs feature:add with its output captured, so
+        the Updated line was lost."""
+        from splent_cli.commands.feature.feature_install import feature_install
+
+        ws = product_workspace
+        product = ws / "test_app"
+        _pyproject(product)
+        _write_workflows("test_app", runner)
+        _redis_feature(ws)
+        children = []
+
+        with (
+            patch(
+                "splent_cli.commands.feature.feature_install.run",
+                _child_process(children),
+            ),
+            patch("splent_cli.commands.feature.feature_install.require_docker"),
+            patch("splent_cli.services.compose.ensure_network"),
+        ):
+            result = runner.invoke(
+                feature_install, ["splent-io/splent_feature_redis", "--editable"]
+            )
+
+        assert result.exit_code == 0, result.output + result.stderr
+        [child] = children
+        assert child.returncode == 0, child.stdout + child.stderr
+        # feature:add wrote the workflow in its process, and left the line
+        # to feature:install.
+        assert list(_test_job(product)["services"]) == ["db", "splent_feature_redis"]
+        assert "Updated" not in child.stdout
+        assert (
+            result.output.count(
+                "Updated .forgejo/workflows/splent-validate.yml for the product's "
+                "features."
+            )
+            == 1
+        )
+
+
 # ── An editable feature that is not at the workspace root ────────────
 
 
 class TestAnEditableFeatureNotClonedYet:
-    def test_it_says_what_clones_it(self, product_workspace, runner):
+    def test_it_says_what_clones_it_and_that_command_writes_it(
+        self, product_workspace, runner
+    ):
         """product:resolve only links an editable feature, so waiting for
         one meant waiting for ever."""
+        from splent_cli.commands.feature.feature_install import feature_install
         from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
         ws = product_workspace
@@ -461,3 +577,34 @@ class TestAnEditableFeatureNotClonedYet:
             "splent_feature_redis at the workspace root." in result.output
         )
         assert "product:resolve" not in result.output
+
+        def clone(namespace, name, dest, ref=None):
+            from splent_cli.utils.git_url import CLONE_SUCCESS
+
+            _redis_feature(ws, name)
+            return CLONE_SUCCESS, "ssh", ""
+
+        with (
+            patch(
+                "splent_cli.commands.feature.feature_install.registry."
+                "latest_semver_tag",
+                return_value="v1.0.0",
+            ),
+            patch("splent_cli.utils.git_url.clone", clone),
+            patch(
+                "splent_cli.commands.feature.feature_unlock.ensure_git_main",
+            ),
+            patch(
+                "splent_cli.commands.feature.feature_install.run",
+                _child_process([]),
+            ),
+            patch("splent_cli.commands.feature.feature_install.require_docker"),
+            patch("splent_cli.services.compose.ensure_network"),
+        ):
+            result = runner.invoke(
+                feature_install, ["splent-io/splent_feature_redis", "--editable"]
+            )
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert list(_test_job(product)["services"]) == ["db", "splent_feature_redis"]
+        assert "Updated .forgejo/workflows/splent-validate.yml" in result.output
