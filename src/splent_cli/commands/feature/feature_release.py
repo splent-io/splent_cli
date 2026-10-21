@@ -975,12 +975,31 @@ def _default_service_map() -> dict[str, str]:
         return {}
 
 
+#: The signal and slot maps already built in this process, by builder and
+#: workspace. Each one reads the sources and templates of every feature in
+#: reach, and a command that infers many contracts (check:contracts, the
+#: marketplace index) would build it once per feature.
+_MAPS: dict[tuple[object, str], dict[str, str]] = {}
+
+
 def _default_map(builder) -> dict[str, str]:
-    """``builder`` over the workspace, or nothing when there is none in reach
-    (unit tests), quietly: a scan that cannot map names infers less, it is
-    not an error."""
-    workspace = Path(os.getenv("WORKING_DIR", "/workspace"))
-    return builder(str(workspace)) if workspace.is_dir() else {}
+    """``builder`` over the workspace, built once per process and workspace,
+    or nothing when there is no workspace in reach (unit tests): a scan that
+    cannot map names infers less, it is not an error."""
+    try:
+        workspace = str(context.workspace())
+    except SystemExit:
+        return {}
+    key = (builder, workspace)
+    if key not in _MAPS:
+        _MAPS[key] = builder(workspace)
+    return _MAPS[key]
+
+
+def clear_default_maps() -> None:
+    """Forget the memoised signal and slot maps, for a process that changes
+    the features in reach after inferring a contract."""
+    _MAPS.clear()
 
 
 def infer_contract(

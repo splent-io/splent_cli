@@ -292,3 +292,19 @@ def no_builtin_spl_pins(monkeypatch):
     from splent_cli.services import spl_store
 
     monkeypatch.setattr(spl_store, "BUILTIN_PINS", {})
+
+
+@pytest.fixture(autouse=True)
+def contract_maps_are_not_shared():
+    """Each test infers contracts against the features its own workspace has.
+
+    infer_contract memoises the signal and slot maps per process and
+    workspace. A test that adds a feature to its workspace after inferring a
+    contract, or a later test reusing the path, must not read the map built
+    before.
+    """
+    from splent_cli.commands.feature.feature_release import clear_default_maps
+
+    clear_default_maps()
+    yield
+    clear_default_maps()

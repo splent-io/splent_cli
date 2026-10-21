@@ -396,6 +396,79 @@ def _slots(*names):
     return "".join(f'{{{{ render_template_hooks("{n}") }}}}' for n in names)
 
 
+class TestTheMapsAreBuiltOncePerWorkspace:
+    """Each map reads the sources and templates of every feature in reach,
+    and was built again for every contract inferred."""
+
+    def _count(self, monkeypatch, fr):
+        built = []
+        for name in ("build_signal_map", "build_slot_map"):
+            real = getattr(fr, name)
+
+            def counting(workspace, real=real, name=name):
+                built.append((name, workspace))
+                return real(workspace)
+
+            monkeypatch.setattr(fr, name, counting)
+        return built
+
+    def test_once_for_many_contracts(self, tmp_path, monkeypatch):
+        from splent_cli.commands.feature import feature_release as fr
+
+        built = self._count(monkeypatch, fr)
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        _feature_dir(tmp_path, "signup", template=_slots("signup.form_fields"))
+        src = _src(tmp_path)
+        (src / "hooks.py").write_text(
+            'register_template_hook("signup.form_fields", widget)\n'
+        )
+
+        for _ in range(3):
+            contract = infer_contract(
+                str(tmp_path / NAME), "splent_io", NAME, service_map={}, table_map={}
+            )
+            assert _requires(contract) == ([], ["signup"])
+
+        assert sorted(built) == [
+            ("build_signal_map", str(tmp_path)),
+            ("build_slot_map", str(tmp_path)),
+        ]
+
+    def test_again_for_another_workspace(self, tmp_path, monkeypatch):
+        from splent_cli.commands.feature import feature_release as fr
+
+        built = self._count(monkeypatch, fr)
+        for ws in (tmp_path / "a", tmp_path / "b"):
+            ws.mkdir()
+            monkeypatch.setenv("WORKING_DIR", str(ws))
+            _src(ws)
+            infer_contract(
+                str(ws / NAME), "splent_io", NAME, service_map={}, table_map={}
+            )
+
+        assert sorted(w for _, w in built) == [
+            str(tmp_path / "a"),
+            str(tmp_path / "a"),
+            str(tmp_path / "b"),
+            str(tmp_path / "b"),
+        ]
+
+    def test_the_workspace_is_the_one_the_context_gives(self, tmp_path, monkeypatch):
+        from splent_cli.commands.feature import feature_release as fr
+        from splent_cli.services import context
+
+        built = self._count(monkeypatch, fr)
+        monkeypatch.setattr(context, "workspace", lambda: tmp_path)
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path / "elsewhere"))
+        _src(tmp_path)
+
+        infer_contract(
+            str(tmp_path / NAME), "splent_io", NAME, service_map={}, table_map={}
+        )
+
+        assert {w for _, w in built} == {str(tmp_path)}
+
+
 class TestMaps:
     def test_signals_map_to_the_feature_that_defines_them(self, tmp_path):
         _feature_dir(
