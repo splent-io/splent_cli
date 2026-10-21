@@ -235,6 +235,19 @@ class TestTheProductsVersionIsChecked:
 
         assert _floor_findings(ws) == []
 
+    def test_a_pin_that_is_not_a_version_is_a_warning(self, ws):
+        _snapshot(ws, PROFILE, "v1.0.0", {"features": ["auth>=1.20.0"]})
+        _snapshot(ws, AUTH, "main")
+        _declare(ws, [f"splent-io/{PROFILE}@v1.0.0", f"splent-io/{AUTH}@main"])
+
+        findings = _floor_findings(ws)
+
+        assert [f["severity"] for f in findings] == ["warning"]
+        assert findings[0]["message"] == (
+            "profile requires auth>=1.20.0, and the product pins auth at main, "
+            "which is not a version that can be compared."
+        )
+
     def test_an_optional_dependency_is_checked_when_present(self, ws):
         _snapshot(ws, PROFILE, "v1.0.0", {"features_optional": ["auth>=2"]})
         _snapshot(ws, AUTH, "v1.20.1")
