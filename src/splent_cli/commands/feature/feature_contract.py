@@ -20,7 +20,11 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
-from splent_cli.commands.feature.feature_release import infer_contract, write_contract
+from splent_cli.commands.feature.feature_release import (
+    infer_contract,
+    merge_preserved,
+    write_contract,
+)
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
@@ -99,6 +103,15 @@ def _in_cache(path: Path, workspace: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _written_contract(pyproject_path: Path) -> dict:
+    """The ``[tool.splent.contract]`` table as written, or empty."""
+    if not pyproject_path.exists():
+        return {}
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    raw = data.get("tool", {}).get("splent", {}).get("contract", {})
+    return raw if isinstance(raw, dict) else {}
 
 
 def _read_current_contract(pyproject_path: Path) -> dict:
@@ -333,33 +346,26 @@ def feature_contract(feature_ref, write):
     click.echo("  🔍 Scanning source code…")
     inferred = infer_contract(str(cache_path), ns, name)
 
-    # Deps declared in requires.features_manual are preserved by
-    # write_contract; merge them here too so the dry-run diff shows exactly
-    # what --write would produce (including real drops of stale inferred deps).
+    # What --write keeps from the written contract (features_manual,
+    # routes_manual, features_optional) is merged here the same way, so the
+    # dry-run diff shows exactly what --write would produce, including real
+    # drops of stale inferred deps.
     current = _read_current_contract(pyproject_path)
-    manual = sorted(set(current.get("requires_features_manual", [])))
-    if manual:
-        inferred["requires_features"] = sorted(
-            set(inferred["requires_features"]) | set(manual)
-        )
-        click.echo(
-            click.style("  Preserving requires.features_manual: ", fg="bright_black")
-            + ", ".join(manual)
-        )
-
-    # Routes a feature builds at registration time, from configuration, are
-    # invisible to a source scan: the rule is assembled from app.config, so
-    # there is no literal path to find. A feature that serves its pages
-    # under a word the product chooses would otherwise publish a contract
-    # claiming it serves nothing, or only its admin screens, which is worse
-    # than an empty contract because it reads as complete.
-    manual_routes = sorted(set(current.get("routes_manual", [])))
-    if manual_routes:
-        inferred["routes"] = sorted(set(inferred["routes"]) | set(manual_routes))
-        click.echo(
-            click.style("  Preserving provides.routes_manual: ", fg="bright_black")
-            + ", ".join(manual_routes)
-        )
+    scanned_optional = set(inferred.get("requires_features_optional", []))
+    inferred = merge_preserved(inferred, _written_contract(pyproject_path))
+    for label, values in (
+        ("requires.features_manual", inferred["requires_features_manual"]),
+        ("provides.routes_manual", inferred["routes_manual"]),
+        (
+            "requires.features_optional the scan does not find",
+            sorted(set(inferred["requires_features_optional"]) - scanned_optional),
+        ),
+    ):
+        if values:
+            click.echo(
+                click.style(f"  Preserving {label}: ", fg="bright_black")
+                + ", ".join(values)
+            )
 
     # Show inferred contract
     click.echo(click.style("  Inferred contract:", bold=True))

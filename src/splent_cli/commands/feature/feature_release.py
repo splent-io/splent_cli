@@ -546,15 +546,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
             )
             continue
 
-        guarded_ranges: list[tuple[int, int]] = []
-        for node in ast.walk(tree):
-            if isinstance(node, _TRY_NODES) and any(
-                _tolerates_missing_service(h) for h in node.handlers
-            ):
-                for child in node.body:
-                    guarded_ranges.append(
-                        (child.lineno, child.end_lineno or child.lineno)
-                    )
+        guarded_ranges = _guarded_ranges(tree, _TOLERANT_HANDLERS)
 
         # `svc is None` and `svc is not None` compare identities and never
         # resolve the proxy, so the name there is not a use of the service.
@@ -619,16 +611,47 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
 _TOLERANT_HANDLERS = frozenset(
     {"Exception", "BaseException", "LookupError", "KeyError"}
 )
+# What importing the module of a feature that is not installed raises, and
+# the handlers that catch it.
+_IMPORT_TOLERANT_HANDLERS = frozenset(
+    {"Exception", "BaseException", "ImportError", "ModuleNotFoundError"}
+)
 _TRY_NODES = (ast.Try, ast.TryStar)
 
 
 def _tolerates_missing_service(handler) -> bool:
-    """Whether an ``except`` clause catches the error of an absent service.
+    """Whether an ``except`` clause catches the error of an absent service."""
+    return _handler_tolerates(handler, _TOLERANT_HANDLERS)
 
-    A handler that ends by raising (``raise``, ``raise e`` or ``raise
-    Other(...) from e``) lets the absence through, so it tolerates nothing.
+
+def _leaves_without_raising(body) -> bool:
+    """Whether a handler body has a way out other than raising.
+
+    A body that ends by raising (``raise``, ``raise e`` or ``raise
+    Other(...) from e``) lets the error through, unless something before
+    that raise returns, breaks or continues first, as profile does when the
+    module missing is the one it asked for. Nested functions do not count:
+    their return leaves the function, not the handler.
     """
-    if handler.body and isinstance(handler.body[-1], ast.Raise):
+    if not body or not isinstance(body[-1], ast.Raise):
+        return True
+    pending = list(body[:-1])
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Return, ast.Break, ast.Continue)):
+            return True
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _handler_tolerates(handler, caught_names: frozenset) -> bool:
+    """Whether an ``except`` clause catches one of ``caught_names`` and has a
+    way to carry on without raising again."""
+    if not _leaves_without_raising(handler.body):
         return False
     if handler.type is None:
         return True
@@ -643,9 +666,122 @@ def _tolerates_missing_service(handler) -> bool:
             if isinstance(node, ast.Attribute)
             else None
         )
-        if name in _TOLERANT_HANDLERS:
+        if name in caught_names:
             return True
     return False
+
+
+def _guarded_ranges(tree, caught_names: frozenset) -> list[tuple[int, int]]:
+    """Line ranges of every ``try`` body one of whose handlers tolerates
+    ``caught_names``."""
+    ranges: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, _TRY_NODES) and any(
+            _handler_tolerates(h, caught_names) for h in node.handlers
+        ):
+            for child in node.body:
+                ranges.append((child.lineno, child.end_lineno or child.lineno))
+    return ranges
+
+
+def _in_ranges(line: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(a <= line <= b for a, b in ranges)
+
+
+def _parsed_sources(src_dir: Path):
+    """``(path, tree)`` for every source of the feature that parses."""
+    for py_file in _feature_sources(src_dir):
+        try:
+            yield py_file, ast.parse(py_file.read_text())
+        except (SyntaxError, OSError, UnicodeDecodeError):
+            continue
+
+
+def _literal_first_arg(node, constants: dict[str, str] | None = None) -> str | None:
+    """The first argument of a call when it is a string the source spells
+    out: a literal, or a module-level name bound to one."""
+    if not node.args:
+        return None
+    arg = node.args[0]
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return arg.value
+    if constants and isinstance(arg, ast.Name):
+        return constants.get(arg.id)
+    return None
+
+
+def _module_string_constants(tree) -> dict[str, str]:
+    """Module-level names bound to a string (``_FORMS = "a.b.c"``)."""
+    found: dict[str, str] = {}
+    for node in tree.body:
+        target = value = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign):
+            target, value = node.target, node.value
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        ):
+            found[target.id] = value.value
+    return found
+
+
+def _extract_dynamic_imports(
+    src_dir: Path, own_feature_name: str
+) -> tuple[set[str], set[str]]:
+    """Other features imported by name with ``importlib.import_module``,
+    split into ``(hard, soft)`` short names.
+
+    A feature that wants another one only when the product has it imports
+    it by name inside a ``try`` whose handler catches ``ImportError`` (or
+    ``ModuleNotFoundError``, ``Exception``, a bare ``except``) and carries
+    on: that is an optional dependency. The module may be a literal or a
+    module-level constant. The same call outside such a ``try`` fails when
+    the feature is missing, as an import statement does, so it is a hard
+    one.
+    """
+    hard: set[str] = set()
+    soft: set[str] = set()
+    for _, tree in _parsed_sources(src_dir):
+        constants = _module_string_constants(tree)
+        ranges = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _call_name(node) not in (
+                "import_module",
+                "importlib.import_module",
+            ):
+                continue
+            module = _literal_first_arg(node, constants)
+            if not module:
+                continue
+            for short in re.findall(r"splent_feature_(\w+)", module):
+                if f"splent_feature_{short}" == own_feature_name:
+                    continue
+                (soft if _in_ranges(node.lineno, ranges) else hard).add(short)
+    return hard, soft - hard
+
+
+def _extract_calls_named(src_dir: Path, function: str) -> set[str]:
+    """The literal first argument of every call to ``function`` (by its
+    last dotted name) in the feature's sources, decorators included."""
+    found: set[str] = set()
+    for _, tree in _parsed_sources(src_dir):
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and _call_name(node).rsplit(".", 1)[-1] == function
+            ):
+                value = _literal_first_arg(node)
+                if value:
+                    found.add(value)
+    return found
+
+
+# The product's own layout opens the layout.* slots (its base template), so
+# filling one says nothing about another feature.
+_PRODUCT_SLOT_PREFIX = "layout."
 
 
 def build_service_map(workspace: str) -> dict[str, str]:
@@ -699,6 +835,77 @@ def build_service_map(workspace: str) -> dict[str, str]:
     return {k: v for k, v in mapping.items() if k not in ambiguous}
 
 
+def _feature_dirs_in_reach(workspace: str):
+    """``(short, package dir, feature dir, contract)`` for every feature in
+    reach: the editable copies at the workspace root and the snapshots in
+    ``.splent_cache``, the same reach as :func:`build_service_map`."""
+    ws = Path(workspace)
+    pyprojects = list(ws.glob("splent_feature_*/pyproject.toml")) + list(
+        ws.glob(".splent_cache/features/*/*/pyproject.toml")
+    )
+    for py_path in pyprojects:
+        feature_dir = py_path.parent
+        dir_name = feature_dir.name.split("@", 1)[0]
+        if not dir_name.startswith("splent_feature_"):
+            continue
+        try:
+            data = tomllib.loads(py_path.read_text())
+        except (OSError, tomllib.TOMLDecodeError):
+            data = {}
+        contract = data.get("tool", {}).get("splent", {}).get("contract", {})
+        packages = sorted(
+            p for p in feature_dir.glob(f"src/*/{dir_name}") if p.is_dir()
+        )
+        yield (
+            dir_name.removeprefix("splent_feature_"),
+            packages[0] if packages else None,
+            feature_dir,
+            contract if isinstance(contract, dict) else {},
+        )
+
+
+def build_signal_map(workspace: str) -> dict[str, str]:
+    """Map signal name → the feature short that defines it.
+
+    Read from ``define_signal`` calls in each feature's ``signals.py`` and
+    from ``provides.signals`` in its contract. A signal two features define
+    is dropped rather than guessed.
+    """
+    owners: dict[str, set[str]] = {}
+    for short, package, _, contract in _feature_dirs_in_reach(workspace):
+        names = set(contract.get("provides", {}).get("signals", []) or [])
+        if package is not None:
+            names |= set(_extract_signals(package / "signals.py")[0])
+        for name in names:
+            if isinstance(name, str):
+                owners.setdefault(name, set()).add(short)
+    return {name: next(iter(s)) for name, s in owners.items() if len(s) == 1}
+
+
+def build_slot_map(workspace: str) -> dict[str, str]:
+    """Map template hook slot → the feature short whose templates open it.
+
+    A slot several features open belongs to the one its first segment names
+    (``auth.login.providers`` is auth's, whoever else opens it too), and is
+    dropped when none does. The product's own ``layout.*`` slots are left
+    out: its base template opens them.
+    """
+    owners: dict[str, set[str]] = {}
+    for short, package, _, _ in _feature_dirs_in_reach(workspace):
+        if package is None:
+            continue
+        for slot in _extract_template_hook_slots(package):
+            if not slot.startswith(_PRODUCT_SLOT_PREFIX):
+                owners.setdefault(slot, set()).add(short)
+    mapping: dict[str, str] = {}
+    for slot, shorts in owners.items():
+        if len(shorts) == 1:
+            mapping[slot] = next(iter(shorts))
+        elif slot.split(".", 1)[0] in shorts:
+            mapping[slot] = slot.split(".", 1)[0]
+    return mapping
+
+
 def _model_tables(models_path: Path) -> set[str]:
     """Tables a models.py declares, by the SQLAlchemy naming convention."""
     try:
@@ -750,12 +957,22 @@ def _default_service_map() -> dict[str, str]:
         return {}
 
 
+def _default_map(builder) -> dict[str, str]:
+    """``builder`` over the workspace, or nothing when there is none in reach
+    (unit tests), quietly: a scan that cannot map names infers less, it is
+    not an error."""
+    workspace = Path(os.getenv("WORKING_DIR", "/workspace"))
+    return builder(str(workspace)) if workspace.is_dir() else {}
+
+
 def infer_contract(
     feature_path: str,
     namespace: str,
     feature_name: str,
     service_map: dict[str, str] | None = None,
     table_map: dict[str, str] | None = None,
+    signal_map: dict[str, str] | None = None,
+    slot_map: dict[str, str] | None = None,
 ) -> dict:
     feature_root = Path(feature_path)
     src_dir = feature_root / "src" / normalize_namespace(namespace) / feature_name
@@ -791,6 +1008,12 @@ def infer_contract(
         dep_short = service_map.get(svc)
         if dep_short and dep_short != own_short and dep_short not in req_features:
             req_features.append(dep_short)
+    # importlib.import_module("splent_io.splent_feature_x...") outside a
+    # tolerant try fails without x, exactly like an import statement.
+    hard_imports, soft_imports = _extract_dynamic_imports(src_dir, feature_name)
+    for dep_short in sorted(hard_imports):
+        if dep_short not in req_features:
+            req_features.append(dep_short)
     # A foreign key names another feature's table as a string, which no
     # import scan sees: notes' user_id → user.id is a hard dependency on auth
     # that the contract left out, although spl:add-feature finds it.
@@ -811,18 +1034,35 @@ def infer_contract(
         ):
             req_features.append(dep_short)
     req_features = sorted(req_features)
-    req_optional: list[str] = []
-    for svc in soft_proxies:
-        if svc in own_services:
-            continue
-        dep_short = service_map.get(svc)
-        if (
-            dep_short
-            and dep_short != own_short
-            and dep_short not in req_features
-            and dep_short not in req_optional
-        ):
-            req_optional.append(dep_short)
+
+    # Optional dependencies: what the feature uses only when the product has
+    # it. A service reached inside a tolerant try, a feature imported by name
+    # inside one, a signal of another feature it listens to (connect_signal
+    # never fails when the producer is absent: the handler simply never
+    # runs) and a slot of another feature's templates it fills (the hook
+    # simply never renders).
+    if signal_map is None:
+        signal_map = _default_map(build_signal_map)
+    if slot_map is None:
+        slot_map = _default_map(build_slot_map)
+    candidates = {service_map.get(svc) for svc in soft_proxies - own_services}
+    candidates |= soft_imports
+    candidates |= {
+        signal_map.get(name)
+        for name in _extract_calls_named(src_dir, "connect_signal")
+        if name not in signals_provided
+    }
+    own_slots = set(template_hook_slots)
+    candidates |= {
+        slot_map.get(slot)
+        for slot in _extract_calls_named(src_dir, "register_template_hook")
+        if slot not in own_slots and not slot.startswith(_PRODUCT_SLOT_PREFIX)
+    }
+    req_optional = [
+        dep_short
+        for dep_short in candidates
+        if dep_short and dep_short != own_short and dep_short not in req_features
+    ]
 
     return {
         "archetype": detect_archetype(str(src_dir)),
@@ -915,6 +1155,54 @@ def _toml_value(value) -> str:
     return tomli_w.dumps({"v": value})[len("v = ") :].rstrip("\n")
 
 
+def _string_list(table, key: str) -> list[str]:
+    value = table.get(key, []) if isinstance(table, dict) else []
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def merge_preserved(contract: dict, existing: dict) -> dict:
+    """The inferred contract with what a rewrite keeps from the written one.
+
+    ``existing`` is the ``[tool.splent.contract]`` table as it is written now.
+    feature:contract shows exactly this in its dry run, and write_contract
+    writes it.
+
+    - ``requires.features_manual`` lists dependencies invisible to static
+      analysis (team storing photos through the media admin UI). They join
+      ``requires.features``, and keeping them apart lets the inferred
+      entries there expire when the code stops using them.
+    - ``provides.routes_manual``: routes a feature builds at registration
+      time from configuration, which a source scan cannot find.
+    - ``requires.features_optional`` is kept as written, with the inferred
+      entries added. An optional dependency is often declared by hand (a
+      feature that reads another's table only when it is there), and a
+      rewrite used to drop it. An entry that became a hard requirement
+      leaves the list.
+    """
+    requires = existing.get("requires", {}) if isinstance(existing, dict) else {}
+    provides = existing.get("provides", {}) if isinstance(existing, dict) else {}
+    manual_requires = _string_list(requires, "features_manual")
+    manual_routes = _string_list(provides, "routes_manual")
+    written_optional = _string_list(requires, "features_optional")
+
+    merged_requires = sorted(
+        set(contract.get("requires_features", [])) | set(manual_requires)
+    )
+    merged_optional = sorted(
+        (set(contract.get("requires_features_optional", [])) | set(written_optional))
+        - set(merged_requires)
+    )
+    merged_routes = sorted(set(contract.get("routes", [])) | set(manual_routes))
+    return {
+        **contract,
+        "routes": merged_routes,
+        "routes_manual": sorted(set(manual_routes)),
+        "requires_features": merged_requires,
+        "requires_features_manual": sorted(set(manual_requires)),
+        "requires_features_optional": merged_optional,
+    }
+
+
 def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> None:
     path = Path(pyproject_path)
     text = path.read_text()
@@ -937,29 +1225,7 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
     existing_env = splent_contract.get("env")
     existing_category = splent_contract.get("category")
     existing_tags = splent_contract.get("tags", [])
-    # Manually declared feature dependencies live in their own preserved
-    # key (features_manual): some real dependencies are invisible to
-    # static analysis (e.g. team storing photos through the media admin
-    # UI). Keeping them separate lets auto-inferred entries in `features`
-    # expire when the code stops using them.
-    manual_requires = splent_contract.get("requires", {}).get("features_manual", [])
-    # Same idea for routes a feature builds at registration time from
-    # configuration: the rule is assembled from app.config, so a source
-    # scan finds no literal path and the contract would claim the
-    # feature serves nothing.
-    manual_routes = splent_contract.get("provides", {}).get("routes_manual", [])
-
-    merged_requires = sorted(
-        set(contract.get("requires_features", [])) | set(manual_requires)
-    )
-    merged_routes = sorted(set(contract.get("routes", [])) | set(manual_routes))
-    contract = {
-        **contract,
-        "routes": merged_routes,
-        "routes_manual": sorted(set(manual_routes)),
-        "requires_features": merged_requires,
-        "requires_features_manual": sorted(set(manual_requires)),
-    }
+    contract = merge_preserved(contract, splent_contract)
 
     match = re.search(r"^# ── Feature Contract\b.*$", text, re.MULTILINE)
     if not match:
@@ -990,9 +1256,10 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
     contract_block = (
         "\n\n"
         "# ── Feature Contract (auto-generated) ────────────────────────────────────────\n"
-        "# Do not edit manually — re-run `splent feature:contract --write` to refresh.\n"
-        "# Preserved across refreshes: description, category, tags, env,\n"
-        "# requires.features_manual (dependencies invisible to static analysis)\n"
+        "# Run `splent feature:contract --write` to refresh it from the source.\n"
+        "# A refresh keeps description, category, tags, env,\n"
+        "# requires.features_manual (dependencies invisible to static analysis),\n"
+        "# requires.features_optional (what the scan infers is added to it)\n"
         "# and provides.routes_manual (routes built from configuration at\n"
         "# registration time, which have no literal path to find in source).\n"
         "[tool.splent.contract]\n"
