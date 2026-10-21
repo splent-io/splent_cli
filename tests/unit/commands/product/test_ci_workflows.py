@@ -728,3 +728,65 @@ class TestAFeatureNotFetchedYet:
             line for line in result.output.splitlines() if "splent-validate" in line
         )
         assert "run splent product:resolve to compare" in line
+
+
+class TestAnEditableFeatureNotClonedYet:
+    """product:resolve fetches a pinned feature, but an editable one it
+    only links from the workspace root, so asking for a resolve sent the
+    developer round in circles."""
+
+    def test_it_is_not_one_product_resolve_fetches(self, product_workspace):
+        _pin(
+            product_workspace / "test_app",
+            ["splent-io/splent_feature_notes", "splent-io/splent_feature_ghost@v1.0.0"],
+        )
+
+        ctx = product_ctx("test_app")
+
+        assert ctx["ci_unresolved"] == ["splent_feature_notes", "splent_feature_ghost"]
+        assert ctx["ci_unresolved_editable"] == ["splent-io/splent_feature_notes"]
+
+    def test_sync_template_asks_to_clone_it(self, product_workspace, runner):
+        _pin(product_workspace / "test_app", ["splent-io/splent_feature_notes"])
+
+        result = runner.invoke(product_sync_template, ["--ci", "--yes"])
+
+        assert result.exit_code == 1
+        message = " ".join(result.stderr.split())
+        assert "product:resolve, then" not in message
+        assert (
+            "splent_feature_notes is editable, and product:resolve does not "
+            "fetch an editable feature. Run splent feature:install "
+            "splent-io/splent_feature_notes --editable, then splent "
+            "product:sync-template test_app --ci again." in message
+        )
+
+    def test_with_a_pinned_one_both_commands_are_named(self, product_workspace, runner):
+        _pin(
+            product_workspace / "test_app",
+            ["splent_feature_notes", "splent-io/splent_feature_ghost@v1.0.0"],
+        )
+
+        result = runner.invoke(product_sync_template, ["--ci", "--yes"])
+
+        message = " ".join(result.stderr.split())
+        assert (
+            "Run splent product:resolve and splent feature:install "
+            "splent-io/splent_feature_notes --editable, then" in message
+        )
+
+    def test_drift_asks_to_clone_it(self, product_workspace, runner):
+        product = product_workspace / "test_app"
+        _pin(product)
+        assert runner.invoke(product_sync_template, ["--ci", "--yes"]).exit_code == 0
+        _pin(product, ["splent-io/splent_feature_notes"])
+
+        result = runner.invoke(product_drift, [])
+
+        line = next(
+            line for line in result.output.splitlines() if "splent-validate" in line
+        )
+        assert (
+            "run splent feature:install splent-io/splent_feature_notes "
+            "--editable to compare" in line
+        )

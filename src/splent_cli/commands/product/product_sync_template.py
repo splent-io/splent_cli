@@ -32,6 +32,32 @@ def _record_cli_version(product_path: Path) -> None:
         write_toml(pyproject, data)
 
 
+def _waiting_message(ctx: dict, product_name: str, only_ci: bool) -> str:
+    """Why the ci group cannot be written, and what to run first."""
+    from splent_cli.utils.ci_services import (
+        fetch_commands,
+        joined,
+        unresolved_label,
+    )
+
+    absent = ctx["ci_unresolved"]
+    editable = ctx.get("ci_unresolved_editable") or []
+    names = [ref.rsplit("/", 1)[-1] for ref in editable]
+    note = ""
+    if names:
+        note = (
+            f" {unresolved_label(names)} {'is' if len(names) == 1 else 'are'} "
+            "editable, and product:resolve does not fetch an editable feature."
+        )
+    return (
+        f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
+        "not in the workspace, so the servers splent-validate.yml has to run "
+        f"for their tests are not known.{note} Run "
+        f"{joined(fetch_commands(absent, editable))}, then splent "
+        f"product:sync-template {product_name}{' --ci' if only_ci else ''} again."
+    )
+
+
 @click.command(
     "product:sync-template",
     short_help="Apply template updates to SPLENT-owned product files.",
@@ -115,16 +141,7 @@ def product_sync_template(
     # feature not fetched yet they cannot be read, and writing the workflow
     # anyway left its tests out for good, with a yellow line nobody acted on.
     if "ci" in groups_to_run and ctx.get("ci_unresolved"):
-        from splent_cli.utils.ci_services import resolve_hint, unresolved_label
-
-        absent = ctx["ci_unresolved"]
-        raise click.ClickException(
-            f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
-            "not in the workspace, so "
-            "the servers splent-validate.yml has to run for their tests are not "
-            f"known. Run {resolve_hint()}, then splent product:sync-template "
-            f"{product_name}{' --ci' if only_ci else ''} again."
-        )
+        raise click.ClickException(_waiting_message(ctx, product_name, only_ci))
 
     # Why the workflow has no test job, or runs it without a server a
     # feature needs. Said on every run, also when the file is up to date.

@@ -29,6 +29,9 @@ A feature that is not in the workspace (a fresh clone before
 product:resolve) runs servers nobody can read yet. When that is the only
 gap, :func:`ci_test_context` says so in ``ci_unresolved`` and nothing may
 write the workflow: it would be one without tests, for want of a resolve.
+product:resolve fetches a pinned feature but only links an editable one,
+which has to be cloned at the workspace root, so ``ci_unresolved_editable``
+names those and :func:`fetch_commands` says what brings each one in.
 """
 
 from __future__ import annotations
@@ -112,8 +115,11 @@ class MissingService:
     service: str
     image: str
     why: str
-    #: The feature is not in the workspace, which product:resolve fixes.
+    #: The feature is not in the workspace.
     absent: bool = False
+    #: For an absent editable feature, which product:resolve does not
+    #: fetch, the namespace/name feature:install --editable clones.
+    clone: str = ""
 
 
 @dataclass
@@ -217,6 +223,33 @@ def _names_host(value: str, host: str) -> bool:
     return re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w.-])", value) is not None
 
 
+def _absent(entry: str, feature: str) -> MissingService:
+    """A feature the workspace does not hold. A pinned one is what
+    product:resolve fetches. An editable one it only links from the
+    workspace root, so it has to be cloned there."""
+    base = entry.strip().split("@", 1)[0].split("features/")[-1]
+    if "@" in entry.rsplit("/", 1)[-1]:
+        return MissingService(
+            feature,
+            "",
+            "",
+            "is not in the workspace, so the services it runs are not known "
+            "(splent product:resolve fetches it)",
+            absent=True,
+        )
+    clone = base if "/" in base else f"splent-io/{base}"
+    return MissingService(
+        feature,
+        "",
+        "",
+        "is an editable feature that is not at the workspace root, so the "
+        "services it runs are not known (splent feature:install "
+        f"{clone} --editable clones it there)",
+        absent=True,
+        clone=clone,
+    )
+
+
 def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
     """What the test job needs to run the tests of ``product_name``'s
     features, from its parsed ``pyproject.toml``."""
@@ -232,16 +265,7 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
         feature = ref.split("/", 1)[-1].split("@", 1)[0]
         feature_dir = compose.feature_dir(str(workspace), ref) if workspace else ""
         if not feature_dir or not os.path.isdir(feature_dir):
-            plan.missing.append(
-                MissingService(
-                    feature,
-                    "",
-                    "",
-                    "is not in the workspace, so the services it runs are not "
-                    "known (splent product:resolve fetches it)",
-                    absent=True,
-                )
-            )
+            plan.missing.append(_absent(entry, feature))
             continue
         services = _compose_services(feature_dir)
         if services is None:
@@ -366,6 +390,13 @@ def unresolved_label(features: list[str]) -> str:
     return shown[0] if shown else ""
 
 
+def joined(items: list[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    if len(items) > 1:
+        return f"{', '.join(items[:-1])} and {items[-1]}"
+    return items[0] if items else ""
+
+
 def resolve_hint() -> str:
     """The command that fetches the features the test job loads (the base
     list plus features_dev)."""
@@ -376,6 +407,19 @@ def resolve_hint() -> str:
         if context.resolve_env() == "dev"
         else "splent product:resolve --dev"
     )
+
+
+def fetch_commands(unresolved: list[str], editable: list[str]) -> list[str]:
+    """The commands that bring the features ``ci_unresolved`` names into
+    the workspace. product:resolve fetches the pinned ones. An editable
+    one, named in ``ci_unresolved_editable``, it only links from the
+    workspace root, where feature:install --editable clones it."""
+    cloned = {ref.rsplit("/", 1)[-1] for ref in editable}
+    commands = []
+    if any(name not in cloned for name in unresolved):
+        commands.append(resolve_hint())
+    commands += [f"splent feature:install {ref} --editable" for ref in editable]
+    return commands
 
 
 def ci_test_context(workspace, product_name: str, data: dict) -> dict:
@@ -390,7 +434,9 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     ``ci_unresolved`` names the features that are not in the workspace
     when they are all that is missing. The workflow cannot be computed
     then, and no command writes it: the job would be left out until a
-    resolve, and nobody would notice.
+    resolve, and nobody would notice. ``ci_unresolved_editable`` holds the
+    namespace/name of the editable ones among them, see
+    :func:`fetch_commands`.
     """
     empty = {
         "ci_tests": False,
@@ -399,13 +445,18 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
         "ci_notes": [],
         "ci_messages": [],
         "ci_unresolved": [],
+        "ci_unresolved_editable": [],
     }
     tests = _ci_settings(data).get("tests")
     if tests is False:
         return empty
     plan = plan_ci_services(workspace, product_name, data)
     if plan.missing and all(m.absent for m in plan.missing):
-        return {**empty, "ci_unresolved": [m.feature for m in plan.missing]}
+        return {
+            **empty,
+            "ci_unresolved": [m.feature for m in plan.missing],
+            "ci_unresolved_editable": [m.clone for m in plan.missing if m.clone],
+        }
     run = tests is True or not plan.missing
     labels = [_missing_label(m) for m in plan.missing]
     notes: list[str] = []
@@ -451,4 +502,5 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
         "ci_notes": notes,
         "ci_messages": messages,
         "ci_unresolved": [],
+        "ci_unresolved_editable": [],
     }

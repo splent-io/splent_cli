@@ -15,8 +15,9 @@ it (:func:`~splent_cli.utils.template_drift.stamp_generated`). A file
 without that line (an older CLI wrote it) or with one that no longer
 matches (it was edited) is left as it is, with a warning. A pinned feature
 that is not in the workspace yet means the workflow cannot be computed.
-Nothing is written then, and one line asks for product:resolve, which
-writes it once the features are there.
+Nothing is written then, and one line says what brings it in
+(product:resolve, or feature:install --editable for an editable feature),
+which writes the workflow once the features are there.
 
 Nothing here ever fails the command it follows.
 """
@@ -39,6 +40,8 @@ class Expected:
     #: The features that are not in the workspace, when they are the only
     #: reason the workflow cannot be computed.
     unresolved: tuple[str, ...] = ()
+    #: The namespace/name of the editable ones among them.
+    unresolved_editable: tuple[str, ...] = ()
     #: What product:sync-template --ci prints about the test job, such as
     #: why it is left out and how to put it back.
     messages: tuple[str, ...] = ()
@@ -83,6 +86,7 @@ def expected_ci_files(product: str) -> Expected:
             for rel, tpl in PRODUCT_GROUPS["ci"].items()
         },
         unresolved=tuple(ctx.get("ci_unresolved") or ()),
+        unresolved_editable=tuple(ctx.get("ci_unresolved_editable") or ()),
         messages=tuple(ctx.get("ci_messages") or ()),
     )
 
@@ -110,6 +114,27 @@ def snapshot(product: str | None = None) -> Expected | None:
     return expected_ci_files(product)
 
 
+def _waiting_line(after: Expected) -> str:
+    """What brings in the features the workflow waits for."""
+    from splent_cli.utils.ci_services import (
+        joined,
+        resolve_hint,
+        unresolved_label,
+    )
+    from splent_cli.utils.template_drift import VALIDATE_WORKFLOW
+
+    cloned = {ref.rsplit("/", 1)[-1]: ref for ref in after.unresolved_editable}
+    pinned = [name for name in after.unresolved if name not in cloned]
+    clauses = []
+    if pinned:
+        clauses.append(f"{resolve_hint()} fetches {unresolved_label(pinned)}")
+    clauses += [
+        f"splent feature:install {ref} --editable clones {name} at the workspace root"
+        for name, ref in cloned.items()
+    ]
+    return f"  {VALIDATE_WORKFLOW} is updated once {joined(clauses)}."
+
+
 def keep_in_step(product: str | None = None, before: Expected | None = None) -> None:
     """Write the ``ci`` group again where it is SPLENT's own, untouched file.
 
@@ -120,7 +145,6 @@ def keep_in_step(product: str | None = None, before: Expected | None = None) -> 
     newer CLI would render the file differently. That is
     product:sync-template's job.
     """
-    from splent_cli.utils.ci_services import resolve_hint, unresolved_label
     from splent_cli.utils.io_utils import atomic_write
     from splent_cli.utils.template_drift import VALIDATE_WORKFLOW, generated_untouched
 
@@ -153,11 +177,7 @@ def keep_in_step(product: str | None = None, before: Expected | None = None) -> 
 
     if after.unresolved:
         if VALIDATE_WORKFLOW in untouched:
-            click.secho(
-                f"  {VALIDATE_WORKFLOW} is updated once {resolve_hint()} fetches "
-                f"{unresolved_label(list(after.unresolved))}.",
-                fg="yellow",
-            )
+            click.secho(_waiting_line(after), fg="yellow")
         return
 
     written = []

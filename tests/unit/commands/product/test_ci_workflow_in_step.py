@@ -429,3 +429,35 @@ class TestAServerTheCICannotRun:
         # The lines product:sync-template --ci prints.
         sync = runner.invoke(product_sync_template, ["newprod", "--ci", "--dry-run"])
         assert all(line in sync.output for line in messages)
+
+
+# ── An editable feature that is not at the workspace root ────────────
+
+
+class TestAnEditableFeatureNotClonedYet:
+    def test_it_says_what_clones_it(self, product_workspace, runner):
+        """product:resolve only links an editable feature, so waiting for
+        one meant waiting for ever."""
+        from splent_cli.utils.ci_workflow import keeps_ci_workflows
+
+        ws = product_workspace
+        product = ws / "test_app"
+        _pyproject(product)
+        _write_workflows("test_app", runner)
+        before = (product / VALIDATE).read_text()
+
+        @click.command("feature:declare")
+        @keeps_ci_workflows
+        def declare():
+            _pyproject(product, ["splent-io/splent_feature_redis"])
+
+        result = runner.invoke(declare, [])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert (product / VALIDATE).read_text() == before
+        assert (
+            ".forgejo/workflows/splent-validate.yml is updated once splent "
+            "feature:install splent-io/splent_feature_redis --editable clones "
+            "splent_feature_redis at the workspace root." in result.output
+        )
+        assert "product:resolve" not in result.output

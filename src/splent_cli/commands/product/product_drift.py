@@ -32,6 +32,17 @@ def _print_diff_lines(diff: list[str]) -> None:
             click.echo("        " + line)
 
 
+def _fetch(ctx: dict) -> str:
+    """The commands that bring in the features splent-validate.yml waits for."""
+    from splent_cli.utils.ci_services import fetch_commands, joined
+
+    return joined(
+        fetch_commands(
+            ctx.get("ci_unresolved") or [], ctx.get("ci_unresolved_editable") or []
+        )
+    )
+
+
 def _check_group(
     product_path: Path,
     group_name: str,
@@ -73,9 +84,7 @@ def _check_group(
             any_changed = True
             diff = None
         elif diff == "unresolved":
-            from splent_cli.utils.ci_services import resolve_hint
-
-            status = click.style(f"⚠  run {resolve_hint()} to compare", fg="yellow")
+            status = click.style(f"⚠  run {_fetch(ctx)} to compare", fg="yellow")
             diff = None
         else:
             n = count_changed_lines(diff)
