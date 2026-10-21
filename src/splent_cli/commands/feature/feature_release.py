@@ -18,6 +18,11 @@ from pathlib import Path
 from splent_cli.commands.feature.feature_attach import feature_attach
 from splent_cli.services import context, release, release_gate
 from splent_cli.utils.archetype import detect_archetype
+from splent_cli.utils.feature_requirements import (
+    invalid_requirements,
+    requirement_names,
+    with_specifiers,
+)
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.proc import run
 
@@ -1160,6 +1165,20 @@ def _string_list(table, key: str) -> list[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
+def requirement_problems(contract: dict) -> list[str]:
+    """Why each requires entry of a merged contract does not parse."""
+    problems = []
+    for key, label in (
+        ("requires_features", "requires.features"),
+        ("requires_features_manual", "requires.features_manual"),
+        ("requires_features_optional", "requires.features_optional"),
+    ):
+        problems += [
+            f"{label}: {why}" for why in invalid_requirements(contract.get(key, []))
+        ]
+    return problems
+
+
 def merge_preserved(contract: dict, existing: dict) -> dict:
     """The inferred contract with what a rewrite keeps from the written one.
 
@@ -1178,20 +1197,27 @@ def merge_preserved(contract: dict, existing: dict) -> dict:
       feature that reads another's table only when it is there), and a
       rewrite used to drop it. An entry that became a hard requirement
       leaves the list.
+    - A version specifier written after a name (``auth>=1.20.0``) stays on
+      that name while the name stays, whether it was written in
+      ``features``, ``features_manual`` or ``features_optional``. The one in
+      ``features_manual`` wins over the one in ``features``.
     """
     requires = existing.get("requires", {}) if isinstance(existing, dict) else {}
     provides = existing.get("provides", {}) if isinstance(existing, dict) else {}
     manual_requires = _string_list(requires, "features_manual")
     manual_routes = _string_list(provides, "routes_manual")
+    written_features = _string_list(requires, "features")
     written_optional = _string_list(requires, "features_optional")
 
-    merged_requires = sorted(
-        set(contract.get("requires_features", [])) | set(manual_requires)
+    hard = set(requirement_names(contract.get("requires_features", []))) | set(
+        requirement_names(manual_requires)
     )
-    merged_optional = sorted(
-        (set(contract.get("requires_features_optional", [])) | set(written_optional))
-        - set(merged_requires)
-    )
+    optional = (
+        set(requirement_names(contract.get("requires_features_optional", [])))
+        | set(requirement_names(written_optional))
+    ) - hard
+    merged_requires = with_specifiers(hard, manual_requires, written_features)
+    merged_optional = with_specifiers(optional, written_optional)
     merged_routes = sorted(set(contract.get("routes", [])) | set(manual_routes))
     return {
         **contract,
@@ -1226,6 +1252,15 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
     existing_category = splent_contract.get("category")
     existing_tags = splent_contract.get("tags", [])
     contract = merge_preserved(contract, splent_contract)
+    problems = requirement_problems(contract)
+    if problems:
+        raise click.ClickException(
+            f"{pyproject_path} has requirements that are not valid, so the "
+            "contract was not rewritten:\n  "
+            + "\n  ".join(problems)
+            + "\nWrite them as a short name with an optional PEP 440 "
+            'specifier, such as "auth>=1.20.0".'
+        )
 
     match = re.search(r"^# ── Feature Contract\b.*$", text, re.MULTILINE)
     if not match:

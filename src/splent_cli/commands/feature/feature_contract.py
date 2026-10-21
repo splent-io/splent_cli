@@ -23,6 +23,7 @@ from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
     infer_contract,
     merge_preserved,
+    requirement_problems,
     write_contract,
 )
 from splent_cli.commands.feature.feature_drift import _resolve_feature_dir
@@ -371,6 +372,22 @@ def feature_contract(feature_ref, write):
                 click.style(f"  Preserving {label}: ", fg="bright_black")
                 + ", ".join(values)
             )
+
+    # A version specifier is written by hand after a name. One that is not
+    # PEP 440 would break every reader of the contract, so it is refused
+    # here, in the dry run too, before anyone publishes it.
+    problems = requirement_problems(inferred)
+    if problems:
+        click.secho(
+            "  ❌ These requirements are not valid, so the contract cannot be written:",
+            fg="red",
+        )
+        for problem in problems:
+            click.secho(f"     {problem}", fg="red")
+        click.echo(
+            '     Write a short name with an optional PEP 440 specifier, such as "auth>=1.20.0".'
+        )
+        raise SystemExit(1)
 
     # Show inferred contract
     click.echo(click.style("  Inferred contract:", bold=True))

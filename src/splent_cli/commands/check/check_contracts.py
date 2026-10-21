@@ -18,6 +18,7 @@ import tomllib
 
 from splent_cli.services import context, marketplace, spl_store
 from splent_cli.utils import forge
+from splent_cli.utils.feature_requirements import requirement_names
 
 
 def _snapshot_version_key(pyproject_path: Path) -> tuple:
@@ -58,9 +59,10 @@ def _local_contract_requires(workspace: str, package: str) -> list[str] | None:
             .get("contract", {})
             .get("requires", {})
         )
+        # Names only: an entry may carry a version specifier ("auth>=1.20.0").
         return {
-            "features": requires.get("features", []),
-            "optional": requires.get("features_optional", []),
+            "features": requirement_names(requires.get("features", [])),
+            "optional": requirement_names(requires.get("features_optional", [])),
         }
     return None
 

@@ -38,6 +38,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_requirements import requirement_name
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 from splent_cli.utils.io_utils import atomic_write, load_json
 
@@ -236,7 +237,10 @@ def get_dependents(product_path: str, feature_name: str) -> list[str]:
                 value = requires.get(key, []) if isinstance(requires, dict) else []
                 if isinstance(value, list):
                     declared.extend(r for r in value if isinstance(r, str))
-            if any(_short_feature_name(r) == target for r in declared):
+            # An entry may carry a version specifier ("auth>=1.20.0").
+            if any(
+                _short_feature_name(requirement_name(r)) == target for r in declared
+            ):
                 dependents.append(name)
         except (tomllib.TOMLDecodeError, OSError):
             continue

@@ -9,6 +9,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.proc import run, require_docker
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.feature_requirements import requirement_names
 
 
 def _get_required_features(feature_pyproject: str) -> list[str]:
@@ -16,7 +17,8 @@ def _get_required_features(feature_pyproject: str) -> list[str]:
     if not os.path.isfile(feature_pyproject):
         return []
     data = load_toml(feature_pyproject, what="feature pyproject.toml")
-    return (
+    # Names only: an entry may carry a version specifier ("auth>=1.20.0").
+    return requirement_names(
         data.get("tool", {})
         .get("splent", {})
         .get("contract", {})

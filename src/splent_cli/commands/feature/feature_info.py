@@ -15,6 +15,7 @@ import click
 
 from splent_cli.services import context, marketplace, registry
 from splent_cli.utils import forge
+from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     load_product_features,
@@ -146,15 +147,19 @@ def feature_info(feature_ref, refresh, as_json):
     if entry.get("docker"):
         _print_list("docker", entry["docker"].get("services", []), color="cyan")
 
-    req_features = requires.get("features", [])
+    req_features = requirement_names(requires.get("features", []))
+    versions = requires.get("feature_versions") or {}
     if req_features:
         click.echo()
         decorated = []
         for dep in req_features:
+            shown = (
+                dep + str(versions.get(dep, "")) if isinstance(versions, dict) else dep
+            )
             if dep in installed:
-                decorated.append(dep + click.style(" ✔", fg="green"))
+                decorated.append(shown + click.style(" ✔", fg="green"))
             else:
-                decorated.append(dep + click.style(" ✗ missing", fg="yellow"))
+                decorated.append(shown + click.style(" ✗ missing", fg="yellow"))
         click.echo(f"  {'requires':<14}" + ", ".join(decorated))
     _print_list("env vars", requires.get("env_vars", []), color="bright_black")
     _print_list("needs signals", requires.get("signals", []), color="bright_black")

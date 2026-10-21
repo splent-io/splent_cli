@@ -34,6 +34,12 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_requirements import (
+    requirement_name,
+    requirement_names,
+    specifier_text,
+)
+
 INDEX_SCHEMA = 1
 FEATURE_PREFIX = "splent_feature_"
 
@@ -139,6 +145,33 @@ def config_declarations(pyproject_text: str, data: dict | None = None) -> list[d
     return settings
 
 
+def index_requires(requires) -> dict:
+    """A contract's requires table as the index carries it.
+
+    An entry may carry a version specifier (``auth>=1.20.0``). The index
+    lists names alone under ``features``, ``features_manual`` and
+    ``features_optional``, which is what every reader of the index (the
+    CLI, the marketplace and the configurator) compares, and keeps each
+    specifier under ``feature_versions`` by name, so nothing is lost.
+    """
+    if not isinstance(requires, dict):
+        return {}
+    out = dict(requires)
+    versions: dict[str, str] = {}
+    for key in ("features", "features_manual", "features_optional"):
+        entries = requires.get(key)
+        if not isinstance(entries, list):
+            continue
+        out[key] = requirement_names(entries)
+        for entry in entries:
+            spec = specifier_text(entry)
+            if spec:
+                versions.setdefault(requirement_name(entry), spec)
+    if versions:
+        out["feature_versions"] = dict(sorted(versions.items()))
+    return out
+
+
 def feature_entry_from_pyproject(
     pyproject_text: str,
     *,
@@ -174,7 +207,7 @@ def feature_entry_from_pyproject(
         "tags": contract.get("tags", []),
         "env": contract.get("env"),
         "provides": contract.get("provides", {}),
-        "requires": contract.get("requires", {}),
+        "requires": index_requires(contract.get("requires", {})),
         "extensible": contract.get("extensible", {}),
         "config": config_declarations(pyproject_text, data),
         "docker": contract.get("docker") or None,
@@ -330,7 +363,7 @@ def compute_used_by(entries: list[dict]) -> None:
     for e in entries:
         e["used_by"] = []
     for e in entries:
-        for dep in e.get("requires", {}).get("features", []):
+        for dep in requirement_names(e.get("requires", {}).get("features", [])):
             target = by_short.get(dep)
             if target and e["short"] not in target["used_by"]:
                 target["used_by"].append(e["short"])
@@ -693,7 +726,8 @@ def search_features(
         if tag and tag.lower() not in [t.lower() for t in e.get("tags", [])]:
             continue
         if requires and requires.lower() not in [
-            r.lower() for r in e.get("requires", {}).get("features", [])
+            r.lower()
+            for r in requirement_names(e.get("requires", {}).get("features", []))
         ]:
             continue
         if provides:
@@ -727,7 +761,7 @@ def dependency_closure(index: dict, short: str) -> list[str]:
         entry = by_short.get(current)
         if not entry:
             continue
-        for dep in entry.get("requires", {}).get("features", []):
+        for dep in requirement_names(entry.get("requires", {}).get("features", [])):
             if dep not in seen:
                 seen.add(dep)
                 queue.append(dep)

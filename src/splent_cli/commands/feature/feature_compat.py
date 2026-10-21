@@ -11,6 +11,11 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
+from splent_cli.utils.feature_requirements import (
+    parse_requirement,
+    requirement_names,
+    satisfies,
+)
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.io_utils import load_toml
 
@@ -118,7 +123,9 @@ def _read_contract(cache_path: Path) -> dict:
             "docker": raw.get("provides", {}).get("docker", []),
         },
         "requires": {
-            "features": raw.get("requires", {}).get("features", []),
+            # Names only: an entry may carry a version specifier
+            # ("auth>=1.20.0"), which version_floor_findings reads.
+            "features": requirement_names(raw.get("requires", {}).get("features", [])),
             "env_vars": raw.get("requires", {}).get("env_vars", []),
         },
     }
@@ -546,6 +553,132 @@ def naming_findings(workspace: str, product_dir: str) -> list[dict]:
     return findings
 
 
+def _written_requires(path: Path) -> dict[str, list]:
+    """The requires lists of a feature's contract, entries as written."""
+    pyproject = path / "pyproject.toml"
+    if not pyproject.exists():
+        return {}
+    data = load_toml(pyproject, what=f"pyproject.toml for {path.name}")
+    requires = (
+        data.get("tool", {}).get("splent", {}).get("contract", {}).get("requires", {})
+    )
+    if not isinstance(requires, dict):
+        return {}
+    return {
+        key: requires.get(key)
+        for key in ("features", "features_manual", "features_optional")
+        if isinstance(requires.get(key), list)
+    }
+
+
+def _project_version(path: Path) -> str | None:
+    pyproject = path / "pyproject.toml"
+    if not pyproject.exists():
+        return None
+    data = load_toml(pyproject, what=f"pyproject.toml for {path.name}")
+    version = data.get("project", {}).get("version")
+    return str(version) if version else None
+
+
+def version_floor_findings(labeled_paths: list[tuple[str, Path]]) -> list[dict]:
+    """Requirements whose version specifier the product's copy does not meet.
+
+    A requires entry may say which releases of another feature it works with
+    (``auth>=1.20.0``), because it calls an API that release added. Against
+    a version the product pins, a miss is an error: the product would run a
+    release the feature was never written for. Against an editable feature
+    it is a warning, read from the working copy's ``[project].version``,
+    since that copy is not released yet. A specifier that is not PEP 440 is
+    an error, and a feature the product lacks is reported elsewhere.
+    """
+    present: dict[str, tuple[str, Path, str | None]] = {}
+    for label, path in labeled_paths:
+        name, _, version = label.partition("@")
+        present[name.removeprefix("splent_feature_")] = (label, path, version or None)
+
+    findings: list[dict] = []
+    for label, path in labeled_paths:
+        short = label.split("@", 1)[0].removeprefix("splent_feature_")
+        seen: set[tuple[str, str]] = set()
+        for key, entries in _written_requires(path).items():
+            for entry in entries:
+                try:
+                    req = parse_requirement(entry)
+                except ValueError as e:
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "field": "requires",
+                            "values": [str(entry)],
+                            "features": [label],
+                            "message": f"In {short}'s requires.{key}, {e}.",
+                        }
+                    )
+                    continue
+                if not req.specifier or (req.name, req.specifier) in seen:
+                    continue
+                seen.add((req.name, req.specifier))
+                target = present.get(req.name)
+                if target is None:
+                    continue
+                target_label, target_path, pinned = target
+                if pinned:
+                    met = satisfies(req.specifier, pinned)
+                    if met is None:
+                        findings.append(
+                            {
+                                "severity": "warning",
+                                "field": "requires",
+                                "values": [str(req)],
+                                "features": [label, target_label],
+                                "message": (
+                                    f"{short} requires {req}, and the product pins "
+                                    f"{req.name} at {pinned}, which is not a "
+                                    "version that can be compared."
+                                ),
+                            }
+                        )
+                    elif not met:
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "field": "requires",
+                                "values": [str(req)],
+                                "features": [label, target_label],
+                                "message": (
+                                    f"{short} requires {req}, but the product pins "
+                                    f"{req.name} at {pinned}. Pin a release of "
+                                    f"{req.name} that satisfies it."
+                                ),
+                            }
+                        )
+                    continue
+                working = _project_version(target_path)
+                met = satisfies(req.specifier, working) if working else None
+                if met is False or met is None:
+                    found = (
+                        f"the working copy of {req.name} is {working}"
+                        if working
+                        else f"the version of the working copy of {req.name} "
+                        "cannot be read"
+                    )
+                    findings.append(
+                        {
+                            "severity": "warning",
+                            "field": "requires",
+                            "values": [str(req)],
+                            "features": [label, target_label],
+                            "message": (
+                                f"{short} requires {req}, and {found} "
+                                f"([project].version). Release {req.name} at a "
+                                "version that satisfies it before the product "
+                                "pins it."
+                            ),
+                        }
+                    )
+    return findings
+
+
 def run_all_product_check(workspace: str, product_dir: str) -> list[dict]:
     """Run the full product compatibility check. Returns findings list."""
     try:
@@ -555,7 +688,8 @@ def run_all_product_check(workspace: str, product_dir: str) -> list[dict]:
     if not labeled_paths:
         return []
     labeled_contracts = [(lbl, _read_contract(path)) for lbl, path in labeled_paths]
-    return _analyse_all(labeled_contracts)
+    findings = _analyse_all(labeled_contracts) + version_floor_findings(labeled_paths)
+    return sorted(findings, key=lambda f: SEVERITY_ORDER[f["severity"]])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
