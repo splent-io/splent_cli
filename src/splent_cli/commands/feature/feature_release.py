@@ -1212,8 +1212,10 @@ def merge_preserved(contract: dict, existing: dict) -> dict:
       leaves the list.
     - A version specifier written after a name (``auth>=1.20.0``) stays on
       that name while the name stays, whether it was written in
-      ``features``, ``features_manual`` or ``features_optional``. The one in
-      ``features_manual`` wins over the one in ``features``.
+      ``features``, ``features_manual`` or ``features_optional``, and goes
+      with it when an optional entry becomes a hard requirement. The one in
+      ``features_manual`` wins over the one in ``features``, which wins over
+      the one in ``features_optional``.
     """
     requires = existing.get("requires", {}) if isinstance(existing, dict) else {}
     provides = existing.get("provides", {}) if isinstance(existing, dict) else {}
@@ -1229,7 +1231,9 @@ def merge_preserved(contract: dict, existing: dict) -> dict:
         set(requirement_names(contract.get("requires_features_optional", [])))
         | set(requirement_names(written_optional))
     ) - hard
-    merged_requires = with_specifiers(hard, manual_requires, written_features)
+    merged_requires = with_specifiers(
+        hard, manual_requires, written_features, written_optional
+    )
     merged_optional = with_specifiers(optional, written_optional)
     merged_routes = sorted(set(contract.get("routes", [])) | set(manual_routes))
     return {

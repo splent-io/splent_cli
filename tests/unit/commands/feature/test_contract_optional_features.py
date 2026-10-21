@@ -112,6 +112,42 @@ class TestARewriteKeepsTheWrittenOptionalList:
         assert requires["features"] == ["careers"]
         assert requires["features_optional"] == ["comments"]
 
+    def test_its_specifier_moves_with_it(self, tmp_path):
+        """A floor written on an optional entry was lost when the code
+        came to require that feature."""
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "from splent_io.splent_feature_careers.models import Offer\n"
+        )
+        path = tmp_path / NAME / "pyproject.toml"
+        path.write_text(
+            PYPROJECT.replace(
+                '["careers", "comments"]', '["careers>=0.2.0", "comments"]'
+            )
+        )
+
+        write_contract(str(path), _infer(tmp_path), NAME)
+
+        requires = _written_requires(path)
+        assert requires["features"] == ["careers>=0.2.0"]
+        assert requires["features_optional"] == ["comments"]
+
+    def test_a_specifier_written_in_features_wins_over_the_optional_one(self, tmp_path):
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "from splent_io.splent_feature_careers.models import Offer\n"
+        )
+        path = tmp_path / NAME / "pyproject.toml"
+        path.write_text(
+            PYPROJECT.replace("features = []", 'features = ["careers>=0.3.0"]').replace(
+                '["careers", "comments"]', '["careers>=0.2.0", "comments"]'
+            )
+        )
+
+        write_contract(str(path), _infer(tmp_path), NAME)
+
+        assert _written_requires(path)["features"] == ["careers>=0.3.0"]
+
 
 class TestTheDryRunShowsWhatTheWriteKeeps:
     def _workspace(self, tmp_path, monkeypatch):
