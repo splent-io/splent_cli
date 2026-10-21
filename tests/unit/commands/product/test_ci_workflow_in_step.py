@@ -32,6 +32,10 @@ REDIS_COMPOSE = """services:
     image: redis:7.4
 """
 REDIS_ENV = "REDIS_URL=redis://splent_feature_redis:6379\n"
+LDAP_COMPOSE = """services:
+  ldap:
+    image: osixia/openldap:1.5.0
+"""
 
 
 @pytest.fixture
@@ -44,6 +48,15 @@ def _redis_feature(root, name="splent_feature_redis"):
     (root / name / "docker").mkdir(parents=True)
     (root / name / "docker" / "docker-compose.yml").write_text(REDIS_COMPOSE)
     (root / name / "docker" / ".env.example").write_text(REDIS_ENV)
+    (root / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    return root / name
+
+
+def _ldap_feature(root, name="splent_feature_ldap"):
+    """A feature whose development compose file runs a server the CI does
+    not know how to run."""
+    (root / name / "docker").mkdir(parents=True)
+    (root / name / "docker" / "docker-compose.yml").write_text(LDAP_COMPOSE)
     (root / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
     return root / name
 
@@ -379,3 +392,40 @@ class TestACommandThatChangesNothingThere:
         assert result.exit_code == 0, result.output + result.stderr
         assert (product / VALIDATE).read_text() == older
         assert "Updated" not in result.output
+
+
+# ── A server the CI cannot run ───────────────────────────────────────
+
+
+class TestAServerTheCICannotRun:
+    def test_the_reason_and_the_advice_follow_the_updated_line(
+        self, created, workspace, runner
+    ):
+        """It said only "Updated", and the test job was gone without a
+        word on why or how to put it back."""
+        from splent_cli.utils.template_drift import product_ctx
+
+        _ldap_feature(workspace)
+
+        with patch("splent_cli.commands.feature.feature_add.hot_reinstall"):
+            result = runner.invoke(feature_add, ["splent-io/splent_feature_ldap"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert _test_job(created) is None
+        lines = [line.strip() for line in result.output.splitlines()]
+        updated = lines.index(
+            "Updated .forgejo/workflows/splent-validate.yml for the product's features."
+        )
+        messages = product_ctx("newprod")["ci_messages"]
+        assert lines[updated + 1 : updated + 1 + len(messages)] == messages
+        assert messages == [
+            "The test job is left out of splent-validate.yml. splent_feature_ldap "
+            "runs ldap (image osixia/openldap:1.5.0), a service the CI does not "
+            "know how to run.",
+            "To run the tests anyway, set tests = true under [tool.splent.ci].",
+            "If they need ldap, add [tool.splent.ci.services.ldap] with "
+            'image = "osixia/openldap:1.5.0".',
+        ]
+        # The lines product:sync-template --ci prints.
+        sync = runner.invoke(product_sync_template, ["newprod", "--ci", "--dry-run"])
+        assert all(line in sync.output for line in messages)

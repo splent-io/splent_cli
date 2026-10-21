@@ -39,6 +39,9 @@ class Expected:
     #: The features that are not in the workspace, when they are the only
     #: reason the workflow cannot be computed.
     unresolved: tuple[str, ...] = ()
+    #: What product:sync-template --ci prints about the test job, such as
+    #: why it is left out and how to put it back.
+    messages: tuple[str, ...] = ()
 
 
 def _workspace() -> Path | None:
@@ -80,6 +83,7 @@ def expected_ci_files(product: str) -> Expected:
             for rel, tpl in PRODUCT_GROUPS["ci"].items()
         },
         unresolved=tuple(ctx.get("ci_unresolved") or ()),
+        messages=tuple(ctx.get("ci_messages") or ()),
     )
 
 
@@ -167,6 +171,11 @@ def keep_in_step(product: str | None = None, before: Expected | None = None) -> 
             f"  Updated {' and '.join(written)} for the product's features.",
             fg="cyan",
         )
+        # Why the test job is left out, or runs without a server, as
+        # product:sync-template --ci says it.
+        if VALIDATE_WORKFLOW in written:
+            for line in after.messages:
+                click.secho(f"  {line}", fg="yellow")
 
     for rel, state in kept:
         if state is False:
