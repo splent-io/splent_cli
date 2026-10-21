@@ -50,8 +50,9 @@ class ServiceKind:
     env: dict[str, str] = field(default_factory=dict)
     #: docker create options, the health check the job waits for.
     options: str = ""
-    #: The job's environment when the feature's .env.example names none of
-    #: it. ``{host}`` is the service's name.
+    #: The job's environment for the server, which what the feature's
+    #: .env.example sets for the same keys overrides. ``{host}`` is the
+    #: service's name.
     job_env: dict[str, str] = field(default_factory=dict)
 
 
@@ -72,7 +73,12 @@ KNOWN_IMAGES: dict[str, ServiceKind] = {
         "--health-interval 10s --health-timeout 5s --health-retries 30",
         job_env={"ELASTICSEARCH_URL": "http://{host}:9200"},
     ),
-    "mailhog": ServiceKind(),
+    # splent_feature_mail sends through MAIL_HOST and MAIL_PORT, without
+    # TLS unless MAIL_USE_TLS says so, and defaults to localhost, where the
+    # job has no SMTP server.
+    "mailhog": ServiceKind(
+        job_env={"MAIL_HOST": "{host}", "MAIL_PORT": "1025", "MAIL_USE_TLS": "false"},
+    ),
 }
 
 #: Servers no test reaches, by the last part of the image name, and why.

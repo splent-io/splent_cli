@@ -500,6 +500,17 @@ class TestTheFeaturesServers:
         ]
         assert test["env"]["MAILHOG_HOST"] == "splent_feature_mailhog"
 
+    def test_mail_is_sent_through_mailhog(self, ws):
+        """splent_feature_mail reads MAIL_HOST and MAIL_PORT, by default
+        localhost:1025, where the job has no SMTP server."""
+        self._product(ws, ["splent-io/splent_feature_mailhog"])
+
+        env = yaml.safe_load(self._render())["jobs"]["test"]["env"]
+
+        assert env["MAIL_HOST"] == "splent_feature_mailhog"
+        assert env["MAIL_PORT"] == "1025"
+        assert env["MAIL_USE_TLS"] == "false"
+
     def test_a_server_the_ci_cannot_run_leaves_the_job_out(self, ws):
         self._product(ws, [*self.BASE, "splent-io/splent_feature_ldap"])
 
