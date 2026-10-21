@@ -960,35 +960,44 @@ def build_table_map(workspace: str) -> dict[str, str]:
     return {k: v for k, v in mapping.items() if k not in ambiguous}
 
 
+def _workspace_in_reach() -> str | None:
+    """The workspace, found without a word.
+
+    context.workspace() prints "Workspace not found" before it exits, and
+    a contract inferred with no workspace in reach (a unit test, a feature
+    checked out on its own) printed it for every map it could not build.
+    Without a workspace the scan maps no names and infers less, which is
+    not an error.
+    """
+    workspace = context.workspace_in_reach()
+    return str(workspace) if workspace is not None else None
+
+
 def _default_table_map() -> dict[str, str]:
-    try:
-        return build_table_map(str(context.workspace()))
-    except SystemExit:
-        return {}
+    workspace = _workspace_in_reach()
+    return build_table_map(workspace) if workspace else {}
 
 
 def _default_service_map() -> dict[str, str]:
-    try:
-        return build_service_map(str(context.workspace()))
-    except SystemExit:
-        # No reachable workspace (e.g. unit tests) — degrade to imports-only.
-        return {}
+    # Without a workspace, inference degrades to imports only.
+    workspace = _workspace_in_reach()
+    return build_service_map(workspace) if workspace else {}
 
 
 #: The signal and slot maps already built in this process, by builder and
 #: workspace. Each one reads the sources and templates of every feature in
-#: reach, and a command that infers many contracts (check:contracts, the
-#: marketplace index) would build it once per feature.
+#: reach, and a command that infers many contracts would build it once per
+#: feature: the stale-contract refresh of feature:xray, export:puml and
+#: check:product updates every stale editable feature, and feature:refine
+#: the features it touches.
 _MAPS: dict[tuple[object, str], dict[str, str]] = {}
 
 
 def _default_map(builder) -> dict[str, str]:
     """``builder`` over the workspace, built once per process and workspace,
-    or nothing when there is no workspace in reach (unit tests): a scan that
-    cannot map names infers less, it is not an error."""
-    try:
-        workspace = str(context.workspace())
-    except SystemExit:
+    or empty when there is none in reach (:func:`_workspace_in_reach`)."""
+    workspace = _workspace_in_reach()
+    if workspace is None:
         return {}
     key = (builder, workspace)
     if key not in _MAPS:

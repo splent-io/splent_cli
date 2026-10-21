@@ -469,7 +469,7 @@ class TestTheMapsAreBuiltOncePerWorkspace:
         from splent_cli.services import context
 
         built = self._count(monkeypatch, fr)
-        monkeypatch.setattr(context, "workspace", lambda: tmp_path)
+        monkeypatch.setattr(context, "workspace_in_reach", lambda: tmp_path)
         monkeypatch.setenv("WORKING_DIR", str(tmp_path / "elsewhere"))
         _src(tmp_path)
 
@@ -478,6 +478,24 @@ class TestTheMapsAreBuiltOncePerWorkspace:
         )
 
         assert {w for _, w in built} == {str(tmp_path)}
+
+    def test_without_a_workspace_nothing_is_printed(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """context.workspace() said "Workspace not found" for every map of
+        every contract inferred out of a workspace."""
+        from splent_cli.commands.feature import feature_release as fr
+
+        built = self._count(monkeypatch, fr)
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path / "nowhere"))
+        _src(tmp_path)
+
+        contract = infer_contract(str(tmp_path / NAME), "splent_io", NAME)
+
+        assert _requires(contract) == ([], [])
+        assert built == []
+        out = capsys.readouterr()
+        assert out.out == "" and out.err == ""
 
 
 class TestMaps:

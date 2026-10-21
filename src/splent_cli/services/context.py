@@ -5,10 +5,19 @@ from pathlib import Path
 import click
 
 
+def workspace_in_reach() -> Path | None:
+    """The SPLENT workspace root (WORKING_DIR env var), or None when it does
+    not exist, without a word: for code that does less without a workspace
+    instead of failing, such as the contract scan."""
+    path = Path(os.getenv("WORKING_DIR", "/workspace"))
+    return path if path.exists() else None
+
+
 def workspace() -> Path:
     """Return the SPLENT workspace root (WORKING_DIR env var)."""
-    path = Path(os.getenv("WORKING_DIR", "/workspace"))
-    if not path.exists():
+    path = workspace_in_reach()
+    if path is None:
+        path = Path(os.getenv("WORKING_DIR", "/workspace"))
         click.secho(
             f"❌ Workspace not found: {path}\n"
             f"   Set WORKING_DIR to the correct path"
