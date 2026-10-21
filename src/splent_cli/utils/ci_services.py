@@ -333,16 +333,16 @@ def _missing_label(missing: MissingService) -> str:
     return f"{missing.feature} runs {missing.service}{image}, {missing.why}"
 
 
-def _opt_in_advice(missing: list[MissingService]) -> str:
-    """How to run the tests anyway."""
-    named = [m for m in missing if m.service]
-    advice = "To run the tests anyway, set tests = true under [tool.splent.ci]."
-    if named:
-        m = named[0]
+def _opt_in_advice(missing: list[MissingService]) -> list[str]:
+    """How to run the tests anyway, as sentences: the switch, then one for
+    each service the product can provide itself."""
+    named = list({m.service: m for m in missing if m.service}.values())
+    advice = ["To run the tests anyway, set tests = true under [tool.splent.ci]."]
+    for m in named:
         image = f'image = "{m.image}"' if m.image else "its image"
-        advice += (
-            " If they need the service, add it too, under "
-            f"[tool.splent.ci.services.{m.service}] with {image}."
+        advice.append(
+            f"If they need {m.service}, add [tool.splent.ci.services.{m.service}] "
+            f"with {image}."
         )
     return advice
 
@@ -372,15 +372,18 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     messages: list[str] = []
     if plan.missing and not run:
         reason = "; ".join(labels)
+        advice = _opt_in_advice(plan.missing)
         notes = _comment(
             f"The test job is left out. {reason}, so the tests would fail "
-            f"here. {_opt_in_advice(plan.missing)} Then run splent "
-            f"product:sync-template {product_name} --ci."
+            f"here. {advice[0]}"
         )
+        for sentence in advice[1:]:
+            notes += _comment(sentence)
+        notes += _comment(f"Then run splent product:sync-template {product_name} --ci.")
         messages = [
             f"The test job is left out of splent-validate.yml. {label}."
             for label in labels
-        ] + [_opt_in_advice(plan.missing)]
+        ] + advice
     elif plan.missing:
         notes = _comment(
             "tests = true under [tool.splent.ci] runs the tests without what "

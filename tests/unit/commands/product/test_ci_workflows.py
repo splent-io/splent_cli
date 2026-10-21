@@ -589,6 +589,36 @@ class TestTheFeaturesServers:
 
         assert list(jobs) == ["validate", "lint"]
 
+    def test_every_missing_server_gets_its_own_line(self, ws):
+        _feature(
+            ws,
+            "splent_feature_worker",
+            {
+                "docker/docker-compose.yml": "services:\n  worker:\n"
+                "    image: example/worker:2\n"
+            },
+        )
+        self._product(
+            ws, ["splent-io/splent_feature_ldap", "splent-io/splent_feature_worker"]
+        )
+
+        result = CliRunner().invoke(product_sync_template, ["--ci", "--yes"])
+        text = self._render()
+
+        lines = [line.strip() for line in result.output.splitlines()]
+        assert (
+            "If they need splent_feature_ldap, add "
+            "[tool.splent.ci.services.splent_feature_ldap] with "
+            'image = "osixia/openldap:1.5.0".' in lines
+        )
+        assert (
+            "If they need worker, add [tool.splent.ci.services.worker] with "
+            'image = "example/worker:2".' in lines
+        )
+        comment = _comment_text(text)
+        assert "[tool.splent.ci.services.splent_feature_ldap]" in comment
+        assert "[tool.splent.ci.services.worker]" in comment
+
     def test_tests_false_still_wins(self, ws):
         self._product(
             ws,
