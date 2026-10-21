@@ -9,6 +9,7 @@ from sqlalchemy.engine import make_url
 from splent_cli.utils.dynamic_imports import get_current_app_config_value
 from splent_cli.utils.proc import run
 from splent_cli.utils.feature_utils import (
+    editable_feature_dir,
     get_features_from_pyproject,
     get_normalize_feature_name_in_splent_format,
     parse_feature_entry,
@@ -127,7 +128,9 @@ def _delegate_to_web_container(argv: list[str]) -> None:
     raise SystemExit(result.returncode)
 
 
-def _passthrough_args(feature_ref, keyword, verbose, levels_flags) -> list[str]:
+def _passthrough_args(
+    feature_ref, keyword, verbose, levels_flags, with_features=()
+) -> list[str]:
     """This invocation's arguments, as the container should receive them."""
     argv = [feature_ref] if feature_ref else []
     if keyword:
@@ -135,6 +138,8 @@ def _passthrough_args(feature_ref, keyword, verbose, levels_flags) -> list[str]:
     if verbose:
         argv.append("-v")
     argv += [f"--{flag}" for flag, on in levels_flags if on]
+    for ref in with_features:
+        argv += ["--with", ref]
     return argv
 
 
@@ -398,6 +403,56 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
     return result
 
 
+def _working_copies(with_refs) -> list[tuple[str, Path]]:
+    """The working copies ``--with`` names, as ``(package, root)``, or exit.
+
+    The app under test loads every other feature from the copy the product
+    links, the pinned snapshot for a pinned one. A test that crosses into
+    another feature (profile's tests creating accounts through auth) then
+    ran against the released auth, never against changes made to auth
+    alongside. Each feature named here loads from its working copy at the
+    workspace root instead. It has to be declared in the product, since the
+    app loads nothing else.
+    """
+    if not with_refs:
+        return []
+    workspace = context.workspace()
+    product = context.require_app()
+    declared = {_pkg_name(ref): ref for ref in get_features_from_pyproject()}
+    copies: list[tuple[str, Path]] = []
+    for ref in with_refs:
+        name = get_normalize_feature_name_in_splent_format(_pkg_name(ref))
+        if name not in declared:
+            click.secho(
+                f"❌ --with {ref}, but {name} is not declared in {product}.\n"
+                "   The app loads only the features its pyproject.toml declares,\n"
+                "   so a working copy of any other would never be imported.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        path = editable_feature_dir(workspace, name)
+        if path is None:
+            short = name.removeprefix("splent_feature_")
+            click.secho(
+                f"❌ --with {ref}, but {name} has no working copy at the workspace root.\n"
+                f"   Run 'splent feature:unlock {short}' to make one.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        root = Path(path)
+        if any(existing == name for existing, _ in copies):
+            continue
+        copies.append((name, root))
+        entry = declared[name]
+        pinned = entry.split("@", 1)[1] if "@" in entry else ""
+        click.secho(
+            f"  Loading {name} from its working copy in {root.name}/"
+            + (f" instead of {pinned}, the version {product} pins." if pinned else "."),
+            dim=True,
+        )
+    return copies
+
+
 def _announce_working_copy(
     ref: str, pkg: str, root: Path, workspace: Path, product: str
 ) -> None:
@@ -473,6 +528,7 @@ def _run_pytest(
     levels: tuple[str, ...],
     keyword: str | None,
     verbose: bool,
+    extra_sources: list[tuple[str, Path]] = (),
 ):
     workspace = context.workspace()
     product = os.getenv("SPLENT_APP", "")
@@ -504,8 +560,12 @@ def _run_pytest(
             )
             # The app under test imports the copy these tests come from, even
             # when the product pins another version of the feature (framework
-            # 1.18 resolves the feature to it).
-            env["SPLENT_FEATURE_SOURCES"] = f"{pkg}={Path(src_dir).parent}"
+            # 1.18 resolves the feature to it), and the working copies --with
+            # names for the others.
+            sources = [f"{pkg}={Path(src_dir).parent}"] + [
+                f"{name}={root}" for name, root in extra_sources if name != pkg
+            ]
+            env["SPLENT_FEATURE_SOURCES"] = ",".join(sources)
 
             cmd = [
                 "pytest",
@@ -590,8 +650,24 @@ def _run_pytest(
     is_flag=True,
     help="Run only test_*.py files under tests/load (Locust files run with 'splent locust').",
 )
+@click.option(
+    "--with",
+    "with_features",
+    multiple=True,
+    metavar="FEATURE",
+    help="Load FEATURE from its working copy at the workspace root too, instead "
+    "of the version the product pins. Repeatable.",
+)
 def feature_test(
-    feature_ref, keyword, verbose, unit, integration, functional, e2e, load
+    feature_ref,
+    keyword,
+    verbose,
+    unit,
+    integration,
+    functional,
+    e2e,
+    load,
+    with_features,
 ):
     """
     Run the test suite for features declared in the active product.
@@ -607,6 +683,13 @@ def feature_test(
         splent feature:test --unit             # only unit tests
         splent feature:test auth --functional  # functional tests for auth
         splent feature:test -k test_login -v   # keyword filter, verbose
+        splent feature:test profile --with auth  # profile's tests, auth's working copy
+
+    \b
+    The app under test loads the feature whose tests run from the copy those
+    tests come from. --with does the same for other features the tests
+    cross into, so changes made to two features together are tested
+    together.
     """
     levels_flags = (
         ("unit", unit),
@@ -617,12 +700,15 @@ def feature_test(
     )
     if not _is_product_container():
         _delegate_to_web_container(
-            _passthrough_args(feature_ref, keyword, verbose, levels_flags)
+            _passthrough_args(
+                feature_ref, keyword, verbose, levels_flags, with_features
+            )
         )
 
     # Look the feature up first: an undeclared one is refused before the
     # guard builds an app that could not load it anyway.
     feature_roots = _get_feature_roots(feature_ref)
+    extra_sources = _working_copies(with_features)
 
     _validate_testing_environment()
 
@@ -638,7 +724,7 @@ def feature_test(
     level_labels = ", ".join(levels)
     click.secho(f"\n🧪 Running tests for {label} [{level_labels}]...", fg="cyan")
 
-    _run_pytest(test_paths, levels, keyword, verbose)
+    _run_pytest(test_paths, levels, keyword, verbose, extra_sources)
 
 
 cli_command = feature_test
