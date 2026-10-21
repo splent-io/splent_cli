@@ -204,6 +204,62 @@ class TestImportedByName:
         )
         assert _requires(_infer(tmp_path)) == (["auth"], [])
 
+    def _handler_with_a_loop(self, tmp_path, loop_body, loop_else=""):
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "import importlib\n"
+            "def load(paths):\n"
+            "    try:\n"
+            '        return importlib.import_module("splent_io.splent_feature_auth")\n'
+            "    except ImportError:\n"
+            "        for path in paths:\n"
+            f"            {loop_body}\n"
+            + (f"        else:\n            {loop_else}\n" if loop_else else "")
+            + "        raise\n"
+        )
+        return _requires(_infer(tmp_path))
+
+    def test_a_break_in_a_loop_of_the_handler_only_leaves_the_loop(self, tmp_path):
+        """The raise after the loop still runs, so nothing is tolerated."""
+        assert self._handler_with_a_loop(tmp_path, "break") == (["auth"], [])
+
+    def test_a_continue_in_a_loop_of_the_handler_only_leaves_the_loop(self, tmp_path):
+        assert self._handler_with_a_loop(tmp_path, "continue") == (["auth"], [])
+
+    def test_a_break_in_a_while_of_the_handler_only_leaves_the_loop(self, tmp_path):
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "import importlib\n"
+            "try:\n"
+            '    auth = importlib.import_module("splent_io.splent_feature_auth")\n'
+            "except ImportError:\n"
+            "    while True:\n"
+            "        break\n"
+            "    raise\n"
+        )
+        assert _requires(_infer(tmp_path)) == (["auth"], [])
+
+    def test_a_return_in_a_loop_of_the_handler_leaves_it(self, tmp_path):
+        assert self._handler_with_a_loop(tmp_path, "return None") == ([], ["auth"])
+
+    def test_a_continue_in_the_loops_else_leaves_the_handler(self, tmp_path):
+        """A loop's else belongs to the loop around the try."""
+        src = _src(tmp_path)
+        (src / "services.py").write_text(
+            "import importlib\n"
+            "def load(names, paths):\n"
+            "    for name in names:\n"
+            "        try:\n"
+            '            importlib.import_module("splent_io.splent_feature_auth")\n'
+            "        except ImportError:\n"
+            "            for path in paths:\n"
+            "                pass\n"
+            "            else:\n"
+            "                continue\n"
+            "            raise\n"
+        )
+        assert _requires(_infer(tmp_path)) == ([], ["auth"])
+
     def test_its_own_package_and_unknown_modules_are_ignored(self, tmp_path):
         src = _src(tmp_path)
         (src / "tasks.py").write_text(

@@ -636,20 +636,33 @@ def _leaves_without_raising(body) -> bool:
     Other(...) from e``) lets the error through, unless something before
     that raise returns, breaks or continues first, as profile does when the
     module missing is the one it asked for. Nested functions do not count:
-    their return leaves the function, not the handler.
+    their return leaves the function, not the handler. Neither does a
+    ``break`` or ``continue`` in the body of a loop inside the handler: it
+    leaves that loop and the handler still reaches its raise. A ``return``
+    there does leave, and so does a ``break`` in the loop's ``else``, which
+    belongs to the loop around the handler.
     """
     if not body or not isinstance(body[-1], ast.Raise):
         return True
-    pending = list(body[:-1])
+    # (node, inside the body of a loop the handler holds)
+    pending = [(node, False) for node in body[:-1]]
     while pending:
-        node = pending.pop()
-        if isinstance(node, (ast.Return, ast.Break, ast.Continue)):
+        node, in_loop = pending.pop()
+        if isinstance(node, ast.Return):
             return True
+        if isinstance(node, (ast.Break, ast.Continue)):
+            if not in_loop:
+                return True
+            continue
         if isinstance(
             node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
         ):
             continue
-        pending.extend(ast.iter_child_nodes(node))
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            pending.extend((child, True) for child in node.body)
+            pending.extend((child, in_loop) for child in node.orelse)
+            continue
+        pending.extend((child, in_loop) for child in ast.iter_child_nodes(node))
     return False
 
 
