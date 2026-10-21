@@ -111,6 +111,21 @@ def product_sync_template(
 
     ctx = product_ctx(product_name)
 
+    # The test job runs the servers of the features' compose files. With a
+    # feature not fetched yet they cannot be read, and writing the workflow
+    # anyway left its tests out for good, with a yellow line nobody acted on.
+    if "ci" in groups_to_run and ctx.get("ci_unresolved"):
+        from splent_cli.utils.ci_services import resolve_hint, unresolved_label
+
+        absent = ctx["ci_unresolved"]
+        raise click.ClickException(
+            f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
+            "not in the workspace, so "
+            "the servers splent-validate.yml has to run for their tests are not "
+            f"known. Run {resolve_hint()}, then splent product:sync-template "
+            f"{product_name}{' --ci' if only_ci else ''} again."
+        )
+
     # Why the workflow has no test job, or runs it without a server a
     # feature needs. Said on every run, also when the file is up to date.
     if "ci" in groups_to_run and ctx.get("ci_messages"):

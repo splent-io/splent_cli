@@ -6,6 +6,7 @@ from splent_cli.utils.template_drift import (
     CLI_VERSION,
     PRODUCT_GROUPS,
     GROUP_LABELS,
+    VALIDATE_WORKFLOW,
     count_changed_lines,
     file_diff,
     get_stored_cli_version,
@@ -49,6 +50,10 @@ def _check_group(
             # A file a newer CLI added; product:sync-template creates it.
             rows.append((rel_path, "missing"))
             continue
+        if rel_path == VALIDATE_WORKFLOW and ctx.get("ci_unresolved"):
+            # Its test job depends on features that are not here to read.
+            rows.append((rel_path, "unresolved"))
+            continue
         expected = render_template(tpl_name, ctx)
         diff = file_diff(abs_path, expected)
         rows.append((rel_path, diff))
@@ -66,6 +71,11 @@ def _check_group(
         elif diff == "missing":
             status = click.style("⚠  missing", fg="yellow")
             any_changed = True
+            diff = None
+        elif diff == "unresolved":
+            from splent_cli.utils.ci_services import resolve_hint
+
+            status = click.style(f"⚠  run {resolve_hint()} to compare", fg="yellow")
             diff = None
         else:
             n = count_changed_lines(diff)

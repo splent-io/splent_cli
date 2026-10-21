@@ -11,6 +11,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from splent_cli.commands.product.product_drift import product_drift
 from splent_cli.commands.product.product_sync_template import product_sync_template
 from splent_cli.utils.template_drift import (
     DEFAULT_UPGRADE_SCHEDULE,
@@ -582,12 +583,18 @@ class TestTheFeaturesServers:
         }
         assert test["env"]["LDAP_URL"] == "ldap://splent_feature_ldap:389"
 
-    def test_a_feature_not_in_the_workspace_leaves_the_job_out(self, ws):
-        self._product(ws, ["splent-io/splent_feature_ghost@v1.0.0"])
+    def test_a_feature_not_in_the_workspace_stops_the_rendering(self, ws):
+        """It is not a server the job cannot run: product:resolve fetches
+        it, and the workflow is computed then (test_ci_workflow_in_step)."""
+        self._product(
+            ws,
+            ["splent-io/splent_feature_redis", "splent-io/splent_feature_ghost@v1.0.0"],
+        )
 
-        jobs = yaml.safe_load(self._render())["jobs"]
+        ctx = product_ctx("test_app")
 
-        assert list(jobs) == ["validate", "lint"]
+        assert ctx["ci_unresolved"] == ["splent_feature_ghost"]
+        assert ctx["ci_messages"] == []
 
     def test_every_missing_server_gets_its_own_line(self, ws):
         _feature(
@@ -644,3 +651,80 @@ class TestTheFeaturesServers:
 
         assert list(yaml.safe_load(text)["jobs"]) == ["validate", "lint"]
         assert "postgres" not in text
+
+
+def _pin(product_dir, features=()):
+    import tomli_w
+
+    with open(product_dir / "pyproject.toml", "wb") as f:
+        tomli_w.dump(
+            {
+                "project": {"name": product_dir.name, "version": "1.0.0"},
+                "tool": {"splent": {"features": list(features)}},
+            },
+            f,
+        )
+
+
+VALIDATE_FILE = ".forgejo/workflows/splent-validate.yml"
+
+
+# ── A feature that is not in the workspace yet ───────────────────────
+
+
+class TestAFeatureNotFetchedYet:
+    """Its compose files cannot be read, so the servers the test job needs
+    are not known. product:sync-template --ci wrote the workflow without
+    the job and printed a yellow line, so the coverage was lost unnoticed,
+    and the file depended on what the machine that wrote it had fetched."""
+
+    def test_sync_template_stops_and_asks_for_resolve(self, product_workspace, runner):
+        product = product_workspace / "test_app"
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_sync_template, ["--ci", "--yes"])
+
+        assert result.exit_code == 1
+        message = " ".join(result.stderr.split())
+        assert "splent_feature_ghost is not in the workspace" in message
+        assert (
+            "Run splent product:resolve, then splent product:sync-template "
+            "test_app --ci again." in message
+        )
+        assert not (product / VALIDATE_FILE).exists()
+
+    def test_the_leave_out_rule_stays_for_a_server_it_cannot_run(
+        self, product_workspace, runner
+    ):
+        ws = product_workspace
+        (ws / "splent_feature_ldap" / "docker").mkdir(parents=True)
+        (ws / "splent_feature_ldap" / "docker" / "docker-compose.yml").write_text(
+            "services:\n  ldap:\n    image: osixia/openldap:1.5.0\n"
+        )
+        product = ws / "test_app"
+        _pin(
+            product,
+            ["splent-io/splent_feature_ghost@v1.0.0", "splent-io/splent_feature_ldap"],
+        )
+
+        result = runner.invoke(product_sync_template, ["--ci", "--yes"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert (
+            "test" not in yaml.safe_load((product / VALIDATE_FILE).read_text())["jobs"]
+        )
+
+    def test_drift_does_not_compare_it(self, product_workspace, runner):
+        product = product_workspace / "test_app"
+        _pin(product)
+        written = runner.invoke(product_sync_template, ["--ci", "--yes"])
+        assert written.exit_code == 0, written.output
+        _pin(product, ["splent-io/splent_feature_ghost@v1.0.0"])
+
+        result = runner.invoke(product_drift, [])
+
+        assert result.exit_code == 0, result.output
+        line = next(
+            line for line in result.output.splitlines() if "splent-validate" in line
+        )
+        assert "run splent product:resolve to compare" in line

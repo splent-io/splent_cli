@@ -24,6 +24,11 @@ and each of its services is
   default for want of a server. ``tests = true`` under ``[tool.splent.ci]``
   puts the job back, and ``[tool.splent.ci.services.<service>]`` (``image``,
   and optionally ``env`` and ``options``) provides the service.
+
+A feature that is not in the workspace (a fresh clone before
+product:resolve) runs servers nobody can read yet. When that is the only
+gap, :func:`ci_test_context` says so in ``ci_unresolved`` and nothing may
+write the workflow: it would be one without tests, for want of a resolve.
 """
 
 from __future__ import annotations
@@ -107,6 +112,8 @@ class MissingService:
     service: str
     image: str
     why: str
+    #: The feature is not in the workspace, which product:resolve fixes.
+    absent: bool = False
 
 
 @dataclass
@@ -232,6 +239,7 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
                     "",
                     "is not in the workspace, so the services it runs are not "
                     "known (splent product:resolve fetches it)",
+                    absent=True,
                 )
             )
             continue
@@ -347,6 +355,29 @@ def _opt_in_advice(missing: list[MissingService]) -> list[str]:
     return advice
 
 
+def unresolved_label(features: list[str]) -> str:
+    """``splent_feature_a, splent_feature_b and 5 more``."""
+    shown = features[:2] if len(features) > 3 else features
+    rest = len(features) - len(shown)
+    if rest:
+        return f"{', '.join(shown)} and {rest} more"
+    if len(shown) > 1:
+        return f"{', '.join(shown[:-1])} and {shown[-1]}"
+    return shown[0] if shown else ""
+
+
+def resolve_hint() -> str:
+    """The command that fetches the features the test job loads (the base
+    list plus features_dev)."""
+    from splent_cli.services import context
+
+    return (
+        "splent product:resolve"
+        if context.resolve_env() == "dev"
+        else "splent product:resolve --dev"
+    )
+
+
 def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     """The template variables of the test job, and the lines
     product:sync-template prints about it.
@@ -355,17 +386,26 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     ``ci_env`` are its extra services and environment, ``ci_notes`` the
     comment above it (or in its place) and ``ci_messages`` what the command
     tells the developer.
+
+    ``ci_unresolved`` names the features that are not in the workspace
+    when they are all that is missing. The workflow cannot be computed
+    then, and no command writes it: the job would be left out until a
+    resolve, and nobody would notice.
     """
+    empty = {
+        "ci_tests": False,
+        "ci_services": [],
+        "ci_env": [],
+        "ci_notes": [],
+        "ci_messages": [],
+        "ci_unresolved": [],
+    }
     tests = _ci_settings(data).get("tests")
     if tests is False:
-        return {
-            "ci_tests": False,
-            "ci_services": [],
-            "ci_env": [],
-            "ci_notes": [],
-            "ci_messages": [],
-        }
+        return empty
     plan = plan_ci_services(workspace, product_name, data)
+    if plan.missing and all(m.absent for m in plan.missing):
+        return {**empty, "ci_unresolved": [m.feature for m in plan.missing]}
     run = tests is True or not plan.missing
     labels = [_missing_label(m) for m in plan.missing]
     notes: list[str] = []
@@ -410,4 +450,5 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
         "ci_env": [(k, _quoted(v)) for k, v in plan.env.items() if _ENV_KEY.match(k)],
         "ci_notes": notes,
         "ci_messages": messages,
+        "ci_unresolved": [],
     }

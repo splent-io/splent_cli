@@ -287,6 +287,9 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
     },
 }
 
+#: The workflow whose test job follows the features.
+VALIDATE_WORKFLOW = ".forgejo/workflows/splent-validate.yml"
+
 GROUP_LABELS = {
     "scripts": "scripts/",
     "entrypoints": "entrypoints/",
