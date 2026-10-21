@@ -21,6 +21,7 @@ from splent_cli.utils.manifest import (
     get_dependents,
     get_feature_state,
 )
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 @click.command(
@@ -34,6 +35,7 @@ from splent_cli.utils.manifest import (
     is_flag=True,
     help="Skip dependency and migration-state checks (use with care).",
 )
+@keeps_ci_workflows
 def feature_detach(feature_identifier, version, force):
     """
     Unpin a released version, the reverse of feature:attach.

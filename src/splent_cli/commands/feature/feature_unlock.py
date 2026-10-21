@@ -12,6 +12,7 @@ from splent_cli.utils.proc import run
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # =====================================================================
@@ -424,6 +425,7 @@ def _edit_one(
     help="Convert all versioned features to editable.",
 )
 @click.option("--force", is_flag=True, help="Bypass lifecycle state checks.")
+@keeps_ci_workflows
 def feature_edit(feature_name, edit_all, force):
     workspace = str(context.workspace())
     product = context.require_app()

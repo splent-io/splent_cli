@@ -16,6 +16,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 @click.command(
@@ -35,6 +36,7 @@ from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_s
     flag_value="prod",
     help="Add to features_prod (production only).",
 )
+@keeps_ci_workflows
 def feature_add(full_name, env_scope):
     """
     Adds a local feature (no version, no repo) to the current SPLENT product.

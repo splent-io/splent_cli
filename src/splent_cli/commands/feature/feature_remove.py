@@ -20,6 +20,7 @@ from splent_cli.utils.manifest import (
     get_dependents,
     get_feature_state,
 )
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 @click.command(
@@ -45,6 +46,7 @@ from splent_cli.utils.manifest import (
     is_flag=True,
     help="Skip dependency and migration-state checks (use with care).",
 )
+@keeps_ci_workflows
 def feature_remove(feature_name, namespace, env_scope, force):
     """
     Removes a feature from the current SPLENT product, pinned or editable:

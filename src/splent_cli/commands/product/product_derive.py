@@ -15,6 +15,7 @@ from splent_cli.commands.product.product_run import product_runc
 from splent_cli.commands.product.product_port import product_port
 from splent_cli.commands.product.product_build import product_build
 from splent_cli.commands.product.product_deploy import product_deploy
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # ── Port conflict helpers ──────────────────────────────────────────────────────
@@ -160,6 +161,7 @@ def _run_port_check(
 )
 @click.option("--dev", "mode", flag_value="dev", help="Derive in development mode.")
 @click.option("--prod", "mode", flag_value="prod", help="Derive in production mode.")
+@keeps_ci_workflows
 def product_derive(mode):
     """
     Full SPL product derivation pipeline.

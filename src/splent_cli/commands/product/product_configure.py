@@ -28,6 +28,7 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -882,6 +883,7 @@ def _read_contract_env(
     "product:configure",
     short_help="Interactive wizard to select features from the SPL variability model.",
 )
+@keeps_ci_workflows
 def product_configure():
     """
     Interactive SPL feature configurator.

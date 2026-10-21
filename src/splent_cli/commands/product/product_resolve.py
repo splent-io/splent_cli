@@ -10,6 +10,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
 )
 from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 def _splent_list(data: dict, key: str) -> list[str]:
@@ -69,6 +70,7 @@ def _feature_env_tag(entry: str, dev_set: set[str], prod_set: set[str]) -> str:
     is_flag=True,
     help="Exit with code 1 when any feature could not be synced.",
 )
+@keeps_ci_workflows
 def product_sync(ctx, force, yes, mode=None, strict=False):
     workspace = str(context.workspace())
     product = context.require_app()

@@ -39,6 +39,7 @@ from splent_cli.services import context, registry
 from splent_cli.utils import forge, upgrade_plan
 from splent_cli.utils.feature_utils import editable_feature_dir, prune_feature_links
 from splent_cli.utils.io_utils import atomic_write, load_toml
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # ── The forge ─────────────────────────────────────────────────────────
@@ -561,6 +562,7 @@ def _apply(upgrades, product, product_path, pyproject_path, cache_root) -> bool:
 @click.argument("feature_refs", nargs=-1, metavar="FEATURE")
 @click.option("--dry-run", is_flag=True, help="Print the plan and change nothing.")
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
+@keeps_ci_workflows
 def feature_upgrade(feature_refs, dry_run, yes):
     """
     Upgrade the active product's features to the newest versions that install

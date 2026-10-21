@@ -16,6 +16,7 @@ from splent_cli.services import context, spl_store
 from splent_cli.utils.template_drift import (
     CI_RUFF_VERSION,
     DEFAULT_UPGRADE_SCHEDULE,
+    finish_rendering,
     is_reserved_repo_name,
     not_a_product_reason,
 )
@@ -99,7 +100,11 @@ def setup_jinja_env():
 
 
 def render_and_write_file(env, template_name, filename, context):
-    content = env.get_template(template_name).render(context) + "\n"
+    # The forge workflows carry the generated mark, so the commands that
+    # change the features know they may rewrite them.
+    content = finish_rendering(
+        template_name, env.get_template(template_name).render(context)
+    )
     os.makedirs(os.path.dirname(filename), exist_ok=True)
     with open(filename, "w") as f:
         f.write(content)

@@ -16,6 +16,7 @@ from splent_cli.commands.uvl.uvl_utils import (
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
     print_uvl_header as _print_uvl_header,
 )
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # -------------------------
@@ -151,6 +152,7 @@ def _declared_names(data: dict) -> dict[str, str]:
 @click.option(
     "--dry-run", is_flag=True, help="Only show what would change; do not modify files"
 )
+@keeps_ci_workflows
 def product_complete(pyproject, default_org, yes, dry_run):
     context.require_app()
     workspace = str(context.workspace())

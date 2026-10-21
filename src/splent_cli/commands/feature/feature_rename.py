@@ -11,6 +11,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
     write_features_to_data,
 )
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 def _ensure_writable(path):
@@ -35,6 +36,7 @@ def _ensure_writable(path):
     help="Namespace (defaults to SPLENT_FORGE_USER or 'splent-io').",
 )
 @context.requires_product
+@keeps_ci_workflows
 def feature_rename(old_name, new_name, namespace):
     """
     Safe rename for local, non-versioned, non-remote features.

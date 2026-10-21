@@ -23,6 +23,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
@@ -64,6 +65,7 @@ def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
     help="Show what would change without modifying pyproject.toml.",
 )
 @context.requires_product
+@keeps_ci_workflows
 def feature_pin(dry_run):
     """Pin all editable features to their latest released version in cache.
 

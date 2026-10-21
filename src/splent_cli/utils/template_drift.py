@@ -4,7 +4,9 @@ product:sync-template, feature:drift, feature:sync-template).
 """
 
 import difflib
+import hashlib
 import os
+import re
 import zlib
 from pathlib import Path
 
@@ -34,9 +36,49 @@ def setup_jinja_env() -> Environment:
 
 
 def render_template(template_name: str, ctx: dict) -> str:
-    """Render a Jinja template and return the result as a string."""
+    """Render a Jinja template and return the result as a string.
+
+    A forge workflow comes out with its generated mark on the first line,
+    see :func:`stamp_generated`.
+    """
     env = setup_jinja_env()
-    return env.get_template(template_name).render(ctx) + "\n"
+    return finish_rendering(template_name, env.get_template(template_name).render(ctx))
+
+
+def finish_rendering(template_name: str, rendered: str) -> str:
+    """What a product file rendered from ``template_name`` holds."""
+    content = rendered + "\n"
+    if template_name in STAMPED_TEMPLATES:
+        content = stamp_generated(content)
+    return content
+
+
+# ── Generated mark ────────────────────────────────────────────────────────────
+# The forge workflows depend on the product's features (the servers of the
+# test job), so the commands that change the features rewrite them, as
+# product:sync-template --ci would. Only a file SPLENT wrote and nobody edited
+# since may be rewritten that way. Its first line says so, with the sha256 of
+# the rest of the file: an edit anywhere else no longer matches it.
+
+GENERATED_MARK = "# splent-generated sha256 "
+_GENERATED_LINE = re.compile(r"^# splent-generated sha256 ([0-9a-f]{64})$")
+
+
+def stamp_generated(content: str) -> str:
+    """``content`` with the generated mark in front of it."""
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"{GENERATED_MARK}{digest}\n{content}"
+
+
+def generated_untouched(text: str) -> bool | None:
+    """True for a file as SPLENT wrote it, False for one with the mark that
+    was edited since, None for one without the mark (an older CLI wrote it,
+    or somebody replaced it)."""
+    first, _, rest = text.replace("\r\n", "\n").partition("\n")
+    match = _GENERATED_LINE.match(first.strip())
+    if not match:
+        return None
+    return hashlib.sha256(rest.encode("utf-8")).hexdigest() == match.group(1)
 
 
 # ── Template context builders ─────────────────────────────────────────────────
@@ -286,6 +328,9 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
         ".forgejo/workflows/splent-upgrade.yml": "product/product_ci_upgrade.yml.j2",
     },
 }
+
+#: The templates whose files carry the generated mark.
+STAMPED_TEMPLATES = frozenset(PRODUCT_GROUPS["ci"].values())
 
 #: The workflow whose test job follows the features.
 VALIDATE_WORKFLOW = ".forgejo/workflows/splent-validate.yml"
