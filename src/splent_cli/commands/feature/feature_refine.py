@@ -84,6 +84,7 @@ def _scaffold_renderings(path: str) -> set[str]:
     from splent_cli.commands.feature.feature_create import (
         FEATURE_TYPES,
         _build_file_map,
+        earlier_scaffold,
         setup_jinja_env,
     )
 
@@ -111,9 +112,10 @@ def _scaffold_renderings(path: str) -> set[str]:
         template = _build_file_map(feature_type, short_name)[0].get(rel)
         if template:
             try:
-                rendered.add(env.get_template(template).render(ctx).strip())
+                text = env.get_template(template).render(ctx).strip()
             except Exception:
                 continue
+            rendered |= {text, earlier_scaffold(text)}
     return rendered
 
 

@@ -21,9 +21,9 @@ FEATURE_TYPES = ("full", "light", "config", "service")
 
 FEATURE_TYPE_HELP = {
     "full": "Complete domain feature (models, routes, services, hooks, templates, migrations, tests)",
-    "light": "Lightweight feature (routes, hooks, templates, tests — no models or migrations)",
-    "config": "Infrastructure feature (config.py only — no routes, services, or UI)",
-    "service": "Service feature (services, config, commands, signals, tests — no UI)",
+    "light": "Lightweight feature (routes, hooks, templates, tests, no models or migrations)",
+    "config": "Infrastructure feature (config.py only, no routes, services or UI)",
+    "service": "Service feature (services, config, commands, signals, tests, no UI)",
 }
 
 
@@ -63,6 +63,31 @@ def write_license_files(feature_dir: str) -> None:
         shutil.copyfile(
             os.path.join(templates, source), os.path.join(feature_dir, filename)
         )
+
+
+# Lines earlier releases of the scaffold wrote another way, by what the
+# scaffold writes now. A file that is still exactly an earlier scaffold is as
+# untouched as one written today, and feature:clean and feature:refine have
+# to recognise it as such.
+SCAFFOLD_EARLIER_LINES = {
+    '    """An example command. Replace it with your own."""': (
+        '    """Example command \u2014 replace with your own."""'
+    ),
+    "# Used once the feature reads environment variables below.\n"
+    "import os  # noqa: F401": (
+        "import os  # noqa: F401 \u2014 used when adding env vars below"
+    ),
+    "relationships work correctly, without going through HTTP.": (
+        "relationships work correctly \u2014 without going through HTTP."
+    ),
+}
+
+
+def earlier_scaffold(text: str) -> str:
+    """``text`` as an earlier release of the scaffold wrote it."""
+    for current, earlier in SCAFFOLD_EARLIER_LINES.items():
+        text = text.replace(current, earlier)
+    return text
 
 
 def _git(path: str, *args: str) -> subprocess.CompletedProcess:
@@ -302,9 +327,9 @@ def make_feature(full_name, feature_type, docker, no_git):
     \b
     Types:
       full     Complete domain feature (models, routes, services, hooks, templates, migrations)
-      light    Lightweight feature (routes, hooks, templates — no models or migrations)
-      config   Infrastructure feature (config.py only — no routes, services, or UI)
-      service  Service feature (services, config, commands, signals — no UI)
+      light    Lightweight feature (routes, hooks, templates, no models or migrations)
+      config   Infrastructure feature (config.py only, no routes, services or UI)
+      service  Service feature (services, config, commands, signals, no UI)
 
     \b
     --docker adds docker/ with a compose stack per environment and the
