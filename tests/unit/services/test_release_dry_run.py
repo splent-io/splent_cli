@@ -201,6 +201,15 @@ def _invoke(args):
     )
 
 
+def _with_an_invalid_specifier(ws):
+    """The notes feature, committed, with a floor that is not PEP 440."""
+    feat = ws / "splent_feature_notes"
+    with open(feat / "pyproject.toml", "a") as f:
+        f.write('\n[tool.splent.contract.requires]\nfeatures_manual = ["auth>=soon"]\n')
+    _git(feat, "commit", "-q", "-am", "a floor")
+    return feat
+
+
 class TestNothingChanges:
     def test_dry_run_writes_nothing_and_prints_the_plan(self, feature_ws, stubs):
         feat = feature_ws / "splent_feature_notes"
@@ -250,6 +259,35 @@ class TestNothingChanges:
         assert result.exit_code == 1
         assert "would be refused right now" in result.output
         assert "forge: no" in result.output
+
+    def test_an_invalid_specifier_is_a_blocker(self, feature_ws, stubs):
+        """The rehearsal reports it in its contract step, as before."""
+        feat = _with_an_invalid_specifier(feature_ws)
+        before = (_tree_fingerprint(feat), _git_state(feat))
+
+        result = _invoke(["splent_feature_notes", "--dry-run", "--bump", "patch"])
+
+        assert (_tree_fingerprint(feat), _git_state(feat)) == before
+        assert result.exit_code == 1
+        assert "contract could not be inferred" in result.output
+        assert "'auth>=soon' carries '>=soon'" in result.output
+        assert "- the contract could not be inferred from the source" in result.output
+
+    def test_a_real_release_refuses_it_before_the_version_bump(self, feature_ws, stubs):
+        """write_contract refused it only in the pre-commit hook, after the
+        version in pyproject.toml was bumped. Every step that changes
+        something is a trap here, so reaching one fails the test."""
+        feat = _with_an_invalid_specifier(feature_ws)
+        before = (_tree_fingerprint(feat), _git_state(feat))
+
+        result = _invoke(["splent_feature_notes", "v0.0.2"])
+
+        assert (_tree_fingerprint(feat), _git_state(feat)) == before
+        assert result.exit_code == 1
+        assert "release did not start" in result.output
+        assert "requires.features: 'auth>=soon' carries '>=soon'" in result.output
+        assert "Nothing was changed." in result.output
+        stubs["gate"].assert_not_called()
 
     def test_failing_lint_and_tests_are_both_reported(
         self, feature_ws, stubs, monkeypatch

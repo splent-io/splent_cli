@@ -172,6 +172,17 @@ class TestPipelineHooks:
 
         assert calls["contract"] == [(str(ws / FEATURE), "splent_io", FEATURE)]
 
+    def test_a_valid_specifier_lets_the_release_through(self, calls, ws):
+        with open(ws / FEATURE / "pyproject.toml", "a") as f:
+            f.write(
+                '\n[tool.splent.contract.requires]\nfeatures_manual = ["auth>=1.20.0"]\n'
+            )
+
+        result = _invoke([FEATURE, "v1.0.0", "--attach"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert calls["contract"] == [(str(ws / FEATURE), "splent_io", FEATURE)]
+
     def test_version_and_bump_together_exit_2(self, calls):
         result = _invoke([FEATURE, "v1.0.0", "--bump", "patch"])
 

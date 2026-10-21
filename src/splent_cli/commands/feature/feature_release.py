@@ -1673,6 +1673,12 @@ def feature_release(
         )
         return
 
+    # The contract the release writes, refused here when one of its
+    # requirements does not parse, before the version and the gate.
+    # write_contract refuses it too, but only in the pre-commit hook, after
+    # the version bump. The dry run reports it in its contract step.
+    _refuse_invalid_requirements(feature_path, namespace, feature_name)
+
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
     # The version already released is read where the release will push,
@@ -1820,6 +1826,43 @@ def feature_release(
         click.echo("  attach   linking to product...")
         ctx = click.get_current_context()
         ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
+
+
+def _refuse_invalid_requirements(feature_path, namespace, feature_name) -> None:
+    """Stop the release, before it changes anything, when the contract it
+    would write has a requirement that does not parse (``auth>=soon``).
+
+    The contract is the one the pre-commit hook writes: inferred from the
+    source and merged with what is written. A pyproject that does not parse
+    is left to the steps that read it, which say so.
+    """
+    pyproject = Path(feature_path) / "pyproject.toml"
+    try:
+        data = tomllib.loads(pyproject.read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return
+    written = data.get("tool", {}).get("splent", {}).get("contract", {})
+    contract = merge_preserved(
+        infer_contract(feature_path, namespace, feature_name),
+        written if isinstance(written, dict) else {},
+    )
+    problems = requirement_problems(contract)
+    if not problems:
+        return
+    click.echo()
+    click.secho(
+        "  error: these requirements of the contract are not valid, so the "
+        "release did not start:",
+        fg="red",
+    )
+    for problem in problems:
+        click.secho(f"    {problem}", fg="red")
+    click.echo(
+        "  Write a short name with an optional PEP 440 specifier, such as "
+        '"auth>=1.20.0", in pyproject.toml.\n'
+        "  Nothing was changed. No version bump, no commit, no tag, no release."
+    )
+    raise SystemExit(1)
 
 
 def _interactive() -> bool:
