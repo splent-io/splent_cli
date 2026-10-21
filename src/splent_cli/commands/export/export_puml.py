@@ -22,6 +22,7 @@ import click
 from splent_cli.commands.uvl.uvl_utils import extract_implications_from_uvl_text
 from splent_cli.services import context
 from splent_cli.utils import proc
+from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
@@ -381,7 +382,9 @@ def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -
             env_vars = requires.get("env_vars", [])
             if env_vars:
                 details.append(f"**Env vars**: {_puml_join(env_vars)}")
-            req_features = requires.get("features", [])
+            # Names only: an entry may carry a version specifier
+            # ("auth>=1.20.0"), which the diagram has no use for.
+            req_features = requirement_names(requires.get("features", []))
             if req_features:
                 details.append(f"**Requires**: {_puml_join(req_features)}")
 

@@ -172,6 +172,19 @@ class TestGenerateFeaturePuml:
         result = _generate_feature_puml("myapp", data, contracts)
         assert "SECRET_KEY" in result
 
+    def test_required_features_are_shown_by_name(self):
+        """A version specifier is not part of the name the diagram shows."""
+        data = _uvl(features=[_feat("profile", package="splent_feature_profile")])
+        contracts = {
+            "splent_feature_profile": {
+                "provides": {},
+                "requires": {"features": ["auth>=1.20.0", "media"]},
+            }
+        }
+        result = _generate_feature_puml("myapp", data, contracts)
+        assert "**Requires**: auth, media" in result
+        assert ">=1.20.0" not in result
+
     def test_no_features_still_valid(self):
         result = _generate_feature_puml("empty", _uvl(), {})
         assert "@startuml" in result
