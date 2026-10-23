@@ -290,6 +290,68 @@ class TestLintAndTests:
         assert list(jobs) == ["validate", "lint"]
 
 
+class TestAPinnedCliWithoutTheOwnTests:
+    """The test job installs the splent_cli [tool.splent.runtime] pins, and
+    up to 1.36.0 its product:test ran the features' tests alone. A product
+    with tests of its own that pins one of those got a green job that never
+    ran them, and nothing said so."""
+
+    def _product(self, product_workspace, cli=None, tests=True):
+        product = product_workspace / "test_app"
+        pyproject = product / "pyproject.toml"
+        text = pyproject.read_text() + "\n[tool.splent]\nfeatures = []\n"
+        if cli is not None:
+            text += f'\n[tool.splent.runtime]\nsplent_cli = "{cli}"\n'
+        pyproject.write_text(text)
+        if tests:
+            (product / "tests").mkdir()
+            (product / "tests" / "test_urls.py").write_text("def test_x():\n    pass\n")
+
+    @pytest.mark.parametrize("cli", ["1.34.1", "1.36.0", "==1.36.0"])
+    def test_sync_template_says_the_own_tests_never_run(self, product_workspace, cli):
+        self._product(product_workspace, cli)
+
+        result = CliRunner().invoke(product_sync_template, ["--ci", "--yes"])
+
+        assert result.exit_code == 0, result.output
+        out = " ".join(result.output.split())
+        version = cli.removeprefix("==")
+        assert (
+            f"The test job installs splent_cli {version}, which [tool.splent.runtime] "
+            "pins, and its product:test runs only the features' tests, so the "
+            "product's own under tests/ never run there. Pin a splent_cli later "
+            "than 1.36.0; product:build pins the one it runs." in out
+        )
+        # Said, not written: the job still runs product:test.
+        workflow = product_workspace / "test_app/.forgejo/workflows/splent-validate.yml"
+        test = yaml.safe_load(workflow.read_text())["jobs"]["test"]
+        assert test["steps"][-1]["run"] == "splent product:test"
+
+    @pytest.mark.parametrize(
+        "cli, tests",
+        [
+            ("1.36.1", True),
+            ("1.37.0", True),
+            (None, True),  # unpinned: the job installs the latest release
+            (">=1.30", True),  # a range is left to whoever wrote it
+            ("1.34.1", False),  # no tests of its own to skip
+        ],
+    )
+    def test_nothing_is_said_otherwise(self, product_workspace, cli, tests):
+        self._product(product_workspace, cli, tests)
+
+        assert product_ctx("test_app")["ci_messages"] == []
+
+    def test_nothing_is_said_when_the_job_is_left_out(self, product_workspace):
+        self._product(product_workspace, "1.34.1")
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text() + "\n[tool.splent.ci]\ntests = false\n"
+        )
+
+        assert product_ctx("test_app")["ci_messages"] == []
+
+
 def test_every_splent_command_the_workflows_run_exists(product_workspace):
     """A renamed command or option would fail every product's CI."""
     import shlex

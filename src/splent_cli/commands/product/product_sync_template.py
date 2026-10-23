@@ -149,8 +149,9 @@ def product_sync_template(
         if not groups_to_run:
             raise click.ClickException(waiting)
 
-    # Why the workflow has no test job, or runs it without a server a
-    # feature needs. Said on every run, also when the file is up to date.
+    # Why the workflow has no test job, runs it without a server a feature
+    # needs, or with a CLI that leaves the product's own tests out. Said on
+    # every run, also when the file is up to date.
     if "ci" in groups_to_run and ctx.get("ci_messages"):
         click.echo()
         for line in ctx["ci_messages"]:

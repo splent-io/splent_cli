@@ -422,6 +422,45 @@ def fetch_commands(unresolved: list[str], editable: list[str]) -> list[str]:
     return commands
 
 
+#: The last splent_cli whose product:test ran the features' tests alone.
+#: The test job installs the CLI [tool.splent.runtime] pins, so a product
+#: that keeps tests of its own and pins this one, or an older one, has a
+#: green job that never ran them.
+LAST_CLI_WITHOUT_OWN_TESTS = "1.36.0"
+
+
+def _own_tests_left_out(workspace, product_name: str, data: dict) -> list[str]:
+    """What to say when the CLI the test job installs skips the product's
+    own tests: they are there, and the pinned splent_cli does not run them.
+
+    Said only for an exact pin. Without one the job installs the latest
+    release, and a range is left to whoever wrote it.
+    """
+    if not workspace:
+        return []
+    from packaging.version import InvalidVersion, Version
+
+    from splent_cli.commands.product.product_test import OWN_TESTS_DIR, own_test_files
+
+    if not own_test_files(os.path.join(str(workspace), product_name)):
+        return []
+    splent = data.get("tool", {}).get("splent", {})
+    runtime = splent.get("runtime") if isinstance(splent, dict) else None
+    spec = str(runtime.get("splent_cli") or "") if isinstance(runtime, dict) else ""
+    try:
+        pinned = Version(spec.strip().removeprefix("=="))
+    except InvalidVersion:
+        return []
+    if pinned > Version(LAST_CLI_WITHOUT_OWN_TESTS):
+        return []
+    return [
+        f"The test job installs splent_cli {pinned}, which [tool.splent.runtime] "
+        f"pins, and its product:test runs only the features' tests, so the "
+        f"product's own under {OWN_TESTS_DIR}/ never run there. Pin a splent_cli "
+        f"later than {LAST_CLI_WITHOUT_OWN_TESTS}; product:build pins the one it runs."
+    ]
+
+
 def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     """The template variables of the test job, and the lines
     product:sync-template prints about it.
@@ -484,6 +523,8 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
             f"The test job runs without a service it cannot provide. {label}."
             for label in labels
         ]
+    if run:
+        messages += _own_tests_left_out(workspace, product_name, data)
     return {
         "ci_tests": run,
         "ci_services": [

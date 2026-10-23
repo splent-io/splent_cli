@@ -250,8 +250,9 @@ def keep_in_step(
             f"  Updated {' and '.join(written)} for the product's features.",
             fg="cyan",
         )
-        # Why the test job is left out, or runs without a server, as
-        # product:sync-template --ci says it.
+        # Why the test job is left out, runs without a server, or with a
+        # CLI that skips the product's own tests, as product:sync-template
+        # --ci says it.
         if VALIDATE_WORKFLOW in written:
             for line in after.messages:
                 click.secho(f"  {line}", fg="yellow")
