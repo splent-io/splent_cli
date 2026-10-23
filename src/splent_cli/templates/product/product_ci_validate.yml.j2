@@ -13,8 +13,9 @@
 # line, whatever its own tests say.
 #
 # The product's own code is linted with the Ruff the CLI pins, and, once it
-# validates, the tests of its features, then its own under tests/, run in
-# this configuration.
+# validates, the migrations of its features are applied to an empty
+# database and the tests of its features, then its own under tests/, run
+# in this configuration.
 name: SPLENT validate
 
 on:
@@ -109,7 +110,8 @@ jobs:
         run: splent lint --target app
 {%- if ci_tests %}
 
-  # The tests of every feature the product loads, run against the releases
+  # The migrations of every feature the product loads, applied to an empty
+  # database, and the tests of those features, run against the releases
   # it pins and the refiners it selects, then the product's own tests under
   # tests/, when it has any. This job stands in for the product's web
   # container, with a database of its own, so product:test runs here instead
@@ -167,6 +169,7 @@ jobs:
       MARIADB_TEST_DATABASE: {{ product_name }}_db_test
       MARIADB_USER: {{ product_name }}_db_user
       MARIADB_PASSWORD: {{ product_name }}_db_password
+      MARIADB_ROOT_PASSWORD: {{ product_name }}_db_root_password
 {%- for key, value in ci_env %}
       {{ key|safe }}: {{ value|safe }}
 {%- endfor %}
@@ -208,6 +211,36 @@ jobs:
           lock={{ product_name }}/docker/requirements.lock
           if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
           splent feature:pip-install
+
+      # Every migration the features ship, applied in order to an empty
+      # database, as the first start of a deployment applies them. The
+      # tests build their tables from the models, so a migration that
+      # fails, or that needs a table only a later one creates, passed them
+      # and stopped the first start in production. MariaDB's image creates
+      # one database, the tests', so this one is created here.
+      - name: Apply every migration to an empty database
+        run: |
+          python3 - <<'PY'
+          import os
+
+          import pymysql
+
+          database = os.environ["MARIADB_DATABASE"]
+          with pymysql.connect(
+              host=os.environ["MARIADB_HOSTNAME"],
+              user="root",
+              password=os.environ["MARIADB_ROOT_PASSWORD"],
+          ) as conn, conn.cursor() as cur:
+              cur.execute(
+                  f"CREATE DATABASE `{database}` "
+                  "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+              )
+              cur.execute(
+                  f"GRANT ALL PRIVILEGES ON `{database}`.* TO %s@'%%'",
+                  (os.environ["MARIADB_USER"],),
+              )
+          PY
+          splent db:upgrade
 
       - name: Run the features' tests, then the product's own
         run: splent product:test

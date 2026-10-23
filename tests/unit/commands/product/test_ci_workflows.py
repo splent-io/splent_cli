@@ -210,6 +210,49 @@ class TestDeployArtifactsDrift:
         assert job["steps"][check]["working-directory"] == "test_app"
 
 
+# Records the connection and the statements the CI's script makes, with
+# its arguments quoted the way pymysql quotes a string.
+PYMYSQL_STUB = """
+import json
+import os
+
+
+def _log(line):
+    with open(os.environ["LOG"], "a") as f:
+        f.write(line + "\\n")
+
+
+class _Cursor:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, args=None):
+        _log(sql % tuple(repr(a) for a in args) if args else sql)
+
+
+class _Connection:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    def __enter__(self):
+        _log(json.dumps(self.kwargs))
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return _Cursor()
+
+
+def connect(**kwargs):
+    return _Connection(**kwargs)
+"""
+
+
 class TestLintAndTests:
     """SD-07: the product's CI ran neither a linter nor a single test."""
 
@@ -270,8 +313,44 @@ class TestLintAndTests:
         assert commands == [
             "splent product:resolve --dev --strict",
             "splent feature:pip-install",
+            "splent db:upgrade",
             "splent product:test",
         ]
+
+    def test_the_migrations_are_applied_to_an_empty_database_first(
+        self, product_workspace, tmp_path
+    ):
+        """FW-7. The tests build their tables from the models, so a migration
+        that failed on an empty database passed them. The script the job runs
+        creates that database, run here against a stand-in for pymysql."""
+        import subprocess
+        import sys
+
+        test = self._jobs(product_workspace)["test"]
+        step = next(s for s in test["steps"] if "db:upgrade" in s.get("run", ""))
+        script, after = step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)
+        assert after.strip() == "splent db:upgrade"
+
+        stub = tmp_path / "stub"
+        stub.mkdir()
+        (stub / "pymysql.py").write_text(PYMYSQL_STUB)
+        env = {k: str(v) for k, v in test["env"].items()}
+        log = tmp_path / "sql.log"
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**env, "PYTHONPATH": str(stub), "LOG": str(log)},
+            check=True,
+        )
+
+        connected, create, grant = log.read_text().splitlines()
+        assert '"user": "root"' in connected
+        assert test["services"]["db"]["env"]["MARIADB_ROOT_PASSWORD"] in connected
+        database = env["MARIADB_DATABASE"]
+        assert database != env["MARIADB_TEST_DATABASE"]
+        assert create.startswith(f"CREATE DATABASE `{database}` ")
+        assert grant == (
+            f"GRANT ALL PRIVILEGES ON `{database}`.* TO '{env['MARIADB_USER']}'@'%'"
+        )
 
     def test_the_install_follows_the_runtime_pins(self, product_workspace, tmp_path):
         """The script the job runs, run here against a product's pyproject."""
