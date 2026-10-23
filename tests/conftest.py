@@ -246,6 +246,7 @@ def forge_env_is_clean(monkeypatch):
         "SPLENT_FORGE_API",
         "SPLENT_FORGE_KIND",
         "SPLENT_FORGE_TOKEN",
+        "SPLENT_FORGE_USER",
     ):
         monkeypatch.delenv(name, raising=False)
     # The suite was written against github.com and most tests assert its URL
