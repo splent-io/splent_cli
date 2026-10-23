@@ -135,22 +135,6 @@ def requires_product(fn):
     return wrapper
 
 
-# What 04_handle_migrations sets on the one db:seed the start of a product
-# runs: the database was empty when db:upgrade looked, under its lock, and the
-# operator set RUN_DB_SEED=true for the deployment.
-SEEDING_FRESH_DB = "SPLENT_SEEDING_FRESH_DB"
-
-
-def _start_seeding_a_fresh_database(command: str) -> bool:
-    """Whether this is the start of the product's image seeding the database
-    it has just found empty, the one write production allows."""
-    return (
-        command == "db:seed"
-        and os.getenv("SPLENT_CONTAINER") == "product"
-        and os.getenv(SEEDING_FRESH_DB) == "1"
-    )
-
-
 def refuses_production(fn):
     """Decorator: refuse to run against the production deployment.
 
@@ -162,17 +146,15 @@ def refuses_production(fn):
 
     The production container refuses them too. A ``docker exec`` into it
     has its SPLENT_CONTAINER=product, which used to let every one of them
-    through, db:reset included. Only its start may seed, and only the
-    database it has just found empty (SPLENT_SEEDING_FRESH_DB=1, which
-    04_handle_migrations sets when RUN_DB_SEED=true).
+    through, db:reset included. Its start does not seed either: the seeders
+    write demo data, which a production database never gets, and
+    04_handle_migrations ignores RUN_DB_SEED=true there.
     """
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        ctx = click.get_current_context()
-        in_production = normalize_env(os.getenv("SPLENT_ENV")) == "prod"
-        if in_production and not _start_seeding_a_fresh_database(ctx.command.name):
-            name = ctx.info_name
+        if normalize_env(os.getenv("SPLENT_ENV")) == "prod":
+            name = click.get_current_context().info_name
             app = os.getenv("SPLENT_APP") or "the product"
             click.secho(
                 f"  {name} refuses to run against production: {app} is "
@@ -181,11 +163,13 @@ def refuses_production(fn):
             )
             if os.getenv("SPLENT_CONTAINER") == "product":
                 click.secho(
-                    "  This is the production container. Its start seeds a "
-                    "database it has just found empty when RUN_DB_SEED=true;\n"
-                    "  a scripts/04_handle_migrations.sh from an older CLI does "
-                    f"not set {SEEDING_FRESH_DB}=1 for it: run\n"
-                    "  splent product:sync-template and rebuild the image.",
+                    "  This is the production container, whose database is "
+                    "never seeded or reset. A\n"
+                    "  scripts/04_handle_migrations.sh from an older CLI seeds "
+                    "on its start when\n"
+                    "  RUN_DB_SEED=true: set it to false in deploy/.env, or run "
+                    "splent product:sync-template\n"
+                    "  and rebuild the image.",
                     fg="red",
                 )
             else:

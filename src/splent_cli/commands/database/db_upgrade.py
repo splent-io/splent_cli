@@ -217,7 +217,8 @@ def _diagnose_upgrade_failure(
     type=click.Path(dir_okay=False),
     default=None,
     help="Create this file when the database had no tables before the "
-    "upgrade, and remove it when it had. The entrypoint seeds on it.",
+    "upgrade, and remove it when it had. The start seeds on it, outside "
+    "production.",
 )
 @click.option(
     "--lock-timeout",

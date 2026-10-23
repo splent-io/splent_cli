@@ -2,9 +2,9 @@
 
 scripts/03_initialize_migrations.sh and 04_handle_migrations.sh both ran
 db:upgrade, so every start built the app and migrated twice, and 03 counted
-the tables outside any lock to decide whether to seed. Run here for real
-against a stub splent that logs what it is asked, and a stub python3 that
-says whether that CLI has the lock.
+the tables outside any lock to decide whether to seed. Production is never
+seeded. Run here for real against a stub splent that logs what it is asked,
+and a stub python3 that says whether that CLI has the lock.
 """
 
 import os
@@ -23,9 +23,6 @@ TEMPLATES = (
 # marker it is given, as the real one does under its lock.
 STUB_SPLENT = """#!/bin/bash
 echo "$*" >> "$SPLENT_LOG"
-if [ "$1" = "db:seed" ]; then
-    echo "SPLENT_SEEDING_FRESH_DB=${SPLENT_SEEDING_FRESH_DB:-}" >> "$SPLENT_LOG.env"
-fi
 if [ "$1" = "db:upgrade" ] && [ "$2" = "--fresh-marker" ] && [ -n "$EMPTY_DB" ]; then
     : > "$3"
 fi
@@ -74,7 +71,7 @@ def start(tmp_path):
     marker = tmp_path / "splent_fresh_db"
     log = tmp_path / "splent.log"
 
-    def run(*, empty_db, seed, stale_marker=False, old_cli=False):
+    def run(*, empty_db, seed, stale_marker=False, splent_env="dev", old_cli=False):
         if stale_marker:
             marker.write_text("")
         env = {
@@ -82,6 +79,7 @@ def start(tmp_path):
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "SPLENT_LOG": str(log),
             "RUN_DB_SEED": "true" if seed else "false",
+            "SPLENT_ENV": splent_env,
         }
         if empty_db:
             env["EMPTY_DB"] = "1"
@@ -114,13 +112,13 @@ def test_an_empty_database_is_migrated_once_then_seeded(start):
     assert not marker.exists()
 
 
-def test_the_seed_says_it_is_the_start_seeding_a_fresh_database(start, tmp_path):
-    """db:seed refuses production, in its own container too, unless the
-    start says so (FW-8)."""
-    start(empty_db=True, seed=True)
+@pytest.mark.parametrize("splent_env", ["prod", " Production "])
+def test_production_is_not_seeded_even_with_run_db_seed(start, splent_env):
+    """The seeders write demo data, and db:seed refuses production."""
+    commands, marker = start(empty_db=True, seed=True, splent_env=splent_env)
 
-    seeded_with = (tmp_path / "splent.log.env").read_text().splitlines()
-    assert seeded_with == ["SPLENT_SEEDING_FRESH_DB=1"]
+    assert commands == [f"db:upgrade --fresh-marker {marker}"]
+    assert not marker.exists()
 
 
 class TestACliOlderThanTheScript:
