@@ -13,7 +13,7 @@ def test_summary_names_what_it_counts(workspace, capsys):
         (tests / level / "test_x.py").write_text("def test_x():\n    pass\n")
 
     with (
-        patch.object(feature_test, "_all_feature_src_dirs", return_value=[]),
+        patch.object(feature_test, "feature_src_dirs", return_value=[]),
         patch.object(
             feature_test, "run", return_value=SimpleNamespace(returncode=0)
         ) as run,

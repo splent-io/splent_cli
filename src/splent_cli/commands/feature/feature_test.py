@@ -291,31 +291,52 @@ def _pkg_name(ref: str) -> str:
     return name
 
 
-def _find_feature_root(pkg: str, workspace: Path, product: str) -> Path | None:
-    # 1. Workspace root (editable features)
-    bare = workspace / pkg
+def _linked_feature_dir(workspace: Path, product: str, ref: str) -> Path | None:
+    """The product's link to the feature REF declares, as the app resolves it.
+
+    ``<product>/features/<namespace>/<name>@<version>``, or ``<name>`` for an
+    editable one. When that link is missing, the first other version linked,
+    as the framework's FeatureLinkResolver falls back. None when there is no
+    link at all: the app does not load the feature from the workspace then.
+    """
+    namespace, name, version = parse_feature_entry(ref)
+    linked = workspace / product / "features" / namespace
+    link = linked / (f"{name}@{version}" if version else name)
+    if link.exists():
+        return link
+    others = sorted(linked.glob(f"{name}@*")) if linked.is_dir() else []
+    return others[0] if others else None
+
+
+def _find_feature_root(ref: str, workspace: Path, product: str) -> Path | None:
+    """The copy of the feature REF declares whose tests run.
+
+    1. Its working copy at the workspace root, the one being changed.
+    2. The copy the product links, the version it pins, which the app loads.
+    3. That version in the cache, when the product has no link to it yet.
+
+    Never another version that happens to be in the cache: the cache keeps
+    every release any product of the workspace has used, and the one found
+    first was as likely an old one as the pinned one.
+    """
+    namespace, name, version = parse_feature_entry(ref)
+    bare = workspace / name
     if bare.is_dir():
         return bare
 
-    # 2. Product symlinks
-    features_base = workspace / product / "features"
-    if features_base.is_dir():
-        for ns_dir in features_base.iterdir():
-            if not ns_dir.is_dir():
-                continue
-            for entry in ns_dir.iterdir():
-                if entry.name.split("@")[0] == pkg:
-                    return entry.resolve()
+    link = _linked_feature_dir(workspace, product, ref)
+    if link is not None:
+        return link.resolve()
 
-    # 3. Cache
-    cache_root = workspace / ".splent_cache" / "features"
-    if cache_root.is_dir():
-        for ns_dir in cache_root.iterdir():
-            if not ns_dir.is_dir():
-                continue
-            for entry in ns_dir.iterdir():
-                if entry.is_dir() and entry.name.split("@")[0] == pkg:
-                    return entry
+    cached = (
+        workspace
+        / ".splent_cache"
+        / "features"
+        / namespace
+        / (f"{name}@{version}" if version else name)
+    )
+    if cached.is_dir():
+        return cached
 
     return None
 
@@ -383,7 +404,7 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
     result = []
     for ref in raw_refs:
         pkg = _pkg_name(ref)
-        root = _find_feature_root(pkg, workspace, splent_app)
+        root = _find_feature_root(ref, workspace, splent_app)
         if root:
             # Guard against a feature ref / symlink resolving outside the workspace.
             try:
@@ -482,29 +503,47 @@ def _collect_test_paths(
     return result
 
 
-def _all_feature_src_dirs(workspace: Path, product: str) -> list[str]:
-    """Return src/ paths for every feature (workspace root + cache)."""
-    src_dirs = []
+def feature_src_dirs(sources: list[tuple[str, Path]] = ()) -> list[str]:
+    """The src/ directories a test run imports features from, first one first.
 
-    # Workspace root editable features
-    for entry in workspace.iterdir():
-        if entry.is_dir() and entry.name.startswith("splent_feature_"):
-            src = entry / "src"
-            if src.is_dir():
-                src_dirs.append(str(src))
+    First the copies SOURCES names, as ``(package, root)``: the copy the
+    tests come from, then the working copies --with names. Then each other
+    feature the product declares for SPLENT_ENV, through the product's link,
+    so at the version it pins. That is the set and the order the app under
+    test puts on sys.path (SPLENT_FEATURE_SOURCES for the first ones), and
+    nothing else: not another version from the cache, not an undeclared
+    working copy at the workspace root.
 
-    # Cache (pinned features)
-    cache_root = workspace / ".splent_cache" / "features"
-    if cache_root.is_dir():
-        for ns_dir in cache_root.iterdir():
-            if not ns_dir.is_dir():
-                continue
-            for entry in ns_dir.iterdir():
-                src = entry / "src"
-                if src.is_dir():
-                    src_dirs.append(str(src))
+    It has to be exactly that because pytest imports conftest.py, and with
+    it every feature the conftest names, before the app exists. The path
+    used to hold the src/ of every feature at the workspace root and every
+    version in the cache, in directory order, so a test of featuremodel
+    imported a cached auth v1.17.0 ahead of the v1.20.0 the product pins,
+    and the app then failed on a module only the pinned auth has.
+    """
+    workspace = context.workspace()
+    product = os.getenv("SPLENT_APP", "")
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for name, root in sources:
+        if name not in seen:
+            seen.add(name)
+            dirs.append(str(Path(root) / "src"))
+    for ref in get_features_from_pyproject():
+        _, name, _ = parse_feature_entry(ref)
+        if name in seen:
+            continue
+        seen.add(name)
+        link = _linked_feature_dir(workspace, product, ref) if product else None
+        if link is not None and (link / "src").is_dir():
+            dirs.append(str(link / "src"))
+    return dirs
 
-    return src_dirs
+
+def with_import_path(dirs: list[str], env: dict) -> str:
+    """PYTHONPATH with DIRS ahead of what ENV already has (the product's src/)."""
+    existing = env.get("PYTHONPATH", "")
+    return os.pathsep.join([*dirs, existing] if existing else dirs)
 
 
 def _resolve_levels(unit, integration, functional, e2e, load) -> tuple[str, ...]:
@@ -530,13 +569,19 @@ def _run_pytest(
     verbose: bool,
     extra_sources: list[tuple[str, Path]] = (),
 ):
-    workspace = context.workspace()
-    product = os.getenv("SPLENT_APP", "")
-    all_src_dirs = os.pathsep.join(_all_feature_src_dirs(workspace, product))
-
     passed = failed = skipped = 0
     for pkg, test_dir, src_dir in test_paths:
         click.secho(f"\n  ▶  {pkg}", fg="cyan", bold=True)
+
+        # The app under test imports the copy these tests come from, even
+        # when the product pins another version of the feature (framework
+        # 1.18 resolves the feature to it), and the working copies --with
+        # names for the others. pytest imports from the same copies, then
+        # from the versions the product pins.
+        sources = [(pkg, Path(src_dir).parent)] + [
+            (name, Path(root)) for name, root in extra_sources if name != pkg
+        ]
+        import_path = feature_src_dirs(sources)
 
         for level in levels:
             level_dir = test_dir / level
@@ -554,18 +599,10 @@ def _run_pytest(
                 continue
 
             env = os.environ.copy()
-            existing = env.get("PYTHONPATH", "")
-            env["PYTHONPATH"] = all_src_dirs + (
-                os.pathsep + existing if existing else ""
+            env["PYTHONPATH"] = with_import_path(import_path, env)
+            env["SPLENT_FEATURE_SOURCES"] = ",".join(
+                f"{name}={root}" for name, root in sources
             )
-            # The app under test imports the copy these tests come from, even
-            # when the product pins another version of the feature (framework
-            # 1.18 resolves the feature to it), and the working copies --with
-            # names for the others.
-            sources = [f"{pkg}={Path(src_dir).parent}"] + [
-                f"{name}={root}" for name, root in extra_sources if name != pkg
-            ]
-            env["SPLENT_FEATURE_SOURCES"] = ",".join(sources)
 
             cmd = [
                 "pytest",

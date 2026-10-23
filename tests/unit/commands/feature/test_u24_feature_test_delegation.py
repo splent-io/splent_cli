@@ -195,7 +195,7 @@ def _run_levels(workspace, tests, levels, rcs):
     from unittest.mock import patch
 
     with (
-        patch.object(feature_test, "_all_feature_src_dirs", return_value=[]),
+        patch.object(feature_test, "feature_src_dirs", return_value=[]),
         patch.object(feature_test, "run", side_effect=fake_run),
     ):
         feature_test._run_pytest(

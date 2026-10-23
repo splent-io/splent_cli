@@ -86,7 +86,7 @@ def test_each_run_names_them_after_the_feature_under_test(workspace):
     tests = profile / "src" / "splent_io" / "splent_feature_profile" / "tests"
 
     with (
-        patch.object(feature_test, "_all_feature_src_dirs", return_value=[]),
+        patch.object(feature_test, "feature_src_dirs", return_value=[]),
         patch.object(
             feature_test, "run", return_value=SimpleNamespace(returncode=0)
         ) as run,

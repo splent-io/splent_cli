@@ -26,7 +26,7 @@ def test_each_run_names_the_copy_it_tests(workspace):
     tests = _suite(root)
 
     with (
-        patch.object(feature_test, "_all_feature_src_dirs", return_value=[]),
+        patch.object(feature_test, "feature_src_dirs", return_value=[]),
         patch.object(
             feature_test, "run", return_value=SimpleNamespace(returncode=0)
         ) as run,
