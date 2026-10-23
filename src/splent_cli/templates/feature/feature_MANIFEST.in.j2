@@ -5,8 +5,10 @@
 # assets/vendor. Shipping assets/dist alone put no stylesheet at all in the
 # built package, so every production image came up without its theme, its
 # skin and its editor, while development looked fine because that path
-# installs the checkout in place and reads the files off disk.
-recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.css *.js *.map *.json
+# installs the checkout in place and reads the files off disk. A vendored
+# package's ES and CommonJS modules (.mjs, .cjs) are JavaScript as much as
+# its .js: antlr4 and mustache ship their builds that way.
+recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.css *.js *.mjs *.cjs *.map *.json
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.svg *.png *.jpg *.jpeg *.gif *.webp *.ico
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.woff *.woff2 *.ttf *.eot
 
