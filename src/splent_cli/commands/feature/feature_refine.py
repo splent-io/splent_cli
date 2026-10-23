@@ -109,7 +109,7 @@ def _scaffold_renderings(path: str) -> set[str]:
     env = setup_jinja_env()
     rendered = set()
     for feature_type in FEATURE_TYPES:
-        template = _build_file_map(feature_type, short_name)[0].get(rel)
+        template = _build_file_map(feature_type, short_name, js=True)[0].get(rel)
         if template:
             try:
                 text = env.get_template(template).render(ctx).strip()

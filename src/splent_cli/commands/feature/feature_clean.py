@@ -74,8 +74,9 @@ def _get_src_dir(feature_path, ns, feature_name):
 def _scaffold_names():
     """Top-level entries of the package that feature:create can write.
 
-    Taken from feature:create's own file map (every feature type), so a
-    module or directory the scaffold never writes is never a candidate.
+    Taken from feature:create's own file map (every feature type, with
+    --js), so a module or directory the scaffold never writes is never a
+    candidate.
     """
     from splent_cli.commands.feature.feature_create import (
         FEATURE_TYPES,
@@ -84,7 +85,7 @@ def _scaffold_names():
 
     names = set()
     for feature_type in FEATURE_TYPES:
-        for rel in _build_file_map(feature_type, "x")[0]:
+        for rel in _build_file_map(feature_type, "x", js=True)[0]:
             names.add(rel.split("/", 1)[0])
     return names
 

@@ -194,8 +194,20 @@ def _report_git(state: str, detail: str, feature_dir: str) -> None:
         click.secho(f"     git  init failed ({detail})", fg="yellow")
 
 
-def _build_file_map(feature_type, short_name, docker=False):
-    """Return (src_files, base_files) dicts for the given feature type."""
+# The frontend bundle feature:create writes with --js, under the package.
+JS_FILES = {
+    "assets/js/scripts.js": "feature/feature_scripts.js.j2",
+    "assets/js/webpack.config.js": "feature/feature_webpack.config.js.j2",
+}
+
+
+def _build_file_map(feature_type, short_name, docker=False, js=False):
+    """Return (src_files, base_files) dicts for the given feature type.
+
+    ``js`` adds the webpack entry point and config (JS_FILES). Code that
+    recognises what feature:create wrote passes it: a feature created with
+    --js, or by a CLI that always wrote them, has them.
+    """
     T = "feature/"  # template prefix
 
     # ── Common to ALL types ──────────────────────────────────────────
@@ -227,8 +239,6 @@ def _build_file_map(feature_type, short_name, docker=False):
             "signals.py": f"{T}feature_signals.py.j2",
             "commands.py": f"{T}feature_commands.py.j2",
             f"templates/{short_name}/index.html": f"{T}feature_templates_index.html.j2",
-            "assets/js/scripts.js": f"{T}feature_scripts.js.j2",
-            "assets/js/webpack.config.js": f"{T}feature_webpack.config.js.j2",
             "tests/integration/__init__.py": None,
             "tests/integration/test_repositories.py": f"{T}feature_tests_integration.py.j2",
             "tests/functional/__init__.py": None,
@@ -289,6 +299,15 @@ def _build_file_map(feature_type, short_name, docker=False):
             "docker/.env.example": f"{T}feature_docker.env.example.j2",
         }
 
+    # ── A frontend bundle of its own ─────────────────────────────────
+    # Only when asked, and of any type. Most features ship no JavaScript,
+    # and every webpack.config.js is a webpack the product runs: one watcher
+    # per feature at each development start (feature:compile --watch), one
+    # build per feature in the image. The scaffold's scripts.js was a
+    # comment, so a full feature cost both for nothing.
+    if js:
+        src = {**src, **JS_FILES}
+
     # Merge common files (type-specific wins on conflict)
     merged_src = {**src_common, **src}
     merged_base = {**base_common, **base}
@@ -314,12 +333,19 @@ def _build_file_map(feature_type, short_name, docker=False):
     help="Also scaffold docker/ for a feature that runs a server of its own.",
 )
 @click.option(
+    "--js",
+    is_flag=True,
+    default=False,
+    help="Also scaffold assets/js (scripts.js and webpack.config.js) for a "
+    "feature with a JavaScript bundle of its own.",
+)
+@click.option(
     "--no-git",
     is_flag=True,
     default=False,
     help="Do not make the feature a git repository.",
 )
-def make_feature(full_name, feature_type, docker, no_git):
+def make_feature(full_name, feature_type, docker, js, no_git):
     """
     Creates a new feature in the workspace.
     The name must follow the pattern <namespace>/<feature_name>.
@@ -338,6 +364,12 @@ def make_feature(full_name, feature_type, docker, no_git):
     feature of any archetype may need a server.
 
     \b
+    --js adds assets/js/scripts.js, the entry point webpack compiles into
+    assets/dist/<feature>.bundle.js, and its webpack.config.js. Without it
+    the feature has no bundle, and nothing compiles one for it. Plain
+    stylesheets and vendored libraries need neither (register_asset).
+
+    \b
     The feature becomes a git repository on main, with the scaffold as its
     first commit made with your git identity, unless it is created inside a
     repository already or --no-git is given.
@@ -349,6 +381,7 @@ def make_feature(full_name, feature_type, docker, no_git):
       splent feature:create splent-io/splent_feature_sidebar --type light
       splent feature:create splent-io/splent_feature_email_queue --type service
       splent feature:create splent-io/splent_feature_rabbitmq --type service --docker
+      splent feature:create splent-io/splent_feature_charts --js
     """
 
     # --- Validate input pattern ---
@@ -420,7 +453,9 @@ def make_feature(full_name, feature_type, docker, no_git):
     }
 
     # --- Build file maps for the selected type ---
-    src_files, base_files = _build_file_map(feature_type, short_name, docker=docker)
+    src_files, base_files = _build_file_map(
+        feature_type, short_name, docker=docker, js=js
+    )
 
     # --- Create src structure ---
     for filename, template in src_files.items():

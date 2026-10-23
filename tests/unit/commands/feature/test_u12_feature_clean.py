@@ -54,7 +54,7 @@ def ws(tmp_path, monkeypatch):
 
 def _scaffold(src, rel, feature_type="full"):
     short = FEATURE.removeprefix("splent_feature_")
-    template = _build_file_map(feature_type, short)[0][rel]
+    template = _build_file_map(feature_type, short, js=True)[0][rel]
     path = src / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     if template is None:
