@@ -4,8 +4,8 @@ The contract's requires.env_vars listed os.getenv and os.environ reads only,
 so a setting read with current_app.config.get was invisible: auth's
 AUTH_LANDING_ENDPOINT could only be found by reading routes.py, and no
 product knew the knob existed. A key the feature sets itself, one another
-feature sets, and the keys of Flask and the framework are not its
-parameters, and stay out.
+feature sets, and the keys of Flask, the framework and its extensions are
+not its parameters, and stay out.
 """
 
 import ast
@@ -189,6 +189,103 @@ class TestTheContract:
         others = {"DEMO_LANDING": frozenset({"demo"})}
 
         assert config_reads(src, others) == {"DEMO_LANDING"}
+
+
+class TestADictTheConfigIsFilledFrom:
+    """theme's inject_config fills a dict and copies it into app.config in
+    a loop, so no key was spelled out at the write: SITE_NAME looked read
+    and never set, by theme and by zenodo, which only reads it."""
+
+    THEME_CONFIG = """
+        import os
+        def inject_config(app):
+            site_name = os.getenv("SITE_NAME", "").strip()
+            values = {}
+            if site_name:
+                values["SITE_NAME"] = site_name
+            values.setdefault("SITE_TAGLINE", "")
+            for key, value in values.items():
+                app.config.setdefault(key, value)
+    """
+
+    def test_the_loop_sets_the_keys_of_the_dict(self):
+        _, written = _keys(self.THEME_CONFIG)
+
+        assert written == {"SITE_NAME", "SITE_TAGLINE"}
+
+    def test_update_with_the_dict_too(self):
+        _, written = _keys(
+            """
+            def inject_config(app):
+                values = {"DEMO_A": 1}
+                values["DEMO_B"] = 2
+                extra = dict(DEMO_C=3)
+                app.config.update(values)
+                app.config.from_mapping(**extra)
+            """
+        )
+
+        assert written == {"DEMO_A", "DEMO_B", "DEMO_C"}
+
+    def test_a_dict_of_another_function_is_not_this_ones(self):
+        _, written = _keys(
+            """
+            def defaults():
+                values = {"DEMO_A": 1}
+                return values
+            def inject_config(app, values):
+                for key, value in values.items():
+                    app.config[key] = value
+            """
+        )
+
+        assert written == set()
+
+    def test_the_keys_are_themes_for_every_reader(self, tmp_path):
+        _, theme = _feature(
+            tmp_path,
+            "splent_feature_theme",
+            files={
+                "config.py": self.THEME_CONFIG,
+                "routes.py": """
+                    name = current_app.config.get("SITE_NAME")
+                    nav = current_app.config.get("SITE_NAV", [])
+                """,
+            },
+        )
+        _, zenodo = _feature(
+            tmp_path,
+            "splent_feature_zenodo",
+            files={"services.py": 'x = current_app.config.get("SITE_NAME")\n'},
+        )
+
+        others = build_config_map(str(tmp_path))
+
+        assert others["SITE_NAME"] == frozenset({"theme"})
+        assert config_reads(zenodo, others) == set()
+        # What only a product's config.py sets stays theme's parameter.
+        assert config_reads(theme, others) == {"SITE_NAV"}
+
+
+class TestTheExtensionKeys:
+    def test_the_keys_of_the_extensions_the_framework_sets_up_are_left_out(
+        self, tmp_path
+    ):
+        _, src = _feature(
+            tmp_path,
+            files={
+                "config.py": """
+                    def inject_config(app):
+                        limit = app.config.get("WTF_CSRF_TIME_LIMIT", 3600)
+                        kind = app.config.get("SESSION_TYPE")
+                        echo = app.config.get("SQLALCHEMY_ECHO")
+                        locale = app.config.get("BABEL_DEFAULT_LOCALE")
+                        mine = app.config.get("DEMO_LIFETIME")
+                """
+            },
+        )
+
+        assert config_reads(src, {}) == {"DEMO_LIFETIME"}
 
 
 class TestTheConfigPyCheck:

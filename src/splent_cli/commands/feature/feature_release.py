@@ -523,8 +523,171 @@ def _config_keys(tree) -> tuple[set[str], set[str]]:
                     keys = (_spelled_string(k, constants) for k in arg.keys if k)
                     written.update(k for k in keys if k)
             written.update(kw.arg for kw in node.keywords if kw.arg)
+    for scope in _scopes(tree):
+        written |= _written_through_a_dict(scope, constants)
     named = _SETTING_NAME.fullmatch
     return {k for k in read if named(k)}, {k for k in written if named(k)}
+
+
+def _scopes(tree):
+    """The statements of the module, outside its functions, and the body of
+    each function, where a local name means one thing."""
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    yield [node for node in tree.body if not isinstance(node, defs)]
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.body
+
+
+def _dict_keys_by_name(scope, constants) -> dict[str, set[str]]:
+    """The keys a scope spells out for each dict it builds in a local name:
+    ``values = {"K": ...}``, ``dict(K=...)``, ``values["K"] = ...``,
+    ``values.update({"K": ...})`` and ``values.setdefault("K", ...)``."""
+    keys: dict[str, set[str]] = {}
+    for node in (n for stmt in scope for n in ast.walk(stmt)):
+        if isinstance(node, ast.Assign):
+            literal: set[str] = set()
+            if isinstance(node.value, ast.Dict):
+                spelled = (_spelled_string(k, constants) for k in node.value.keys if k)
+                literal = {k for k in spelled if k}
+            elif (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "dict"
+            ):
+                literal = {kw.arg for kw in node.value.keywords if kw.arg}
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    keys.setdefault(target.id, set()).update(literal)
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Store)
+            and isinstance(node.value, ast.Name)
+        ):
+            key = _spelled_string(node.slice, constants)
+            if key:
+                keys.setdefault(node.value.id, set()).add(key)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        ):
+            owner = node.func.value.id
+            if node.func.attr == "setdefault":
+                key = _literal_first_arg(node, constants)
+                if key:
+                    keys.setdefault(owner, set()).add(key)
+            elif node.func.attr == "update":
+                for arg in node.args:
+                    if isinstance(arg, ast.Dict):
+                        spelled = (_spelled_string(k, constants) for k in arg.keys if k)
+                        keys.setdefault(owner, set()).update(k for k in spelled if k)
+                keys.setdefault(owner, set()).update(
+                    kw.arg for kw in node.keywords if kw.arg
+                )
+    return keys
+
+
+def _sets_an_unspelled_key(body, constants) -> bool:
+    """Whether some statement sets app.config under a key it does not spell
+    out: ``app.config[key] = value`` or ``app.config.setdefault(key, value)``."""
+    for node in (n for stmt in body for n in ast.walk(stmt)):
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Store)
+            and _is_app_config(node.value)
+            and _spelled_string(node.slice, constants) is None
+        ):
+            return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setdefault"
+            and _is_app_config(node.func.value)
+            and _literal_first_arg(node, constants) is None
+        ):
+            return True
+    return False
+
+
+def _written_through_a_dict(scope, constants) -> set[str]:
+    """The app.config keys a scope sets through a dict it fills first.
+
+    theme's inject_config puts ``values["SITE_NAME"]`` and the rest in a
+    dict, then runs ``for key, value in values.items():
+    app.config.setdefault(key, value)``, so no key is spelled out where the
+    config is written, and every one of them looked read and never set,
+    by theme and by any feature reading SITE_NAME. ``app.config.update(values)``
+    is the same. The keys are taken from the dict.
+    """
+    sources: set[str] = set()
+    for node in (n for stmt in scope for n in ast.walk(stmt)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("update", "from_mapping")
+            and _is_app_config(node.func.value)
+        ):
+            sources.update(a.id for a in node.args if isinstance(a, ast.Name))
+            sources.update(
+                kw.value.id
+                for kw in node.keywords
+                if kw.arg is None and isinstance(kw.value, ast.Name)
+            )
+        elif isinstance(node, ast.For) and _sets_an_unspelled_key(node.body, constants):
+            # for key in values / values.keys() / values.items()
+            loop = node.iter
+            if (
+                isinstance(loop, ast.Call)
+                and isinstance(loop.func, ast.Attribute)
+                and loop.func.attr in ("items", "keys")
+            ):
+                loop = loop.func.value
+            if isinstance(loop, ast.Name):
+                sources.add(loop.id)
+    if not sources:
+        return set()
+    keys = _dict_keys_by_name(scope, constants)
+    return {key for name in sources for key in keys.get(name, ())}
+
+
+# The keys of the Flask extensions the framework sets up for every app:
+# Flask-WTF, Flask-SQLAlchemy and Flask-Babel by the namespace each owns,
+# and Flask-Session by name. None of them lists its keys the way
+# Flask.default_config does. A feature reading WTF_CSRF_TIME_LIMIT asks how
+# the app is configured, as with SECRET_KEY, and offers no setting.
+_EXTENSION_KEY_PREFIXES = ("WTF_", "SQLALCHEMY_", "BABEL_")
+_EXTENSION_KEYS = frozenset(
+    {
+        "SESSION_TYPE",
+        "SESSION_PERMANENT",
+        "SESSION_USE_SIGNER",
+        "SESSION_KEY_PREFIX",
+        "SESSION_ID_LENGTH",
+        "SESSION_SERIALIZATION_FORMAT",
+        "SESSION_CLEANUP_N_REQUESTS",
+        "SESSION_REDIS",
+        "SESSION_MEMCACHED",
+        "SESSION_CACHELIB",
+        "SESSION_FILE_DIR",
+        "SESSION_FILE_THRESHOLD",
+        "SESSION_FILE_MODE",
+        "SESSION_MONGODB",
+        "SESSION_MONGODB_DB",
+        "SESSION_MONGODB_COLLECT",
+        "SESSION_SQLALCHEMY",
+        "SESSION_SQLALCHEMY_TABLE",
+        "SESSION_SQLALCHEMY_SEQUENCE",
+        "SESSION_SQLALCHEMY_SCHEMA",
+        "SESSION_SQLALCHEMY_BIND_KEY",
+        "SESSION_DYNAMODB",
+        "SESSION_DYNAMODB_TABLE",
+    }
+)
+
+
+def _is_extension_key(key: str) -> bool:
+    return key in _EXTENSION_KEYS or key.startswith(_EXTENSION_KEY_PREFIXES)
 
 
 @functools.lru_cache(maxsize=1)
@@ -533,7 +696,8 @@ def _framework_config_keys() -> frozenset[str]:
 
     A feature reading SECRET_KEY or TESTING asks about the app it runs in;
     those are not settings it offers. Read from the framework's own
-    default_config.py, so the list follows the installed framework.
+    default_config.py, so the list follows the installed framework. The
+    keys of the extensions it sets up are :func:`_is_extension_key`.
     """
     keys: set[str] = set()
     try:
@@ -594,14 +758,15 @@ def config_reads(
     only listed environment reads. A key the feature sets is left out (its
     config.py reads it from the environment, which the os.getenv scan
     already finds, or computes it), and so are the keys of Flask and the
-    framework, and, with ``others`` (key → the features that set it, see
-    :func:`build_config_map`), a key another feature sets: SESSION_REDIS
-    is session_redis's, whoever reads it.
+    framework and of the extensions it sets up, and, with ``others`` (key →
+    the features that set it, see :func:`build_config_map`), a key another
+    feature sets: SITE_NAME is theme's, whoever reads it.
     """
     read, written = _config_keys_of(_feature_sources(src_dir))
     own_short = src_dir.name.removeprefix("splent_feature_")
     taken = {key for key, shorts in (others or {}).items() if shorts - {own_short}}
-    return read - written - taken - _framework_config_keys()
+    left = read - written - taken - _framework_config_keys()
+    return {key for key in left if not _is_extension_key(key)}
 
 
 def default_config_map() -> dict[str, frozenset[str]]:
