@@ -1,11 +1,13 @@
 """
-product:validate checks a product in four phases.
+product:validate checks a product in five phases.
 
   1. Configuration (UVL). Is the feature selection satisfiable?
   2. Compatibility (contracts). Route, blueprint, model or service collisions?
   3. Dependencies (imports). Do feature imports respect the UVL constraints?
   4. Refinement (refiners). Do the refiners collide with each other or with
      their bases, in this product and anywhere else the SPL allows them?
+  5. Menus (layout keys). Does every key [tool.splent.layout.menu] names have
+     an entry? A warning, an error with --strict.
 """
 
 import os
@@ -326,6 +328,109 @@ def _report_spl_refinement(spl, *, product_collides: bool = False) -> None:
         )
 
 
+# ── Phase 5: Menus ───────────────────────────────────────────────────
+
+
+def _run_menus_check(workspace, product_dir, data, layout):
+    """Phase 5, for the parsed [tool.splent.layout.menu]. Returns a
+    menu_keys.MenuCheck.
+
+    A product whose table names no key passes without its app being built.
+    Raises menu_keys.Unavailable when the app could not be built to check
+    the keys it names.
+    """
+    from splent_cli.utils import menu_keys
+
+    if not (layout["hide"] or layout["order"]):
+        return menu_keys.MenuCheck(hide=[], order=[])
+    product = os.path.basename(product_dir)
+    report, container = menu_keys.run_report(product, layout)
+    if not report.get("ok"):
+        raise menu_keys.Unavailable(_menus_unavailable(report, product))
+    return menu_keys.classify(report, data, workspace, product_dir, container)
+
+
+def _menus_unavailable(report: dict, product: str) -> str:
+    """Why collect() could not build the app, as phase 5 says it."""
+    from splent_cli.services import web_container
+
+    missing = report.get("missing")
+    if not missing:
+        return f"the app could not be built: {report.get('error')}"
+    reason = f"the app could not be built, its features need {missing}"
+    if web_container.is_product_container():
+        return reason
+    return (
+        f"{reason}, which {product}'s image installs and this environment does "
+        "not. With the product up (splent product:up --dev) the check runs in "
+        "its web container"
+    )
+
+
+def _report_menus(menus, strict: bool) -> bool:
+    """Print phase 5. Returns True when it passed.
+
+    A key with no entry is a warning, and an error with ``strict``. A key
+    with entries in one environment alone is what features_dev or
+    features_prod declares, and is said, never counted against the product.
+    """
+    from splent_cli.utils.menu_keys import ENVIRONMENTS
+    from splent_cli.utils.refinement_facts import join_names
+
+    if menus.container:
+        click.secho(
+            f"     ℹ️  Checked in {menus.container}, where the product's features "
+            "are installed",
+            fg="bright_black",
+        )
+    for env in ENVIRONMENTS:
+        keys = sorted(k for k, (envs, _) in menus.env_only.items() if envs == [env])
+        if not keys:
+            continue
+        features = sorted({f for k in keys for f in menus.env_only[k][1]})
+        verb = "has an entry" if len(keys) == 1 else "have entries"
+        click.secho(
+            f"     ℹ️  {join_names(keys)} {verb} in {env} only, from "
+            f"{join_names(features)} (features_{env})",
+            fg="bright_black",
+        )
+
+    tone = ("❌", "red") if strict else ("⚠️ ", "yellow")
+    for key in menus.unknown:
+        options = " and ".join(
+            name
+            for name, keys in (("hide", menus.hide), ("order", menus.order))
+            if key in keys
+        )
+        named = f"{key} ({options})" if options else key
+        click.secho(
+            f"     {tone[0]} {named} has no entry: no feature of the product "
+            "registers it",
+            fg=tone[1],
+        )
+    if menus.unknown and menus.unread:
+        was, it = _were(menus.unread)
+        click.secho(
+            f"     ℹ️  {join_names(menus.unread)} {was} not read, there is no local "
+            f"copy of {it}, and may register what is missing",
+            fg="bright_black",
+        )
+
+    if not menus.named:
+        click.secho("     ✅ [tool.splent.layout.menu] names no keys", fg="green")
+    elif not menus.unknown:
+        click.secho(
+            "     ✅ Every key [tool.splent.layout.menu] names has an entry "
+            f"({_plural(len(menus.named), 'key')})",
+            fg="green",
+        )
+    elif not strict:
+        click.secho(
+            "     ✅ No errors (the warnings above fail with --strict)", fg="green"
+        )
+    return not (strict and menus.unknown)
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
@@ -343,14 +448,22 @@ def _report_spl_refinement(spl, *, product_collides: bool = False) -> None:
 @click.option("--print-config", is_flag=True, help="Print the generated 0/1 assignment")
 @click.option(
     "--only",
-    type=click.Choice(["config", "compat", "deps", "refinement"], case_sensitive=False),
+    type=click.Choice(
+        ["config", "compat", "deps", "refinement", "menus"], case_sensitive=False
+    ),
     default=None,
-    help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports) "
-    "or refinement (refiners).",
+    help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports), "
+    "refinement (refiners) or menus (layout keys).",
 )
-def product_validate(feature_list, pyproject, print_config, only):
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Fail on what phase 5 warns about: a menu key with no entry, or keys "
+    "the app could not be built to check.",
+)
+def product_validate(feature_list, pyproject, print_config, only, strict):
     """
-    Validate the active product in four phases.
+    Validate the active product in five phases.
 
     \b
     1. Configuration (UVL). Is the feature selection satisfiable?
@@ -359,9 +472,15 @@ def product_validate(feature_list, pyproject, print_config, only):
     4. Refinement (refiners). Do refiners collide with each other or with
        their bases? Two refiners the SPL allows together and that collide
        are a warning.
+    5. Menus (layout keys). Does every key the product hides or orders in
+       [tool.splent.layout.menu] have an entry? It builds the app, in the
+       product's web container when the features need packages this
+       container lacks. A key only features_dev or features_prod registers
+       is said, not counted.
 
     \b
-    All four must pass for the product to be valid.
+    The first four must pass for the product to be valid. Phase 5 warns,
+    and with --strict it must pass too.
 
     \b
     Run a single phase with --only.
@@ -369,10 +488,12 @@ def product_validate(feature_list, pyproject, print_config, only):
       splent product:validate --only compat
       splent product:validate --only deps
       splent product:validate --only refinement
+      splent product:validate --only menus
 
     \b
     Other examples:
       splent product:validate
+      splent product:validate --strict
       splent product:validate --features auth,profile,redis
       splent product:validate --print-config
     """
@@ -388,6 +509,7 @@ def product_validate(feature_list, pyproject, print_config, only):
     run_compat = only is None or only == "compat"
     run_deps = only is None or only == "deps"
     run_refinement = only is None or only == "refinement"
+    run_menus = only is None or only == "menus"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
@@ -562,6 +684,47 @@ def product_validate(feature_list, pyproject, print_config, only):
                     spl,
                     product_collides=check is not None and bool(check.conflicts),
                 )
+
+        click.echo()
+
+    # ── Phase 5: Menus (layout keys) ─────────────────────────────────
+    if run_menus:
+        from splent_cli.utils.menu_keys import Unavailable, layout_table
+
+        click.echo(
+            click.style("  5. Menus", bold=True)
+            + click.style(
+                "  (layout keys, splent product:validate --only menus)  ", dim=True
+            )
+        )
+
+        not_checked = None
+        try:
+            layout = layout_table(data)
+        except ValueError as e:
+            # The boot refuses the same table, so the product does not start.
+            click.secho(f"     ❌ [tool.splent.layout.menu]: {e}", fg="red")
+            failed = True
+        else:
+            try:
+                menus = _run_menus_check(workspace, product_dir, data, layout)
+            except Unavailable as e:
+                not_checked = str(e)
+            except Exception as e:
+                not_checked = f"the check crashed: {e}"
+            else:
+                if not _report_menus(menus, strict):
+                    failed = True
+
+        if not_checked and strict:
+            click.secho(
+                f"     ❌ The menu keys were not checked, {not_checked}", fg="red"
+            )
+            failed = True
+        elif not_checked:
+            click.secho(
+                f"     ⚠️  The menu keys were not checked, {not_checked}", fg="yellow"
+            )
 
         click.echo()
 
