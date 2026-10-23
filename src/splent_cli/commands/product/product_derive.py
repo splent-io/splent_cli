@@ -341,6 +341,13 @@ def product_derive(mode):
                 click.secho(f"  Derivation stopped: {command.name} failed.", fg="red")
                 click.echo()
             raise
+        except click.ClickException:
+            # Its message follows, printed by click (product:env refusing a
+            # value no environment variable can hold).
+            click.echo()
+            click.secho(f"  Derivation stopped: {command.name} failed.", fg="red")
+            click.echo()
+            raise
 
     if mode == "dev":
         click.echo(

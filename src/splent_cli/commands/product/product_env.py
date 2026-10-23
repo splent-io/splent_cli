@@ -1,4 +1,5 @@
 import contextlib
+import datetime
 import io
 import os
 import tomllib
@@ -19,6 +20,54 @@ from splent_cli.utils.io_utils import (
 _parse_env_line = parse_env_line
 
 
+def _scalar(value) -> str | None:
+    """A TOML scalar as an env file holds it, or None for anything else."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float, str)):
+        return str(value)
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    return None
+
+
+def _env_value(pyproject_path: str, key: str, value) -> str:
+    """One declared value as the string the environment will carry.
+
+    Raises ClickException for what an environment variable cannot hold
+    without losing it: a table, a list of tables or of lists, and a list
+    item with a comma in it, which the reader would split in two.
+    """
+    text = _scalar(value)
+    if text is not None:
+        return text
+    where = f"{key} in [tool.splent.config] of {pyproject_path}"
+    if isinstance(value, list):
+        items = [_scalar(item) for item in value]
+        if any(item is None for item in items):
+            raise click.ClickException(
+                f"{where} is a list of tables or lists. An environment "
+                "variable holds a list only as comma separated scalars: write "
+                "one key per value instead."
+            )
+        with_comma = [item for item in items if "," in item]
+        if with_comma:
+            raise click.ClickException(
+                f"{where} has an item with a comma ({with_comma[0]!r}). The "
+                "list reaches the environment comma separated, so that item "
+                "would arrive as two."
+            )
+        # A list is the natural way to write something the reader of the
+        # .env will see comma separated, like a set of locales.
+        return ",".join(items)
+    kind = "a table" if isinstance(value, dict) else type(value).__name__
+    raise click.ClickException(
+        f"{where} is {kind}, and an environment variable only holds a string. "
+        "Write one key per value instead (for example "
+        f"{key}_<NAME> = ...), each read by the feature's config.py."
+    )
+
+
 def _declared_config(pyproject_path: str) -> dict:
     """The ``[tool.splent.config]`` block of a pyproject, as strings.
 
@@ -29,7 +78,11 @@ def _declared_config(pyproject_path: str) -> dict:
 
     Values are stringified because an env file has no types. A boolean
     written as ``true`` in TOML reaches the environment as ``true``, which
-    is what every config.py in this workspace already parses.
+    is what every config.py in this workspace already parses, and a list of
+    scalars as a comma separated string. A value no environment variable
+    can carry (a table, a list of tables) raises ClickException naming the
+    key and the file: it used to be dropped without a word, and the feature
+    then ran on its default while the pyproject said otherwise.
     """
     try:
         with open(pyproject_path, "rb") as handle:
@@ -41,17 +94,9 @@ def _declared_config(pyproject_path: str) -> dict:
     if not isinstance(declared, dict):
         return {}
 
-    out = {}
-    for key, value in declared.items():
-        if isinstance(value, bool):
-            out[key] = "true" if value else "false"
-        elif isinstance(value, (int, float, str)):
-            out[key] = str(value)
-        elif isinstance(value, list):
-            # A list is the natural way to write something the reader of
-            # the .env will see comma separated, like a set of locales.
-            out[key] = ",".join(str(item) for item in value)
-    return out
+    return {
+        key: _env_value(pyproject_path, key, value) for key, value in declared.items()
+    }
 
 
 def _feature_pyproject(workspace: str, clean_ref: str) -> str:

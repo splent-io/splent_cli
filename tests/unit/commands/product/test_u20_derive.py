@@ -192,6 +192,26 @@ class TestPipeline:
         assert "derived successfully" not in result.output
         assert "Derivation stopped: product:resolve failed." in result.output
 
+    def test_derive_stops_when_env_refuses_a_value(self, ws, rec, runner, monkeypatch):
+        """product:env raises ClickException for a [tool.splent.config]
+        value no environment variable can hold."""
+        _no_docker(monkeypatch)
+
+        def refuse(**kwargs):
+            rec.calls.append(("env", kwargs))
+            raise click.ClickException("HUB_LIMITS ... is a table")
+
+        monkeypatch.setattr(
+            pd, "product_env", click.Command("product:env", callback=refuse)
+        )
+
+        result = runner.invoke(pd.product_derive, ["--dev"])
+
+        assert result.exit_code == 1
+        assert rec.names() == ["resolve", "env"]
+        assert "Derivation stopped: product:env failed." in result.output
+        assert "HUB_LIMITS ... is a table" in result.stderr
+
     def test_derive_stops_when_run_fails(self, ws, rec, runner, monkeypatch):
         _no_docker(monkeypatch)
         monkeypatch.setattr(pd, "product_runc", rec.step("run", exit_code=3))

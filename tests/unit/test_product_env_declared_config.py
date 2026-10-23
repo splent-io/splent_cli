@@ -229,3 +229,88 @@ class TestNotDeclaringAnything:
         result = runner.invoke(product_env, ["--merge", "--dev"])
 
         assert result.exit_code == 0
+
+
+class TestValuesAnEnvFileCannotHold:
+    """An environment variable is a string. A table used to be dropped
+    without a word, so the feature ran on its default while the pyproject
+    said otherwise (P5): now the merge stops and names the key."""
+
+    def _merge_fails(self, runner, product, body, owner="feature"):
+        if owner == "feature":
+            install(product, "splent_feature_hub", body)
+        else:
+            pyproject = product / "test_app" / "pyproject.toml"
+            pyproject.write_text(pyproject.read_text() + "\n" + body)
+        before = (product / "test_app" / "docker" / ".env").read_text()
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 1
+        # Nothing was written: the merge happens in memory first.
+        assert (product / "test_app" / "docker" / ".env").read_text() == before
+        return result.output + result.stderr
+
+    def test_a_table_stops_the_merge(self, runner, product):
+        out = self._merge_fails(
+            runner,
+            product,
+            "[tool.splent.config]\nHUB_LIMITS = { upload = 10, download = 20 }\n",
+        )
+        assert "HUB_LIMITS" in out
+        assert "is a table" in out
+        assert "splent_feature_hub" in out
+
+    def test_a_sub_table_stops_it_too(self, runner, product):
+        out = self._merge_fails(
+            runner, product, "[tool.splent.config.HUB_LIMITS]\nupload = 10\n"
+        )
+        assert "HUB_LIMITS" in out
+
+    def test_a_list_of_tables_stops_it(self, runner, product):
+        out = self._merge_fails(
+            runner, product, '[tool.splent.config]\nHUB_MIRRORS = [{ url = "a" }]\n'
+        )
+        assert "HUB_MIRRORS" in out
+        assert "list of tables or lists" in out
+
+    def test_an_item_with_a_comma_stops_it(self, runner, product):
+        out = self._merge_fails(
+            runner, product, '[tool.splent.config]\nHUB_TITLES = ["a, b", "c"]\n'
+        )
+        assert "HUB_TITLES" in out
+        assert "'a, b'" in out
+
+    def test_the_products_own_table_stops_it(self, runner, product):
+        out = self._merge_fails(
+            runner,
+            product,
+            "[tool.splent.config]\nHUB_LIMITS = { upload = 10 }\n",
+            owner="product",
+        )
+        assert "HUB_LIMITS" in out
+        assert "test_app" in out
+
+    def test_a_list_of_booleans_reads_as_the_config_parses(self, runner, product):
+        install(
+            product,
+            "splent_feature_hub",
+            "[tool.splent.config]\nHUB_FLAGS = [true, false]\n",
+        )
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0
+        assert read_env(product)["HUB_FLAGS"] == "true,false"
+
+    def test_a_date_arrives_in_iso_form(self, runner, product):
+        install(
+            product,
+            "splent_feature_hub",
+            "[tool.splent.config]\nHUB_SINCE = 2026-10-23\n",
+        )
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0
+        assert read_env(product)["HUB_SINCE"] == "2026-10-23"
