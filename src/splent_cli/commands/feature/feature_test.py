@@ -518,10 +518,13 @@ def feature_src_dirs(sources: list[tuple[str, Path]] = ()) -> list[str]:
     First the copies SOURCES names, as ``(package, root)``: the copy the
     tests come from, then the working copies --with names. Then each other
     feature the product declares for SPLENT_ENV, through the product's link,
-    so at the version it pins. That is the set and the order the app under
-    test puts on sys.path (SPLENT_FEATURE_SOURCES for the first ones), and
-    nothing else: not another version from the cache, not an undeclared
-    working copy at the workspace root.
+    so at the version it pins (the working copy, for an editable one). That
+    is the set the app under test puts on sys.path, one copy of each
+    feature, the one it resolves (SPLENT_FEATURE_SOURCES for the first
+    ones), and nothing else: not another version from the cache, not an
+    undeclared working copy at the workspace root. Not the app's order,
+    which inserts each feature ahead of the last, but with one copy of each
+    feature on the path the order among them decides nothing.
 
     It has to be exactly that because pytest imports conftest.py, and with
     it every feature the conftest names, before the app exists. The path
