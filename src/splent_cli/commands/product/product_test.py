@@ -1,25 +1,46 @@
 """
-product:test — Run all feature tests for a product.
+product:test — Run a product's tests: its features', then its own.
 
 Works in both modes:
   - Attached: tests the active product (or override with --product).
   - Detached: requires --product.
 
 Multiple --product flags can be passed to test several products in a single run.
+
+A product's own tests are the test files under ``<product>/tests``. They
+check the configuration the product is, such as the URLs it promises to keep
+serving, which no feature's tests can, so a product that ships them has them
+run wherever its features' tests run: here, in its release checks and in its
+CI. A product without them is tested as before.
 """
 
 import os
 import sys
+from pathlib import Path
 
 import click
 
-from splent_cli.services import context
+from splent_cli.services import context, web_container
 from splent_cli.utils.feature_utils import load_product_features
 from splent_cli.utils.proc import run
 
+# Where a product keeps its own tests, and the files pytest collects there
+# by default.
+OWN_TESTS_DIR = "tests"
+_OWN_TEST_PATTERNS = ("test_*.py", "*_test.py")
+
+
+def own_test_files(product_path) -> list[Path]:
+    """The product's own test files, under ``<product>/tests``; [] without any."""
+    tests = Path(product_path) / OWN_TESTS_DIR
+    if not tests.is_dir():
+        return []
+    found = {path for pattern in _OWN_TEST_PATTERNS for path in tests.rglob(pattern)}
+    return sorted(path for path in found if path.is_file())
+
 
 def _run_product_tests(product, workspace, levels, verbose):
-    """Run feature:test for a single product. Returns the exit code."""
+    """Run a product's tests, its features' then its own. Returns the exit code."""
     product_path = os.path.join(workspace, product)
 
     try:
@@ -28,31 +49,106 @@ def _run_product_tests(product, workspace, levels, verbose):
         click.secho(f"❌ Product not found: {product}", fg="red")
         return 1
 
-    if not features:
-        click.secho(f"  ℹ️  {product}: no features declared.", fg="yellow")
-        return 0
-
-    click.secho(
-        f"\n  ▶  {product}  ({len(features)} features)",
-        fg="cyan",
-        bold=True,
-    )
-
-    cmd = [sys.executable, "-m", "splent_cli", "feature:test"]
-    cmd.extend(levels)
-    if verbose:
-        cmd.append("-v")
+    own = own_test_files(product_path)
 
     env_vars = dict(os.environ)
     env_vars["SPLENT_APP"] = product
 
-    result = run(cmd, check=False, env=env_vars)
-    return result.returncode
+    rc = 0
+    if not features:
+        click.secho(f"  ℹ️  {product}: no features declared.", fg="yellow")
+    else:
+        click.secho(
+            f"\n  ▶  {product}  ({len(features)} features)",
+            fg="cyan",
+            bold=True,
+        )
+
+        cmd = [sys.executable, "-m", "splent_cli", "feature:test"]
+        cmd.extend(levels)
+        if verbose:
+            cmd.append("-v")
+
+        rc = run(cmd, check=False, env=env_vars).returncode
+
+    if not own:
+        return rc
+
+    if levels:
+        # A level flag asks for a quick, partial run. The product's tests
+        # build its whole app and are not split by level, so they wait for
+        # a full run, which is the one the release checks and the CI make.
+        click.secho(
+            f"\n  {product}'s own tests ({OWN_TESTS_DIR}/) run only without a "
+            "level flag.",
+            dim=True,
+        )
+        return rc
+
+    click.secho(
+        f"\n  ▶  {product}  its own tests ({len(own)} file(s) in {OWN_TESTS_DIR}/)",
+        fg="cyan",
+        bold=True,
+    )
+    cmd = [sys.executable, "-m", "splent_cli", "product:test", "--own-tests"]
+    if verbose:
+        cmd.append("-v")
+    own_rc = run(cmd, check=False, env=env_vars).returncode
+    return rc or own_rc
+
+
+def _run_own_tests(verbose) -> None:
+    """Run the active product's own tests, in its web container, and exit.
+
+    They build the product's app, which imports every feature it declares,
+    and those are installed in the product's image, never in the CLI's. So
+    from the CLI they run in the web container, as feature:test does, one
+    test run at a time and stopped with the CLI. There, or in the CI job
+    that stands in for it, they run against the test database and against
+    the features at the versions the product pins.
+    """
+    from splent_cli.commands.feature.feature_test import (
+        _validate_testing_environment,
+        feature_src_dirs,
+        run_tests_in_web_container,
+        with_import_path,
+    )
+
+    product = context.require_app()
+    if not web_container.is_product_container():
+        argv = ["product:test", "--own-tests"] + (["-v"] if verbose else [])
+        raise SystemExit(run_tests_in_web_container(product, argv))
+
+    _validate_testing_environment()
+
+    env = os.environ.copy()
+    # The product's tests check what it pins: no working copy stands in for
+    # a feature here, and pytest imports the pinned ones before the app does.
+    env.pop("SPLENT_FEATURE_SOURCES", None)
+    env["PYTHONPATH"] = with_import_path(feature_src_dirs(), env)
+
+    cmd = ["pytest", OWN_TESTS_DIR, "--rootdir=.", "-W", "ignore::DeprecationWarning"]
+    if verbose:
+        cmd.append("-v")
+    result = run(
+        cmd,
+        check=False,
+        env=env,
+        cwd=str(context.workspace() / product),
+        tool_hint=(
+            "Install pytest in the active environment, e.g.:\n  pip install pytest"
+        ),
+    )
+    if result.returncode == 5:
+        # pytest exit code 5 = no tests collected (not a failure)
+        click.secho(f"     no tests collected in {OWN_TESTS_DIR}/", fg="yellow")
+        raise SystemExit(0)
+    raise SystemExit(result.returncode)
 
 
 @click.command(
     "product:test",
-    short_help="Run all feature tests for a product.",
+    short_help="Run a product's tests: its features', then its own.",
 )
 @click.option(
     "--product",
@@ -71,8 +167,24 @@ def _run_product_tests(product, workspace, levels, verbose):
     "--functional", "level_functional", is_flag=True, help="Run functional tests only."
 )
 @click.option("-v", "verbose", is_flag=True, help="Verbose output.")
-def product_test(products, level_unit, level_integration, level_functional, verbose):
-    """Run all feature tests for one or more products.
+@click.option(
+    "--own-tests",
+    "own_tests",
+    is_flag=True,
+    hidden=True,
+    help="Run only the active product's own tests, in its web container "
+    "(used internally by product:test).",
+)
+def product_test(
+    products, level_unit, level_integration, level_functional, verbose, own_tests
+):
+    """Run the tests of one or more products: every feature's, then its own.
+
+    \b
+    A product's own tests are the test files under <product>/tests. They
+    run after the features', in the product's web container, against the
+    versions of the features it pins, and only without a level flag. A
+    product without a tests/ folder runs its features' tests alone.
 
     \b
     Examples:
@@ -80,6 +192,9 @@ def product_test(products, level_unit, level_integration, level_functional, verb
         splent product:test --product my_app             # explicit product
         splent product:test --product app_a --product app_b --unit
     """
+    if own_tests:
+        _run_own_tests(verbose)
+
     if not products:
         active = context.active_app()
         if not active:

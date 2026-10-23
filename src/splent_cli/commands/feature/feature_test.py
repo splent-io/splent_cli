@@ -27,10 +27,6 @@ _is_product_container = web_container.is_product_container
 _container_running = web_container.running
 
 
-def _web_container() -> str:
-    return web_container.name(context.require_app())
-
-
 _PASSTHROUGH_ENV = ("PYTEST_ADDOPTS", "PYTHONDONTWRITEBYTECODE")
 
 # One test run at a time in a product's container: the runs share its test
@@ -82,7 +78,20 @@ def _delegate_to_web_container(argv: list[str]) -> None:
     The web container is also where the product itself runs, so a suite that
     passes there is a suite that passes where it matters.
     """
-    name = _web_container()
+    raise SystemExit(
+        run_tests_in_web_container(context.require_app(), ["feature:test", *argv])
+    )
+
+
+def run_tests_in_web_container(product: str, argv: list[str]) -> int:
+    """Run ``splent <argv>`` in PRODUCT's web container, as a test run.
+
+    Returns its exit code, or 1 when the container is not running. The run
+    waits for any other test run in that container and stops when this
+    process does (see :func:`_tied_to_the_cli`). feature:test runs there
+    this way, and so do the product's own tests (product:test).
+    """
+    name = web_container.name(product)
     if not _container_running(name):
         click.secho(
             f"  {name} is not running, so the tests would run against the CLI's own\n"
@@ -91,9 +100,9 @@ def _delegate_to_web_container(argv: list[str]) -> None:
             f"    splent product:up --dev",
             fg="red",
         )
-        raise SystemExit(1)
+        return 1
 
-    command = " ".join(shlex.quote(a) for a in ["splent", "feature:test", *argv])
+    command = " ".join(shlex.quote(a) for a in ["splent", *argv])
     # What the caller set for pytest and Python has to reach them, in the
     # container. feature:release --dry-run relies on it to leave no cache and
     # no bytecode behind in the feature it rehearses.
@@ -112,7 +121,7 @@ def _delegate_to_web_container(argv: list[str]) -> None:
                 "exec",
                 "-i",
                 "-e",
-                f"SPLENT_APP={context.require_app()}",
+                f"SPLENT_APP={product}",
                 *passthrough,
                 name,
                 "bash",
@@ -125,7 +134,7 @@ def _delegate_to_web_container(argv: list[str]) -> None:
     finally:
         os.close(read_end)
         os.close(write_end)
-    raise SystemExit(result.returncode)
+    return result.returncode
 
 
 def _passthrough_args(
