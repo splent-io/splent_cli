@@ -1,11 +1,12 @@
-"""clear:uploads resolves the directory features write to and never deletes
-outside the product.
+"""clear:uploads empties the protected uploads the app serves, and never
+deletes anything else.
 
-Features store public uploads in current_app.static_folder/uploads, that is
-<WORKING_DIR>/<product>/src/<product>/static/uploads. The directory is built
-from the product on disk (the product does not need to be importable), and a
-path that does not resolve strictly inside the product directory is refused
-before anything is deleted.
+The hub's files (hubfile, dataset) and media's restricted files live in
+PROTECTED_UPLOADS_DIR, which production mounts as a named volume, or, when
+it is empty, in the app's <instance_path>/protected_uploads. The command
+used to empty static/uploads, which none of them writes to, so db:reset left
+every uploaded model behind with its rows gone. A path that cannot be an
+uploads directory is refused before anything is deleted.
 """
 
 import os
@@ -15,9 +16,12 @@ from click.testing import CliRunner
 
 from splent_cli.commands.clear import clear_uploads as mod
 from splent_cli.commands.clear.clear_uploads import (
+    UploadsDirError,
     clear_product_uploads,
     clear_uploads,
+    resolve_uploads_dir,
 )
+from splent_cli.services import web_container
 
 
 @pytest.fixture
@@ -32,6 +36,8 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "demo_app")
     monkeypatch.delenv("SPLENT", raising=False)
     monkeypatch.delenv("UPLOADS_DIR", raising=False)
+    monkeypatch.delenv("PROTECTED_UPLOADS_DIR", raising=False)
+    monkeypatch.setattr(web_container, "running", lambda name: False)
     root = tmp_path / "demo_app"
     package = root / "src" / "demo_app"
     (package / "static").mkdir(parents=True)
@@ -41,55 +47,154 @@ def product(tmp_path, monkeypatch):
     return root
 
 
-def _uploads(product):
-    return product / "src" / "demo_app" / "static" / "uploads"
+def _instance_uploads(product):
+    return product / "src" / "instance" / "protected_uploads"
 
 
 def _combined(result):
     return result.output + (result.stderr or "")
 
 
-def test_clears_static_uploads_the_features_use(runner, product):
-    uploads = _uploads(product)
-    (uploads / "thumbs").mkdir(parents=True)
-    (uploads / "a.jpg").write_bytes(b"x")
-    (uploads / "thumbs" / "a.jpg").write_bytes(b"x")
-    # The old target, which no feature writes to, is left alone.
-    legacy = product / "src" / "demo_app" / "uploads"
-    legacy.mkdir()
-    (legacy / "keep.txt").write_text("keep")
+def test_an_empty_variable_means_the_instance_folder(runner, product, monkeypatch):
+    """The framework's fallback, which development runs on."""
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", "")
+    uploads = _instance_uploads(product)
+    (uploads / "hubfile" / "user_1").mkdir(parents=True)
+    (uploads / "hubfile" / "user_1" / "a.uvl").write_text("x")
+    # Public files are not this command's business any more.
+    public = product / "src" / "demo_app" / "static" / "uploads"
+    public.mkdir()
+    (public / "photo.jpg").write_bytes(b"x")
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 0, _combined(result)
     assert "successfully cleared" in result.output
     assert uploads.is_dir()
     assert list(uploads.iterdir()) == []
-    assert (legacy / "keep.txt").exists()
+    assert (public / "photo.jpg").exists()
 
 
-@pytest.mark.parametrize("uploads_dir", ["", ".", "..", "/"])
-@pytest.mark.parametrize("dev_mode", ["true", "false"])
-def test_uploads_dir_variable_cannot_redirect_the_deletion(
-    runner, product, monkeypatch, uploads_dir, dev_mode
-):
-    """UPLOADS_DIR empty or escaping used to empty the product root."""
-    monkeypatch.setenv("UPLOADS_DIR", uploads_dir)
-    monkeypatch.setenv("SPLENT", dev_mode)
+def test_the_variable_wins(runner, product, tmp_path, monkeypatch):
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    (volume / "a.uvl").write_text("x")
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(volume))
+    fallback = _instance_uploads(product)
+    fallback.mkdir(parents=True)
+    (fallback / "keep.uvl").write_text("x")
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 0, _combined(result)
+    assert list(volume.iterdir()) == []
+    assert (fallback / "keep.uvl").exists()
+
+
+def test_the_app_says_where_when_there_is_one(product, tmp_path, monkeypatch):
+    """db:reset has the app, and the order is the framework's
+    (protected_uploads_dir): its config, the environment, its instance
+    folder."""
+
+    class _App:
+        config = {"PROTECTED_UPLOADS_DIR": ""}
+        instance_path = str(tmp_path / "elsewhere" / "instance")
+
+    app = _App()
+    expected = os.path.join(app.instance_path, "protected_uploads")
+    assert resolve_uploads_dir(app) == os.path.realpath(expected)
+
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(tmp_path / "from_env"))
+    assert resolve_uploads_dir(app) == os.path.realpath(tmp_path / "from_env")
+
+    app.config["PROTECTED_UPLOADS_DIR"] = str(tmp_path / "configured")
+    assert resolve_uploads_dir(app) == os.path.realpath(tmp_path / "configured")
+
+
+@pytest.mark.parametrize("value", ["/", "/etc", "/home", "/var"])
+def test_a_system_directory_is_refused(runner, product, monkeypatch, value):
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", value)
+
+    result = runner.invoke(clear_uploads, ["--yes"])
+
+    assert result.exit_code == 1
+    assert "Nothing was deleted" in _combined(result)
+
+
+def test_a_relative_path_is_refused(runner, product, monkeypatch):
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", "protected_uploads")
+
+    result = runner.invoke(clear_uploads, ["--yes"])
+
+    assert result.exit_code == 1
+    assert "not an absolute path" in _combined(result)
+
+
+@pytest.mark.parametrize("where", ["workspace", "product", "src", "package", "inside"])
+def test_the_product_and_what_holds_it_are_refused(
+    runner, product, tmp_path, monkeypatch, where
+):
+    target = {
+        "workspace": tmp_path,
+        "product": product,
+        "src": product / "src",
+        "package": product / "src" / "demo_app",
+        "inside": product / "src" / "demo_app" / "static",
+    }[where]
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(target))
+
+    result = runner.invoke(clear_uploads, ["--yes"])
+
+    assert result.exit_code == 1
+    assert "Nothing was deleted" in _combined(result)
     assert (product / "pyproject.toml").exists()
     assert (product / ".git").is_dir()
     assert (product / "src" / "demo_app" / "__init__.py").exists()
 
 
+def test_a_directory_of_code_is_refused(runner, product, tmp_path, monkeypatch):
+    checkout = tmp_path / "other_checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text("")
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(checkout))
+
+    result = runner.invoke(clear_uploads, ["--yes"])
+
+    assert result.exit_code == 1
+    assert "holds code" in _combined(result)
+    assert (checkout / "pyproject.toml").exists()
+
+
+def test_a_symlink_to_the_product_is_refused(runner, product, tmp_path, monkeypatch):
+    link = tmp_path / "uploads_link"
+    os.symlink(product, link)
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(link))
+
+    result = runner.invoke(clear_uploads, ["--yes"])
+
+    assert result.exit_code == 1
+    assert "resolves to" in _combined(result)
+    assert (product / "pyproject.toml").exists()
+
+
+def test_uploads_dir_variable_cannot_redirect_the_deletion(
+    runner, product, monkeypatch
+):
+    """UPLOADS_DIR empty or escaping used to empty the product root."""
+    for value in ("", ".", "..", "/"):
+        monkeypatch.setenv("UPLOADS_DIR", value)
+        result = runner.invoke(clear_uploads, ["--yes"])
+        assert result.exit_code == 0, _combined(result)
+    assert (product / "pyproject.toml").exists()
+    assert (product / ".git").is_dir()
+
+
 def test_missing_product_dir_exits_1_without_traceback(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     monkeypatch.setenv("SPLENT_APP", "nover_app")
+    monkeypatch.setattr(web_container, "running", lambda name: False)
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 1
     out = _combined(result)
@@ -98,39 +203,15 @@ def test_missing_product_dir_exits_1_without_traceback(runner, tmp_path, monkeyp
     assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
-def test_symlinked_uploads_outside_product_is_refused(runner, product, tmp_path):
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "precious.txt").write_text("keep")
-    os.symlink(outside, _uploads(product))
-
-    result = runner.invoke(clear_uploads, [])
-
-    assert result.exit_code == 1
-    assert "not inside the product directory" in _combined(result)
-    assert (outside / "precious.txt").exists()
-
-
-def test_symlinked_uploads_to_package_root_is_refused(runner, product):
-    package = product / "src" / "demo_app"
-    os.symlink(package, _uploads(product))
-
-    result = runner.invoke(clear_uploads, [])
-
-    assert result.exit_code == 1
-    assert (package / "__init__.py").exists()
-    assert (package / "static").is_dir()
-
-
 def test_symlinked_entry_is_unlinked_not_followed(runner, product, tmp_path):
     outside = tmp_path / "elsewhere"
     outside.mkdir()
     (outside / "precious.txt").write_text("keep")
-    uploads = _uploads(product)
-    uploads.mkdir()
+    uploads = _instance_uploads(product)
+    uploads.mkdir(parents=True)
     os.symlink(outside, uploads / "link")
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 0, _combined(result)
     assert not os.path.lexists(uploads / "link")
@@ -141,7 +222,7 @@ def test_symlinked_entry_is_unlinked_not_followed(runner, product, tmp_path):
 def test_invalid_product_name_is_refused(runner, product, monkeypatch, name):
     monkeypatch.setenv("SPLENT_APP", name)
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 1
     assert "not a valid product name" in _combined(result)
@@ -150,21 +231,78 @@ def test_invalid_product_name_is_refused(runner, product, monkeypatch, name):
 
 def test_refuses_without_product(runner, product, monkeypatch):
     monkeypatch.delenv("SPLENT_APP", raising=False)
-    uploads = _uploads(product)
-    uploads.mkdir()
+    uploads = _instance_uploads(product)
+    uploads.mkdir(parents=True)
     (uploads / "a.jpg").write_bytes(b"x")
 
-    result = runner.invoke(clear_uploads, [])
+    result = runner.invoke(clear_uploads, ["--yes"])
 
     assert result.exit_code == 1
     assert "No product selected" in _combined(result)
     assert (uploads / "a.jpg").exists()
 
 
+class TestTheWebContainer:
+    """In production the directory is a named volume of the web container,
+    which the CLI container does not mount."""
+
+    def test_runs_there_when_it_is_up(self, runner, product, monkeypatch):
+        monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+        monkeypatch.setattr(web_container, "running", lambda name: True)
+        calls = []
+        monkeypatch.setattr(
+            web_container,
+            "delegate",
+            lambda product, argv: calls.append((product, argv)) or 0,
+        )
+        uploads = _instance_uploads(product)
+        uploads.mkdir(parents=True)
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, ["--yes"])
+
+        assert result.exit_code == 0
+        assert calls == [("demo_app", ["clear:uploads", "--yes"])]
+        # Nothing was deleted from here.
+        assert (uploads / "a.uvl").exists()
+
+    def test_the_question_is_asked_there(self, runner, product, monkeypatch):
+        monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+        monkeypatch.setattr(web_container, "running", lambda name: True)
+        calls = []
+        monkeypatch.setattr(
+            web_container,
+            "delegate",
+            lambda product, argv: calls.append(argv) or 1,
+        )
+
+        result = runner.invoke(clear_uploads, [])
+
+        assert result.exit_code == 1
+        assert calls == [["clear:uploads"]]
+
+    def test_inside_it_runs_here(self, runner, product, monkeypatch):
+        monkeypatch.setenv("SPLENT_CONTAINER", "product")
+        monkeypatch.setattr(web_container, "running", lambda name: True)
+        monkeypatch.setattr(
+            web_container,
+            "delegate",
+            lambda *a: pytest.fail("must not delegate from inside"),
+        )
+        uploads = _instance_uploads(product)
+        uploads.mkdir(parents=True)
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, ["--yes"])
+
+        assert result.exit_code == 0, _combined(result)
+        assert list(uploads.iterdir()) == []
+
+
 def test_helper_returns_errors_instead_of_exiting(product, monkeypatch):
     """db:reset calls the helper after dropping the schema: it must not exit."""
-    uploads = _uploads(product)
-    uploads.mkdir()
+    uploads = _instance_uploads(product)
+    uploads.mkdir(parents=True)
     (uploads / "a.jpg").write_bytes(b"x")
 
     def boom(path):
@@ -184,3 +322,9 @@ def test_helper_reports_unresolvable_dir_without_exiting(tmp_path, monkeypatch):
     errors = clear_product_uploads()
 
     assert errors and "Product directory not found" in errors[0]
+
+
+def test_resolve_raises_the_named_error(product, monkeypatch):
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", "/")
+    with pytest.raises(UploadsDirError):
+        resolve_uploads_dir()

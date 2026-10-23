@@ -1,9 +1,9 @@
 """
 Tests for the clear:uploads command.
 
-The uploads directory is the one features write to,
-<WORKING_DIR>/<product>/src/<product>/static/uploads, resolved from the
-product directory on disk.
+The uploads directory is the one the app keeps protected uploads in,
+PROTECTED_UPLOADS_DIR, resolved from the environment the CLI loaded for the
+product.
 """
 
 import pytest
@@ -11,6 +11,7 @@ from unittest.mock import patch
 from click.testing import CliRunner
 
 from splent_cli.commands.clear.clear_uploads import clear_uploads
+from splent_cli.services import web_container
 
 
 @pytest.fixture
@@ -20,11 +21,14 @@ def runner():
 
 @pytest.fixture
 def uploads(tmp_path, monkeypatch):
-    """A selected product whose static/uploads directory exists."""
-    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    """A selected product whose PROTECTED_UPLOADS_DIR exists."""
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path / "workspace"))
     monkeypatch.setenv("SPLENT_APP", "test_app")
-    path = tmp_path / "test_app" / "src" / "test_app" / "static" / "uploads"
+    (tmp_path / "workspace" / "test_app").mkdir(parents=True)
+    path = tmp_path / "volumes" / "protected_uploads"
     path.mkdir(parents=True)
+    monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(path))
+    monkeypatch.setattr(web_container, "running", lambda name: False)
     return path
 
 
@@ -33,24 +37,24 @@ class TestClearUploads:
         (uploads / "file1.txt").write_text("data")
         (uploads / "file2.txt").write_text("more data")
 
-        result = runner.invoke(clear_uploads, [])
+        result = runner.invoke(clear_uploads, ["--yes"])
 
         assert result.exit_code == 0
         assert "successfully cleared" in result.output
         assert list(uploads.iterdir()) == []
 
     def test_clears_subdirs_in_uploads(self, runner, uploads):
-        subdir = uploads / "user123"
-        subdir.mkdir()
-        (subdir / "photo.jpg").write_bytes(b"\xff")
+        subdir = uploads / "hubfile" / "user_1"
+        subdir.mkdir(parents=True)
+        (subdir / "model.uvl").write_text("features")
 
-        result = runner.invoke(clear_uploads, [])
+        result = runner.invoke(clear_uploads, ["--yes"])
 
         assert result.exit_code == 0
-        assert not subdir.exists()
+        assert not (uploads / "hubfile").exists()
 
     def test_keeps_uploads_dir_itself(self, runner, uploads):
-        result = runner.invoke(clear_uploads, [])
+        result = runner.invoke(clear_uploads, ["--yes"])
 
         assert result.exit_code == 0
         assert uploads.exists()
@@ -58,7 +62,7 @@ class TestClearUploads:
     def test_shows_warning_when_dir_missing(self, runner, uploads):
         uploads.rmdir()
 
-        result = runner.invoke(clear_uploads, [])
+        result = runner.invoke(clear_uploads, ["--yes"])
 
         assert result.exit_code == 0
         assert "does not exist" in result.output
@@ -70,7 +74,7 @@ class TestClearUploads:
             raise PermissionError("denied")
 
         with patch("os.remove", side_effect=boom):
-            result = runner.invoke(clear_uploads, [])
+            result = runner.invoke(clear_uploads, ["--yes"])
 
         # A failed deletion is a failure: product:clean branches on the exit
         # code and must not report the uploads as cleared.
@@ -78,3 +82,30 @@ class TestClearUploads:
         assert "Error" in result.output
         assert "file.txt" in result.output
         assert "successfully cleared" not in result.output
+
+
+class TestConfirmation:
+    def test_asks_before_deleting_and_names_the_directory(self, runner, uploads):
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, [], input="y\n")
+
+        assert result.exit_code == 0
+        assert str(uploads) in result.output
+        assert list(uploads.iterdir()) == []
+
+    def test_a_no_keeps_everything(self, runner, uploads):
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, [], input="n\n")
+
+        assert result.exit_code == 1
+        assert (uploads / "a.uvl").exists()
+
+    def test_without_a_terminal_nothing_is_deleted(self, runner, uploads):
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, [])
+
+        assert result.exit_code == 1
+        assert (uploads / "a.uvl").exists()

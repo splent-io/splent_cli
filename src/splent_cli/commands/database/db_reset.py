@@ -305,7 +305,7 @@ def _reset_one_feature(app, feature_name, yes, product_path, product_name):
 
 def _reset_everything(app, yes, product_path, product_name):
     if not yes and not click.confirm(
-        "⚠️  WARNING: This will DROP all tables and clear uploads. Are you sure?",
+        "⚠️  WARNING: This will DROP all tables and empty the protected uploads. Are you sure?",
         abort=True,
     ):
         return
@@ -367,7 +367,9 @@ def _reset_everything(app, yes, product_path, product_name):
         raise SystemExit(1)
 
     # The schema is already gone: a failure here must not stop the migrations.
-    if clear_product_uploads():
+    # The app says where its protected uploads are, the rows of which were
+    # just dropped.
+    if clear_product_uploads(app):
         click.echo(
             click.style(
                 "⚠️  Uploads were not cleared. The reset continues.", fg="yellow"

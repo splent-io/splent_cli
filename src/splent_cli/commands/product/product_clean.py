@@ -56,7 +56,7 @@ def product_clean(env_dev, env_prod, yes):
     \b
     1. Docker Compose down --volumes (product + all features), which also
        deletes the database volume
-    2. Clear uploads directory
+    2. Empty the protected uploads (clear:uploads)
     3. Clear application log
 
     Use when you want a completely clean slate.
@@ -74,7 +74,7 @@ def product_clean(env_dev, env_prod, yes):
         "  - Stop all Docker containers and DELETE ALL VOLUMES/DATA, "
         "the database included (irreversible)"
     )
-    click.echo("  - Clear uploads and application log")
+    click.echo("  - Empty the protected uploads and the application log")
     click.echo()
 
     if not yes and not click.confirm("Continue?"):
@@ -112,7 +112,8 @@ def product_clean(env_dev, env_prod, yes):
 
     # ── 2. Clear uploads ─────────────────────────────────────────────
     click.secho("\n🗂️  Clearing uploads...", fg="cyan")
-    result = run(["splent", "clear:uploads"], check=False, env=sub_env)
+    # Confirmed above, together with the rest.
+    result = run(["splent", "clear:uploads", "--yes"], check=False, env=sub_env)
     if result.returncode == 0:
         click.secho("  ✔ Uploads cleared.", fg="green")
     else:
