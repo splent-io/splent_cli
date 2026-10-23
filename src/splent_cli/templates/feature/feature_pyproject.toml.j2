@@ -24,6 +24,25 @@ include-package-data = true
 where = ["src"]
 exclude = ["*.tests", "*.tests.*"]
 
+# The files the package carries besides its modules. MANIFEST.in, which
+# feature:sync-template rewrites, ships the assets, templates, translations
+# and migrations. This table is the feature's own: a file type only this
+# feature ships (a runtime, the wheels it installs) goes here and survives
+# the sync. The licenses of what is vendored are in both.
+[tool.setuptools.package-data]
+"{{ org_safe }}.{{ feature_name }}" = [
+    "assets/vendor/**/LICENSE*",
+    "assets/vendor/**/*.LICENSE*",
+    "assets/vendor/**/NOTICE*",
+    "assets/vendor/**/notices.txt",
+    "assets/vendor/**/license.md",
+    "assets/js/**/LICENSE*",
+    "assets/js/**/*.LICENSE*",
+    "assets/js/**/NOTICE*",
+    "assets/js/**/notices.txt",
+    "assets/js/**/license.md",
+]
+
 [tool.splent]
 cli_version = "{{ cli_version }}"
 

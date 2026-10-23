@@ -10,6 +10,14 @@ recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.css *.js *.map 
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.svg *.png *.jpg *.jpeg *.gif *.webp *.ico
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.woff *.woff2 *.ttf *.eot
 
+# The license of everything vendored: <lib>.LICENSE or <lib>.LICENSE.md next
+# to each library, and the LICENSE, license.md, NOTICE and notices.txt an npm
+# package or a runtime brings. None of them matches the patterns above, so a
+# package carried the code without the terms it comes under, and a feature
+# that listed them here lost the lines to feature:sync-template.
+recursive-include src/{{ org_safe }}/{{ feature_name }}/assets/vendor LICENSE* *.LICENSE* NOTICE* notices.txt license.md
+recursive-include src/{{ org_safe }}/{{ feature_name }}/assets/js LICENSE* *.LICENSE* NOTICE* notices.txt license.md
+
 # Build inputs, never shipped.
 prune src/{{ org_safe }}/{{ feature_name }}/assets/node_modules
 

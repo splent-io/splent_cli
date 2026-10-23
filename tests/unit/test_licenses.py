@@ -126,3 +126,86 @@ class TestAFeature:
         templates = Path(PathUtils.get_splent_cli_templates_dir())
 
         assert (templates / "licenses" / "COPYING.LESSER").is_file()
+
+
+# The license files vendored libraries came with in the catalog: next to the
+# library, inside an npm package, and with the Pyodide runtime under js.
+VENDORED_LICENSES = (
+    "assets/vendor/mustache.LICENSE",
+    "assets/vendor/chart.js.LICENSE.md",
+    "assets/vendor/npm/tinymce/license.md",
+    "assets/vendor/npm/tinymce/notices.txt",
+    "assets/vendor/npm/antlr4/LICENSE.txt",
+    "assets/vendor/fmfactlabel/NOTICE",
+    "assets/js/wheels.LICENSE",
+    "assets/js/pyodide/LICENSE",
+    "assets/js/pyodide/LICENSE.CPython",
+)
+
+
+class TestWhatAFeatureVendors:
+    """A vendored library ships with its license (LG-3).
+
+    No pattern of the scaffold's MANIFEST.in matched a LICENSE, a NOTICE or
+    a notices.txt, so a package carried the code without its terms. Features
+    added the lines by hand, and feature:sync-template, which rewrites
+    MANIFEST.in, would have removed them.
+    """
+
+    @pytest.fixture
+    def feature(self, workspace, monkeypatch, request):
+        monkeypatch.setattr(
+            "splent_cli.commands.feature.feature_create.os.chown", lambda *a: None
+        )
+        result = CliRunner().invoke(
+            make_feature,
+            ["splent-io/splent_feature_demo", "--type", request.param],
+        )
+        assert result.exit_code == 0, result.output
+        root = workspace / "splent_feature_demo"
+        package = root / "src" / "splent_io" / "splent_feature_demo"
+        for rel in (*VENDORED_LICENSES, "assets/vendor/npm/antlr4/README.txt"):
+            (package / rel).parent.mkdir(parents=True, exist_ok=True)
+            (package / rel).write_text("x")
+        return root, package
+
+    @pytest.mark.parametrize("feature", FEATURE_TYPES, indirect=True)
+    def test_manifest_in_ships_every_license(self, feature, monkeypatch):
+        """The sdist, and from it the wheel, take what MANIFEST.in lists."""
+        from setuptools.command.egg_info import FileList
+
+        root, package = feature
+        monkeypatch.chdir(root)
+        files = FileList()
+        for line in (root / "MANIFEST.in").read_text().splitlines():
+            if line.strip() and not line.lstrip().startswith("#"):
+                files.process_template_line(line)
+        shipped = {Path(f).relative_to(package.relative_to(root)) for f in files.files}
+
+        assert {Path(rel) for rel in VENDORED_LICENSES} <= shipped
+        assert Path("assets/vendor/npm/antlr4/README.txt") not in shipped
+
+    @pytest.mark.parametrize("feature", FEATURE_TYPES, indirect=True)
+    def test_package_data_ships_them_too(self, feature):
+        """The pyproject's own table, which no sync rewrites, matched the
+        way setuptools' build_py matches it."""
+        import glob
+
+        root, package = feature
+        tool = tomllib.loads((root / "pyproject.toml").read_text())["tool"]
+        patterns = tool["setuptools"]["package-data"]["splent_io.splent_feature_demo"]
+        shipped = {
+            Path(found).relative_to(package)
+            for pattern in patterns
+            for found in glob.glob(str(package / pattern), recursive=True)
+        }
+
+        assert shipped == {Path(rel) for rel in VENDORED_LICENSES}
+
+    def test_sync_template_leaves_the_pyproject_alone(self):
+        """A file type only one feature ships belongs in its package-data,
+        which survives feature:sync-template; MANIFEST.in does not."""
+        from splent_cli.utils.template_drift import FEATURE_FILES
+
+        assert "MANIFEST.in" in FEATURE_FILES
+        assert "pyproject.toml" not in FEATURE_FILES
