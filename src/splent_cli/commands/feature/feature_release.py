@@ -761,6 +761,11 @@ def config_reads(
     framework and of the extensions it sets up, and, with ``others`` (key →
     the features that set it, see :func:`build_config_map`), a key another
     feature sets: SITE_NAME is theme's, whoever reads it.
+
+    These are not environment variables, and the contract lists them apart,
+    in ``requires.config_keys``: most are read with a default
+    (``.get("KEY", default)``), and a list or a table, which no environment
+    variable holds, can only come from a product's config.py.
     """
     read, written = _config_keys_of(_feature_sources(src_dir))
     own_short = src_dir.name.removeprefix("splent_feature_")
@@ -1372,10 +1377,13 @@ def infer_contract(
     docker_contract = _extract_docker_contract(feature_root)
     req_features, env_vars = _scan_dependencies(src_dir, feature_name)
     # And the settings it reads from app.config, which are as much its
-    # parameters as what it reads from the environment.
+    # parameters as what it reads from the environment, but are not
+    # environment variables: check:product requires every env_var, and a
+    # key read with a default, or one only a product's config.py can set,
+    # is not one a product must put in its .env.
     if config_map is None:
         config_map = default_config_map()
-    env_vars = sorted(set(env_vars) | config_reads(src_dir, config_map))
+    config_keys = sorted(config_reads(src_dir, config_map) - set(env_vars))
     signals_provided, signals_required = _extract_signals(src_dir / "signals.py")
     translations = _extract_translations(src_dir / "translations")
 
@@ -1463,6 +1471,7 @@ def infer_contract(
         "requires_features": req_features,
         "requires_features_optional": sorted(req_optional),
         "env_vars": env_vars,
+        "config_keys": config_keys,
         "requires_signals": signals_required,
         "extensible_services": services,
         "extensible_templates": templates,
@@ -1731,7 +1740,12 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
             else ""
         )
         + f"env_vars = {_toml_value(contract['env_vars'])}\n"
-        f"signals  = {_toml_value(contract.get('requires_signals', []))}\n"
+        + (
+            f"config_keys = {_toml_value(contract['config_keys'])}\n"
+            if contract.get("config_keys")
+            else ""
+        )
+        + f"signals  = {_toml_value(contract.get('requires_signals', []))}\n"
         "\n"
         "[tool.splent.contract.extensible]\n"
         f"services  = {_toml_value(ext_services)}\n"

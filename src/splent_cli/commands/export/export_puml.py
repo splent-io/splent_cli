@@ -382,6 +382,9 @@ def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -
             env_vars = requires.get("env_vars", [])
             if env_vars:
                 details.append(f"**Env vars**: {_puml_join(env_vars)}")
+            config_keys = requires.get("config_keys", [])
+            if config_keys:
+                details.append(f"**Config keys**: {_puml_join(config_keys)}")
             # Names only: an entry may carry a version specifier
             # ("auth>=1.20.0"), which the diagram has no use for.
             req_features = requirement_names(requires.get("features", []))

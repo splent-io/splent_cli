@@ -6,6 +6,11 @@ AUTH_LANDING_ENDPOINT could only be found by reading routes.py, and no
 product knew the knob existed. A key the feature sets itself, one another
 feature sets, and the keys of Flask, the framework and its extensions are
 not its parameters, and stay out.
+
+They are listed in requires.config_keys, not among the env_vars:
+check:product fails on every env_var a product leaves unset, and most of
+these are read with a default, or are lists only a product's config.py can
+set (theme's SITE_NAV).
 """
 
 import ast
@@ -21,6 +26,7 @@ from splent_cli.commands.feature.feature_release import (
     build_config_map,
     config_reads,
     infer_contract,
+    write_contract,
 )
 
 
@@ -96,12 +102,14 @@ class TestWhatCountsAsARead:
 
 
 class TestTheContract:
-    def test_a_config_read_is_a_required_env_var(self, tmp_path):
+    def test_a_config_read_is_a_config_key_not_an_env_var(self, tmp_path):
         root, _ = _feature(
             tmp_path,
             files={
                 "routes.py": """
+                    import os
                     def landing():
+                        os.getenv("DEMO_TIMEOUT", "5")
                         return current_app.config.get("DEMO_LANDING", "public.index")
                 """
             },
@@ -111,7 +119,8 @@ class TestTheContract:
             str(root), "splent_io", root.name, service_map={}, config_map={}
         )
 
-        assert "DEMO_LANDING" in contract["env_vars"]
+        assert contract["config_keys"] == ["DEMO_LANDING"]
+        assert contract["env_vars"] == ["DEMO_TIMEOUT"]
 
     def test_what_the_feature_sets_itself_comes_from_os_getenv(self, tmp_path):
         root, _ = _feature(
@@ -136,6 +145,7 @@ class TestTheContract:
 
         # The environment variables, not the computed key.
         assert contract["env_vars"] == ["DEMO_MODE", "DEMO_SIZE_RAW"]
+        assert contract["config_keys"] == []
 
     def test_the_framework_keys_are_not_the_features(self, tmp_path):
         root, _ = _feature(
@@ -154,6 +164,7 @@ class TestTheContract:
         )
 
         assert contract["env_vars"] == []
+        assert contract["config_keys"] == []
 
     def test_a_key_another_feature_sets_is_that_features(self, tmp_path):
         _feature(
@@ -288,37 +299,83 @@ class TestTheExtensionKeys:
         assert config_reads(src, {}) == {"DEMO_LIFETIME"}
 
 
-class TestTheConfigPyCheck:
-    """feature:inject-config writes os.getenv reads only, so it is not
-    offered for a setting read from app.config: the check says what to do
-    by hand instead."""
-
-    def test_a_config_read_is_reported_without_offering_inject_config(
-        self, tmp_path, monkeypatch
-    ):
-        root, _ = _feature(
-            tmp_path,
-            files={
-                "config.py": "def inject_config(app):\n    pass\n",
-                "routes.py": 'x = current_app.config.get("DEMO_LANDING")\n',
-            },
+class TestTheWrittenContract:
+    def _write(self, tmp_path, config_keys):
+        root, _ = _feature(tmp_path)
+        pyproject = root / "pyproject.toml"
+        maps = dict.fromkeys(
+            ("service_map", "table_map", "signal_map", "slot_map", "config_map"), {}
         )
-        monkeypatch.setattr(fc, "default_config_map", lambda: {})
-        monkeypatch.setattr(
-            "click.confirm", lambda *a, **k: pytest.fail("must not offer")
-        )
+        contract = infer_contract(str(root), "splent_io", root.name, **maps)
+        contract["env_vars"] = ["DEMO_TIMEOUT"]
+        contract["config_keys"] = config_keys
+        write_contract(str(pyproject), contract, "splent_feature_demo")
+        import tomllib
 
+        data = tomllib.loads(pyproject.read_text())
+        return data["tool"]["splent"]["contract"]["requires"]
+
+    def test_the_keys_are_listed_apart_from_the_env_vars(self, tmp_path):
+        requires = self._write(tmp_path, ["DEMO_LANDING"])
+
+        assert requires["env_vars"] == ["DEMO_TIMEOUT"]
+        assert requires["config_keys"] == ["DEMO_LANDING"]
+
+    def test_no_line_without_a_key(self, tmp_path):
+        requires = self._write(tmp_path, [])
+
+        assert "config_keys" not in requires
+
+
+class TestWhatFeatureContractSays:
+    def _run(self, fn):
         import click
 
         @click.command()
         def run():
-            fc._check_config_py(
-                root, "splent_io", root.name, {"env_vars": ["DEMO_LANDING"]}
-            )
+            fn()
 
-        result = CliRunner().invoke(run)
+        return CliRunner().invoke(run)
+
+    def test_the_keys_are_reported_without_offering_inject_config(
+        self, tmp_path, monkeypatch
+    ):
+        """feature:inject-config writes os.getenv reads only, so it is not
+        offered for a key read from app.config."""
+        root, _ = _feature(
+            tmp_path, files={"config.py": "def inject_config(app):\n    pass\n"}
+        )
+        monkeypatch.setattr(
+            "click.confirm", lambda *a, **k: pytest.fail("must not offer")
+        )
+        inferred = {"env_vars": [], "config_keys": ["DEMO_LANDING"]}
+
+        result = self._run(
+            lambda: (
+                fc._check_config_py(root, "splent_io", root.name, inferred),
+                fc._report_config_keys(inferred),
+            )
+        )
 
         assert result.exit_code == 0, result.output
-        assert "read from app.config that the feature never sets" in result.output
+        assert "read from app.config that no feature sets" in result.output
         assert "DEMO_LANDING" in result.output
         assert "config.py is missing" not in result.output
+
+    def test_a_list_is_not_sent_to_the_pyproject(self, tmp_path):
+        """A line in [tool.splent.config] for theme's SITE_NAV, a list of
+        tables, would stop product:env --merge (P5): the declared-config
+        check asks for env vars only, and the note says where a list goes."""
+        root, _ = _feature(tmp_path)
+        inferred = {"env_vars": [], "config_keys": ["SITE_NAV"]}
+
+        result = self._run(
+            lambda: (
+                fc._check_declared_config(root, inferred),
+                fc._report_config_keys(inferred),
+            )
+        )
+
+        assert "not declared in [tool.splent.config]" not in result.output
+        assert "Add one line per variable" not in result.output
+        assert "the only place for a list" in result.output

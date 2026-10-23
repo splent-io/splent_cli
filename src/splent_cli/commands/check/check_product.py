@@ -2,7 +2,8 @@
 check:product — Product-level health checks.
 
 Validates that the active product is correctly wired:
-  1. Required env vars from feature contracts are set
+  1. Required env vars from feature contracts are set, and the app.config
+     keys the contracts read (requires.config_keys) are listed, set or not
   2. Feature symlinks resolve to real directories
   3. Config overwrites are flagged
   4. Features that loaded but registered no blueprints are warned
@@ -174,6 +175,62 @@ def _check_env_vars(workspace, product_path, features, counters):
 
     if not has_missing:
         counters["ok"] += 1
+
+
+def _check_config_keys(workspace, product_path, features):
+    """List the app.config keys the features read and no feature sets.
+
+    ``requires.config_keys`` of each contract. They are not environment
+    variables: a feature reads most of them with a default, and a list or a
+    table (theme's SITE_NAV) can only come from the product's config.py. So
+    a key the product leaves alone is shown, never counted as a failure,
+    which is what made check:product fail for every product once the
+    contracts of auth and theme listed them among the env_vars.
+    """
+    var_features: dict[str, list[str]] = {}
+    for entry in features:
+        ns_safe, name, version = parse_feature_entry(entry)
+        data = _resolve_feature_pyproject(
+            workspace, product_path, ns_safe, name, version, None
+        )
+        keys = (
+            (data or {})
+            .get("tool", {})
+            .get("splent", {})
+            .get("contract", {})
+            .get("requires", {})
+            .get("config_keys", [])
+        )
+        for key in keys if isinstance(keys, list) else []:
+            var_features.setdefault(str(key), []).append(_short(name))
+    if not var_features:
+        return
+
+    click.echo()
+    click.secho("  Config Keys", bold=True, fg="cyan")
+    click.echo()
+
+    config = None
+    try:
+        from splent_cli.utils.dynamic_imports import get_app
+
+        config = get_app().config
+    except Exception:
+        pass
+
+    col_var = 30
+    col_feat = 25
+    click.echo(f"  {'Key':<{col_var}}  {'Feature(s)':<{col_feat}}  Status")
+    click.echo(f"  {'-' * col_var}  {'-' * col_feat}  {'-' * 24}")
+    for key in sorted(var_features):
+        feats = ", ".join(sorted(var_features[key]))
+        if config is None:
+            status = click.style("? app not built", fg="bright_black")
+        elif key in config:
+            status = click.style("✔ set", fg="green")
+        else:
+            status = click.style("· the feature's default", fg="bright_black")
+        click.echo(f"  {key:<{col_var}}  {feats:<{col_feat}}  {status}")
 
 
 # ── Symlinks ─────────────────────────────────────────────────────────────────
@@ -434,6 +491,7 @@ def check_product():
     check_and_refresh_contracts(workspace, features, interactive=False)
 
     _check_env_vars(workspace, product_path, features, counters)
+    _check_config_keys(workspace, product_path, features)
     _check_symlinks(product_path, features, counters)
     _check_config_overwrites(counters)
     _check_blueprints(counters)

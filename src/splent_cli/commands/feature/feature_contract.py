@@ -21,8 +21,6 @@ from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
-    config_reads,
-    default_config_map,
     infer_contract,
     merge_preserved,
     requirement_problems,
@@ -131,6 +129,7 @@ def _read_current_contract(pyproject_path: Path) -> dict:
             "features_optional", []
         ),
         "env_vars": raw.get("requires", {}).get("env_vars", []),
+        "config_keys": raw.get("requires", {}).get("config_keys", []),
         "requires_signals": raw.get("requires", {}).get("signals", []),
         "extensible_services": ext.get("services", []),
         "extensible_templates": ext.get("templates", []),
@@ -224,6 +223,8 @@ def _print_contract(contract: dict, feature_name: str) -> None:
         f"  features_optional = {_fmt(contract.get('requires_features_optional', []))}"
     )
     click.echo(f"  env_vars   = {_fmt(contract['env_vars'])}")
+    if contract.get("config_keys"):
+        click.echo(f"  config_keys = {_fmt(contract['config_keys'])}")
     click.echo(f"  signals    = {_fmt(contract.get('requires_signals', []))}")
     click.echo()
     click.echo(click.style("  [tool.splent.contract.extensible]", fg="bright_black"))
@@ -267,6 +268,7 @@ def _print_diff(current: dict, inferred: dict) -> bool:
         ("requires_features", "requires.features"),
         ("requires_features_optional", "requires.features_optional"),
         ("env_vars", "requires.env_vars"),
+        ("config_keys", "requires.config_keys"),
         ("signals", "provides.signals"),
         ("translations", "provides.translations"),
         ("requires_signals", "requires.signals"),
@@ -353,10 +355,12 @@ def feature_contract(feature_ref, write):
     touching version, git tags, or publishing anything.
 
     \b
-    requires.env_vars lists the settings the feature reads: what it reads
-    with os.getenv or os.environ, and the app.config keys it reads
-    (current_app.config.get, app.config[...]) and sets nowhere itself.
-    The keys of Flask, the framework and other features are left out.
+    requires.env_vars lists the environment variables the feature reads
+    (os.getenv, os.environ), which check:product expects a product to set.
+    requires.config_keys lists the app.config keys it reads
+    (current_app.config.get, app.config[...]) and sets nowhere itself,
+    which a product's config.py may set. The keys of Flask, the framework,
+    the extensions it sets up and other features are left out.
 
     \b
     FEATURE_REF is a short name (notes), a package name
@@ -451,6 +455,7 @@ def feature_contract(feature_ref, write):
         # the contract changed, and an up to date contract is exactly when
         # nobody would think to look.
         _check_declared_config(cache_path, inferred)
+        _report_config_keys(inferred)
         click.echo()
         return
 
@@ -462,6 +467,7 @@ def feature_contract(feature_ref, write):
             + " to update pyproject.toml."
         )
         _check_declared_config(cache_path, inferred)
+        _report_config_keys(inferred)
         click.echo()
         return
 
@@ -478,6 +484,7 @@ def feature_contract(feature_ref, write):
 
     # And whether the settings it reads are declared where a product looks
     _check_declared_config(cache_path, inferred)
+    _report_config_keys(inferred)
 
     click.echo()
 
@@ -504,12 +511,14 @@ _FRAMEWORK_VARS = {
 def _check_declared_config(feature_path, inferred):
     """Report settings the feature reads but declares nowhere.
 
-    A variable that appears only as an ``os.getenv`` fallback, or a key
-    read from app.config that only a product's config.py sets, is invisible:
+    A variable that appears only as an ``os.getenv`` fallback is invisible:
     a product cannot discover the knob exists, and nothing tells a reader of
     the pyproject what happens if it is left alone. ``[tool.splent.config]``
     is where that is written down, whether or not the feature ships a
-    container.
+    container. The keys read from app.config are not asked for here
+    (:func:`_report_config_keys`): a line there becomes an environment
+    variable, which the feature does not read, and a list or a table stops
+    product:env --merge.
     """
     env_vars = [
         v
@@ -556,6 +565,34 @@ def _check_declared_config(feature_path, inferred):
     )
 
 
+def _report_config_keys(inferred):
+    """Say which app.config keys the feature reads and no feature sets.
+
+    A product's config.py sets them, or the feature falls back to the
+    default it reads them with. That is the only way for a list or a table
+    (theme's SITE_NAV): a line in [tool.splent.config] reaches the app as
+    an environment variable, which holds a string, and product:env --merge
+    stops on anything else. A scalar key becomes a parameter there only
+    when the feature's config.py reads it with os.getenv.
+    """
+    keys = inferred.get("config_keys", [])
+    if not keys:
+        return
+    click.echo()
+    click.secho(
+        f"  ℹ  {len(keys)} setting(s) read from app.config that no feature "
+        f"sets (requires.config_keys): {', '.join(keys)}",
+        fg="cyan",
+    )
+    click.secho(
+        "     A product sets them in its config.py, the only place for a list\n"
+        "     or a table. To make a scalar one a parameter a product sets in\n"
+        "     [tool.splent.config], read it with os.getenv in the feature's\n"
+        "     config.py and declare its default there.",
+        dim=True,
+    )
+
+
 def _check_config_py(feature_path, ns, name, inferred):
     """Warn if config.py is missing or stale relative to the inferred contract."""
     from splent_cli.commands.feature.feature_inject_config import (
@@ -564,33 +601,12 @@ def _check_config_py(feature_path, ns, name, inferred):
     )
 
     ns_safe = normalize_namespace(ns)
-    src_dir = feature_path / "src" / ns_safe / name
-    config_path = src_dir / "config.py"
+    config_path = feature_path / "src" / ns_safe / name / "config.py"
 
-    # What the feature reads from app.config and sets nowhere is in the
-    # contract's env_vars too, but feature:inject-config writes os.getenv
-    # reads only, so offering it for those would change nothing.
-    from_config = config_reads(src_dir, default_config_map())
-    unread = sorted(
-        v
-        for v in inferred.get("env_vars", [])
-        if v in from_config and v not in read_config_env_vars(config_path)
-    )
-    if unread:
-        click.echo()
-        click.secho(
-            f"  ⚠  {len(unread)} setting(s) read from app.config that the "
-            f"feature never sets: {', '.join(unread)}",
-            fg="yellow",
-        )
-        click.secho(
-            "     Only a product's config.py can set them now. To make each a\n"
-            "     parameter a product sets in [tool.splent.config], read it with\n"
-            "     os.getenv in the feature's config.py and declare its default.",
-            dim=True,
-        )
-
-    env_vars = [v for v in inferred.get("env_vars", []) if v not in from_config]
+    # Only the environment variables: feature:inject-config writes os.getenv
+    # reads, so offering it for a key read from app.config would change
+    # nothing (_report_config_keys says what to do with those).
+    env_vars = inferred.get("env_vars", [])
     if not env_vars:
         return
 

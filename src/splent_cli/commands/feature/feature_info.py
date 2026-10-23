@@ -162,6 +162,7 @@ def feature_info(feature_ref, refresh, as_json):
                 decorated.append(shown + click.style(" ✗ missing", fg="yellow"))
         click.echo(f"  {'requires':<14}" + ", ".join(decorated))
     _print_list("env vars", requires.get("env_vars", []), color="bright_black")
+    _print_list("config keys", requires.get("config_keys", []), color="bright_black")
     _print_list("needs signals", requires.get("signals", []), color="bright_black")
 
     if index:
