@@ -11,7 +11,8 @@
 # fails here is not a valid product of its line, whatever its own tests say.
 #
 # The product's own code is linted with the Ruff the CLI pins, and, once it
-# validates, the tests of its features run in this configuration.
+# validates, the tests of its features, then its own under tests/, run in
+# this configuration.
 name: SPLENT validate
 
 on:
@@ -94,12 +95,13 @@ jobs:
 {%- if ci_tests %}
 
   # The tests of every feature the product loads, run against the releases
-  # it pins and the refiners it selects. This job stands in for the
-  # product's web container, with a database of its own, so feature:test
-  # runs here instead of delegating to {{ product_name }}_web. A product whose
-  # features have no tests passes. Each server a feature runs in its docker
-  # compose file runs here too, under the same name. tests = false under
-  # [tool.splent.ci] leaves the job out.
+  # it pins and the refiners it selects, then the product's own tests under
+  # tests/, when it has any. This job stands in for the product's web
+  # container, with a database of its own, so product:test runs here instead
+  # of delegating to {{ product_name }}_web. A product with no tests passes.
+  # Each server a feature runs in its docker compose file runs here too,
+  # under the same name. tests = false under [tool.splent.ci] leaves the job
+  # out.
 {%- if ci_notes %}
   #
 {%- for line in ci_notes %}
@@ -192,8 +194,8 @@ jobs:
           if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
           splent feature:pip-install
 
-      - name: Run the features' tests
-        run: splent feature:test
+      - name: Run the features' tests, then the product's own
+        run: splent product:test
 {%- elif ci_notes %}
 {% for line in ci_notes %}
   # {{ line|safe }}

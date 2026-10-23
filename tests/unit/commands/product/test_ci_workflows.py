@@ -250,7 +250,7 @@ class TestLintAndTests:
         assert commands == [
             "splent product:resolve --dev --strict",
             "splent feature:pip-install",
-            "splent feature:test",
+            "splent product:test",
         ]
 
     def test_the_install_follows_the_runtime_pins(self, product_workspace, tmp_path):
