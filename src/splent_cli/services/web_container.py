@@ -29,8 +29,10 @@ def is_product_container() -> bool:
     return os.path.exists("/.dockerenv")
 
 
-def name(product: str) -> str:
-    return f"{product}_web"
+def name(product: str, env: str = "dev") -> str:
+    """The product's web container: ``<product>_web`` in development, and
+    ``<product>_web_deploy`` in production, as the prod compose names it."""
+    return f"{product}_web_deploy" if env == "prod" else f"{product}_web"
 
 
 def running(container: str) -> bool:
@@ -40,11 +42,12 @@ def running(container: str) -> bool:
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-def delegate(product: str, argv: list[str]) -> int:
+def delegate(product: str, argv: list[str], container: str | None = None) -> int:
     """Run ``splent <argv>`` in the product's web container; its exit code.
 
-    With a terminal the exec gets one too, so prompts, colours and Ctrl-C
-    behave as they do here.
+    ``container`` names it when it is not the development one
+    (:func:`name`). With a terminal the exec gets one too, so prompts,
+    colours and Ctrl-C behave as they do here.
     """
     command = " ".join(shlex.quote(a) for a in ["splent", *argv])
     tty = ["-t"] if sys.stdin.isatty() and sys.stdout.isatty() else []
@@ -56,7 +59,7 @@ def delegate(product: str, argv: list[str]) -> int:
             *tty,
             "-e",
             f"SPLENT_APP={product}",
-            name(product),
+            container or name(product),
             "bash",
             "-lc",
             command,

@@ -207,31 +207,62 @@ def clear_product_uploads(app=None) -> list[str]:
     return errors
 
 
-def _run_where_the_uploads_are(product: str, yes: bool) -> None:
+def _run_where_the_uploads_are(product: str, env: str, yes: bool) -> None:
     """Run this command in the product's web container when it is up there.
 
     PROTECTED_UPLOADS_DIR is a path inside that container, and in production
     a named volume only that container mounts: emptying the same path from
     the CLI container would empty a directory the app never reads, and say
-    it worked. Returns when this already is that container or it is down.
+    it worked. That container is ``<product>_web`` in development and
+    ``<product>_web_deploy`` in production; only the first was looked for,
+    so a production deployment was never reached.
+
+    Returns when this already is that container, or when it is down in
+    development, where the CLI container sees the same files. In production
+    with it down, nothing here is the app's: it says so and exits.
     """
     from splent_cli.services import web_container
 
     if web_container.is_product_container():
         return
-    if not web_container.running(web_container.name(product)):
-        return
-    argv = ["clear:uploads", *(["--yes"] if yes else [])]
-    raise SystemExit(web_container.delegate(product, argv))
+    container = web_container.name(product, env)
+    if web_container.running(container):
+        # No --prod: the container runs as what it is, and the CLI of an
+        # older image would not know the flag.
+        argv = ["clear:uploads", *(["--yes"] if yes else [])]
+        raise SystemExit(web_container.delegate(product, argv, container=container))
+
+    if env == "prod":
+        # product:clean --prod gets here after 'down -v', which deleted the
+        # volume with everything in it.
+        click.echo(
+            click.style(
+                f"{container} is not running, and its uploads are in a volume "
+                "only it mounts. Nothing was deleted from here.",
+                fg="yellow",
+            )
+        )
+        raise SystemExit(0)
+    deployed = web_container.name(product, "prod")
+    if web_container.running(deployed):
+        click.echo(
+            click.style(
+                f"These are the development uploads. {deployed} is running: "
+                "'splent clear:uploads --prod' empties its own.",
+                fg="yellow",
+            )
+        )
 
 
 @click.command(
     "clear:uploads",
     short_help="Empty the product's protected uploads (PROTECTED_UPLOADS_DIR).",
 )
+@click.option("--dev", "env_dev", is_flag=True, help="Use development environment.")
+@click.option("--prod", "env_prod", is_flag=True, help="Use production environment.")
 @click.option("-y", "--yes", is_flag=True, help="Confirm without prompting.")
 @context.requires_product
-def clear_uploads(yes):
+def clear_uploads(env_dev, env_prod, yes):
     """
     Delete every file in the directory where the product's app keeps the
     uploads it serves behind an access check: PROTECTED_UPLOADS_DIR, or the
@@ -239,9 +270,16 @@ def clear_uploads(yes):
     stays. Public files under static/ are not touched.
 
     When the product's web container is up, the command runs there, where
-    the directory is mounted.
+    the directory is mounted: <product>_web in development, and
+    <product>_web_deploy with --prod or SPLENT_ENV=prod. In production
+    nothing is deleted while that container is down, since its uploads are
+    a volume only it mounts.
     """
-    _run_where_the_uploads_are(os.getenv("SPLENT_APP", ""), yes)
+    if env_dev and env_prod:
+        click.echo(click.style("Cannot specify both --dev and --prod.", fg="red"))
+        raise SystemExit(1)
+    env = context.resolve_env(env_dev, env_prod)
+    _run_where_the_uploads_are(os.getenv("SPLENT_APP", ""), env, yes)
 
     try:
         uploads_dir = resolve_uploads_dir()

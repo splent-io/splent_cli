@@ -37,6 +37,7 @@ def product(tmp_path, monkeypatch):
     monkeypatch.delenv("SPLENT", raising=False)
     monkeypatch.delenv("UPLOADS_DIR", raising=False)
     monkeypatch.delenv("PROTECTED_UPLOADS_DIR", raising=False)
+    monkeypatch.delenv("SPLENT_ENV", raising=False)
     monkeypatch.setattr(web_container, "running", lambda name: False)
     root = tmp_path / "demo_app"
     package = root / "src" / "demo_app"
@@ -253,7 +254,10 @@ class TestTheWebContainer:
         monkeypatch.setattr(
             web_container,
             "delegate",
-            lambda product, argv: calls.append((product, argv)) or 0,
+            lambda product, argv, container=None: calls.append(
+                (product, argv, container)
+            )
+            or 0,
         )
         uploads = _instance_uploads(product)
         uploads.mkdir(parents=True)
@@ -262,7 +266,7 @@ class TestTheWebContainer:
         result = runner.invoke(clear_uploads, ["--yes"])
 
         assert result.exit_code == 0
-        assert calls == [("demo_app", ["clear:uploads", "--yes"])]
+        assert calls == [("demo_app", ["clear:uploads", "--yes"], "demo_app_web")]
         # Nothing was deleted from here.
         assert (uploads / "a.uvl").exists()
 
@@ -273,13 +277,92 @@ class TestTheWebContainer:
         monkeypatch.setattr(
             web_container,
             "delegate",
-            lambda product, argv: calls.append(argv) or 1,
+            lambda product, argv, container=None: calls.append(argv) or 1,
         )
 
         result = runner.invoke(clear_uploads, [])
 
         assert result.exit_code == 1
         assert calls == [["clear:uploads"]]
+
+    @pytest.mark.parametrize(
+        "args, env", [(["--yes", "--prod"], None), (["--yes"], "prod")]
+    )
+    def test_in_production_it_is_the_deploy_container(
+        self, runner, product, monkeypatch, args, env
+    ):
+        """The prod compose names it <product>_web_deploy. Looking for
+        <product>_web only, the command ran in the CLI container on a path
+        the app does not use, and said nothing was there."""
+        monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+        if env:
+            monkeypatch.setenv("SPLENT_ENV", env)
+        else:
+            monkeypatch.delenv("SPLENT_ENV", raising=False)
+        asked = []
+        monkeypatch.setattr(
+            web_container,
+            "running",
+            lambda name: asked.append(name) or name == "demo_app_web_deploy",
+        )
+        calls = []
+        monkeypatch.setattr(
+            web_container,
+            "delegate",
+            lambda product, argv, container=None: calls.append((argv, container)) or 0,
+        )
+
+        result = runner.invoke(clear_uploads, args)
+
+        assert result.exit_code == 0, _combined(result)
+        assert asked == ["demo_app_web_deploy"]
+        # The container's own CLI may be older, and know no --prod.
+        assert calls == [(["clear:uploads", "--yes"], "demo_app_web_deploy")]
+
+    def test_in_production_without_it_nothing_is_deleted_here(
+        self, runner, product, monkeypatch
+    ):
+        monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+        monkeypatch.setenv("PROTECTED_UPLOADS_DIR", str(product.parent / "files"))
+        uploads = product.parent / "files"
+        uploads.mkdir()
+        (uploads / "a.uvl").write_text("x")
+        monkeypatch.setattr(
+            web_container, "delegate", lambda *a, **k: pytest.fail("not running")
+        )
+
+        result = runner.invoke(clear_uploads, ["--yes", "--prod"])
+
+        assert result.exit_code == 0, _combined(result)
+        assert "demo_app_web_deploy is not running" in _combined(result)
+        assert "Nothing was deleted" in _combined(result)
+        assert (uploads / "a.uvl").exists()
+
+    def test_in_development_a_running_deployment_is_mentioned(
+        self, runner, product, monkeypatch
+    ):
+        monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+        monkeypatch.setenv("SPLENT_ENV", "dev")
+        monkeypatch.setattr(
+            web_container, "running", lambda name: name == "demo_app_web_deploy"
+        )
+        monkeypatch.setattr(
+            web_container, "delegate", lambda *a, **k: pytest.fail("not the dev one")
+        )
+        uploads = _instance_uploads(product)
+        uploads.mkdir(parents=True)
+        (uploads / "a.uvl").write_text("x")
+
+        result = runner.invoke(clear_uploads, ["--yes"])
+
+        assert result.exit_code == 0, _combined(result)
+        assert "clear:uploads --prod" in _combined(result)
+        assert list(uploads.iterdir()) == []
+
+    def test_dev_and_prod_together_are_refused(self, runner, product):
+        result = runner.invoke(clear_uploads, ["--dev", "--prod"])
+
+        assert result.exit_code == 1
 
     def test_inside_it_runs_here(self, runner, product, monkeypatch):
         monkeypatch.setenv("SPLENT_CONTAINER", "product")
@@ -297,6 +380,32 @@ class TestTheWebContainer:
 
         assert result.exit_code == 0, _combined(result)
         assert list(uploads.iterdir()) == []
+
+
+class TestTheContainerName:
+    def test_each_environment_has_its_own(self):
+        assert web_container.name("demo_app") == "demo_app_web"
+        assert web_container.name("demo_app", "dev") == "demo_app_web"
+        assert web_container.name("demo_app", "prod") == "demo_app_web_deploy"
+
+    def test_the_exec_goes_to_the_container_named(self, monkeypatch):
+        seen = []
+
+        class Done:
+            returncode = 0
+
+        monkeypatch.setattr(
+            web_container, "run", lambda cmd, **kw: seen.append(cmd) or Done()
+        )
+
+        web_container.delegate(
+            "demo_app", ["clear:uploads"], container="demo_app_web_deploy"
+        )
+        web_container.delegate("demo_app", ["clear:uploads"])
+
+        assert "demo_app_web_deploy" in seen[0]
+        assert "demo_app_web" in seen[1]
+        assert "demo_app_web_deploy" not in seen[1]
 
 
 def test_helper_returns_errors_instead_of_exiting(product, monkeypatch):
