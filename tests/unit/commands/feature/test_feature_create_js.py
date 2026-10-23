@@ -1,9 +1,10 @@
 """feature:create writes a JavaScript bundle only when asked (FW-8).
 
 Every full feature got assets/js/scripts.js, a comment, and the
-webpack.config.js that compiles it. The product runs a webpack for each
-such config, one watcher per feature at every development start and one
-build in the image, so a feature with no JavaScript cost both for nothing.
+webpack.config.js that compiles it. A webpack runs for each such config, a
+watcher at every development start of a product with the feature editable
+and a build at each release, so a feature with no JavaScript paid for both
+for nothing.
 """
 
 import pytest

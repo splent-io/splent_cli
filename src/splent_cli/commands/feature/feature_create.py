@@ -301,10 +301,11 @@ def _build_file_map(feature_type, short_name, docker=False, js=False):
 
     # ── A frontend bundle of its own ─────────────────────────────────
     # Only when asked, and of any type. Most features ship no JavaScript,
-    # and every webpack.config.js is a webpack the product runs: one watcher
-    # per feature at each development start (feature:compile --watch), one
-    # build per feature in the image. The scaffold's scripts.js was a
-    # comment, so a full feature cost both for nothing.
+    # and every webpack.config.js is a webpack that runs: a watcher at each
+    # development start of a product with the feature editable
+    # (feature:compile --watch), and a build at each release. The
+    # scaffold's scripts.js was a comment, so a full feature paid for both
+    # for nothing.
     if js:
         src = {**src, **JS_FILES}
 
