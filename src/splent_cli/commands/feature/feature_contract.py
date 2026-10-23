@@ -21,6 +21,8 @@ from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
+    config_reads,
+    default_config_map,
     infer_contract,
     merge_preserved,
     requirement_problems,
@@ -351,6 +353,12 @@ def feature_contract(feature_ref, write):
     touching version, git tags, or publishing anything.
 
     \b
+    requires.env_vars lists the settings the feature reads: what it reads
+    with os.getenv or os.environ, and the app.config keys it reads
+    (current_app.config.get, app.config[...]) and sets nowhere itself.
+    The keys of Flask, the framework and other features are left out.
+
+    \b
     FEATURE_REF is a short name (notes), a package name
     (splent_feature_notes), either one under a namespace (splent-io/notes),
     or a pinned snapshot (splent-io/notes@v1.2.0).
@@ -496,7 +504,8 @@ _FRAMEWORK_VARS = {
 def _check_declared_config(feature_path, inferred):
     """Report settings the feature reads but declares nowhere.
 
-    A variable that appears only as an ``os.getenv`` fallback is invisible:
+    A variable that appears only as an ``os.getenv`` fallback, or a key
+    read from app.config that only a product's config.py sets, is invisible:
     a product cannot discover the knob exists, and nothing tells a reader of
     the pyproject what happens if it is left alone. ``[tool.splent.config]``
     is where that is written down, whether or not the feature ships a
@@ -554,12 +563,36 @@ def _check_config_py(feature_path, ns, name, inferred):
         read_config_env_vars,
     )
 
-    env_vars = inferred.get("env_vars", [])
+    ns_safe = normalize_namespace(ns)
+    src_dir = feature_path / "src" / ns_safe / name
+    config_path = src_dir / "config.py"
+
+    # What the feature reads from app.config and sets nowhere is in the
+    # contract's env_vars too, but feature:inject-config writes os.getenv
+    # reads only, so offering it for those would change nothing.
+    from_config = config_reads(src_dir, default_config_map())
+    unread = sorted(
+        v
+        for v in inferred.get("env_vars", [])
+        if v in from_config and v not in read_config_env_vars(config_path)
+    )
+    if unread:
+        click.echo()
+        click.secho(
+            f"  ⚠  {len(unread)} setting(s) read from app.config that the "
+            f"feature never sets: {', '.join(unread)}",
+            fg="yellow",
+        )
+        click.secho(
+            "     Only a product's config.py can set them now. To make each a\n"
+            "     parameter a product sets in [tool.splent.config], read it with\n"
+            "     os.getenv in the feature's config.py and declare its default.",
+            dim=True,
+        )
+
+    env_vars = [v for v in inferred.get("env_vars", []) if v not in from_config]
     if not env_vars:
         return
-
-    ns_safe = normalize_namespace(ns)
-    config_path = feature_path / "src" / ns_safe / name / "config.py"
 
     if not config_path.exists():
         click.echo()

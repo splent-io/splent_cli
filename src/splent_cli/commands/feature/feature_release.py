@@ -3,6 +3,7 @@ feature:release — Release a feature: bump version, tag, publish to the git for
 """
 
 import ast
+import functools
 import json
 import os
 import re
@@ -458,13 +459,179 @@ def _feature_sources(src_dir: Path):
             yield py_file
 
 
+# What a setting is called: the names os.getenv is searched for, and the
+# app.config keys below.
+_SETTING_NAME = re.compile(r"[A-Z][A-Z0-9_]+")
+
+# How a feature names the app whose config it reads: app, current_app, and
+# an attribute such as self.app or self._app.
+_APP_NAMES = frozenset({"app", "current_app", "_app"})
+
+
+def _is_app_config(node) -> bool:
+    """Whether ``node`` is ``app.config``, ``current_app.config`` and the like."""
+    if not (isinstance(node, ast.Attribute) and node.attr == "config"):
+        return False
+    owner = node.value
+    if isinstance(owner, ast.Name):
+        return owner.id in _APP_NAMES
+    return isinstance(owner, ast.Attribute) and owner.attr in _APP_NAMES
+
+
+def _spelled_string(node, constants: dict[str, str]) -> str | None:
+    """A string the source spells out: a literal, or a module-level name
+    bound to one."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    return None
+
+
+def _config_keys(tree) -> tuple[set[str], set[str]]:
+    """``(read, written)``: the app.config keys a module reads and sets.
+
+    Read: ``.config.get("KEY")`` and ``.config["KEY"]``. Set:
+    ``.config["KEY"] = ...``, ``.config.setdefault("KEY", ...)`` and the
+    literal keys of ``.config.update(...)`` or ``.config.from_mapping(...)``.
+    """
+    constants = _module_string_constants(tree)
+    read: set[str] = set()
+    written: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and _is_app_config(node.value):
+            key = _spelled_string(node.slice, constants)
+            if key and isinstance(node.ctx, ast.Store):
+                written.add(key)
+            elif key and isinstance(node.ctx, ast.Load):
+                read.add(key)
+            continue
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and _is_app_config(node.func.value)
+        ):
+            continue
+        method = node.func.attr
+        if method in ("get", "setdefault"):
+            key = _literal_first_arg(node, constants)
+            if key:
+                (read if method == "get" else written).add(key)
+        elif method in ("update", "from_mapping"):
+            for arg in node.args:
+                if isinstance(arg, ast.Dict):
+                    keys = (_spelled_string(k, constants) for k in arg.keys if k)
+                    written.update(k for k in keys if k)
+            written.update(kw.arg for kw in node.keywords if kw.arg)
+    named = _SETTING_NAME.fullmatch
+    return {k for k in read if named(k)}, {k for k in written if named(k)}
+
+
+@functools.lru_cache(maxsize=1)
+def _framework_config_keys() -> frozenset[str]:
+    """The keys Flask and the framework's default config set for every app.
+
+    A feature reading SECRET_KEY or TESTING asks about the app it runs in;
+    those are not settings it offers. Read from the framework's own
+    default_config.py, so the list follows the installed framework.
+    """
+    keys: set[str] = set()
+    try:
+        from flask import Flask
+
+        keys.update(Flask.default_config)
+    except ImportError:
+        pass
+    try:
+        from splent_framework.configuration import default_config
+
+        tree = ast.parse(Path(default_config.__file__).read_text(encoding="utf-8"))
+    except (ImportError, OSError, SyntaxError):
+        tree = None
+    if tree is not None:
+        for node in ast.walk(tree):
+            targets = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+                targets = [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    keys.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    keys.add(target.attr)
+                elif isinstance(target, ast.Subscript):
+                    keys.add(_spelled_string(target.slice, {}) or "")
+    return frozenset(k for k in keys if _SETTING_NAME.fullmatch(k))
+
+
+def _config_keys_of(py_files) -> tuple[set[str], set[str]]:
+    """``(read, written)`` app.config keys over some Python files."""
+    read: set[str] = set()
+    written: set[str] = set()
+    for py_file in py_files:
+        try:
+            text = py_file.read_text()
+            # Most modules never touch the config, and parsing is the cost.
+            if ".config" not in text:
+                continue
+            tree = ast.parse(text)
+        except (SyntaxError, OSError, UnicodeDecodeError):
+            continue
+        module_read, module_written = _config_keys(tree)
+        read |= module_read
+        written |= module_written
+    return read, written
+
+
+def config_reads(
+    src_dir: Path, others: dict[str, frozenset[str]] | None = None
+) -> set[str]:
+    """The settings a feature reads from app.config and sets nowhere itself.
+
+    Such a key is a parameter of the feature as much as an ``os.getenv``
+    is (AUTH_LANDING_ENDPOINT in auth), but it was invisible: the contract
+    only listed environment reads. A key the feature sets is left out (its
+    config.py reads it from the environment, which the os.getenv scan
+    already finds, or computes it), and so are the keys of Flask and the
+    framework, and, with ``others`` (key → the features that set it, see
+    :func:`build_config_map`), a key another feature sets: SESSION_REDIS
+    is session_redis's, whoever reads it.
+    """
+    read, written = _config_keys_of(_feature_sources(src_dir))
+    own_short = src_dir.name.removeprefix("splent_feature_")
+    taken = {key for key, shorts in (others or {}).items() if shorts - {own_short}}
+    return read - written - taken - _framework_config_keys()
+
+
+def default_config_map() -> dict[str, frozenset[str]]:
+    """:func:`build_config_map` over the workspace in reach, built once per
+    process, or empty without one."""
+    return _default_map(build_config_map)
+
+
+def build_config_map(workspace: str) -> dict[str, frozenset[str]]:
+    """Map app.config key → the feature shorts that set it.
+
+    Read from each feature's config.py and __init__.py, where a feature
+    configures the app (inject_config, init_feature). Walking every source
+    of every feature in reach took half a second, once per contract.
+    """
+    owners: dict[str, set[str]] = {}
+    for short, package, _, _ in _feature_dirs_in_reach(workspace):
+        if package is None:
+            continue
+        files = (package / "config.py", package / "__init__.py")
+        for key in _config_keys_of(f for f in files if f.is_file())[1]:
+            owners.setdefault(key, set()).add(short)
+    return {key: frozenset(shorts) for key, shorts in owners.items()}
+
+
 def _scan_dependencies(
     src_dir: Path, own_feature_name: str
 ) -> tuple[list[str], list[str]]:
     required_features: set[str] = set()
     env_vars: set[str] = set()
-
-    import ast
 
     for py_file in _feature_sources(src_dir):
         text = py_file.read_text()
@@ -984,16 +1151,16 @@ def _default_service_map() -> dict[str, str]:
     return build_service_map(workspace) if workspace else {}
 
 
-#: The signal and slot maps already built in this process, by builder and
-#: workspace. Each one reads the sources and templates of every feature in
+#: The signal, slot and config maps already built in this process, by
+#: builder and workspace. Each one reads the sources and templates of every feature in
 #: reach, and a command that infers many contracts would build it once per
 #: feature: the stale-contract refresh of feature:xray, export:puml and
 #: check:product updates every stale editable feature, and feature:refine
 #: the features it touches.
-_MAPS: dict[tuple[object, str], dict[str, str]] = {}
+_MAPS: dict[tuple[object, str], dict] = {}
 
 
-def _default_map(builder) -> dict[str, str]:
+def _default_map(builder) -> dict:
     """``builder`` over the workspace, built once per process and workspace,
     or empty when there is none in reach (:func:`_workspace_in_reach`)."""
     workspace = _workspace_in_reach()
@@ -1006,7 +1173,7 @@ def _default_map(builder) -> dict[str, str]:
 
 
 def clear_default_maps() -> None:
-    """Forget the memoised signal and slot maps, for a process that changes
+    """Forget the memoised workspace maps, for a process that changes
     the features in reach after inferring a contract."""
     _MAPS.clear()
 
@@ -1019,6 +1186,7 @@ def infer_contract(
     table_map: dict[str, str] | None = None,
     signal_map: dict[str, str] | None = None,
     slot_map: dict[str, str] | None = None,
+    config_map: dict[str, frozenset[str]] | None = None,
 ) -> dict:
     feature_root = Path(feature_path)
     src_dir = feature_root / "src" / normalize_namespace(namespace) / feature_name
@@ -1038,6 +1206,11 @@ def infer_contract(
     docker = _extract_docker(feature_root)
     docker_contract = _extract_docker_contract(feature_root)
     req_features, env_vars = _scan_dependencies(src_dir, feature_name)
+    # And the settings it reads from app.config, which are as much its
+    # parameters as what it reads from the environment.
+    if config_map is None:
+        config_map = default_config_map()
+    env_vars = sorted(set(env_vars) | config_reads(src_dir, config_map))
     signals_provided, signals_required = _extract_signals(src_dir / "signals.py")
     translations = _extract_translations(src_dir / "translations")
 

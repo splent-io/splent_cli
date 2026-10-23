@@ -46,7 +46,8 @@ commands = []
 [tool.splent.contract.requires]
 # Other SPLENT features this feature depends on (e.g. ["auth", "mail"])
 features = []
-# Environment variables this feature expects to be set
+# Settings this feature reads: environment variables, and app.config keys
+# it reads without setting them (feature:contract fills this in)
 env_vars = []
 
 # ── Extension points ──────────────────────────────────────────────────────────
