@@ -22,6 +22,9 @@ TEMPLATES = (
 # marker it is given, as the real one does under its lock.
 STUB_SPLENT = """#!/bin/bash
 echo "$*" >> "$SPLENT_LOG"
+if [ "$1" = "db:seed" ]; then
+    echo "SPLENT_SEEDING_FRESH_DB=${SPLENT_SEEDING_FRESH_DB:-}" >> "$SPLENT_LOG.env"
+fi
 if [ "$1" = "db:upgrade" ] && [ "$2" = "--fresh-marker" ] && [ -n "$EMPTY_DB" ]; then
     : > "$3"
 fi
@@ -87,6 +90,15 @@ def test_an_empty_database_is_migrated_once_then_seeded(start):
 
     assert commands == [f"db:upgrade --fresh-marker {marker}", "db:seed -y"]
     assert not marker.exists()
+
+
+def test_the_seed_says_it_is_the_start_seeding_a_fresh_database(start, tmp_path):
+    """db:seed refuses production, in its own container too, unless the
+    start says so (FW-8)."""
+    start(empty_db=True, seed=True)
+
+    seeded_with = (tmp_path / "splent.log.env").read_text().splitlines()
+    assert seeded_with == ["SPLENT_SEEDING_FRESH_DB=1"]
 
 
 def test_without_run_db_seed_an_empty_database_is_not_seeded(start):

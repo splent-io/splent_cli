@@ -14,7 +14,9 @@ if [ -f "$FRESH_DB_MARKER" ]; then
     rm -f "$FRESH_DB_MARKER"
     if [ "$RUN_DB_SEED" = "true" ]; then
         echo "    fresh database, seeding..."
-        splent db:seed -y
+        # The one write production allows: db:seed refuses it otherwise, in
+        # this container too, where a docker exec reaches the same database.
+        SPLENT_SEEDING_FRESH_DB=1 splent db:seed -y
     fi
 fi
 

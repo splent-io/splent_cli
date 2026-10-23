@@ -117,11 +117,47 @@ class TestRefusesProduction:
         assert "refuses to run against production" in result.output
         assert "seeded" not in result.output
 
-    def test_the_production_image_itself_may(self, monkeypatch):
-        """Its entrypoint seeds on purpose when RUN_DB_SEED=true."""
+    def test_the_production_container_refuses_too(self, monkeypatch):
+        """A docker exec into it has SPLENT_CONTAINER=product as well, and
+        reached the production database with db:reset (FW-8)."""
         monkeypatch.setenv("SPLENT_ENV", "prod")
         monkeypatch.setenv("SPLENT_CONTAINER", "product")
+        monkeypatch.delenv("SPLENT_SEEDING_FRESH_DB", raising=False)
+        result = CliRunner().invoke(self._cmd())
+        assert result.exit_code == 1
+        assert "seeded" not in result.output
+        assert "This is the production container" in result.output
+        assert "product:sync-template" in result.output
+        assert "product:up --dev" not in result.output
+
+    def test_its_start_may_seed_the_database_it_found_empty(self, monkeypatch):
+        """04_handle_migrations seeds on purpose when RUN_DB_SEED=true."""
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        monkeypatch.setenv("SPLENT_CONTAINER", "product")
+        monkeypatch.setenv("SPLENT_SEEDING_FRESH_DB", "1")
         assert "seeded" in CliRunner().invoke(self._cmd()).output
+
+    @pytest.mark.parametrize("container", ["cli", ""])
+    def test_only_inside_the_production_container(self, container, monkeypatch):
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        monkeypatch.setenv("SPLENT_CONTAINER", container)
+        monkeypatch.setenv("SPLENT_SEEDING_FRESH_DB", "1")
+        result = CliRunner().invoke(self._cmd())
+        assert result.exit_code == 1
+        assert "seeded" not in result.output
+
+    def test_and_only_to_seed(self, monkeypatch):
+        @click.command("db:reset")
+        @context.refuses_production
+        def reset():
+            click.echo("wiped")
+
+        monkeypatch.setenv("SPLENT_ENV", "prod")
+        monkeypatch.setenv("SPLENT_CONTAINER", "product")
+        monkeypatch.setenv("SPLENT_SEEDING_FRESH_DB", "1")
+        result = CliRunner().invoke(reset)
+        assert result.exit_code == 1
+        assert "wiped" not in result.output
 
     @pytest.mark.parametrize(
         "module, name, args",
