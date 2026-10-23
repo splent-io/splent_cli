@@ -7,7 +7,8 @@ product:validate checks a product in five phases.
   4. Refinement (refiners). Do the refiners collide with each other or with
      their bases, in this product and anywhere else the SPL allows them?
   5. Menus (layout keys). Does every key [tool.splent.layout.menu] names have
-     an entry? A warning, an error with --strict.
+     an entry? A warning, an error with --strict. A table the boot refuses
+     is an error either way.
 """
 
 import os
@@ -465,7 +466,8 @@ def _report_menus(menus, strict: bool) -> bool:
     is_flag=True,
     help="Fail on what phase 5 warns about: a menu key with no entry, or keys "
     "it could not check, because the app could not be built or a feature that "
-    "may register them has no local copy.",
+    "may register them has no local copy. A [tool.splent.layout.menu] the boot "
+    "refuses fails even without it.",
 )
 def product_validate(feature_list, pyproject, print_config, only, strict):
     """
@@ -487,7 +489,9 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
 
     \b
     The first four must pass for the product to be valid. Phase 5 warns,
-    and with --strict it must pass too.
+    and with --strict it must pass too. A [tool.splent.layout.menu] the
+    boot refuses fails phase 5 even without --strict, since the product
+    would not start.
 
     \b
     Run a single phase with --only.
