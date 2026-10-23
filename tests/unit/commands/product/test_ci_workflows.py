@@ -54,10 +54,19 @@ class TestValidateWorkflow:
         # the features it pins are searched for it, and anything found fails.
         _, runs = _steps(_workflow(VALIDATE))
         assert "splent check:vendor" in runs
+        assert runs.index("splent product:validate") < runs.index("splent check:vendor")
+
+    def test_the_features_of_development_are_searched_too(self):
+        # check:vendor skips a feature with no local copy, and the job resolves
+        # --prod. features_dev are resolved before it, once the build and the
+        # comparison of its artifacts have seen the production set alone.
+        _, runs = _steps(_workflow(VALIDATE))
+        drift = next(i for i, run in enumerate(runs) if "git status --porcelain" in run)
         assert (
-            runs.index("splent product:validate")
+            runs.index("splent product:build --no-image")
+            < drift
+            < runs.index("splent product:resolve --dev --strict")
             < runs.index("splent check:vendor")
-            < runs.index("splent product:build --no-image")
         )
 
     def test_the_workspace_is_the_job_directory_and_the_product_is_checked_out_in_it(
@@ -213,11 +222,10 @@ class TestLintAndTests:
     def test_validate_is_untouched_and_comes_first(self, product_workspace):
         jobs = self._jobs(product_workspace)
         assert list(jobs) == ["validate", "lint", "test"]
-        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:5] == [
+        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:4] == [
             'pip install --quiet --upgrade "splent_cli[uvl]" splent_framework',
             "splent product:resolve --prod --strict",
             "splent product:validate",
-            "splent check:vendor",
             "splent product:build --no-image",
         ]
 

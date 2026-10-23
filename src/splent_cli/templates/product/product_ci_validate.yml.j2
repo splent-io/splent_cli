@@ -6,10 +6,11 @@
 # Every push and pull request is checked as a configuration of the product
 # line. The features the product pins are resolved at their releases, the
 # selection is checked against the line's UVL model, and the contracts,
-# refiners and dependencies of the features have to agree. Neither the
-# product nor its features may carry Keenthemes code. Then the deploy
-# artifacts are generated, as product:build would on a server. A product that
-# fails here is not a valid product of its line, whatever its own tests say.
+# refiners and dependencies of the features have to agree. Then the deploy
+# artifacts are generated, as product:build would on a server. Neither the
+# product nor any feature it pins, for production or development, may carry
+# Keenthemes code. A product that fails here is not a valid product of its
+# line, whatever its own tests say.
 #
 # The product's own code is linted with the Ruff the CLI pins, and, once it
 # validates, the tests of its features, then its own under tests/, run in
@@ -54,12 +55,6 @@ jobs:
       - name: Validate the product against its line
         run: splent product:validate
 
-      # Metronic, Keenthemes' commercial theme, cannot be redistributed, so
-      # it is looked for by content in the product and in the src/ of every
-      # feature it pins.
-      - name: No Keenthemes code in the product or its features
-        run: splent check:vendor
-
       - name: Generate the deploy artifacts
         run: splent product:build --no-image
 
@@ -77,6 +72,19 @@ jobs:
             echo "Run splent product:build and commit them."
             exit 1
           fi
+
+      # check:vendor only searches the features that have a local copy, and
+      # the job resolved those of production. The features of development
+      # are resolved too, last, so that the build above saw the production
+      # set alone and no feature the product pins goes unsearched.
+      - name: Resolve the features of development too
+        run: splent product:resolve --dev --strict
+
+      # Metronic, Keenthemes' commercial theme, cannot be redistributed, so
+      # it is looked for by content in the product and in the src/ of every
+      # feature it pins.
+      - name: No Keenthemes code in the product or its features
+        run: splent check:vendor
 
   lint:
     runs-on: ubuntu-latest
