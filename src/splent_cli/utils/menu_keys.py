@@ -14,7 +14,8 @@ A key that only a feature of features_dev registers is not unknown: it has
 an entry in development and none in production, which is what the product
 declared, and the same goes for features_prod. The app is built for one
 environment, so the entries of the other one's features are read from their
-source.
+source. A key no feature registers, while one of those has no local copy
+to read, was not checked rather than found unknown.
 
     python -m splent_cli.utils.menu_keys
 
@@ -60,9 +61,10 @@ class MenuCheck:
     unknown: list[str] = field(default_factory=list)
     # key -> (environments where it has an entry, features that register it)
     env_only: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
-    # Features of one environment the app did not load and whose source
-    # could not be read, so an unknown key may still be theirs.
-    unread: list[str] = field(default_factory=list)
+    # key -> features of one environment the app did not load and whose
+    # source could not be read, for a key no other feature registers: it
+    # may still be theirs, so it was not checked.
+    unchecked: dict[str, list[str]] = field(default_factory=dict)
     container: str | None = None
 
     @property
@@ -361,7 +363,8 @@ def classify(
 
     A key has an entry in an environment when a feature of the base list
     registers it, or a feature of that environment's list does. Features
-    of an environment the app was not built for are read from source.
+    of an environment the app was not built for are read from source, and
+    a key with no entry is unknown only when every one of them was read.
     """
     layout = layout_table(data)
     check = MenuCheck(
@@ -383,7 +386,6 @@ def classify(
             read[entry] = _registered_keys(workspace, product_dir, entry)
         return read[entry]
 
-    unread: set[str] = set()
     for key in report.get("named", []):
         if key not in unknown_here and not owners.get(key):
             # Registered outside every init_feature, so by no feature in
@@ -396,6 +398,7 @@ def classify(
             ]
             for env in envs or ENVIRONMENTS:
                 homes.setdefault(env, set()).add(feature)
+        unread: set[str] = set()
         for env in ENVIRONMENTS:
             if env in homes:
                 continue
@@ -407,13 +410,13 @@ def classify(
                     unread.add(name)
                 elif key in keys:
                     homes.setdefault(env, set()).add(name)
-        if not homes:
+        if not homes and unread:
+            check.unchecked[key] = sorted(unread)
+        elif not homes:
             check.unknown.append(key)
         elif len(homes) < len(ENVIRONMENTS):
             features = sorted(set().union(*homes.values()))
             check.env_only[key] = (sorted(homes), features)
-    if check.unknown:
-        check.unread = sorted(unread)
     return check
 
 

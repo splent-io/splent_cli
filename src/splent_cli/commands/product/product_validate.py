@@ -370,9 +370,11 @@ def _menus_unavailable(report: dict, product: str) -> str:
 def _report_menus(menus, strict: bool) -> bool:
     """Print phase 5. Returns True when it passed.
 
-    A key with no entry is a warning, and an error with ``strict``. A key
-    with entries in one environment alone is what features_dev or
-    features_prod declares, and is said, never counted against the product.
+    A key with no entry is a warning, and an error with ``strict``, and so
+    is one that was not checked because a feature that may register it has
+    no local copy. A key with entries in one environment alone is what
+    features_dev or features_prod declares, and is said, never counted
+    against the product.
     """
     from splent_cli.utils.menu_keys import ENVIRONMENTS
     from splent_cli.utils.refinement_facts import join_names
@@ -395,30 +397,33 @@ def _report_menus(menus, strict: bool) -> bool:
             fg="bright_black",
         )
 
-    tone = ("❌", "red") if strict else ("⚠️ ", "yellow")
-    for key in menus.unknown:
+    def named(key: str) -> str:
         options = " and ".join(
             name
             for name, keys in (("hide", menus.hide), ("order", menus.order))
             if key in keys
         )
-        named = f"{key} ({options})" if options else key
+        return f"{key} ({options})" if options else key
+
+    tone = ("❌", "red") if strict else ("⚠️ ", "yellow")
+    for key in menus.unknown:
         click.secho(
-            f"     {tone[0]} {named} has no entry: no feature of the product "
+            f"     {tone[0]} {named(key)} has no entry: no feature of the product "
             "registers it",
             fg=tone[1],
         )
-    if menus.unknown and menus.unread:
-        was, it = _were(menus.unread)
+    for key, features in sorted(menus.unchecked.items()):
+        has = "has" if len(features) == 1 else "have"
         click.secho(
-            f"     ℹ️  {join_names(menus.unread)} {was} not read, there is no local "
-            f"copy of {it}, and may register what is missing",
-            fg="bright_black",
+            f"     {tone[0]} {named(key)} was not checked: no feature read "
+            f"registers it, and {join_names(features)} {has} no local copy to read",
+            fg=tone[1],
         )
 
+    flagged = bool(menus.unknown or menus.unchecked)
     if not menus.named:
         click.secho("     ✅ [tool.splent.layout.menu] names no keys", fg="green")
-    elif not menus.unknown:
+    elif not flagged:
         click.secho(
             "     ✅ Every key [tool.splent.layout.menu] names has an entry "
             f"({_plural(len(menus.named), 'key')})",
@@ -428,7 +433,7 @@ def _report_menus(menus, strict: bool) -> bool:
         click.secho(
             "     ✅ No errors (the warnings above fail with --strict)", fg="green"
         )
-    return not (strict and menus.unknown)
+    return not (strict and flagged)
 
 
 # ── Command ──────────────────────────────────────────────────────────
@@ -459,7 +464,8 @@ def _report_menus(menus, strict: bool) -> bool:
     "--strict",
     is_flag=True,
     help="Fail on what phase 5 warns about: a menu key with no entry, or keys "
-    "the app could not be built to check.",
+    "it could not check, because the app could not be built or a feature that "
+    "may register them has no local copy.",
 )
 def product_validate(feature_list, pyproject, print_config, only, strict):
     """
@@ -476,7 +482,8 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
        [tool.splent.layout.menu] have an entry? It builds the app, in the
        product's web container when the features need packages this
        container lacks. A key only features_dev or features_prod registers
-       is said, not counted.
+       is said, not counted. One no feature read registers, while a feature
+       that may register it has no local copy, was not checked.
 
     \b
     The first four must pass for the product to be valid. Phase 5 warns,

@@ -278,9 +278,13 @@ class TestClassify:
 
         assert check.env_only == {"mailhog": (["dev"], ["splent_feature_mailhog"])}
         assert check.unknown == ["ghost"]
-        assert check.unread == []
+        assert check.unchecked == {}
 
-    def test_a_feature_with_no_local_copy_may_hold_an_unknown_key(self, tmp_path):
+    def test_a_key_a_feature_with_no_local_copy_may_register_is_not_checked(
+        self, tmp_path
+    ):
+        # Built for prod, with no copy of phpmyadmin to read: its key may be
+        # there, so it is not called unknown.
         data = _data(
             features=["splent-io/splent_feature_auth@v1.0.0"],
             dev=["splent-io/splent_feature_phpmyadmin@v1.0.3"],
@@ -292,8 +296,50 @@ class TestClassify:
 
         check = menu_keys.classify(report, data, str(tmp_path), str(tmp_path / "p"))
 
-        assert check.unknown == ["phpmyadmin"]
-        assert check.unread == ["splent_feature_phpmyadmin"]
+        assert check.unknown == []
+        assert check.unchecked == {"phpmyadmin": ["splent_feature_phpmyadmin"]}
+
+    def test_a_key_with_an_entry_is_not_held_back_by_a_feature_not_read(self, tmp_path):
+        data = _data(
+            features=["splent-io/splent_feature_auth@v1.0.0"],
+            dev=["splent-io/splent_feature_phpmyadmin@v1.0.3"],
+            hide=["login"],
+        )
+        report = _report(
+            ["login"],
+            owners={"login": ["splent_feature_auth"]},
+            loaded=["splent_feature_auth"],
+        )
+
+        check = menu_keys.classify(report, data, str(tmp_path), str(tmp_path / "p"))
+
+        assert check.unknown == [] and check.unchecked == {}
+        assert check.env_only == {}
+
+    def test_only_the_keys_no_feature_read_registers_wait_on_one_not_read(
+        self, tmp_path
+    ):
+        mailhog = _cached_feature(
+            tmp_path,
+            "splent_feature_mailhog",
+            'register_menu_item("mailhog", "Mailhog", href="/m")\n',
+        )
+        data = _data(
+            features=["splent-io/splent_feature_auth@v1.0.0"],
+            dev=[mailhog, "splent-io/splent_feature_phpmyadmin@v1.0.3"],
+            hide=["mailhog", "phpmyadmin"],
+        )
+        report = _report(
+            ["mailhog", "phpmyadmin"],
+            unknown=["mailhog", "phpmyadmin"],
+            loaded=["splent_feature_auth"],
+        )
+
+        check = menu_keys.classify(report, data, str(tmp_path), str(tmp_path / "p"))
+
+        assert check.env_only == {"mailhog": (["dev"], ["splent_feature_mailhog"])}
+        assert check.unchecked == {"phpmyadmin": ["splent_feature_phpmyadmin"]}
+        assert check.unknown == []
 
     def test_a_key_registered_outside_init_feature_is_known(self, tmp_path):
         data = _data(dev=["splent-io/splent_feature_mailhog@v1.1.0"], hide=["x"])

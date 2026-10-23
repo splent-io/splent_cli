@@ -136,6 +136,43 @@ def test_a_key_only_a_dev_feature_registers_is_said_not_counted(ws, booted):
     assert "has no entry" not in out
 
 
+def _built_for_prod(named):
+    """The app built without features_dev, which has no local copy here."""
+    return {
+        "ok": True,
+        "env": "prod",
+        "loaded": ["splent_feature_auth"],
+        "named": sorted(named),
+        "unknown": sorted(named),
+        "owners": {},
+    }
+
+
+def test_a_key_a_feature_not_read_may_register_warns_as_not_checked(ws, booted):
+    _product(ws, 'hide = ["mailhog"]')
+    booted.reply = _built_for_prod(["mailhog"])
+
+    result, out = _run()
+
+    assert result.exit_code == 0, out
+    assert (
+        "mailhog (hide) was not checked: no feature read registers it, and "
+        "splent_feature_mailhog has no local copy to read"
+    ) in out
+    assert "has no entry" not in out
+    assert "Product is valid" in out
+
+
+def test_with_strict_a_key_not_checked_fails(ws, booted):
+    _product(ws, 'hide = ["mailhog"]')
+    booted.reply = _built_for_prod(["mailhog"])
+
+    result, out = _run("--strict")
+
+    assert result.exit_code == 2, out
+    assert "❌ mailhog (hide) was not checked" in out
+
+
 def test_a_table_the_boot_refuses_fails_without_strict(ws, booted):
     _product(ws, 'hide = "login"')
 
