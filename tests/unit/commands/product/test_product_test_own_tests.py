@@ -8,6 +8,7 @@ a set of pins that broke a promised URL passed every check the product had.
 
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -207,6 +208,41 @@ def test_from_the_cli_they_run_in_the_web_container(runner, ws, monkeypatch):
     assert seen == [("app_a", ["product:test", "--own-tests", "-v"])]
 
 
+def test_product_names_whose_tests_run(runner, ws, monkeypatch):
+    """--own-tests ran the active product's tests even when --product named
+    another, in that other product's container."""
+    monkeypatch.setenv("SPLENT_APP", "app_a")
+    seen = []
+    monkeypatch.setattr(
+        feature_test,
+        "run_tests_in_web_container",
+        lambda product, argv: seen.append((product, argv)) or 0,
+    )
+
+    result = runner.invoke(
+        product_test.product_test, ["--product", "app_b", "--own-tests"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen == [("app_b", ["product:test", "--own-tests"])]
+
+
+def test_own_tests_take_one_product_at_most(runner, ws, monkeypatch):
+    monkeypatch.setattr(
+        feature_test,
+        "run_tests_in_web_container",
+        lambda product, argv: pytest.fail("ran the tests of one of them"),
+    )
+
+    result = runner.invoke(
+        product_test.product_test,
+        ["--product", "app_a", "--product", "app_b", "--own-tests"],
+    )
+
+    assert result.exit_code == 1
+    assert "--own-tests runs one product's tests" in result.output
+
+
 def test_the_web_container_not_running_fails_without_an_exec(
     workspace, monkeypatch, capsys
 ):
@@ -226,7 +262,8 @@ def in_the_container(workspace, monkeypatch):
     """The product's web container: shop pins auth, its tests are there."""
     monkeypatch.setenv("SPLENT_CONTAINER", "product")
     monkeypatch.setenv("SPLENT_APP", "shop")
-    monkeypatch.setenv("PYTHONPATH", "/workspace/shop/src")
+    # The web container has the product's package on PYTHONPATH.
+    monkeypatch.setenv("PYTHONPATH", str(workspace / "shop" / "src"))
     monkeypatch.setenv(
         "SPLENT_FEATURE_SOURCES", "splent_feature_auth=/workspace/splent_feature_auth"
     )
@@ -266,10 +303,68 @@ def test_in_the_container_they_run_against_the_pins(runner, in_the_container):
     env = kwargs["env"]
     assert env["PYTHONPATH"].split(os.pathsep) == [
         str(in_the_container.link / "src"),
-        "/workspace/shop/src",
+        str(ws / "shop" / "src"),
     ]
-    # The product's tests check what it pins, never a working copy.
+    # The product's tests check what it pins: no working copy that
+    # SPLENT_FEATURE_SOURCES names stands in for a pinned feature.
     assert "SPLENT_FEATURE_SOURCES" not in env
+
+
+def test_the_products_package_is_importable_where_nothing_put_it(
+    runner, in_the_container, monkeypatch
+):
+    """The CI job stands in for the web container but has no PYTHONPATH,
+    and does not install the product: a test that imports the product's
+    package passed in the container and failed in CI."""
+    ws = in_the_container.workspace
+    monkeypatch.delenv("PYTHONPATH")
+    seen = []
+
+    with patch.object(
+        product_test,
+        "run",
+        side_effect=lambda cmd, **k: seen.append(k) or SimpleNamespace(returncode=0),
+    ):
+        result = runner.invoke(product_test.product_test, ["--own-tests"])
+
+    assert result.exit_code == 0, result.output
+    assert seen[0]["env"]["PYTHONPATH"].split(os.pathsep) == [
+        str(in_the_container.link / "src"),
+        str(ws / "shop" / "src"),
+    ]
+
+
+def test_an_editable_feature_comes_from_its_working_copy(
+    runner, in_the_container, monkeypatch
+):
+    """As the app loads it: the product links an editable feature to the
+    working copy at the workspace root."""
+    ws = in_the_container.workspace
+    copy = ws / "splent_feature_generator"
+    (copy / "src" / "splent_io" / "splent_feature_generator").mkdir(parents=True)
+    linked = ws / "shop" / "features" / "splent_io" / "splent_feature_generator"
+    linked.symlink_to(Path("../../..") / "splent_feature_generator")
+    monkeypatch.setattr(
+        feature_test,
+        "get_features_from_pyproject",
+        lambda: [
+            "splent_io/splent_feature_auth@v1.20.0",
+            "splent_io/splent_feature_generator",
+        ],
+    )
+    seen = []
+
+    with patch.object(
+        product_test,
+        "run",
+        side_effect=lambda cmd, **k: seen.append(k) or SimpleNamespace(returncode=0),
+    ):
+        result = runner.invoke(product_test.product_test, ["--own-tests"])
+
+    assert result.exit_code == 0, result.output
+    path = seen[0]["env"]["PYTHONPATH"].split(os.pathsep)
+    assert path[1] == str(linked / "src")
+    assert Path(path[1]).resolve() == (copy / "src").resolve()
 
 
 def test_in_the_container_no_tests_collected_passes(runner, in_the_container):

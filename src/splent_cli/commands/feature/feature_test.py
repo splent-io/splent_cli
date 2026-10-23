@@ -550,9 +550,12 @@ def feature_src_dirs(sources: list[tuple[str, Path]] = ()) -> list[str]:
 
 
 def with_import_path(dirs: list[str], env: dict) -> str:
-    """PYTHONPATH with DIRS ahead of what ENV already has (the product's src/)."""
-    existing = env.get("PYTHONPATH", "")
-    return os.pathsep.join([*dirs, existing] if existing else dirs)
+    """PYTHONPATH with DIRS ahead of what ENV already has (the product's src/).
+
+    An entry of ENV's that DIRS names too is kept once, where DIRS puts it.
+    """
+    existing = env.get("PYTHONPATH", "").split(os.pathsep)
+    return os.pathsep.join([*dirs, *(p for p in existing if p and p not in dirs)])
 
 
 def _resolve_levels(unit, integration, functional, e2e, load) -> tuple[str, ...]:

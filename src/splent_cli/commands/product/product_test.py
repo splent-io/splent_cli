@@ -97,15 +97,16 @@ def _run_product_tests(product, workspace, levels, verbose):
     return rc or own_rc
 
 
-def _run_own_tests(verbose) -> None:
-    """Run the active product's own tests, in its web container, and exit.
+def _run_own_tests(product, verbose) -> None:
+    """Run PRODUCT's own tests, in its web container, and exit.
 
+    PRODUCT is the one --product names, the active product without it.
     They build the product's app, which imports every feature it declares,
     and those are installed in the product's image, never in the CLI's. So
     from the CLI they run in the web container, as feature:test does, one
     test run at a time and stopped with the CLI. There, or in the CI job
     that stands in for it, they run against the test database and against
-    the features at the versions the product pins.
+    the features as the product's app loads them.
     """
     from splent_cli.commands.feature.feature_test import (
         _validate_testing_environment,
@@ -114,6 +115,10 @@ def _run_own_tests(verbose) -> None:
         with_import_path,
     )
 
+    if product:
+        # Everything below reads the product from SPLENT_APP, as the
+        # container does, where the exec sets it.
+        os.environ["SPLENT_APP"] = product
     product = context.require_app()
     if not web_container.is_product_container():
         argv = ["product:test", "--own-tests"] + (["-v"] if verbose else [])
@@ -122,10 +127,16 @@ def _run_own_tests(verbose) -> None:
     _validate_testing_environment()
 
     env = os.environ.copy()
-    # The product's tests check what it pins: no working copy stands in for
-    # a feature here, and pytest imports the pinned ones before the app does.
+    # pytest imports the features the conftest names before the app exists,
+    # so it gets them from where the app loads them: the version the product
+    # pins, or the working copy of an editable feature, which is what the
+    # product links. No other working copy stands in for one here.
     env.pop("SPLENT_FEATURE_SOURCES", None)
-    env["PYTHONPATH"] = with_import_path(feature_src_dirs(), env)
+    # Then the product's own package. The web container has it on
+    # PYTHONPATH already; the CI job that stands in for it does not, and
+    # does not install the product either.
+    product_src = str(context.workspace() / product / "src")
+    env["PYTHONPATH"] = with_import_path([*feature_src_dirs(), product_src], env)
 
     cmd = ["pytest", OWN_TESTS_DIR, "--rootdir=.", "-W", "ignore::DeprecationWarning"]
     if verbose:
@@ -172,7 +183,7 @@ def _run_own_tests(verbose) -> None:
     "own_tests",
     is_flag=True,
     hidden=True,
-    help="Run only the active product's own tests, in its web container "
+    help="Run only the product's own tests, in its web container "
     "(used internally by product:test).",
 )
 def product_test(
@@ -183,8 +194,9 @@ def product_test(
     \b
     A product's own tests are the test files under <product>/tests. They
     run after the features', in the product's web container, against the
-    versions of the features it pins, and only without a level flag. A
-    product without a tests/ folder runs its features' tests alone.
+    features as its app loads them (the versions it pins, the working copy
+    of an editable one), and only without a level flag. A product without a
+    tests/ folder runs its features' tests alone.
 
     \b
     Examples:
@@ -193,7 +205,13 @@ def product_test(
         splent product:test --product app_a --product app_b --unit
     """
     if own_tests:
-        _run_own_tests(verbose)
+        if len(products) > 1:
+            click.secho(
+                "❌ --own-tests runs one product's tests. Pass one --product at most.",
+                fg="red",
+            )
+            raise SystemExit(1)
+        _run_own_tests(products[0] if products else None, verbose)
 
     if not products:
         active = context.active_app()
