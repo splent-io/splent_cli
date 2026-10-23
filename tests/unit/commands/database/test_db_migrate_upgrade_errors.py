@@ -390,6 +390,8 @@ class TestDbUpgradeFailure:
                 "splent_cli.commands.database.db_upgrade.alembic_upgrade",
                 side_effect=RuntimeError("Can't locate revision identified by 'abc'"),
             ),
+            # The migration lock takes the app's engine.
+            patch("splent_cli.commands.database.db_upgrade.current_app", MagicMock()),
         ):
             runner = CliRunner(mix_stderr=False)
             result = runner.invoke(db_upgrade, ["auth"])
@@ -424,6 +426,8 @@ class TestDbUpgradeFailure:
                 "splent_cli.commands.database.db_upgrade.alembic_upgrade",
                 side_effect=ImportError("No module named 'models'"),
             ),
+            # The migration lock takes the app's engine.
+            patch("splent_cli.commands.database.db_upgrade.current_app", MagicMock()),
         ):
             runner = CliRunner(mix_stderr=False)
             result = runner.invoke(db_upgrade, ["auth"])

@@ -4,12 +4,11 @@ set -e
 
 echo ""
 
-# 03_initialize_migrations recorded whether the database was empty before it
-# created any table; counting tables here would always find the ones it made.
+# 03_initialize_migrations has applied the migrations, once, and recorded
+# whether the database was empty before it did. Nothing is migrated here:
+# a second db:upgrade on every start found nothing to do and took the time
+# of building the app again.
 FRESH_DB_MARKER=/tmp/splent_fresh_db
-
-echo "    applying pending migrations..."
-splent db:upgrade
 
 if [ -f "$FRESH_DB_MARKER" ]; then
     rm -f "$FRESH_DB_MARKER"

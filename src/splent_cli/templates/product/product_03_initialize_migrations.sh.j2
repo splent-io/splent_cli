@@ -4,20 +4,18 @@ set -e
 
 echo ""
 
-# Whether the database is fresh has to be decided HERE, before the first
-# upgrade creates the tables. 04_handle_migrations used to count tables after
-# this script had already created them, always found some, and so never
-# seeded: RUN_DB_SEED=true did nothing and nobody could log in.
+# The one migration of the start. db:upgrade holds a lock of the database
+# server while it runs (GET_LOCK), so a second replica starting at the same
+# time waits for this one and then finds nothing left to apply.
+#
+# Whether the database was empty is decided by db:upgrade too, under that
+# lock and before the first table is created, and left in the marker for
+# 04_handle_migrations. Counting tables here, outside the lock, let two
+# replicas both find the database empty and both seed it.
 FRESH_DB_MARKER=/tmp/splent_fresh_db
 rm -f "$FRESH_DB_MARKER"
-TABLE_COUNT=$(mariadb -u "$MARIADB_USER" -p"$MARIADB_PASSWORD" -h "$MARIADB_HOSTNAME" -P 3306 -D "$MARIADB_DATABASE" -sse \
-    "SELECT COUNT(*) FROM information_schema.tables
-     WHERE table_schema = '$MARIADB_DATABASE'
-     AND table_name NOT IN ('splent_migrations');")
-if [ "$TABLE_COUNT" -eq 0 ]; then
-    touch "$FRESH_DB_MARKER"
-fi
 
-splent db:upgrade
+echo "    applying pending migrations..."
+splent db:upgrade --fresh-marker "$FRESH_DB_MARKER"
 
 echo ""

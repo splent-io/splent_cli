@@ -15,6 +15,11 @@ from splent_cli.utils.lifecycle import (
     advance_state,
     resolve_feature_key_from_entry,
 )
+from splent_cli.utils.migration_lock import (
+    DEFAULT_TIMEOUT,
+    migration_lock,
+    record_fresh_database,
+)
 from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.utils.feature_utils import get_features_from_pyproject
@@ -207,10 +212,46 @@ def _diagnose_upgrade_failure(
     short_help="Apply pending migrations (all features or a single one).",
 )
 @click.argument("feature", required=False, default=None)
+@click.option(
+    "--fresh-marker",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Create this file when the database had no tables before the "
+    "upgrade, and remove it when it had. The entrypoint seeds on it.",
+)
+@click.option(
+    "--lock-timeout",
+    type=click.IntRange(min=0),
+    default=DEFAULT_TIMEOUT,
+    show_default=True,
+    help="Seconds to wait for another db:upgrade migrating the same database.",
+)
 @context.requires_product
-def db_upgrade(feature):
-    app = current_app
+def db_upgrade(feature, fresh_marker, lock_timeout):
+    """Apply the pending migrations of every feature, or of FEATURE.
 
+    \b
+    The whole upgrade holds a lock of the database server (GET_LOCK on
+    MariaDB), so two replicas starting together never run the same
+    migration at once: the second waits, then finds nothing to apply.
+    --fresh-marker is decided under that lock, before anything is migrated,
+    so only the replica that migrates an empty database finds it fresh.
+    """
+    app = current_app
+    plan = _plan(feature)
+    if plan is None and not fresh_marker:
+        return
+    engine = app.extensions["migrate"].db.engine
+    with migration_lock(engine, lock_timeout):
+        if fresh_marker:
+            record_fresh_database(engine, fresh_marker)
+        if plan is not None:
+            _apply(app, *plan)
+
+
+def _plan(feature):
+    """What to apply: ``(dirs, entry_lookup, product_path, product_name)``,
+    or None when there is nothing, having said why."""
     product_path, product_name = _resolve_product()
     try:
         declared = get_features_from_pyproject() or []
@@ -241,7 +282,7 @@ def db_upgrade(feature):
                 _mark_without_migrations(
                     [feature], entry_lookup, product_path, product_name
                 )
-                return
+                return None
             click.echo(
                 click.style(
                     f"❌ No migrations directory found for '{feature}'.", fg="red"
@@ -261,8 +302,13 @@ def db_upgrade(feature):
             click.echo(
                 click.style("⚠️  No feature migrations directories found.", fg="yellow")
             )
-            return
+            return None
 
+    return dirs, entry_lookup, product_path, product_name
+
+
+def _apply(app, dirs, entry_lookup, product_path, product_name):
+    """Run each feature's upgrade, under the lock db_upgrade holds."""
     # Suppress Alembic's verbose INFO output
     logging.getLogger("alembic").setLevel(logging.WARNING)
     logging.getLogger("alembic.runtime.migration").setLevel(logging.WARNING)
