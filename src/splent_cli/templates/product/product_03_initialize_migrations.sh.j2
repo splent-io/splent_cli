@@ -16,6 +16,23 @@ FRESH_DB_MARKER=/tmp/splent_fresh_db
 rm -f "$FRESH_DB_MARKER"
 
 echo "    applying pending migrations..."
-splent db:upgrade --fresh-marker "$FRESH_DB_MARKER"
+# The CLI here is the one [tool.splent.runtime] pins, which can be older
+# than this script: product:sync-template brings the script in as soon as
+# the workspace CLI has it. A CLI without the lock (no migration_lock module)
+# knows no --fresh-marker and stopped the start on it, so it migrates as it
+# did before, with the tables counted here.
+if python3 -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('splent_cli.utils.migration_lock') is None)"; then
+    splent db:upgrade --fresh-marker "$FRESH_DB_MARKER"
+else
+    echo "    this CLI has no migration lock, so replicas must not start together"
+    TABLE_COUNT=$(mariadb -u "$MARIADB_USER" -p"$MARIADB_PASSWORD" -h "$MARIADB_HOSTNAME" -P 3306 -D "$MARIADB_DATABASE" -sse \
+        "SELECT COUNT(*) FROM information_schema.tables
+         WHERE table_schema = '$MARIADB_DATABASE'
+         AND table_name NOT IN ('splent_migrations');")
+    if [ "$TABLE_COUNT" -eq 0 ]; then
+        touch "$FRESH_DB_MARKER"
+    fi
+    splent db:upgrade
+fi
 
 echo ""

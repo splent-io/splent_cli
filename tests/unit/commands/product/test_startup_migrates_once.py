@@ -3,7 +3,8 @@
 scripts/03_initialize_migrations.sh and 04_handle_migrations.sh both ran
 db:upgrade, so every start built the app and migrated twice, and 03 counted
 the tables outside any lock to decide whether to seed. Run here for real
-against a stub splent that logs what it is asked.
+against a stub splent that logs what it is asked, and a stub python3 that
+says whether that CLI has the lock.
 """
 
 import os
@@ -31,6 +32,20 @@ fi
 exit 0
 """
 
+# 03 asks python3 whether the installed CLI has splent_cli.utils.migration_lock.
+STUB_PYTHON = """#!/bin/bash
+case "$*" in
+    *migration_lock*) [ -z "$OLD_CLI" ] ;;
+    *) exit 2 ;;
+esac
+"""
+
+# The table count 03 makes itself with a CLI older than the lock.
+STUB_MARIADB = """#!/bin/bash
+echo "mariadb" >> "$SPLENT_LOG"
+if [ -n "$EMPTY_DB" ]; then echo 0; else echo 7; fi
+"""
+
 
 def _render(name, marker):
     text = (
@@ -48,13 +63,18 @@ def start(tmp_path):
         pytest.skip("bash not available")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    stub = bin_dir / "splent"
-    stub.write_text(STUB_SPLENT)
-    stub.chmod(0o755)
+    for name, body in (
+        ("splent", STUB_SPLENT),
+        ("python3", STUB_PYTHON),
+        ("mariadb", STUB_MARIADB),
+    ):
+        stub = bin_dir / name
+        stub.write_text(body)
+        stub.chmod(0o755)
     marker = tmp_path / "splent_fresh_db"
     log = tmp_path / "splent.log"
 
-    def run(*, empty_db, seed, stale_marker=False):
+    def run(*, empty_db, seed, stale_marker=False, old_cli=False):
         if stale_marker:
             marker.write_text("")
         env = {
@@ -65,6 +85,8 @@ def start(tmp_path):
         }
         if empty_db:
             env["EMPTY_DB"] = "1"
+        if old_cli:
+            env["OLD_CLI"] = "1"
         for name in (
             "product_03_initialize_migrations.sh.j2",
             "product_04_handle_migrations.sh.j2",
@@ -99,6 +121,29 @@ def test_the_seed_says_it_is_the_start_seeding_a_fresh_database(start, tmp_path)
 
     seeded_with = (tmp_path / "splent.log.env").read_text().splitlines()
     assert seeded_with == ["SPLENT_SEEDING_FRESH_DB=1"]
+
+
+class TestACliOlderThanTheScript:
+    """The image runs the CLI [tool.splent.runtime] pins, which may not know
+    --fresh-marker yet, and the start stopped on it."""
+
+    def test_it_migrates_once_without_the_option(self, start):
+        commands, _ = start(empty_db=False, seed=True, old_cli=True)
+
+        assert commands == ["mariadb", "db:upgrade"]
+
+    def test_an_empty_database_is_still_seeded(self, start):
+        commands, marker = start(empty_db=True, seed=True, old_cli=True)
+
+        assert commands == ["mariadb", "db:upgrade", "db:seed -y"]
+        assert not marker.exists()
+
+    def test_the_module_it_asks_for_is_the_lock(self):
+        import importlib.util
+
+        script = (TEMPLATES / "product_03_initialize_migrations.sh.j2").read_text()
+        assert "splent_cli.utils.migration_lock" in script
+        assert importlib.util.find_spec("splent_cli.utils.migration_lock")
 
 
 def test_without_run_db_seed_an_empty_database_is_not_seeded(start):
