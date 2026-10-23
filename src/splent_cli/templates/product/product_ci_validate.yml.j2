@@ -6,7 +6,8 @@
 # Every push and pull request is checked as a configuration of the product
 # line. The features the product pins are resolved at their releases, the
 # selection is checked against the line's UVL model, and the contracts,
-# refiners and dependencies of the features have to agree. Then the deploy
+# refiners and dependencies of the features have to agree. Neither the
+# product nor its features may carry Keenthemes code. Then the deploy
 # artifacts are generated, as product:build would on a server. A product that
 # fails here is not a valid product of its line, whatever its own tests say.
 #
@@ -52,6 +53,12 @@ jobs:
 
       - name: Validate the product against its line
         run: splent product:validate
+
+      # Metronic, Keenthemes' commercial theme, cannot be redistributed, so
+      # it is looked for by content in the product and in the src/ of every
+      # feature it pins.
+      - name: No Keenthemes code in the product or its features
+        run: splent check:vendor
 
       - name: Generate the deploy artifacts
         run: splent product:build --no-image

@@ -49,6 +49,17 @@ class TestValidateWorkflow:
             "splent product:validate"
         )
 
+    def test_no_keenthemes_code_travels_in_the_product_or_its_features(self):
+        # Metronic cannot be redistributed. Once the product validates, it and
+        # the features it pins are searched for it, and anything found fails.
+        _, runs = _steps(_workflow(VALIDATE))
+        assert "splent check:vendor" in runs
+        assert (
+            runs.index("splent product:validate")
+            < runs.index("splent check:vendor")
+            < runs.index("splent product:build --no-image")
+        )
+
     def test_the_workspace_is_the_job_directory_and_the_product_is_checked_out_in_it(
         self,
     ):
@@ -202,10 +213,11 @@ class TestLintAndTests:
     def test_validate_is_untouched_and_comes_first(self, product_workspace):
         jobs = self._jobs(product_workspace)
         assert list(jobs) == ["validate", "lint", "test"]
-        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:4] == [
+        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:5] == [
             'pip install --quiet --upgrade "splent_cli[uvl]" splent_framework',
             "splent product:resolve --prod --strict",
             "splent product:validate",
+            "splent check:vendor",
             "splent product:build --no-image",
         ]
 
