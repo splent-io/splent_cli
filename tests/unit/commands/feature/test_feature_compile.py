@@ -9,10 +9,12 @@ in unit tests — those paths require a running container.
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 import splent_cli
 from splent_cli.commands.feature.feature_compile import (
+    _feature_ref,
     _is_product_container,
     _compile_in_container,
     feature_compile,
@@ -256,6 +258,49 @@ class TestReleaseBuild:
 
         assert result.exit_code == 2
         assert "--watch" in result.stderr
+
+
+class TestTheFeatureArgument:
+    """feature:release runs feature:compile <namespace>/<feature> --release,
+    and the prefix went on the whole ref: no webpack config was found in
+    splent_feature_splent_io/splent_feature_dataset."""
+
+    @pytest.mark.parametrize(
+        "typed, ref",
+        [
+            ("dataset", "splent_feature_dataset"),
+            ("splent_feature_dataset", "splent_feature_dataset"),
+            ("splent_io/splent_feature_dataset", "splent_io/splent_feature_dataset"),
+            ("splent-io/dataset", "splent-io/splent_feature_dataset"),
+        ],
+    )
+    def test_the_prefix_goes_on_the_features_name(self, typed, ref):
+        assert _feature_ref(typed) == ref
+
+    def test_a_namespaced_ref_builds_the_working_copy(self, monkeypatch, workspace):
+        """As the release passes it, the bundle of the copy at the workspace
+        root is built."""
+        monkeypatch.setenv("SPLENT_CONTAINER", "product")
+        monkeypatch.setenv("SPLENT_APP", "my_app")
+        name = "splent_feature_dataset"
+        config = workspace / name / "src" / "splent_io" / name / "assets" / "js"
+        config.mkdir(parents=True)
+        (config / "webpack.config.js").write_text("module.exports = {};\n")
+        seen = []
+
+        def _run(cmd, *args, **kwargs):
+            seen.append(cmd)
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch("splent_cli.utils.proc.subprocess.run", side_effect=_run):
+            result = CliRunner(mix_stderr=False).invoke(
+                feature_compile, [f"splent_io/{name}", "--release"]
+            )
+
+        assert result.exit_code == 0, result.output + result.stderr
+        shell_cmd = seen[0][2]
+        assert f"--config {config / 'webpack.config.js'}" in shell_cmd
+        assert "--output-clean" in shell_cmd
 
 
 class TestCompileCommandExitCode:

@@ -204,9 +204,7 @@ def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
     )
 
     features = (
-        [get_normalize_feature_name_in_splent_format(feature_name)]
-        if feature_name
-        else get_features_from_pyproject()
+        [_feature_ref(feature_name)] if feature_name else get_features_from_pyproject()
     )
 
     env = context.resolve_env(env_dev, env_prod)
@@ -241,6 +239,16 @@ def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
             err=True,
         )
         raise SystemExit(1)
+
+
+def _feature_ref(name: str) -> str:
+    """*name* as typed, with the ``splent_feature_`` prefix on the feature's
+    own name: ``auth`` and ``splent_io/auth`` are ``splent_feature_auth``
+    and ``splent_io/splent_feature_auth``. feature:release passes the
+    namespaced ref, and prefixing the whole of it looked for
+    ``splent_feature_splent_io/...`` and found no webpack config."""
+    namespace, sep, base = name.rpartition("/")
+    return f"{namespace}{sep}{get_normalize_feature_name_in_splent_format(base)}"
 
 
 def _find_webpack(workspace, product, org_safe, base_name, version):
