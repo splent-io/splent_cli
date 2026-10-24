@@ -1,7 +1,10 @@
 """
 product:validate checks a product in six phases.
 
-  1. Configuration (UVL). Is the feature selection satisfiable?
+  1. Configuration (UVL). Is the feature selection satisfiable? The
+     selection is the product's features, the nodes without a package its
+     parameters select (P7, splent_cli.utils.uvl_params) and their
+     abstract parents.
   2. Compatibility (contracts). Route, blueprint, model or service collisions?
   3. Dependencies (imports). Do feature imports respect the UVL constraints?
   4. Refinement (refiners). Do the refiners collide with each other or with
@@ -11,7 +14,8 @@ product:validate checks a product in six phases.
      is an error either way.
   6. Parameters ([tool.splent.config]). Does every key the product sets
      belong to one of its features, and does the value fit what that
-     feature declares in [tool.splent.config_schema]?
+     feature declares in [tool.splent.config_schema]? Do the model's
+     parameter nodes and the schemas' uvl = true parameters agree?
 """
 
 import os
@@ -33,46 +37,57 @@ from splent_cli.commands.uvl.uvl_utils import (
 # ── Phase 1: UVL SAT ────────────────────────────────────────────────
 
 
-def _infer_parents(uvl_path: str, selected: set[str]) -> set[str]:
-    """Activate parent features for selected children in the UVL tree."""
-    from splent_cli.commands.uvl.uvl_utils import (
-        get_root_feature,
-        iter_children,
-        _discover_metamodels,
-    )
+def _infer_parents(uvl_path: str, selected: set[str], tree=None) -> set[str]:
+    """The abstract ancestors of the selected nodes, which the selection
+    activates.
 
-    dm = _discover_metamodels()
-    fm = dm.use_transformation_t2m(uvl_path, "fm")
-    root = get_root_feature(fm)
+    Only the ancestors without a package. One with a package is a feature
+    the product declares or does not: inferring it hid a product that
+    selects orcid and not identities, which the solver passed as
+    satisfiable and the app could not load. Left out, the solver sees the
+    child without its parent and says the selection is not satisfiable.
+    ``tree`` is the model's, when the caller has read it already.
+    """
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
 
-    parent_map = {}
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        name = getattr(node, "name", None)
-        for child in iter_children(node):
-            child_name = getattr(child, "name", None)
-            if child_name and name:
-                parent_map[child_name] = name
-            stack.append(child)
-
+    tree = tree or read_model_tree(uvl_path)
     extra = set()
     for feat in selected:
-        current = feat
-        while current in parent_map:
-            parent = parent_map[current]
-            if parent in selected or parent in extra:
+        for parent in tree.ancestors(feat):
+            if parent in selected or parent in extra or tree.package(parent):
                 break
             extra.add(parent)
-            current = parent
-
     return extra
 
 
+def _parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
+    """The nodes the product's parameters select in the model (P7), each
+    with what selected it. Only the parameters of the selected features."""
+    from splent_cli.utils.feature_params import product_params
+    from splent_cli.utils.uvl_params import selection
+
+    params = {
+        key: param
+        for key, param in product_params(workspace, data, env).items()
+        if param.short in selected
+    }
+    splent = data.get("tool", {}).get("splent", {})
+    config = splent.get("config", {}) if isinstance(splent, dict) else {}
+    return selection(tree, params, config if isinstance(config, dict) else {})
+
+
 def _run_sat_check(workspace, app_name, data, feature_list, print_config):
-    """Run UVL SAT check. Returns (ok, selected, universe, uvl_path)."""
+    """Run UVL SAT check. Returns (ok, selected, universe, uvl_path).
+
+    The selection is the product's features (or ``feature_list``), the
+    nodes its parameters select (splent_cli.utils.uvl_params) and the
+    abstract parents of both.
+    """
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
+
     local_uvl = _resolve_uvl_path(workspace, app_name, data)
     universe, root_name = _list_all_features_from_uvl(local_uvl)
+    env = os.getenv("SPLENT_ENV", "dev")
 
     if feature_list:
         selected = set(f.strip() for f in feature_list.split(",") if f.strip())
@@ -80,7 +95,6 @@ def _run_sat_check(workspace, app_name, data, feature_list, print_config):
     else:
         from splent_cli.utils.feature_utils import read_features_from_data
 
-        env = os.getenv("SPLENT_ENV", "dev")
         deps = read_features_from_data(data, env)
         selected = {_normalize_feature_name(d) for d in deps}
         selected.add(root_name)
@@ -91,7 +105,9 @@ def _run_sat_check(workspace, app_name, data, feature_list, print_config):
             f"Unknown feature(s) not in UVL: {', '.join(unknown)}"
         )
 
-    selected |= _infer_parents(local_uvl, selected)
+    tree = read_model_tree(local_uvl)
+    selected |= set(_parameter_selection(workspace, data, tree, selected, env))
+    selected |= _infer_parents(local_uvl, selected, tree)
     conf_path = _write_csvconf_full(universe, selected)
 
     try:
@@ -209,7 +225,8 @@ def _run_deps_check(workspace, product):
 
 
 def _refinement_uvl(workspace, app_name, data):
-    """The product's UVL model for phase 4, or None when there is none."""
+    """The product's UVL model for phases 4 and 6, or None when there is
+    none."""
     try:
         return _resolve_uvl_path(workspace, app_name, data)
     except Exception:  # noqa: BLE001 - no model: only the SPL part is skipped
@@ -443,11 +460,46 @@ def _report_menus(menus, strict: bool) -> bool:
 # ── Phase 6: Parameters ──────────────────────────────────────────────
 
 
-def _run_params_check(workspace, product_dir, data, env=None):
-    """Phase 6. Returns a feature_params.ParamsCheck."""
-    from splent_cli.utils.feature_params import check_product
+def _run_params_check(workspace, product_dir, data, env=None, uvl_path=None):
+    """Phase 6. Returns a feature_params.ParamsCheck.
 
-    return check_product(workspace, product_dir, data, env)
+    With the product's model (``uvl_path``) the parameters are compared
+    with it too (uvl_params.check_model): its warnings are the drift
+    between the model and the schemas, and an INFO says which nodes the
+    product's values select.
+    """
+    from splent_cli.utils.feature_params import (
+        INFO,
+        WARNING,
+        check_product,
+        product_features,
+    )
+
+    check = check_product(workspace, product_dir, data, env)
+    features = product_features(workspace, data, env)
+    if not uvl_path:
+        if any(p.uvl for f in features for p in f.declared.params.values()):
+            check.add(
+                INFO,
+                "The parameters with uvl = true were not compared with the "
+                "model, it is not available",
+            )
+        return check
+
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
+    from splent_cli.utils.uvl_params import check_model
+
+    try:
+        tree = read_model_tree(uvl_path)
+    except Exception as e:  # noqa: BLE001 - the values are checked all the same
+        check.add(WARNING, f"The parameters were not compared with the model: {e}")
+        return check
+    splent = data.get("tool", {}).get("splent", {})
+    config = splent.get("config", {}) if isinstance(splent, dict) else {}
+    config = config if isinstance(config, dict) else {}
+    for finding in check_model(tree, features, config):
+        check.add(finding.severity, finding.message)
+    return check
 
 
 def _report_params(check) -> bool:
@@ -526,7 +578,9 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
     Validate the active product in six phases.
 
     \b
-    1. Configuration (UVL). Is the feature selection satisfiable?
+    1. Configuration (UVL). Is the feature selection satisfiable? A
+       parameter with uvl = true selects its nodes in the model from the
+       product's value before the solver runs.
     2. Compatibility (contracts). Route, blueprint, model or service collisions?
     3. Dependencies (imports). Do imports respect the UVL constraints?
     4. Refinement (refiners). Do refiners collide with each other or with
@@ -544,6 +598,8 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
        choices, pattern, an existing template), a required key bound at
        derivation must be set and a secret must not be there at all. The
        keys of a feature without a schema are only said to be unchecked.
+       A uvl = true parameter the model has no node for, or a node that
+       stands for a parameter or value no schema declares, is a warning.
 
     \b
     Phases 1 to 4 and 6 must pass for the product to be valid. Phase 5
@@ -809,8 +865,9 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
             )
         )
 
+        uvl_path = resolved_uvl or _refinement_uvl(workspace, app_name, data)
         try:
-            params = _run_params_check(workspace, product_dir, data)
+            params = _run_params_check(workspace, product_dir, data, uvl_path=uvl_path)
         except Exception as e:
             click.secho(f"     ❌ The parameter check crashed: {e}", fg="red")
             failed = True

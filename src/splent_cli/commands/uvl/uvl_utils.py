@@ -6,6 +6,7 @@ Centralises the logic that was previously copied verbatim across every uvl_*.py 
 import os
 import re
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
@@ -172,6 +173,51 @@ def get_root_feature(fm):
     )
 
 
+@dataclass
+class ModelTree:
+    """The tree of a feature model: who is whose parent, and each node's
+    attributes ({org 'splent-io', package 'splent_feature_auth'})."""
+
+    root: str
+    parents: dict[str, str] = field(default_factory=dict)
+    attributes: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def package(self, name: str) -> str:
+        """The node's package, or "" for an abstract node."""
+        return self.attributes.get(name, {}).get("package", "")
+
+    def ancestors(self, name: str):
+        """The node's parent, its parent's, and so on up to the root."""
+        while name in self.parents:
+            name = self.parents[name]
+            yield name
+
+
+def read_model_tree(uvl_path: str) -> ModelTree:
+    """The tree of the model at ``uvl_path``, read with flamapy."""
+    dm = _discover_metamodels()
+    fm = dm.use_transformation_t2m(uvl_path, "fm")
+    root = get_root_feature(fm)
+    tree = ModelTree(root=getattr(root, "name", ""))
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        name = getattr(node, "name", None)
+        if not name:
+            continue
+        get_attributes = getattr(node, "get_attributes", None)
+        tree.attributes[name] = {
+            attr.name: str(attr.default_value).strip("'\"")
+            for attr in (get_attributes() if get_attributes else [])
+        }
+        for child in iter_children(node):
+            child_name = getattr(child, "name", None)
+            if child_name:
+                tree.parents[child_name] = name
+            stack.append(child)
+    return tree
+
+
 def list_all_features_from_uvl(uvl_path: str) -> tuple[list[str], str]:
     """
     Parse a UVL file and return (sorted_feature_names, root_name).
@@ -241,7 +287,6 @@ def run_uvl_check(workspace: str) -> tuple[bool, str]:
     Does not print anything and does not call sys.exit.
     """
     _require_flamapy()
-    from flamapy.interfaces.python.flamapy_feature_model import FLAMAFeatureModel
 
     try:
         app_name = read_splent_app(workspace=workspace)
@@ -249,38 +294,17 @@ def run_uvl_check(workspace: str) -> tuple[bool, str]:
         pyproject_path = os.path.join(product_path, "pyproject.toml")
         data = load_pyproject(pyproject_path)
         try:
-            local_uvl = resolve_uvl_path(workspace, app_name, data)
+            resolve_uvl_path(workspace, app_name, data)
         except Exception:
             return (
                 False,
                 "UVL file not found. Check [tool.splent].spl or [tool.splent.uvl].",
             )
-        universe, root_name = list_all_features_from_uvl(local_uvl)
-        env = os.getenv("SPLENT_ENV", "dev")
-        deps = read_features_from_data(data, env)
-        selected = {normalize_feature_name(d) for d in deps}
-        selected.add(root_name)
+        # The selection product:validate solves: the packages, the nodes
+        # the parameters select, and their abstract parents.
+        from splent_cli.commands.product.product_validate import _run_sat_check
 
-        # Activate parent features (abstract groups like session_type)
-        from splent_cli.commands.product.product_validate import _infer_parents
-
-        selected |= _infer_parents(local_uvl, selected)
-
-        unknown = sorted(f for f in selected if f not in universe)
-        if unknown:
-            return (
-                False,
-                f"pyproject contains features not in UVL: {', '.join(unknown)}",
-            )
-        conf_path = write_csvconf_full(universe, selected)
-        try:
-            fm = FLAMAFeatureModel(local_uvl)
-            ok = fm.satisfiable_configuration(conf_path, full_configuration=False)
-        finally:
-            try:
-                os.remove(conf_path)
-            except OSError:
-                pass
+        ok, _, _, _ = _run_sat_check(workspace, app_name, data, None, False)
         if not ok:
             return False, "Configuration is NOT satisfiable under the UVL constraints."
         return True, "OK"

@@ -155,13 +155,21 @@ def params_by_key(features) -> dict[str, Param]:
     return owned
 
 
-def product_params(workspace: str, data: dict, env: str | None = None) -> dict:
-    """The parameters the features of a product declare, by key, for the
-    features of ``env`` (base and ``features_<env>``), or all of them."""
+def product_features(
+    workspace: str, data: dict, env: str | None = None
+) -> list[FeatureDeclaration]:
+    """The declarations of a product's features, for the features of
+    ``env`` (base and ``features_<env>``), or all of them."""
     entries = (
         read_features_from_data(data, env) if env else read_all_feature_entries(data)
     )
-    return params_by_key(read_features(workspace, entries))
+    return read_features(workspace, entries)
+
+
+def product_params(workspace: str, data: dict, env: str | None = None) -> dict:
+    """The parameters the features of a product declare, by key, for the
+    features of ``env`` (base and ``features_<env>``), or all of them."""
+    return params_by_key(product_features(workspace, data, env))
 
 
 # -- what else may read a key -----------------------------------------------
@@ -297,10 +305,7 @@ def check_product(
     """Check the product's [tool.splent.config] against what its features
     declare. ``env`` picks the features of one environment (base and
     ``features_<env>``); None takes every feature the product lists."""
-    entries = (
-        read_features_from_data(data, env) if env else read_all_feature_entries(data)
-    )
-    features = read_features(workspace, entries)
+    features = product_features(workspace, data, env)
     result = ParamsCheck(
         with_schema=[f.short for f in features if f.has_schema],
         without_schema=[f.short for f in features if f.found and not f.has_schema],
