@@ -456,6 +456,7 @@ def feature_contract(feature_ref, write):
         # nobody would think to look.
         _check_declared_config(cache_path, inferred)
         _report_config_keys(inferred)
+        _report_params(cache_path, name)
         click.echo()
         return
 
@@ -468,6 +469,7 @@ def feature_contract(feature_ref, write):
         )
         _check_declared_config(cache_path, inferred)
         _report_config_keys(inferred)
+        _report_params(cache_path, name)
         click.echo()
         return
 
@@ -485,6 +487,7 @@ def feature_contract(feature_ref, write):
     # And whether the settings it reads are declared where a product looks
     _check_declared_config(cache_path, inferred)
     _report_config_keys(inferred)
+    _report_params(cache_path, name)
 
     click.echo()
 
@@ -535,7 +538,8 @@ def _check_declared_config(feature_path, inferred):
     except (OSError, tomllib.TOMLDecodeError):
         return
 
-    declared = set(data.get("tool", {}).get("splent", {}).get("config", {}))
+    splent = data.get("tool", {}).get("splent", {})
+    declared = set(splent.get("config", {})) | set(splent.get("config_schema", {}))
     # A feature that ships a service may state a default next to its compose
     # file instead, which is equally visible to product:env --merge.
     env_example = feature_path / "docker" / ".env.example"
@@ -591,6 +595,46 @@ def _report_config_keys(inferred):
         "     config.py and declare its default there.",
         dim=True,
     )
+
+
+def _report_params(feature_path, name):
+    """Say what [tool.splent.config_schema] declares, and what of it changed
+    since the latest release in a way that breaks a product: feature:release
+    refuses that change without a major bump (a minor one below 1.0.0)."""
+    from splent_framework.params.schema import read_pyproject
+
+    from splent_cli.utils.feature_params import release_compatibility
+
+    pyproject = feature_path / "pyproject.toml"
+    try:
+        with open(pyproject, "rb") as handle:
+            declared = read_pyproject(name, tomllib.load(handle))
+    except (OSError, tomllib.TOMLDecodeError):
+        return
+    if not declared.declared:
+        return
+    click.echo()
+    count = len(declared.params)
+    click.secho(
+        f"  ℹ  {count} parameter{'s' if count != 1 else ''} declared in "
+        "[tool.splent.config_schema]",
+        fg="cyan",
+    )
+    for error in declared.errors:
+        click.secho(f"  ❌ [tool.splent.config_schema] {error}", fg="red")
+    compat = release_compatibility(str(feature_path), name)
+    if compat.changes:
+        click.secho(
+            f"  ⚠  Since {compat.previous}, changes that break a product that "
+            "sets them:",
+            fg="yellow",
+        )
+        for change in compat.changes:
+            click.secho(f"     {change}", fg="yellow")
+        click.secho(
+            f"     The next release must be a {compat.required_bump()} version.",
+            dim=True,
+        )
 
 
 def _check_config_py(feature_path, ns, name, inferred):

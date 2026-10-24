@@ -292,6 +292,29 @@ def _check_lint_and_tests(
 # ── Contract and package, built in a copy ─────────────────────────────
 
 
+def _check_params(r: Rehearsal, feature_path: str, feature_name: str, tag: str) -> None:
+    """What feature:release refuses about the parameters (P6): a change
+    that breaks a product, released without the bump that says so."""
+    from splent_cli.utils.feature_params import release_compatibility
+
+    compat = release_compatibility(feature_path, feature_name)
+    if compat.previous is None:
+        _line("params", "no release tag to compare with", fg="bright_black")
+        return
+    if not compat.changes:
+        _line("params", f"compatible with {compat.previous}", fg="green")
+        return
+    for change in compat.changes:
+        _line("params", change, fg="red" if not compat.allows(tag) else "yellow")
+    if compat.allows(tag):
+        _line("params", f"{tag} bumps the version these changes need", fg="green")
+    else:
+        r.block(
+            f"the parameters changed incompatibly since {compat.previous}, and "
+            f"{tag} is not a {compat.required_bump()} bump"
+        )
+
+
 def _set_version(pyproject_path: str, version: str) -> bool:
     """Write the version the way a real run would. False when it would refuse."""
     with open(pyproject_path, encoding="utf-8") as f:
@@ -500,6 +523,10 @@ def rehearse_feature_release(
         _check_lint_and_tests(
             r, f"{namespace}/{feature_name}", feature_path, neutral=neutral
         )
+
+    click.echo()
+    click.secho("  Parameters ([tool.splent.config_schema])", bold=True)
+    _check_params(r, feature_path, feature_name, tag)
 
     click.echo()
     click.secho("  Contract and package (in a temporary copy)", bold=True)

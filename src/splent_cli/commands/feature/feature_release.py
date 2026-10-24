@@ -488,17 +488,33 @@ def _spelled_string(node, constants: dict[str, str]) -> str | None:
     return None
 
 
+def _is_param_call(node) -> bool:
+    """Whether ``node`` is ``param("feature", "KEY")``, the reader of the
+    parameters a feature declares (splent_framework.params)."""
+    if not isinstance(node, ast.Call) or len(node.args) < 2:
+        return False
+    func = node.func
+    name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+    return name == "param"
+
+
 def _config_keys(tree) -> tuple[set[str], set[str]]:
     """``(read, written)``: the app.config keys a module reads and sets.
 
-    Read: ``.config.get("KEY")`` and ``.config["KEY"]``. Set:
-    ``.config["KEY"] = ...``, ``.config.setdefault("KEY", ...)`` and the
-    literal keys of ``.config.update(...)`` or ``.config.from_mapping(...)``.
+    Read: ``.config.get("KEY")``, ``.config["KEY"]`` and
+    ``param("feature", "KEY")``. Set: ``.config["KEY"] = ...``,
+    ``.config.setdefault("KEY", ...)`` and the literal keys of
+    ``.config.update(...)`` or ``.config.from_mapping(...)``.
     """
     constants = _module_string_constants(tree)
     read: set[str] = set()
     written: set[str] = set()
     for node in ast.walk(tree):
+        if _is_param_call(node):
+            key = _spelled_string(node.args[1], constants)
+            if key:
+                read.add(key)
+            continue
         if isinstance(node, ast.Subscript) and _is_app_config(node.value):
             key = _spelled_string(node.slice, constants)
             if key and isinstance(node.ctx, ast.Store):
@@ -737,7 +753,7 @@ def _config_keys_of(py_files) -> tuple[set[str], set[str]]:
         try:
             text = py_file.read_text()
             # Most modules never touch the config, and parsing is the cost.
-            if ".config" not in text:
+            if ".config" not in text and "param(" not in text:
                 continue
             tree = ast.parse(text)
         except (SyntaxError, OSError, UnicodeDecodeError):
@@ -768,10 +784,43 @@ def config_reads(
     variable holds, can only come from a product's config.py.
     """
     read, written = _config_keys_of(_feature_sources(src_dir))
+    read |= _template_param_reads(src_dir)
     own_short = src_dir.name.removeprefix("splent_feature_")
     taken = {key for key, shorts in (others or {}).items() if shorts - {own_short}}
     left = read - written - taken - _framework_config_keys()
     return {key for key in left if not _is_extension_key(key)}
+
+
+# {{ param('media', 'MEDIA_PUBLIC_GALLERY') }} in a template.
+_TEMPLATE_PARAM = re.compile(
+    r"""\bparam\(\s*['"][\w.]+['"]\s*,\s*['"]([A-Z][A-Z0-9_]+)['"]"""
+)
+
+
+def _template_param_reads(src_dir: Path) -> set[str]:
+    """The parameters the feature's templates read with param()."""
+    keys: set[str] = set()
+    for path in sorted(src_dir.rglob("*.html")):
+        if "tests" in path.relative_to(src_dir).parts[:-1]:
+            continue
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if "param(" in text:
+            keys.update(_TEMPLATE_PARAM.findall(text))
+    return keys
+
+
+def declared_param_keys(feature_root: Path) -> set[str]:
+    """The keys the feature declares in [tool.splent.config_schema]. The
+    framework sets them on its behalf, so it reads them as its own."""
+    try:
+        data = tomllib.loads((Path(feature_root) / "pyproject.toml").read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return set()
+    schema = data.get("tool", {}).get("splent", {}).get("config_schema", {})
+    return set(schema) if isinstance(schema, dict) else set()
 
 
 def default_config_map() -> dict[str, frozenset[str]]:
@@ -788,7 +837,10 @@ def build_config_map(workspace: str) -> dict[str, frozenset[str]]:
     of every feature in reach took half a second, once per contract.
     """
     owners: dict[str, set[str]] = {}
-    for short, package, _, _ in _feature_dirs_in_reach(workspace):
+    for short, package, feature_dir, _ in _feature_dirs_in_reach(workspace):
+        # A parameter the feature declares is set by the framework for it.
+        for key in declared_param_keys(feature_dir):
+            owners.setdefault(key, set()).add(short)
         if package is None:
             continue
         files = (package / "config.py", package / "__init__.py")
@@ -1383,7 +1435,11 @@ def infer_contract(
     # is not one a product must put in its .env.
     if config_map is None:
         config_map = default_config_map()
-    config_keys = sorted(config_reads(src_dir, config_map) - set(env_vars))
+    config_keys = sorted(
+        config_reads(src_dir, config_map)
+        - set(env_vars)
+        - declared_param_keys(feature_root)
+    )
     signals_provided, signals_required = _extract_signals(src_dir / "signals.py")
     translations = _extract_translations(src_dir / "translations")
 
@@ -2111,6 +2167,10 @@ def feature_release(
     normalized = version.lstrip("v")
     tag = f"v{normalized}"
 
+    # A parameter change that breaks a product needs the version to say so,
+    # before anything is bumped, committed or tagged.
+    _refuse_breaking_params(feature_path, feature_name, tag)
+
     # Why the forge is off decides the advice: with --no-forge, release:resume
     # pushes the tag later; a package that does not publish to the forge
     # never gets its tag there, release:resume included.
@@ -2223,6 +2283,38 @@ def feature_release(
         click.echo("  attach   linking to product...")
         ctx = click.get_current_context()
         ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
+
+
+def _refuse_breaking_params(feature_path, feature_name, tag) -> None:
+    """Stop the release when the parameters the feature declares changed in
+    a way that breaks a product (a key removed, a type changed, choices or a
+    range narrowed, a key made required) and ``tag`` does not bump the
+    version that says so: the major, or the minor below 1.0.0.
+
+    Compared with the pyproject.toml of the latest release tag in the
+    feature's repository. A feature never released, or without a schema
+    then and now, has nothing to compare.
+    """
+    from splent_cli.utils.feature_params import release_compatibility
+
+    compat = release_compatibility(feature_path, feature_name)
+    if compat.allows(tag):
+        return
+    click.secho(
+        f"  error: since {compat.previous} the parameters of {feature_name} "
+        "changed in a way that breaks a product that sets them:",
+        fg="red",
+    )
+    for change in compat.changes:
+        click.secho(f"     {change}", fg="red")
+    click.echo(
+        f"     {tag} keeps the {compat.required_bump()} version of "
+        f"{compat.previous}. Release it with --bump {compat.required_bump()}"
+        + (" (or major)" if compat.required_bump() == "minor" else "")
+        + ", or keep the old declaration compatible."
+    )
+    click.echo("  Nothing was changed. No version bump, no commit, no tag, no release.")
+    raise SystemExit(1)
 
 
 def _refuse_invalid_requirements(feature_path, namespace, feature_name) -> None:

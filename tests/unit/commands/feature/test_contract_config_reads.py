@@ -379,3 +379,58 @@ class TestWhatFeatureContractSays:
         assert "not declared in [tool.splent.config]" not in result.output
         assert "Add one line per variable" not in result.output
         assert "the only place for a list" in result.output
+
+
+class TestParamReads:
+    """param("feature", "KEY") is a read too, in Python and in templates,
+    and a key the feature declares in [tool.splent.config_schema] is its
+    own, set by the framework on its behalf."""
+
+    def test_param_in_python(self):
+        read, written = _keys(
+            """
+            from splent_framework.params import param, runtime
+            LIMIT = "DEMO_LIMIT"
+            def view():
+                a = param("demo", "DEMO_GALLERY")
+                b = runtime.param("demo", LIMIT)
+            """
+        )
+        assert read == {"DEMO_GALLERY", "DEMO_LIMIT"}
+        assert written == set()
+
+    def test_param_in_a_template(self, tmp_path):
+        root, src = _feature(tmp_path)
+        (src / "templates").mkdir()
+        (src / "templates" / "page.html").write_text(
+            "{% if param('media', 'MEDIA_PUBLIC_GALLERY') %}x{% endif %}"
+        )
+        assert config_reads(src) == {"MEDIA_PUBLIC_GALLERY"}
+
+    def test_a_declared_parameter_is_not_a_requirement(self, tmp_path):
+        root, src = _feature(
+            tmp_path,
+            files={
+                "__init__.py": (
+                    "from splent_framework.params import param\n"
+                    "def f():\n"
+                    '    return param("demo", "DEMO_GALLERY"), param("x", "X_LIMIT")\n'
+                )
+            },
+        )
+        (root / "pyproject.toml").write_text(
+            '[project]\nname = "splent_feature_demo"\nversion = "0.1.0"\n\n'
+            '[tool.splent.config_schema]\nDEMO_GALLERY = { type = "bool" }\n'
+        )
+        contract = infer_contract(
+            str(root), "splent_io", "splent_feature_demo", config_map={}
+        )
+        assert contract["config_keys"] == ["X_LIMIT"]
+
+    def test_another_features_parameter_is_its_own(self, tmp_path):
+        _feature(tmp_path, "splent_feature_media")
+        (tmp_path / "splent_feature_media" / "pyproject.toml").write_text(
+            '[project]\nname = "splent_feature_media"\n\n'
+            '[tool.splent.config_schema]\nMEDIA_PUBLIC_GALLERY = { type = "bool" }\n'
+        )
+        assert build_config_map(str(tmp_path))["MEDIA_PUBLIC_GALLERY"] == {"media"}
