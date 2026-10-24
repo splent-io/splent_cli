@@ -24,6 +24,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Without this the forge cancels a run of the workflow when the next push
+# to the same branch starts one, so a push to main stopped the previous
+# commit's test job halfway and that commit was never tested. Runs on main
+# queue in order, each to the end. A pull request's newer push still
+# cancels the run it makes pointless.
+concurrency:
+{% raw %}  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+{% endraw %}
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -211,6 +220,19 @@ jobs:
           lock={{ product_name }}/docker/requirements.lock
           if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
           splent feature:pip-install
+{%- if spl_name %}
+
+      # The line's model orders the features, and so their migrations, their
+      # seeders and the app's hooks, as in development and in the image,
+      # which ships docker/spl. Without it the features load in
+      # pyproject.toml order, and a migration that names a table of a
+      # feature loaded later fails. spl:fetch runs with no product selected
+      # and takes the DOI pyproject.toml pins.
+      - name: Fetch the line's model
+        env:
+          SPLENT_APP: ""
+        run: splent spl:fetch {{ spl_name }}
+{%- endif %}
 
       # Every migration the features ship, applied in order to an empty
       # database, as the first start of a deployment applies them. The

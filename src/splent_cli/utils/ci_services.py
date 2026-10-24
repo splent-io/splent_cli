@@ -14,9 +14,10 @@ and each of its services is
 
 - **provided** when its image is one the CLI knows how to run as a CI
   service (:data:`KNOWN_IMAGES`). The service keeps the compose service's
-  name and image, and the variables of the feature's ``.env.example`` that
-  name it go into the job's environment, so the code finds it where it
-  does in development;
+  name and image (from Docker Hub when the image is published there too,
+  :data:`DOCKER_HUB_IMAGES`), and the variables of the feature's
+  ``.env.example`` that name it go into the job's environment, so the code
+  finds it where it does in development;
 - **left out** when no test reaches it (:data:`NOT_NEEDED_IN_TESTS`), a
   reverse proxy or a database UI;
 - **missing** otherwise. A missing service leaves the test job out of the
@@ -89,6 +90,16 @@ KNOWN_IMAGES: dict[str, ServiceKind] = {
     ),
 }
 
+#: Registries a forge runner may not reach, by image repository, and the
+#: Docker Hub repository that publishes the same image under the same tags.
+#: splent-io's runner pulls from Docker Hub alone: the test job of a product
+#: with elasticsearch could not start ("No such image:
+#: docker.elastic.co/elasticsearch/elasticsearch:8.18.4"). Elastic publishes
+#: each release to Docker Hub's official elasticsearch image too.
+DOCKER_HUB_IMAGES: dict[str, str] = {
+    "docker.elastic.co/elasticsearch/elasticsearch": "elasticsearch",
+}
+
 #: Servers no test reaches, by the last part of the image name, and why.
 NOT_NEEDED_IN_TESTS: dict[str, str] = {
     "nginx": "a reverse proxy in front of the web container, which the job "
@@ -134,6 +145,15 @@ def image_kind(image: str) -> str:
     ``docker.elastic.co/elasticsearch/elasticsearch:8.18.4``."""
     last = image.split("@", 1)[0].rsplit("/", 1)[-1]
     return last.split(":", 1)[0].lower()
+
+
+def on_docker_hub(image: str) -> str:
+    """*image* as the test job pulls it: from Docker Hub when
+    :data:`DOCKER_HUB_IMAGES` names the same image there
+    (``elasticsearch:8.18.4``), else as the feature's compose file has it."""
+    repository, sep, tag = image.partition(":")
+    hub = DOCKER_HUB_IMAGES.get(repository.lower())
+    return f"{hub}{sep}{tag}" if hub else image
 
 
 def _ci_settings(data: dict) -> dict:
@@ -296,7 +316,7 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
                 kind = KNOWN_IMAGES[kind_name]
                 service = CIService(
                     name=name,
-                    image=image,
+                    image=on_docker_hub(image),
                     env={**kind.env, **_literal_environment(spec)},
                     options=kind.options,
                     feature=feature,

@@ -40,6 +40,19 @@ class TestValidateWorkflow:
         triggers = wf.get("on", wf.get(True))
         assert "push" in triggers and "pull_request" in triggers
 
+    def test_a_push_to_main_never_cancels_the_run_before_it(self):
+        """The forge cancels the previous run of a workflow on the same
+        branch unless told otherwise, and a push to main stopped the test
+        job of the commit before it halfway."""
+        concurrency = _workflow(VALIDATE)["concurrency"]
+
+        assert concurrency["cancel-in-progress"] == (
+            "${{ github.event_name == 'pull_request' }}"
+        )
+        # One group per pull request, and one per branch for the rest.
+        assert "github.event.pull_request.number" in concurrency["group"]
+        assert "github.ref" in concurrency["group"]
+
     def test_it_validates_the_product_as_a_configuration_of_its_line(self):
         job, runs = _steps(_workflow(VALIDATE))
         assert "splent product:resolve --prod --strict" in runs
@@ -316,6 +329,31 @@ class TestLintAndTests:
             "splent db:upgrade",
             "splent product:test",
         ]
+
+    def test_the_lines_model_is_fetched_before_the_migrations(self, product_workspace):
+        """Without the model the features loaded in pyproject.toml order,
+        and a migration naming a table of a feature loaded later failed."""
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text().replace(
+                "[project.optional-dependencies]",
+                '[tool.splent]\nspl = "notes_spl"\n\n[project.optional-dependencies]',
+            )
+        )
+
+        steps = self._jobs(product_workspace)["test"]["steps"]
+
+        runs = [s.get("run", "") for s in steps]
+        fetch = runs.index("splent spl:fetch notes_spl")
+        assert fetch < next(i for i, r in enumerate(runs) if "db:upgrade" in r)
+        assert fetch > next(i for i, r in enumerate(runs) if "pip-install" in r)
+        # spl:fetch runs with no product selected.
+        assert steps[fetch]["env"] == {"SPLENT_APP": ""}
+
+    def test_a_product_without_a_line_fetches_no_model(self, product_workspace):
+        steps = self._jobs(product_workspace)["test"]["steps"]
+
+        assert not [s for s in steps if "spl:fetch" in s.get("run", "")]
 
     def test_the_migrations_are_applied_to_an_empty_database_first(
         self, product_workspace, tmp_path
@@ -617,7 +655,9 @@ class TestTheFeaturesServers:
         assert redis["image"] == "redis:7.4"
         assert "redis-cli ping" in redis["options"]
         es = test["services"]["splent_feature_elasticsearch"]
-        assert es["image"] == "docker.elastic.co/elasticsearch/elasticsearch:8.18.4"
+        # Docker Hub's official image, the same one: splent-io's runner
+        # cannot pull from docker.elastic.co, and the job did not start.
+        assert es["image"] == "elasticsearch:8.18.4"
         # What the compose file sets, without what it interpolates.
         assert es["env"] == {
             "discovery.type": "single-node",
