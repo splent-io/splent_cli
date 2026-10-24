@@ -12,22 +12,82 @@ check the configuration the product is, such as the URLs it promises to keep
 serving, which no feature's tests can, so a product that ships them has them
 run wherever its features' tests run: here, in its release checks and in its
 CI. A product without them is tested as before.
+
+Its own tests may need what only the caller has, such as the address of a
+throwaway server the caller started for them. The product names those
+variables in ``[tool.splent.test] env`` and product:test hands them over
+from the caller's environment, into the web container too. It never starts
+anything for them.
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 
 import click
 
 from splent_cli.services import context, web_container
-from splent_cli.utils.feature_utils import load_product_features
+from splent_cli.utils.feature_utils import (
+    load_product_features,
+    load_product_pyproject,
+)
 from splent_cli.utils.proc import run
 
 # Where a product keeps its own tests, and the files pytest collects there
 # by default.
 OWN_TESTS_DIR = "tests"
 _OWN_TEST_PATTERNS = ("test_*.py", "*_test.py")
+
+# An entry of [tool.splent.test] env: a variable's name, or a prefix of
+# names ending in *.
+_ENV_ENTRY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
+# Never handed over, whatever a pattern matches: the run sets SPLENT_APP and
+# the like itself, and the tests use the web container's database settings,
+# so a caller's MARIADB_DATABASE cannot point them at another database.
+_NOT_HANDED = ("SPLENT_", "MARIADB_")
+
+
+def declared_test_env(product_path) -> list[str]:
+    """What ``[tool.splent.test] env`` of the product names; [] without it.
+
+    Raises click.ClickException for an entry that is neither a variable's
+    name nor a prefix ending in ``*``, so a typo is not a test that quietly
+    goes without its server.
+    """
+    try:
+        data = load_product_pyproject(str(product_path))
+    except FileNotFoundError:
+        return []
+    entries = data.get("tool", {}).get("splent", {}).get("test", {}).get("env", [])
+    if not isinstance(entries, list):
+        raise click.ClickException(
+            "[tool.splent.test] env is a list of variable names, such as "
+            '["MY_TESTS_DB_HOST", "MY_TESTS_*"]'
+        )
+    for entry in entries:
+        if not isinstance(entry, str) or not _ENV_ENTRY.fullmatch(entry):
+            raise click.ClickException(
+                f"[tool.splent.test] env names {entry!r}, which is neither a "
+                "variable's name nor a prefix ending in *"
+            )
+    return entries
+
+
+def handed_test_env(product_path, environ=None) -> list[str]:
+    """The variables of ``environ`` (this process's) that the product's own
+    tests are handed: the ones its ``[tool.splent.test] env`` names that are
+    set, but for SPLENT_* and MARIADB_*."""
+    environ = os.environ if environ is None else environ
+    entries = declared_test_env(product_path)
+    names = {e for e in entries if not e.endswith("*")}
+    prefixes = tuple(e[:-1] for e in entries if e.endswith("*"))
+    return sorted(
+        name
+        for name in environ
+        if (name in names or (prefixes and name.startswith(prefixes)))
+        and not name.startswith(_NOT_HANDED)
+    )
 
 
 def own_test_files(product_path) -> list[Path]:
@@ -106,7 +166,8 @@ def _run_own_tests(product, verbose) -> None:
     from the CLI they run in the web container, as feature:test does, one
     test run at a time and stopped with the CLI. There, or in the CI job
     that stands in for it, they run against the test database and against
-    the features as the product's app loads them.
+    the features as the product's app loads them, with the variables of
+    this environment the product declares in ``[tool.splent.test] env``.
     """
     from splent_cli.commands.feature.feature_test import (
         _validate_testing_environment,
@@ -122,7 +183,15 @@ def _run_own_tests(product, verbose) -> None:
     product = context.require_app()
     if not web_container.is_product_container():
         argv = ["product:test", "--own-tests"] + (["-v"] if verbose else [])
-        raise SystemExit(run_tests_in_web_container(product, argv))
+        # Here the variables a product declares are handed over by name; in
+        # the container, and in the CI job, the whole environment is.
+        handed = handed_test_env(context.workspace() / product)
+        if handed:
+            click.secho(
+                f"     handing the tests {', '.join(handed)} ([tool.splent.test] env)",
+                dim=True,
+            )
+        raise SystemExit(run_tests_in_web_container(product, argv, env=handed))
 
     _validate_testing_environment()
 
@@ -196,7 +265,8 @@ def product_test(
     run after the features', in the product's web container, against the
     features as its app loads them (the versions it pins, the working copy
     of an editable one), and only without a level flag. A product without a
-    tests/ folder runs its features' tests alone.
+    tests/ folder runs its features' tests alone. The variables of your
+    environment the product names in [tool.splent.test] env reach them.
 
     \b
     Examples:

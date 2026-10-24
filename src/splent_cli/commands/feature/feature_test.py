@@ -150,7 +150,7 @@ def _workspace_owner() -> tuple[int, int] | None:
     return owner.st_uid, owner.st_gid
 
 
-def run_tests_in_web_container(product: str, argv: list[str]) -> int:
+def run_tests_in_web_container(product: str, argv: list[str], env=()) -> int:
     """Run ``splent <argv>`` in PRODUCT's web container, as a test run.
 
     Returns its exit code, or 1 when the container is not running. The run
@@ -158,7 +158,8 @@ def run_tests_in_web_container(product: str, argv: list[str]) -> int:
     process does (see :func:`_tied_to_the_cli`), and runs as the workspace's
     owner (:func:`workspace_user`). feature:test runs there this way, and so
     do the product's own tests (product:test) and the release gate, which
-    runs feature:test.
+    runs feature:test. ``env`` names more variables of this process's
+    environment for the run (product:test's [tool.splent.test] env).
     """
     name = web_container.name(product)
     if not _container_running(name):
@@ -180,6 +181,11 @@ def run_tests_in_web_container(product: str, argv: list[str]) -> int:
         value = os.environ.get(var)
         if value:
             passthrough += ["-e", f"{var}={value}"]
+    # By name alone: docker reads each value from this process's
+    # environment, so a password never shows in the exec's arguments.
+    for var in env:
+        if var in os.environ:
+            passthrough += ["-e", var]
     # The exec reads a pipe only this process writes to, so it sees the end
     # of its input exactly when this process ends, however it ends.
     read_end, write_end = os.pipe()

@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import click
 import pytest
 
 from splent_cli.commands.feature import feature_test
@@ -19,13 +20,19 @@ from splent_cli.commands.product import product_test
 from tests.conftest import link_pinned_feature
 
 
-def _product(workspace, name, features=("splent-io/splent_feature_auth",), tests=()):
+def _product(
+    workspace,
+    name,
+    features=("splent-io/splent_feature_auth",),
+    tests=(),
+    extra="",
+):
     root = workspace / name
     (root / "docker").mkdir(parents=True)
     listed = ", ".join(f'"{f}"' for f in features)
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "1.0.0"\n'
-        f"[tool.splent]\nfeatures = [{listed}]\n"
+        f"[tool.splent]\nfeatures = [{listed}]\n{extra}"
     )
     for rel in tests:
         path = root / "tests" / rel
@@ -194,7 +201,7 @@ def test_from_the_cli_they_run_in_the_web_container(runner, ws, monkeypatch):
     monkeypatch.setattr(
         feature_test,
         "run_tests_in_web_container",
-        lambda product, argv: seen.append((product, argv)) or 3,
+        lambda product, argv, **kwargs: seen.append((product, argv)) or 3,
     )
     monkeypatch.setattr(
         feature_test,
@@ -216,7 +223,7 @@ def test_product_names_whose_tests_run(runner, ws, monkeypatch):
     monkeypatch.setattr(
         feature_test,
         "run_tests_in_web_container",
-        lambda product, argv: seen.append((product, argv)) or 0,
+        lambda product, argv, **kwargs: seen.append((product, argv)) or 0,
     )
 
     result = runner.invoke(
@@ -231,7 +238,7 @@ def test_own_tests_take_one_product_at_most(runner, ws, monkeypatch):
     monkeypatch.setattr(
         feature_test,
         "run_tests_in_web_container",
-        lambda product, argv: pytest.fail("ran the tests of one of them"),
+        lambda product, argv, **kwargs: pytest.fail("ran the tests of one of them"),
     )
 
     result = runner.invoke(
@@ -393,3 +400,165 @@ def test_the_guard_refusing_runs_nothing(runner, in_the_container, monkeypatch):
         result = runner.invoke(product_test.product_test, ["--own-tests"])
 
     assert result.exit_code == 1
+
+
+# ---------------------------------------------------------------------------
+# [tool.splent.test] env: what the caller hands the product's own tests
+# ---------------------------------------------------------------------------
+#
+# The migrator's tests of uvlhub need a throwaway MariaDB that the caller
+# starts and names in MIGRATION_V2_TEST_DB_HOST and its password. The exec
+# into the web container carried only SPLENT_APP, so under product:test they
+# always skipped.
+
+
+def _declares(workspace, name, entries):
+    listed = ", ".join(f'"{e}"' for e in entries)
+    return _product(
+        workspace,
+        name,
+        tests=("test_a.py",),
+        extra=f"\n[tool.splent.test]\nenv = [{listed}]\n",
+    )
+
+
+class TestDeclaredEnv:
+    def test_nothing_declared_hands_nothing(self, workspace):
+        root = _product(workspace, "app_a")
+
+        assert product_test.declared_test_env(root) == []
+        assert product_test.handed_test_env(root, {"ANY": "1"}) == []
+
+    def test_names_and_prefixes(self, workspace):
+        root = _declares(workspace, "app_a", ["MIG_TEST_*", "TEST_TOKEN"])
+        environ = {
+            "MIG_TEST_DB_HOST": "db",
+            "MIG_TEST_DB_ROOT_PASSWORD": "pw",
+            "TEST_TOKEN": "t",
+            "TEST_TOKEN_2": "no",
+            "MIG_OTHER": "no",
+            "PATH": "/bin",
+        }
+
+        assert product_test.handed_test_env(root, environ) == [
+            "MIG_TEST_DB_HOST",
+            "MIG_TEST_DB_ROOT_PASSWORD",
+            "TEST_TOKEN",
+        ]
+
+    def test_only_what_is_set(self, workspace):
+        root = _declares(workspace, "app_a", ["MIG_TEST_DB_HOST"])
+
+        assert product_test.handed_test_env(root, {}) == []
+
+    def test_the_runs_own_and_the_database_settings_never_go(self, workspace):
+        root = _declares(workspace, "app_a", ["M*", "SPLENT_APP", "S*"])
+        environ = {
+            "MARIADB_DATABASE": "prod_db",
+            "MARIADB_TEST_DATABASE": "other_test",
+            "SPLENT_APP": "elsewhere",
+            "SPLENT_FEATURE_SOURCES": "x",
+            "MIG_TEST_DB_HOST": "db",
+        }
+
+        assert product_test.handed_test_env(root, environ) == ["MIG_TEST_DB_HOST"]
+
+    @pytest.mark.parametrize("entry", ["*", "MIG TEST", "MIG_*_HOST", "1ABC", "A-B"])
+    def test_an_entry_that_is_no_name_is_refused(self, workspace, entry):
+        root = _declares(workspace, "app_a", [entry])
+
+        with pytest.raises(click.ClickException, match="neither a variable"):
+            product_test.declared_test_env(root)
+
+    def test_env_must_be_a_list(self, workspace):
+        root = _product(
+            workspace, "app_a", extra='\n[tool.splent.test]\nenv = "MIG_*"\n'
+        )
+
+        with pytest.raises(click.ClickException, match="is a list"):
+            product_test.declared_test_env(root)
+
+
+def test_from_the_cli_the_declared_variables_reach_the_container(
+    runner, ws, monkeypatch
+):
+    _declares(ws, "app_a", ["MIG_TEST_*"])
+    monkeypatch.setenv("SPLENT_APP", "app_a")
+    monkeypatch.setenv("MIG_TEST_DB_HOST", "throwaway_db")
+    monkeypatch.setenv("MIG_TEST_DB_ROOT_PASSWORD", "s3cret")
+    seen = []
+    monkeypatch.setattr(
+        feature_test,
+        "run_tests_in_web_container",
+        lambda product, argv, env=(): seen.append((product, argv, list(env))) or 0,
+    )
+
+    result = runner.invoke(product_test.product_test, ["--own-tests"])
+
+    assert result.exit_code == 0, result.output
+    assert seen == [
+        (
+            "app_a",
+            ["product:test", "--own-tests"],
+            ["MIG_TEST_DB_HOST", "MIG_TEST_DB_ROOT_PASSWORD"],
+        )
+    ]
+    assert "MIG_TEST_DB_HOST, MIG_TEST_DB_ROOT_PASSWORD" in result.output
+    assert "s3cret" not in result.output
+
+
+def test_a_bad_declaration_stops_before_the_exec(runner, ws, monkeypatch):
+    _declares(ws, "app_a", ["MIG TEST"])
+    monkeypatch.setenv("SPLENT_APP", "app_a")
+    monkeypatch.setattr(
+        feature_test,
+        "run_tests_in_web_container",
+        lambda *a, **k: pytest.fail("ran the tests"),
+    )
+
+    result = runner.invoke(product_test.product_test, ["--own-tests"])
+
+    assert result.exit_code != 0
+    assert "neither a variable" in result.stderr
+
+
+def test_the_exec_names_them_and_leaves_the_values_to_docker(workspace, monkeypatch):
+    """docker exec -e NAME takes the value from the client's environment, so
+    the password is not an argument anyone on the machine can read."""
+    monkeypatch.setenv("MIG_TEST_DB_ROOT_PASSWORD", "s3cret")
+    monkeypatch.setattr(feature_test, "_container_running", lambda name: True)
+    monkeypatch.setattr(feature_test, "workspace_user", lambda name: [])
+    seen = []
+    monkeypatch.setattr(
+        feature_test,
+        "run",
+        lambda cmd, **k: seen.append(cmd) or SimpleNamespace(returncode=0),
+    )
+
+    rc = feature_test.run_tests_in_web_container(
+        "app_a",
+        ["product:test", "--own-tests"],
+        env=["MIG_TEST_DB_ROOT_PASSWORD", "MIG_TEST_UNSET"],
+    )
+
+    assert rc == 0
+    cmd = seen[0]
+    named = cmd.index("MIG_TEST_DB_ROOT_PASSWORD")
+    assert cmd[named - 1] == "-e"
+    assert not any("s3cret" in part for part in cmd)
+    assert "MIG_TEST_UNSET" not in cmd
+
+
+def test_in_the_container_the_tests_get_them(runner, in_the_container, monkeypatch):
+    monkeypatch.setenv("MIG_TEST_DB_HOST", "throwaway_db")
+    seen = []
+
+    with patch.object(
+        product_test,
+        "run",
+        side_effect=lambda cmd, **k: seen.append(k) or SimpleNamespace(returncode=0),
+    ):
+        result = runner.invoke(product_test.product_test, ["--own-tests"])
+
+    assert result.exit_code == 0, result.output
+    assert seen[0]["env"]["MIG_TEST_DB_HOST"] == "throwaway_db"
