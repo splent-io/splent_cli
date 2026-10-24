@@ -202,3 +202,43 @@ def test_snapshot_written_before_the_image_build(product_workspace, monkeypatch)
     result = CliRunner(mix_stderr=False).invoke(product_build, ["--skip-preflight"])
     assert result.exit_code == 0, result.output
     assert seen == {"exists": True}
+
+
+SCHEMA_BODY = """
+[tool.splent.config]
+MEDIA_MAX_UPLOAD_SIZE = "100M"
+MEDIA_STORAGE_KEY = ""
+
+[tool.splent.config_schema]
+MEDIA_MAX_UPLOAD_SIZE = { type = "size", bind = "deploy" }
+MEDIA_STORAGE_KEY = { type = "secret" }
+"""
+
+
+def test_the_schema_travels_without_any_secret(product_workspace):
+    """The image resolves the parameters from the snapshot, so the schema is
+    in it with each default filled in, except a secret's (P10)."""
+    ws = product_workspace
+    _cached_feature(ws, "splent_feature_media", "v0.11.0", SCHEMA_BODY)
+    _product(ws, ["splent-io/splent_feature_media@v0.11.0"])
+
+    snapshot = _build(ws)
+
+    assert snapshot["features"]["splent_feature_media"]["config_schema"] == {
+        "MEDIA_MAX_UPLOAD_SIZE": {
+            "type": "size",
+            "bind": "deploy",
+            "default": 100 * 1024 * 1024,
+        },
+        "MEDIA_STORAGE_KEY": {"type": "secret", "bind": "deploy"},
+    }
+
+
+def test_a_feature_without_a_schema_has_none_in_the_snapshot(product_workspace):
+    ws = product_workspace
+    _cached_feature(ws, "splent_feature_admin", "v2.0.0")
+    _product(ws, ["splent-io/splent_feature_admin@v2.0.0"])
+
+    snapshot = _build(ws)
+
+    assert "config_schema" not in snapshot["features"]["splent_feature_admin"]

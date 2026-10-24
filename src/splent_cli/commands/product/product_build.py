@@ -1132,7 +1132,15 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
     A feature that declares neither is still listed, so the framework knows
     it was looked at. One whose pyproject cannot be found is left out with a
     warning, and the framework then reports it as missing.
+
+    A feature's [tool.splent.config_schema] goes in too, as
+    ``config_schema``: the image resolves and checks its parameters from it.
+    Each default is filled in from [tool.splent.config], except a secret's,
+    which never goes to a file baked into the image. A schema that cannot be
+    used is left for the pre-flight to report; only its usable keys go in.
     """
+    from splent_framework.params.schema import read_pyproject
+
     features: dict[str, dict] = {}
     missing: list[str] = []
     for feat in declared_features:
@@ -1144,7 +1152,8 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
         if not os.path.isfile(pyproject):
             missing.append(name)
             continue
-        splent = load_toml(pyproject).get("tool", {}).get("splent", {})
+        data = load_toml(pyproject)
+        splent = data.get("tool", {}).get("splent", {})
         item: dict = {"entry": clean}
         if isinstance(splent, dict):
             if "refinement" in splent:
@@ -1152,6 +1161,11 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
             contract = splent.get("contract")
             if isinstance(contract, dict) and "extensible" in contract:
                 item["extensible"] = contract["extensible"]
+            declared = read_pyproject(name, data)
+            if declared.declared:
+                item["config_schema"] = {
+                    key: param.as_dict() for key, param in declared.params.items()
+                }
         features[name] = item
     if missing:
         click.secho(
@@ -1501,7 +1515,15 @@ def write_deploy_artifacts(
     # defaults and loses to the product's own env file, exactly as in
     # product:env --merge. The two paths have to agree: a deploy template
     # that disagreed with dev would only be found in production.
-    env_result = merge_env_dicts(feature_defaults, _declared_config(pyproject_path))
+    from splent_cli.utils.feature_params import product_params
+
+    env_result = merge_env_dicts(
+        feature_defaults,
+        _declared_config(
+            pyproject_path,
+            product_params(workspace, load_toml(pyproject_path), "prod"),
+        ),
+    )
     env_result = merge_env_dicts(env_result, product_env)
 
     # Resolve the product placeholders. A feature that talks to the product's

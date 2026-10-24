@@ -31,17 +31,35 @@ def _scalar(value) -> str | None:
     return None
 
 
-def _env_value(pyproject_path: str, key: str, value) -> str:
+def _env_value(pyproject_path: str, key: str, value, param=None) -> str:
     """One declared value as the string the environment will carry.
 
     Raises ClickException for what an environment variable cannot hold
     without losing it: a table, a list of tables or of lists, and a list
     item with a comma in it, which the reader would split in two.
+
+    A key some feature declares in [tool.splent.config_schema] (``param``)
+    is written the way the framework reads it back at boot: a list item
+    with a comma, or a map, as JSON (splent_framework.params.schema
+    .env_text). A value the schema refuses raises ClickException too, so
+    the environment never carries what the app would refuse to start with.
     """
+    where = f"{key} in [tool.splent.config] of {pyproject_path}"
+    if param is not None:
+        from splent_framework.params.schema import PLACEHOLDER, ParamError, env_text
+
+        if value == PLACEHOLDER:
+            return value
+        try:
+            return env_text(param, value)
+        except ParamError as e:
+            raise click.ClickException(
+                f"{where}: {e} ({param.short} declares it in "
+                "[tool.splent.config_schema])"
+            ) from None
     text = _scalar(value)
     if text is not None:
         return text
-    where = f"{key} in [tool.splent.config] of {pyproject_path}"
     if isinstance(value, list):
         items = [_scalar(item) for item in value]
         if any(item is None for item in items):
@@ -68,7 +86,7 @@ def _env_value(pyproject_path: str, key: str, value) -> str:
     )
 
 
-def _declared_config(pyproject_path: str) -> dict:
+def _declared_config(pyproject_path: str, params: dict | None = None) -> dict:
     """The ``[tool.splent.config]`` block of a pyproject, as strings.
 
     A feature declares the variables it reads and what they default to; a
@@ -83,6 +101,11 @@ def _declared_config(pyproject_path: str) -> dict:
     can carry (a table, a list of tables) raises ClickException naming the
     key and the file: it used to be dropped without a word, and the feature
     then ran on its default while the pyproject said otherwise.
+
+    ``params`` are the declared parameters the values are written for, by
+    key (feature_params.product_params for a product's pyproject). Left
+    out, they are the file's own [tool.splent.config_schema], which is the
+    case of a feature's pyproject. A list or a map is then carried, typed.
     """
     try:
         with open(pyproject_path, "rb") as handle:
@@ -94,8 +117,15 @@ def _declared_config(pyproject_path: str) -> dict:
     if not isinstance(declared, dict):
         return {}
 
+    if params is None:
+        from splent_framework.params.schema import read_pyproject
+
+        feature = os.path.basename(os.path.dirname(pyproject_path)).split("@")[0]
+        params = read_pyproject(feature, data).params
+
     return {
-        key: _env_value(pyproject_path, key, value) for key, value in declared.items()
+        key: _env_value(pyproject_path, key, value, params.get(key))
+        for key, value in declared.items()
     }
 
 
@@ -398,7 +428,11 @@ def product_env(generate, merge, env_name, process_all):
             k for k in defaults.declared if k not in stated_by_the_product
         ]
 
-        product_declared = _declared_config(py_path)
+        from splent_cli.utils.feature_params import product_params
+
+        product_declared = _declared_config(
+            py_path, product_params(workspace, data, env_name)
+        )
         for key, value in product_declared.items():
             # Beats the feature's default, which is the point of writing it
             # here, and loses to the product's own env file, which is the

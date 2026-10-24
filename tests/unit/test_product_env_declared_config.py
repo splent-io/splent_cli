@@ -314,3 +314,86 @@ class TestValuesAnEnvFileCannotHold:
 
         assert result.exit_code == 0
         assert read_env(product)["HUB_SINCE"] == "2026-10-23"
+
+
+class TestDeclaredParameters:
+    """A key a feature declares in [tool.splent.config_schema] reaches the
+    environment the way the framework reads it back at boot (01 §5.2 P5):
+    a list item with a comma, or a map, as JSON, which no environment
+    variable could carry before."""
+
+    SCHEMA = (
+        "[tool.splent.config]\n"
+        'HUB_TITLES = ["a, b", "c"]\n'
+        "HUB_LIMITS = { upload = 10, download = 20 }\n"
+        'HUB_FORMS = ["signup"]\n'
+        "\n[tool.splent.config_schema]\n"
+        'HUB_TITLES = { type = "list" }\n'
+        'HUB_LIMITS = { type = "map", items = "int" }\n'
+        'HUB_FORMS = { type = "list", choices = ["signup", "login"] }\n'
+    )
+
+    def test_a_list_and_a_map_reach_the_env_typed(self, runner, product):
+        from splent_framework.params.schema import parse_schema
+
+        install(product, "splent_feature_hub", self.SCHEMA)
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        env = read_env(product)
+        assert env["HUB_FORMS"] == "signup"
+        params = parse_schema(
+            "splent_feature_hub",
+            {
+                "HUB_TITLES": {"type": "list"},
+                "HUB_LIMITS": {"type": "map", "items": "int"},
+            },
+        ).params
+        assert params["HUB_TITLES"].convert(env["HUB_TITLES"]) == ["a, b", "c"]
+        assert params["HUB_LIMITS"].convert(env["HUB_LIMITS"]) == {
+            "upload": 10,
+            "download": 20,
+        }
+
+    def test_the_product_value_is_written_for_the_feature_schema(self, runner, product):
+        install(product, "splent_feature_hub", self.SCHEMA)
+        pyproject = product / "test_app" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text()
+            + "\n[tool.splent.config]\nHUB_LIMITS = { upload = 1 }\n"
+            + 'HUB_FORMS = ["signup", "login"]\n'
+        )
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        env = read_env(product)
+        assert env["HUB_LIMITS"] == '{"upload": 1}'
+        assert env["HUB_FORMS"] == "signup,login"
+
+    def test_a_value_the_schema_refuses_stops_the_merge(self, runner, product):
+        install(product, "splent_feature_hub", self.SCHEMA)
+        pyproject = product / "test_app" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text() + '\n[tool.splent.config]\nHUB_FORMS = ["sigup"]\n'
+        )
+        before = (product / "test_app" / "docker" / ".env").read_text()
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 1
+        out = result.output + result.stderr
+        assert "HUB_FORMS" in out
+        assert "got 'sigup'" in out
+        assert (product / "test_app" / "docker" / ".env").read_text() == before
+
+    def test_a_table_without_a_schema_still_stops_it(self, runner, product):
+        install(
+            product,
+            "splent_feature_hub",
+            "[tool.splent.config]\nHUB_LIMITS = { upload = 10 }\n",
+        )
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+        assert result.exit_code == 1
+        assert "is a table" in result.output + result.stderr
