@@ -1,7 +1,9 @@
+import os
+
 import click
 from flask import current_app
 
-from splent_cli.services import context
+from splent_cli.services import context, own_commands
 from splent_cli.utils.decorators import requires_app
 
 
@@ -25,46 +27,20 @@ def _format_flags(cmd) -> str:
     return ", ".join(parts)
 
 
-@requires_app
-@click.command(
-    "product:commands",
-    short_help="List all CLI commands contributed by features.",
-)
-@context.requires_product
-def product_commands():
-    """Show CLI commands registered by features in the active product."""
-    registry = current_app.extensions.get("splent_feature_commands", {})
-
-    if not registry:
-        click.echo()
-        click.secho("  No feature commands registered.", fg="yellow")
-        click.echo()
-        return
-
-    # Build rows: (feature, invocation, flags, description)
-    rows = []
-    for feature_short, commands in sorted(registry.items()):
-        for cmd in sorted(commands, key=lambda c: c.name):
-            desc = cmd.get_short_help_str() or "—"
-            invocation = f"feature:{feature_short} {cmd.name}"
-            flags = _format_flags(cmd)
-            rows.append((feature_short, invocation, flags, desc))
-
-    # Column widths based on visible text
-    col_feat = max(len(r[0]) for r in rows)
-    col_feat = max(col_feat, len("Feature"))
-    col_cmd = max(len(r[1]) for r in rows)
-    col_cmd = max(col_cmd, len("Command"))
-    col_flags = max(len(r[2]) for r in rows)
-    col_flags = max(col_flags, len("Flags"))
+def _table(title: str, owner: str, rows) -> None:
+    """Print ``rows`` of (owner, invocation, flags, description) under TITLE,
+    the owner named once per run of its rows."""
+    col_feat = max(max(len(r[0]) for r in rows), len(owner))
+    col_cmd = max(max(len(r[1]) for r in rows), len("Command"))
+    col_flags = max(max(len(r[2]) for r in rows), len("Flags"))
 
     click.echo()
-    click.secho("  Feature Commands", bold=True, fg="cyan")
+    click.secho(f"  {title}", bold=True, fg="cyan")
     click.echo()
 
     # Header
     click.echo(
-        f"  {'Feature':<{col_feat}}  {'Command':<{col_cmd}}  {'Flags':<{col_flags}}  Description"
+        f"  {owner:<{col_feat}}  {'Command':<{col_cmd}}  {'Flags':<{col_flags}}  Description"
     )
     click.echo(f"  {'-' * col_feat}  {'-' * col_cmd}  {'-' * col_flags}  {'-' * 30}")
 
@@ -85,8 +61,66 @@ def product_commands():
         )
         prev_feat = feat
 
-    click.echo()
-    click.secho(f"  {len(rows)} command(s) from {len(registry)} feature(s).", dim=True)
+
+def _own_commands():
+    """The product's own commands, against the CLI's built-in names."""
+    from splent_cli.cli import cli
+
+    return own_commands.collect(os.getenv("SPLENT_APP"), set(cli.commands))
+
+
+@requires_app
+@click.command(
+    "product:commands",
+    short_help="List the CLI commands of the product's features and its own.",
+)
+@context.requires_product
+def product_commands():
+    """Show the CLI commands the active product's features register, and the
+    product's own (product:<name>, from its commands module)."""
+    registry = current_app.extensions.get("splent_feature_commands", {})
+    own = _own_commands()
+    product = os.getenv("SPLENT_APP", "product")
+
+    if not registry and not own.commands and not own.shadowed and not own.error:
+        click.echo()
+        click.secho("  No feature or product commands registered.", fg="yellow")
+        click.echo()
+        return
+
+    # Build rows: (feature, invocation, flags, description)
+    rows = []
+    for feature_short, commands in sorted(registry.items()):
+        for cmd in sorted(commands, key=lambda c: c.name):
+            desc = cmd.get_short_help_str() or "—"
+            invocation = f"feature:{feature_short} {cmd.name}"
+            rows.append((feature_short, invocation, _format_flags(cmd), desc))
+    if rows:
+        _table("Feature Commands", "Feature", rows)
+        click.echo()
+        click.secho(
+            f"  {len(rows)} command(s) from {len(registry)} feature(s).", dim=True
+        )
+
+    own_rows = [
+        (product, name, _format_flags(cmd), cmd.get_short_help_str() or "—")
+        for name, cmd in sorted(own.commands.items())
+    ]
+    if own_rows:
+        _table("Product Commands", "Product", own_rows)
+        click.echo()
+        click.secho(f"  {len(own_rows)} command(s) of {product}'s own.", dim=True)
+    for name in own.shadowed:
+        click.secho(
+            f"  ⚠ {product} has a command {name}, which is the CLI's own and "
+            "wins: rename it to reach it.",
+            fg="yellow",
+        )
+    if own.error:
+        click.secho(
+            f"  ⚠ {product}'s own commands are not available: {own.error}",
+            fg="yellow",
+        )
     click.echo()
 
 

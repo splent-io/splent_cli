@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 
@@ -20,6 +21,27 @@ def _missing_module(exc: BaseException) -> str | None:
     return None
 
 
+@contextlib.contextmanager
+def _quiet_unless(debug: bool):
+    """The framework's logging muted while the app is built for discovery.
+
+    Discovery runs before every command, including the ones a product that
+    is not built yet (selected, not configured or derived) runs while
+    getting there. Building its app then fails, and the framework logged
+    that failure with a full traceback on every single command, although
+    nothing was wrong. The failure is expected there and handled, so the
+    framework's logging is muted for the attempt.
+    """
+    if debug:
+        yield
+        return
+    logging.disable(logging.CRITICAL)
+    try:
+        yield
+    finally:
+        logging.disable(logging.NOTSET)
+
+
 class SPLENTCLI(click.Group):
     """
     Main SPLENT CLI class.
@@ -27,6 +49,7 @@ class SPLENTCLI(click.Group):
     - Automatically injects the Flask app context for commands marked with `requires_app = True`.
     - Checks DB connectivity for commands marked with `requires_db = True`.
     - Discovers CLI commands contributed by features via ``app.extensions["splent_feature_commands"]``.
+    - Discovers the product's own commands, ``product:<name>`` (services/own_commands.py).
     - Displays commands grouped by category for a cleaner, more readable help output.
     """
 
@@ -49,43 +72,64 @@ class SPLENTCLI(click.Group):
             return self._feature_cmds_cache
 
         self._feature_cmds_cache: dict[str, click.BaseCommand] = {}
-        # Discovery runs before every command, including the ones a product
-        # that is not built yet (selected, not configured or derived) runs
-        # while getting there. Building its app then fails, and the framework
-        # logged that failure with a full traceback on every single command,
-        # although nothing was wrong. The failure is expected here and
-        # handled below, so the framework's logging is muted for the attempt.
         debug = bool(os.getenv("SPLENT_DEBUG"))
-        if not debug:
-            logging.disable(logging.CRITICAL)
         try:
-            from splent_cli.utils.dynamic_imports import get_app
+            with _quiet_unless(debug):
+                from splent_cli.utils.dynamic_imports import get_app
 
-            app = get_app()
-            with app.app_context():
-                registry = app.extensions.get("splent_feature_commands", {})
-                for feature_short, commands in registry.items():
-                    cmd_names = ", ".join(c.name for c in commands if c.name)
-                    group = click.Group(
-                        name=f"feature:{feature_short}",
-                        help=f"Commands contributed by splent_feature_{feature_short}.",
-                        short_help=f"Subcommands: {cmd_names}"
-                        if cmd_names
-                        else f"Commands from splent_feature_{feature_short}.",
-                    )
-                    group.requires_app = True  # type: ignore[attr-defined]
-                    for cmd in commands:
-                        group.add_command(cmd)
-                    self._feature_cmds_cache[group.name] = group
+                app = get_app()
+                with app.app_context():
+                    registry = app.extensions.get("splent_feature_commands", {})
+                    for feature_short, commands in registry.items():
+                        cmd_names = ", ".join(c.name for c in commands if c.name)
+                        group = click.Group(
+                            name=f"feature:{feature_short}",
+                            help=f"Commands contributed by splent_feature_{feature_short}.",
+                            short_help=f"Subcommands: {cmd_names}"
+                            if cmd_names
+                            else f"Commands from splent_feature_{feature_short}.",
+                        )
+                        group.requires_app = True  # type: ignore[attr-defined]
+                        for cmd in commands:
+                            group.add_command(cmd)
+                        self._feature_cmds_cache[group.name] = group
         except Exception as e:
             if debug:
                 click.secho(
                     f"  ⚠ Feature commands not loaded: {e}", fg="yellow", err=True
                 )
-        finally:
-            if not debug:
-                logging.disable(logging.NOTSET)
         return self._feature_cmds_cache
+
+    def load_own_commands(self):
+        """The product's own commands, ``product:<name>``, as an
+        :class:`~splent_cli.services.own_commands.OwnCommands`.
+
+        Found like a feature's: once the product's app is built, which
+        fails quietly here for a product that cannot be built yet. The
+        CLI's own product:* commands win over a product's.
+        """
+        if hasattr(self, "_own_cmds_cache"):
+            return self._own_cmds_cache
+
+        from splent_cli.services import own_commands
+
+        self._own_cmds_cache = own_commands.NONE
+        debug = bool(os.getenv("SPLENT_DEBUG"))
+        try:
+            with _quiet_unless(debug):
+                from splent_cli.utils.dynamic_imports import get_app
+
+                app = get_app()
+                with app.app_context():
+                    self._own_cmds_cache = own_commands.collect(
+                        os.getenv("SPLENT_APP"), set(self.commands)
+                    )
+        except Exception as e:
+            if debug:
+                click.secho(
+                    f"  ⚠ Product commands not loaded: {e}", fg="yellow", err=True
+                )
+        return self._own_cmds_cache
 
     def get_command(self, ctx, cmd_name):
         # "feature:<short>" belongs to the feature called <short> whenever the
@@ -100,13 +144,19 @@ class SPLENTCLI(click.Group):
         feat_cmds = self._load_feature_commands()
         if cmd_name in feat_cmds:
             return feat_cmds[cmd_name]
-        return super().get_command(ctx, cmd_name)
+        command = super().get_command(ctx, cmd_name)
+        # "product:<name>" is the product's only where the CLI has no
+        # command of that name, so asking for a built-in never imports it.
+        if command is None and cmd_name and cmd_name.startswith("product:"):
+            command = self.load_own_commands().commands.get(cmd_name)
+        return command
 
     def list_commands(self, ctx):
         builtin = super().list_commands(ctx)
         feat = sorted(self._load_feature_commands().keys())
+        own = sorted(self.load_own_commands().commands)
         # A name a feature claimed is listed once, as the feature's.
-        return [name for name in builtin if name not in feat] + feat
+        return [name for name in builtin if name not in feat] + feat + own
 
     # ── App context injection ─────────────────────────────────────
 
@@ -132,9 +182,14 @@ class SPLENTCLI(click.Group):
         cmd_name = ctx.protected_args[0] if ctx.protected_args else None
         command = self.get_command(ctx, cmd_name)
 
-        # A feature's own commands are only found by building the app, so
-        # here they may be missing although the product has them.
-        if command is None and cmd_name and cmd_name.startswith("feature:"):
+        # A feature's commands, and the product's own, are only found by
+        # building the app, so here they may be missing although the
+        # product has them.
+        if (
+            command is None
+            and cmd_name
+            and cmd_name.startswith(("feature:", "product:"))
+        ):
             self._delegate_to_the_product(ctx)
 
         if command and getattr(command, "requires_app", False):
@@ -169,6 +224,7 @@ class SPLENTCLI(click.Group):
         """Group SPLENT commands by category in the CLI help output."""
         all_cmds = self.list_commands(ctx)
         feat_cmds = self._load_feature_commands()
+        own_cmds = self.load_own_commands().commands
         groups = {
             "🌿 Feature Management": [
                 cmd
@@ -176,7 +232,9 @@ class SPLENTCLI(click.Group):
                 if cmd.startswith("feature:") and cmd not in feat_cmds
             ],
             "🏗️ Product Management": [
-                cmd for cmd in all_cmds if cmd.startswith("product:")
+                cmd
+                for cmd in all_cmds
+                if cmd.startswith("product:") and cmd not in own_cmds
             ],
             "🧬 SPL & Variability": [
                 cmd for cmd in all_cmds if cmd.startswith(("spl:", "uvl:"))
@@ -207,6 +265,7 @@ class SPLENTCLI(click.Group):
                 if cmd in ("lint", "coverage", "selenium", "locust", "locust:stop")
             ],
             "🔌 Feature Commands": [cmd for cmd in all_cmds if cmd in feat_cmds],
+            "🔌 Product Commands": [cmd for cmd in all_cmds if cmd in own_cmds],
         }
         total = 0
         for title, cmds in groups.items():
