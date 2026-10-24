@@ -58,9 +58,22 @@ def _get_filesystem_head(mdir: str) -> str | None:
     "db:status",
     short_help="Show migration status for all features.",
 )
+@click.option(
+    "--check",
+    is_flag=True,
+    help="Exit 1 when a feature's schema is not at the head of its migrations "
+    "(pending, not applied, or applied from scripts that are gone).",
+)
 @context.requires_product
-def db_status():
-    """Show migration status: DB revision vs filesystem head for each feature."""
+def db_status(check):
+    """Show migration status: DB revision vs filesystem head for each feature.
+
+    \b
+    --check is for a start that must not serve on a schema older than its
+    code: the product's entrypoint runs it with SPLENT_MIGRATE_ON_START=check,
+    when a deploy agent migrates in a step of its own. An orphan (a feature
+    no longer declared) does not count.
+    """
     app = current_app
 
     click.echo(click.style("\n📊 Migration Status\n", fg="cyan", bold=True))
@@ -151,7 +164,7 @@ def db_status():
     if issues:
         click.secho(
             f"  {issues} feature(s) out of sync. Run 'splent db:upgrade' to apply pending migrations.",
-            fg="yellow",
+            fg="red" if check else "yellow",
         )
         click.echo()
     if orphans:
@@ -164,6 +177,8 @@ def db_status():
             fg="red",
         )
         click.echo()
+    if check and issues:
+        raise SystemExit(1)
 
 
 cli_command = db_status

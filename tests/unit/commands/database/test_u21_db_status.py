@@ -91,7 +91,7 @@ def test_filesystem_head_without_versions_is_none(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _invoke(tmp_path, monkeypatch, *, rows, dirs, declared, dirs_error=None):
+def _invoke(tmp_path, monkeypatch, *, rows, dirs, declared, dirs_error=None, args=()):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     monkeypatch.setenv("SPLENT_APP", "test_app")
     monkeypatch.delenv("SPLENT_ENV", raising=False)
@@ -108,7 +108,7 @@ def _invoke(tmp_path, monkeypatch, *, rows, dirs, declared, dirs_error=None):
     else:
         mm.get_all_feature_migration_dirs.return_value = dirs
     with patch(f"{MOD}.current_app", MagicMock()), patch(f"{MOD}.MigrationManager", mm):
-        return CliRunner(mix_stderr=False).invoke(db_status, [])
+        return CliRunner(mix_stderr=False).invoke(db_status, list(args))
 
 
 def _line(output, feat):
@@ -183,6 +183,40 @@ def test_all_synced_prints_no_counts(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert "out of sync" not in result.output
     assert "orphan" not in result.output
+
+
+class TestCheck:
+    """--check stops a start whose schema is behind its code (PL-7)."""
+
+    def test_a_feature_out_of_sync_exits_1(self, tmp_path, monkeypatch):
+        rows, dirs, declared = _six_states(tmp_path)
+        result = _invoke(
+            tmp_path,
+            monkeypatch,
+            rows=rows,
+            dirs=dirs,
+            declared=declared,
+            args=["--check"],
+        )
+        assert result.exit_code == 1
+        assert "3 feature(s) out of sync" in result.output
+
+    def test_at_head_with_an_orphan_exits_0(self, tmp_path, monkeypatch):
+        result = _invoke(
+            tmp_path,
+            monkeypatch,
+            rows=[("splent_feature_synced", "s1"), ("splent_feature_gone", "g1")],
+            dirs={"splent_feature_synced": _chain(tmp_path, "synced", ["s1"])},
+            declared=["splent-io/splent_feature_synced"],
+            args=["--check"],
+        )
+        assert result.exit_code == 0, result.output
+        assert "orphan" in result.output
+
+    def test_without_it_out_of_sync_still_exits_0(self, tmp_path, monkeypatch):
+        rows, dirs, declared = _six_states(tmp_path)
+        result = _invoke(tmp_path, monkeypatch, rows=rows, dirs=dirs, declared=declared)
+        assert result.exit_code == 0
 
 
 def test_db_revision_on_either_of_two_heads_is_synced(tmp_path, monkeypatch):

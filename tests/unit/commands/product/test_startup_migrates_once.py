@@ -5,6 +5,10 @@ db:upgrade, so every start built the app and migrated twice, and 03 counted
 the tables outside any lock to decide whether to seed. Production is never
 seeded. Run here for real against a stub splent that logs what it is asked,
 and a stub python3 that says whether that CLI has the lock.
+
+A deploy agent that migrates in a step of its own (autodeploy's one-off
+container) needs the web container's start to leave the schema alone, or
+to refuse to serve on one that is behind: SPLENT_MIGRATE_ON_START.
 """
 
 import os
@@ -26,13 +30,18 @@ echo "$*" >> "$SPLENT_LOG"
 if [ "$1" = "db:upgrade" ] && [ "$2" = "--fresh-marker" ] && [ -n "$EMPTY_DB" ]; then
     : > "$3"
 fi
+if [ "$1" = "db:status" ] && [ -n "$SCHEMA_BEHIND" ]; then
+    exit 1
+fi
 exit 0
 """
 
-# 03 asks python3 whether the installed CLI has splent_cli.utils.migration_lock.
+# 03 asks python3 whether the installed CLI has splent_cli.utils.migration_lock,
+# and, to check the schema, whether its db:status has --check.
 STUB_PYTHON = """#!/bin/bash
 case "$*" in
     *migration_lock*) [ -z "$OLD_CLI" ] ;;
+    *db_status*) [ -z "$OLD_CLI" ] ;;
     *) exit 2 ;;
 esac
 """
@@ -71,7 +80,17 @@ def start(tmp_path):
     marker = tmp_path / "splent_fresh_db"
     log = tmp_path / "splent.log"
 
-    def run(*, empty_db, seed, stale_marker=False, splent_env="dev", old_cli=False):
+    def run(
+        *,
+        empty_db,
+        seed,
+        stale_marker=False,
+        splent_env="dev",
+        old_cli=False,
+        migrate=None,
+        schema_behind=False,
+        refused=False,
+    ):
         if stale_marker:
             marker.write_text("")
         env = {
@@ -81,17 +100,28 @@ def start(tmp_path):
             "RUN_DB_SEED": "true" if seed else "false",
             "SPLENT_ENV": splent_env,
         }
+        env.pop("SPLENT_MIGRATE_ON_START", None)
         if empty_db:
             env["EMPTY_DB"] = "1"
         if old_cli:
             env["OLD_CLI"] = "1"
+        if migrate is not None:
+            env["SPLENT_MIGRATE_ON_START"] = migrate
+        if schema_behind:
+            env["SCHEMA_BEHIND"] = "1"
         for name in (
             "product_03_initialize_migrations.sh.j2",
             "product_04_handle_migrations.sh.j2",
         ):
             script = tmp_path / name.removesuffix(".j2")
             script.write_text(_render(name, marker))
-            subprocess.run(["bash", str(script)], env=env, check=True)
+            # The entrypoint stops at the first script that fails.
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True)
+            if done.returncode:
+                assert refused, done.stdout.decode() + done.stderr.decode()
+                break
+        else:
+            assert not refused, "the start went on"
         lines = log.read_text().splitlines() if log.exists() else []
         log.unlink(missing_ok=True)
         return lines, marker
@@ -161,3 +191,56 @@ def test_the_scripts_ask_for_no_second_upgrade():
     script = (TEMPLATES / "product_04_handle_migrations.sh.j2").read_text()
     code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
     assert not any("db:upgrade" in line for line in code)
+
+
+class TestADeployAgentMigrates:
+    """SPLENT_MIGRATE_ON_START (PL-7): the agent ran db:upgrade before it
+    started the container, so the start migrates nothing."""
+
+    @pytest.mark.parametrize("migrate", ["upgrade", "", "true"])
+    def test_upgrade_is_the_default(self, start, migrate):
+        commands, marker = start(empty_db=False, seed=False, migrate=migrate)
+
+        assert commands == [f"db:upgrade --fresh-marker {marker}"]
+
+    def test_check_migrates_nothing_and_starts_at_head(self, start):
+        commands, _ = start(empty_db=True, seed=True, migrate="check")
+
+        assert commands == ["db:status --check"]
+
+    def test_check_refuses_a_schema_behind_its_code(self, start):
+        commands, _ = start(
+            empty_db=False,
+            seed=False,
+            migrate=" Check ",
+            schema_behind=True,
+            refused=True,
+        )
+
+        assert commands == ["db:status --check"]
+
+    def test_check_with_a_cli_that_cannot_tell_refuses(self, start):
+        commands, _ = start(
+            empty_db=False, seed=False, migrate="check", old_cli=True, refused=True
+        )
+
+        assert commands == []
+
+    def test_off_migrates_and_checks_nothing(self, start):
+        commands, _ = start(empty_db=True, seed=True, migrate="off")
+
+        assert commands == []
+
+    def test_a_word_it_does_not_know_refuses(self, start):
+        commands, _ = start(
+            empty_db=False, seed=False, migrate="sometimes", refused=True
+        )
+
+        assert commands == []
+
+    def test_the_cli_it_asks_has_db_status_check(self):
+        from splent_cli.commands.database.db_status import db_status
+
+        script = (TEMPLATES / "product_03_initialize_migrations.sh.j2").read_text()
+        assert "db_status.params" in script
+        assert any(p.name == "check" for p in db_status.params)
