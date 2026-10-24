@@ -14,9 +14,25 @@ we point it at a minimal workspace built under tmp_path.
 import json
 
 import click
+import pytest
 
 from splent_cli.cli import cli, SPLENTCLI
 from splent_cli.utils.command_loader import load_commands
+
+
+@pytest.fixture(autouse=True)
+def _no_real_product(tmp_path, monkeypatch):
+    """No product is active unless a test selects one.
+
+    ``splent --help`` builds the active product's app to list its feature and
+    product commands. Run where SPLENT_APP names a real product (the release
+    gate sources the workspace .env), that build imports the product's models
+    into SQLAlchemy's shared registry, half done when the CLI container lacks
+    a feature's dependencies, and a later test that configures the mappers
+    fails on them.
+    """
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.delenv("SPLENT_APP", raising=False)
 
 
 # ---------------------------------------------------------------------------
