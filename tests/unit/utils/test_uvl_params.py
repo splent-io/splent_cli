@@ -7,15 +7,20 @@ no solver; test_product_validate_uvl_params runs the same rule through
 product:validate.
 """
 
+from types import SimpleNamespace
+
+import pytest
 from splent_framework.params.schema import parse_schema
 
 from splent_cli.commands.uvl.uvl_utils import ModelTree
 from splent_cli.utils.feature_params import INFO, WARNING, FeatureDeclaration
 from splent_cli.utils.uvl_params import (
+    ParamNode,
     check_model,
     parameter_nodes,
     product_value,
     selection,
+    wanted,
 )
 
 
@@ -245,3 +250,30 @@ def test_a_feature_without_a_schema_is_not_held_to_one():
     found = warnings(model(), [feature("hub", HUB), feature("captcha", None)])
 
     assert not any("captcha" in m for m in found)
+
+
+# -- what a product sets to select a node -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "node, kind, said",
+    [
+        (
+            ParamNode("on_signup", "FORMS", "signup", "captcha", ""),
+            "list",
+            "FORMS includes signup",
+        ),
+        (ParamNode("rated", "ORDER", "rated", "hub", ""), "enum", "ORDER = rated"),
+        (ParamNode("api", "API", None, "hub", ""), "bool", "API = true"),
+        (ParamNode("api", "API", None, "hub", ""), None, "API = true"),
+        (
+            ParamNode("order", "ORDER", None, "hub", ""),
+            "enum",
+            "ORDER, one of its choices",
+        ),
+    ],
+)
+def test_what_a_node_asks_of_the_product(node, kind, said):
+    param = SimpleNamespace(type=kind) if kind else None
+
+    assert wanted(node, param) == said

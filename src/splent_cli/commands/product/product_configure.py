@@ -26,9 +26,11 @@ from dataclasses import dataclass, field
 
 import click
 
+from splent_cli.commands.uvl.uvl_utils import ModelTree
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.uvl_params import PARAM, VALUE
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -47,10 +49,18 @@ class SPLFeature:
     groups: list[SPLGroup] = field(default_factory=list)
     card_min: int = 1  # feature cardinality lower bound
     card_max: int = 1  # feature cardinality upper bound
+    attributes: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_abstract(self) -> bool:
         return not self.package
+
+    @property
+    def is_parameter(self) -> bool:
+        """Whether the node stands for a parameter or one of its values (P7,
+        splent_cli.utils.uvl_params): the product's [tool.splent.config]
+        selects it, and it is never offered as a feature."""
+        return bool({PARAM, VALUE} & set(self.attributes))
 
 
 @dataclass
@@ -156,6 +166,18 @@ class SPLModel:
                             result.add(ch)
                             stack.append(ch)
         return result
+
+    def is_parameter(self, name: str) -> bool:
+        f = self.features.get(name)
+        return bool(f and f.is_parameter)
+
+    def tree(self) -> ModelTree:
+        """The model as uvl_params reads it: parents and attributes."""
+        return ModelTree(
+            root=self.root_name,
+            parents={n: f.parent for n, f in self.features.items() if f.parent},
+            attributes={n: dict(f.attributes) for n, f in self.features.items()},
+        )
 
     def groups_needing_selection(self) -> list[tuple[str, SPLGroup]]:
         """Return (parent_name, group) pairs that require interactive selection.
@@ -305,6 +327,7 @@ def _load_spl_model(uvl_path: str, spl_name: str) -> SPLModel:
             org=attrs.get("org", "splent-io"),
             package=attrs.get("package", ""),
             parent=parent_name,
+            attributes=attrs,
         )
         model.features[node.name] = feat
 
@@ -376,6 +399,10 @@ def propagate(
     Backward:
       4. A selected ∧ (A excludes B) → B excluded
       5. B excluded ∧ (A ⇒ B) → A excluded  (contrapositive)
+
+    A parameter node B is never selected by rule 1: only a value of the
+    parameter selects it (:func:`_parameter_selection`), and the solver
+    says when the values do not.
     """
     result = set(selected) | mandatory
     excl = set(excluded) if excluded else set()
@@ -386,8 +413,8 @@ def propagate(
         # Forward implication
         for c in model.constraints:
             if c.kind == "implies" and c.source in result and c.target not in result:
-                if c.target in excl:
-                    continue  # conflict — SAT validation will catch
+                if c.target in excl or model.is_parameter(c.target):
+                    continue  # conflict, or a value to set — SAT validation will catch
                 result.add(c.target)
                 changed = True
 
@@ -649,7 +676,9 @@ def _propagate_and_report(
     """Run propagation, update sets in-place, and report changes."""
     new_sel, new_excl = propagate(selected, model, mandatory, excluded)
 
-    auto = new_sel - selected - mandatory
+    # A parameter's node (one that holds its choices, as a mandatory child)
+    # is not news: its value is the product's to set.
+    auto = {n for n in new_sel - selected - mandatory if not model.is_parameter(n)}
     for name in sorted(auto):
         click.echo(
             f"{prefix}\u21b3 {name}" + click.style("  (auto-selected)", fg="cyan")
@@ -708,6 +737,9 @@ def _configure_subtree(
         # Only prompt if this feature is active
         if name not in selected and name not in mandatory:
             continue
+        # The values of a parameter: [tool.splent.config] picks them.
+        if all(model.is_parameter(ch) for ch in group.children):
+            continue
 
         label_map = {
             "alternative": "pick exactly one",
@@ -761,7 +793,10 @@ def _configure_subtree(
     has_optionals = any(
         g.group_type == "optional"
         for g in feat.groups
-        if any(ch not in mandatory and ch not in selected for ch in g.children)
+        if any(
+            ch not in mandatory and ch not in selected and not model.is_parameter(ch)
+            for ch in g.children
+        )
     )
     showed_header = False
 
@@ -769,6 +804,10 @@ def _configure_subtree(
         if group.group_type != "optional":
             continue
         for ch in group.children:
+            # A parameter, which [tool.splent.config] sets, not a feature.
+            if model.is_parameter(ch):
+                continue
+
             # Already handled by mandatory set
             if ch in mandatory:
                 _configure_subtree(ch, selected, excluded, model, mandatory, indent)
@@ -830,6 +869,55 @@ def _configure_subtree(
 # ═══════════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════════
+
+
+def _feature_root(workspace: str, org: str, package: str) -> str | None:
+    """The copy of a feature this workspace has: its working copy at the
+    root, else its newest release in the cache, else None."""
+    from splent_cli.services.neutral_app import cache_dir, cached_versions
+
+    root = os.path.join(workspace, package)
+    if os.path.isfile(os.path.join(root, "pyproject.toml")):
+        return root
+    namespace = normalize_namespace(org)
+    for version in cached_versions(workspace, namespace, package):
+        return str(cache_dir(workspace, namespace, package, version))
+    return None
+
+
+def _parameter_selection(
+    workspace: str, data: dict, model: SPLModel, selected: set[str]
+) -> dict[str, str]:
+    """The parameter nodes the product's values select (P7), each with what
+    selected it, for the features in ``selected``.
+
+    The values are the product's [tool.splent.config], else each feature's
+    default, read from the copy of the feature this workspace has. The
+    configurator asks for none of them: [tool.splent.config] is where they
+    change, and product:params shows them.
+    """
+    from splent_framework.params.schema import read_pyproject
+
+    from splent_cli.utils.uvl_params import selection
+
+    params: dict = {}
+    for name in sorted(selected):
+        feat = model.features.get(name)
+        if not feat or feat.is_abstract:
+            continue
+        root = _feature_root(workspace, feat.org, feat.package)
+        if root is None:
+            continue
+        try:
+            with open(os.path.join(root, "pyproject.toml"), "rb") as f:
+                declared = read_pyproject(feat.package, tomllib.load(f))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        for key, param in declared.params.items():
+            params.setdefault(key, param)
+    splent = data.get("tool", {}).get("splent", {})
+    config = splent.get("config", {}) if isinstance(splent, dict) else {}
+    return selection(model.tree(), params, config if isinstance(config, dict) else {})
 
 
 def _read_contract_env(
@@ -939,7 +1027,7 @@ def product_configure():
     # ── Show mandatory leaf features ───────────────────────
     click.secho("  Mandatory (auto-selected):", fg="green")
     for name in sorted(mandatory):
-        if name == model.root_name:
+        if name == model.root_name or model.is_parameter(name):
             continue
         feat = model.features[name]
         has_selection_group = any(
@@ -955,6 +1043,15 @@ def product_configure():
     # ── Build final selection ──────────────────────────────
     all_selected, _ = propagate(selected, model, mandatory, excluded)
 
+    # ── The parameter nodes the product's values select ────
+    # They count as selected, as product:validate counts them, and what
+    # they imply comes with them (a home ordered by rating needs rating).
+    chosen = _parameter_selection(workspace, data, model, all_selected)
+    if chosen:
+        all_selected, _ = propagate(
+            all_selected | set(chosen), model, mandatory, excluded
+        )
+
     # ── Summary ────────────────────────────────────────────
     click.echo()
     click.secho("  \u2500\u2500\u2500 Configuration \u2500\u2500\u2500", bold=True)
@@ -968,7 +1065,9 @@ def product_configure():
             pass  # skip root display
         elif name in all_selected:
             tag = ""
-            if name in mandatory:
+            if name in chosen:
+                tag = click.style(f"  ({chosen[name]})", fg="cyan")
+            elif name in mandatory:
                 tag = click.style("  (mandatory)", fg="bright_black")
             click.echo(f"{pfx}\u2713 {name}{tag}")
         else:
@@ -980,6 +1079,13 @@ def product_configure():
 
     render_tree(model.root_name)
     click.echo()
+    if any(f.is_parameter for f in model.features.values()):
+        click.secho(
+            "  The nodes of parameters follow the product's [tool.splent.config], "
+            "or each feature's\n  default. splent product:params shows the values.",
+            fg="bright_black",
+        )
+        click.echo()
 
     # ── Check excludes ─────────────────────────────────────
     violations = check_excludes(all_selected, model)
@@ -1013,6 +1119,12 @@ def product_configure():
     if not ok:
         click.secho("UNSATISFIABLE", fg="red", bold=True)
         click.echo("  The selected configuration violates UVL constraints.")
+        if any(f.is_parameter for f in model.features.values()):
+            click.echo(
+                "  A value of a parameter may need a feature left out, or a feature "
+                "a value\n  [tool.splent.config] does not set: splent product:params "
+                "shows the values."
+            )
         raise SystemExit(1)
 
     click.secho("satisfiable", fg="green", bold=True)

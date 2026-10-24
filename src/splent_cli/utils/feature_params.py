@@ -37,6 +37,7 @@ import tomllib
 from dataclasses import dataclass, field
 
 from splent_framework.params.schema import (
+    MISSING,
     PLACEHOLDER,
     FeatureParams,
     Param,
@@ -549,3 +550,91 @@ def release_compatibility(feature_path: str, feature_name: str) -> ReleaseCompat
     except (OSError, tomllib.TOMLDecodeError):
         return ReleaseCompatibility(previous)
     return ReleaseCompatibility(previous, breaking_changes(old.params, new.params))
+
+
+# -- the values, resolved ----------------------------------------------------
+
+#: The layers product:params names, weakest first.
+DEFAULT = "default"
+PRODUCT = "product"
+ENVIRONMENT = "environment"
+
+
+@dataclass
+class Resolved:
+    """A declared parameter, the value it resolves to and the layer that
+    decides it."""
+
+    param: Param
+    value: object  # as that layer writes it: TOML, or an environment string
+    layer: str
+    drift: bool = False  # the environment overrides a derivation value
+    problem: str = ""  # what the boot says of it, when it says anything
+
+
+def _layer_value(param: Param, raw):
+    """``raw`` typed, or MISSING when the layer holds nothing, and what is
+    wrong with it."""
+    if raw is MISSING or raw == PLACEHOLDER:
+        return MISSING, ""
+    try:
+        return param.convert(raw), ""
+    except ParamError as e:
+        return MISSING, str(e)
+
+
+def resolve_values(features, product_config: dict, environment: dict) -> list:
+    """Each parameter ``features`` declare, resolved as the framework
+    resolves it at boot (splent_framework.params.runtime): default <
+    product ([tool.splent.config]) < environment. The first feature that
+    declares a key owns it.
+
+    The environment of a development product carries every default and
+    every value the product decides, because product:env --merge writes
+    them there, so a value equal to the product's, or to the default when
+    the product decides nothing, is not the environment's decision. The
+    settings panel, a runtime parameter's last layer, is in the database,
+    and the product's config.py runs only in the app: neither is read here.
+    """
+    owned = params_by_key(features)
+    resolved = []
+    for feature in features:
+        for key, param in feature.declared.params.items():
+            if owned[key] is not param:
+                continue
+            default = None if param.default is MISSING else param.default
+            shown_default = feature.config.get(key, default)
+            if shown_default == PLACEHOLDER:
+                shown_default = default
+            raw_product = product_config.get(key, MISSING)
+            product, product_problem = _layer_value(param, raw_product)
+            raw_env = environment.get(key)
+            if raw_env is None or not str(raw_env).strip():
+                raw_env = MISSING
+            env, env_problem = _layer_value(param, raw_env)
+
+            # What product:env merged there is not the environment's.
+            if product is not MISSING:
+                carried = env == product or env == default
+            else:
+                carried = env == default
+            if env is not MISSING and not carried:
+                entry = Resolved(param, raw_env, ENVIRONMENT)
+                entry.drift = param.bind == "derivation"
+            elif product is not MISSING:
+                entry = Resolved(param, raw_product, PRODUCT)
+            else:
+                entry = Resolved(param, shown_default, DEFAULT)
+
+            if product_problem:
+                entry.problem = f"the product's value stops the boot: {product_problem}"
+            elif env_problem and param.bind == "runtime":
+                entry.problem = f"the environment's value is ignored: {env_problem}"
+            elif env_problem:
+                entry.problem = f"the environment's value stops the boot: {env_problem}"
+            elif param.required and entry.value in (None, ""):
+                entry.problem = (
+                    "required, and neither the product nor the environment sets it"
+                )
+            resolved.append(entry)
+    return resolved

@@ -63,17 +63,9 @@ def _infer_parents(uvl_path: str, selected: set[str], tree=None) -> set[str]:
 def _parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
     """The nodes the product's parameters select in the model (P7), each
     with what selected it. Only the parameters of the selected features."""
-    from splent_cli.utils.feature_params import product_params
-    from splent_cli.utils.uvl_params import selection
+    from splent_cli.utils.uvl_params import parameter_selection
 
-    params = {
-        key: param
-        for key, param in product_params(workspace, data, env).items()
-        if param.short in selected
-    }
-    splent = data.get("tool", {}).get("splent", {})
-    config = splent.get("config", {}) if isinstance(splent, dict) else {}
-    return selection(tree, params, config if isinstance(config, dict) else {})
+    return parameter_selection(workspace, data, tree, selected, env)
 
 
 def _run_sat_check(workspace, app_name, data, feature_list, print_config):

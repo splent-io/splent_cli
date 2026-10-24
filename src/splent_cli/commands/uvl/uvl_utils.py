@@ -218,6 +218,33 @@ def read_model_tree(uvl_path: str) -> ModelTree:
     return tree
 
 
+def parameter_nodes_of(workspace, data, local_uvl, selected, env):
+    """The model's parameter nodes (P7), by name, and the ones the product's
+    values select, each with what selected it.
+
+    A parameter node has no package: it stands for a value of a parameter
+    of a feature, set in [tool.splent.config], and is never a feature to
+    declare. ``selected`` are the short names of the product's features.
+    """
+    from splent_cli.utils.uvl_params import parameter_nodes, parameter_selection
+
+    tree = read_model_tree(local_uvl)
+    nodes = {node.name: node for node in parameter_nodes(tree)}
+    if not nodes:
+        return {}, {}
+    return nodes, parameter_selection(workspace, data, tree, selected, env)
+
+
+def parameters_to_set(names, nodes, workspace, data, env) -> list[str]:
+    """What the product sets for each parameter node in ``names``, as
+    uvl_params.wanted says it, one per node."""
+    from splent_cli.utils.feature_params import product_params
+    from splent_cli.utils.uvl_params import wanted
+
+    params = product_params(workspace, data, env)
+    return [wanted(nodes[name], params.get(nodes[name].key)) for name in sorted(names)]
+
+
 def list_all_features_from_uvl(uvl_path: str) -> tuple[list[str], str]:
     """
     Parse a UVL file and return (sorted_feature_names, root_name).

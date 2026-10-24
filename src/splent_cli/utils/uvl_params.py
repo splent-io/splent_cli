@@ -144,6 +144,37 @@ def selection(tree, params: dict, product_config: dict) -> dict[str, str]:
     return chosen
 
 
+def parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
+    """The nodes the product's parameters select in the model, each with what
+    selected it. Only the parameters of the features in ``selected``, by
+    short name, for the features of ``env``."""
+    from splent_cli.utils.feature_params import product_params
+
+    params = {
+        key: param
+        for key, param in product_params(workspace, data, env).items()
+        if param.short in selected
+    }
+    splent = data.get("tool", {}).get("splent", {})
+    config = splent.get("config", {}) if isinstance(splent, dict) else {}
+    return selection(tree, params, config if isinstance(config, dict) else {})
+
+
+def wanted(node: ParamNode, param=None) -> str:
+    """What a product sets in [tool.splent.config] to select ``node``:
+    ``CAPTCHA_PROTECTED_FORMS includes signup``, ``HUB_HOME_ORDER = rated``,
+    ``HUB_PUBLIC_API = true``. ``param`` is the parameter's declaration,
+    when a feature of the product has one."""
+    kind = getattr(param, "type", None)
+    if node.value is not None:
+        if kind == "list":
+            return f"{node.key} includes {node.value}"
+        return f"{node.key} = {node.value}"
+    if kind in (None, "bool"):
+        return f"{node.key} = true"
+    return f"{node.key}, one of its choices"
+
+
 # -- drift -------------------------------------------------------------------
 
 

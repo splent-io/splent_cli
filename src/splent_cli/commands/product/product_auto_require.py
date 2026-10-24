@@ -15,6 +15,8 @@ from splent_cli.commands.uvl.uvl_utils import (
     list_all_features_from_uvl as _list_all_features_from_uvl,
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
     print_uvl_header as _print_uvl_header,
+    parameter_nodes_of as _parameter_nodes_of,
+    parameters_to_set as _parameters_to_set,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
@@ -172,9 +174,16 @@ def product_complete(pyproject, default_org, yes, dry_run):
 
     # current selection from pyproject: the one product:validate checks, the
     # base list plus the list of the current environment (dev when unset)
-    deps = read_features_from_data(data, context.resolve_env())
+    env = context.resolve_env()
+    deps = read_features_from_data(data, env)
     selected_names = {_normalize_feature_name(d) for d in deps}
     selected_names.add(root_name)  # root always selected
+
+    # The nodes the product's values select count as selected (P7), and a
+    # parameter node a constraint asks for is a value to set in
+    # [tool.splent.config]: it has no package, and is never added.
+    nodes, chosen = _parameter_nodes_of(workspace, data, local_uvl, selected_names, env)
+    selected_names |= set(chosen)
 
     # compute missing via implications
     pairs = _extract_implications_from_uvl_text(uvl_text)
@@ -185,6 +194,18 @@ def product_complete(pyproject, default_org, yes, dry_run):
 
     # filter out root just in case
     missing_names = [f for f in missing_names if f != root_name]
+    missing_values = [f for f in missing_names if f in nodes]
+    missing_names = [f for f in missing_names if f not in nodes]
+
+    def say_values():
+        if missing_values:
+            to_set = _parameters_to_set(missing_values, nodes, workspace, data, env)
+            click.secho(
+                "Not added, values to set in [tool.splent.config]: "
+                + ", ".join(to_set),
+                fg="yellow",
+            )
+            click.echo()
 
     # sanity
     unknown_missing = sorted([f for f in missing_names if f not in universe_set])
@@ -195,6 +216,7 @@ def product_complete(pyproject, default_org, yes, dry_run):
 
     if not missing_names:
         _print_uvl_header("complete", app_name, local_uvl, len(universe))
+        say_values()
         click.echo("OK: nothing to add (no missing dependencies).")
         click.echo()
         return
@@ -213,6 +235,7 @@ def product_complete(pyproject, default_org, yes, dry_run):
         to_add_specs.append(spec)
 
     _print_uvl_header("complete", app_name, local_uvl, len(universe))
+    say_values()
     click.echo("Missing features (by name):")
     for f in missing_names:
         click.echo(f"- {f}")

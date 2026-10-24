@@ -13,6 +13,8 @@ from splent_cli.commands.uvl.uvl_utils import (
     list_all_features_from_uvl as _list_all_features_from_uvl,
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
     print_uvl_header as _print_uvl_header,
+    parameter_nodes_of as _parameter_nodes_of,
+    parameters_to_set as _parameters_to_set,
 )
 
 
@@ -40,7 +42,8 @@ def product_missing(pyproject, fail):
 
     # selection from pyproject: the one product:validate checks, the base list
     # plus the list of the current environment (dev when SPLENT_ENV is unset)
-    deps = read_features_from_data(data, context.resolve_env())
+    env = context.resolve_env()
+    deps = read_features_from_data(data, env)
     selected = {_normalize_feature_name(d) for d in deps}
     selected.add(root_name)  # always selected
 
@@ -51,6 +54,13 @@ def product_missing(pyproject, fail):
             f"pyproject contains features not present in UVL: {', '.join(unknown)}"
         )
 
+    # The nodes the product's values select, as product:validate selects
+    # them: their constraints count, and one a constraint asks for is a
+    # value to set, not a feature to add.
+    nodes, chosen = _parameter_nodes_of(workspace, data, local_uvl, selected, env)
+    features = set(selected)
+    selected |= set(chosen)
+
     # parse implications from UVL text
     uvl_text = Path(local_uvl).read_text(encoding="utf-8", errors="replace")
     implications = _extract_implications_from_uvl_text(uvl_text)
@@ -58,14 +68,20 @@ def product_missing(pyproject, fail):
     # compute missing
     violations = []
     missing_features = set()
+    missing_values = set()
 
     for a, b in implications:
         if a in selected and b not in selected:
             violations.append((a, b))
-            missing_features.add(b)
+            (missing_values if b in nodes else missing_features).add(b)
 
     _print_uvl_header("missing", app_name, local_uvl, len(universe))
-    click.echo(f"Selected : {', '.join(sorted(selected))}")
+    click.echo(f"Selected : {', '.join(sorted(features))}")
+    if chosen:
+        click.echo(
+            "Values   : "
+            + ", ".join(f"{name} ({why})" for name, why in sorted(chosen.items()))
+        )
     click.echo()
 
     if not violations:
@@ -75,10 +91,15 @@ def product_missing(pyproject, fail):
 
     click.echo("Missing dependencies detected:")
     for a, b in violations:
-        click.echo(f"- {a} requires {b}")
+        why = f" ({chosen[a]})" if a in chosen else ""
+        click.echo(f"- {a}{why} requires {b}")
 
     click.echo()
-    click.echo(f"Missing features to add: {', '.join(sorted(missing_features))}")
+    if missing_features:
+        click.echo(f"Missing features to add: {', '.join(sorted(missing_features))}")
+    if missing_values:
+        to_set = _parameters_to_set(missing_values, nodes, workspace, data, env)
+        click.echo(f"Values to set in [tool.splent.config]: {', '.join(to_set)}")
     click.echo()
 
     if fail:
