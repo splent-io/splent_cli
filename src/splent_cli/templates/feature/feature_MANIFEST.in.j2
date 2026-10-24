@@ -20,6 +20,11 @@ recursive-include src/{{ org_safe }}/{{ feature_name }}/assets *.woff *.woff2 *.
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets/vendor LICENSE* *.LICENSE* NOTICE* notices.txt license.md
 recursive-include src/{{ org_safe }}/{{ feature_name }}/assets/js LICENSE* *.LICENSE* NOTICE* notices.txt license.md
 
+# The licenses webpack takes out of a production bundle, into
+# <bundle>.LICENSE.txt beside it, which the bundle's first line points to.
+# feature:release builds the bundle that way and commits it with the tag.
+recursive-include src/{{ org_safe }}/{{ feature_name }}/assets/dist *.LICENSE.txt
+
 # Build inputs, never shipped.
 prune src/{{ org_safe }}/{{ feature_name }}/assets/node_modules
 

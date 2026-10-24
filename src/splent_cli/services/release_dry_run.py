@@ -289,6 +289,61 @@ def _check_lint_and_tests(
                 os.environ[key] = value
 
 
+# ── Frontend bundle ───────────────────────────────────────────────────
+
+
+def _check_bundle(
+    r: Rehearsal,
+    *,
+    feature_path: str,
+    namespace: str,
+    feature_name: str,
+    workspace: str,
+    product: str | None,
+) -> bool:
+    """Whether the real run builds a bundle, and whether it can.
+
+    A feature with assets/js/webpack.config.js has its bundle built in
+    production mode, in the product's web container, and carried by the
+    release commit, and the release stops when it cannot be built. The
+    rehearsal builds nothing (the build rewrites assets/dist); it looks for
+    the container webpack would run in.
+    """
+    from splent_cli.commands.feature.feature_compile import webpack_container
+    from splent_cli.services import context
+    from splent_cli.utils.feature_utils import normalize_namespace
+
+    config = os.path.join(
+        feature_path,
+        "src",
+        normalize_namespace(namespace),
+        feature_name,
+        "assets",
+        "js",
+        "webpack.config.js",
+    )
+    if not os.path.isfile(config):
+        return False
+    click.echo()
+    click.secho("  Frontend bundle (assets/dist)", bold=True)
+    if not product:
+        _line("bundle", "no product is selected to build it in", fg="red")
+        r.block("no product is selected, and webpack runs in its web container")
+        return True
+    try:
+        webpack_container(product, context.resolve_env(), workspace)
+    except click.ClickException as e:
+        _line("bundle", f"cannot be built: {e.format_message()}", fg="red")
+        r.block("the frontend bundle cannot be built, and the release ships it")
+        return True
+    _line(
+        "bundle",
+        f"webpack can build it in production mode, in the web container of {product}",
+        fg="green",
+    )
+    return True
+
+
 # ── Contract and package, built in a copy ─────────────────────────────
 
 
@@ -513,6 +568,15 @@ def rehearse_feature_release(
         r, repo=repo, package=package, version=normalized, channels=channels
     )
 
+    builds_bundle = _check_bundle(
+        r,
+        feature_path=feature_path,
+        namespace=namespace,
+        feature_name=feature_name,
+        workspace=workspace,
+        product=product,
+    )
+
     if skip_checks:
         click.echo()
         click.secho(
@@ -542,6 +606,12 @@ def rehearse_feature_release(
     # ── What a real run would do ──────────────────────────────────────
     from splent_cli.utils.feature_utils import normalize_namespace
 
+    if builds_bundle:
+        r.step(
+            "bundle",
+            "built in production mode into an emptied assets/dist, before the "
+            "tests, and carried by the release commit",
+        )
     r.step(
         "version",
         f"{current or 'none'} -> {normalized} in [project].version of pyproject.toml",

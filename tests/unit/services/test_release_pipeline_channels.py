@@ -125,6 +125,57 @@ class TestChannelGateOrdering:
         _, mocks = self._run(tmp_path, _gate(github_ok=False))
         mocks["checks"].assert_not_called()
 
+    def test_the_build_runs_after_the_cheap_gate_and_before_the_tests(self, tmp_path):
+        """A feature's frontend bundle: the tests run against what ships."""
+        _pyproject(tmp_path)
+        seen = []
+
+        def build(path, version):
+            seen.append(
+                (
+                    version,
+                    release_gate.run_gate.call_count,
+                    release.run_pre_release_checks.called,
+                    release.update_version.called,
+                )
+            )
+
+        result, _ = self._run(tmp_path, _gate(), build_hook=build)
+
+        assert result.exit_code == 0, result.output
+        assert seen == [("1.0.0", 1, False, False)]
+
+    def test_a_build_that_stops_changes_nothing(self, tmp_path):
+        _pyproject(tmp_path)
+
+        def build(path, version):
+            raise SystemExit(1)
+
+        result, mocks = self._run(tmp_path, _gate(), build_hook=build)
+
+        assert result.exit_code == 1
+        mocks["checks"].assert_not_called()
+        mocks["update_version"].assert_not_called()
+        mocks["commit"].assert_not_called()
+        mocks["pypi"].assert_not_called()
+        mocks["push"].assert_not_called()
+
+    def test_skipping_the_checks_still_builds(self, tmp_path):
+        """The build is what ships, not a check."""
+        _pyproject(tmp_path)
+        built = []
+
+        result, mocks = self._run(
+            tmp_path,
+            _gate(),
+            skip_checks=True,
+            build_hook=lambda path, version: built.append(version),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert built == ["1.0.0"]
+        mocks["checks"].assert_not_called()
+
     def test_the_gate_is_asked_again_after_the_tests(self, tmp_path):
         """A verdict from before a long test run is not a verdict any more.
 

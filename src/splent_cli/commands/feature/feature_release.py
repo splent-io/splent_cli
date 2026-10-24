@@ -1845,38 +1845,164 @@ def _commands_help_block(commands_help: dict) -> str:
     return "".join(lines)
 
 
-# ── Compile assets ────────────────────────────────────────────────────
+# ── Frontend bundle ───────────────────────────────────────────────────
 
 
-def _compile_before_release(feature_name: str):
-    """Build the feature's frontend bundles, which the package ships.
+# How long the production build of one feature may take. A build cut short
+# stops the release, so the bound is generous: TinyMCE's takes seconds.
+_BUNDLE_TIMEOUT = 600
 
-    MANIFEST.in puts assets/dist in the wheel, so this runs before the build.
-    It runs this same CLI (``sys.executable -m splent_cli``), not whatever
-    ``splent`` is first on PATH, and webpack runs in the product's web
-    container, found from the host too. A failure never stops the release:
-    the package then ships the bundle the working tree already had.
+
+def _assets_dir(feature_path: str, namespace: str, feature_name: str) -> Path:
+    """``src/<org>/<feature>/assets``: the webpack config is in js/, and
+    webpack writes the bundle to dist/."""
+    return (
+        Path(feature_path)
+        / "src"
+        / normalize_namespace(namespace)
+        / feature_name
+        / "assets"
+    )
+
+
+def _bundle_files(feature_path: str, dist: Path) -> dict[str, str]:
+    """The sha256 of every file under *dist*, by path relative to the feature."""
+    import hashlib
+
+    if not dist.is_dir():
+        return {}
+    return {
+        path.relative_to(feature_path).as_posix(): hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for path in sorted(dist.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _refuse_bundle(feature_ref: str, reason: str, output: str = "") -> None:
+    click.secho(
+        f"  error: the frontend bundle of {feature_ref} was not built: {reason}.",
+        fg="red",
+    )
+    lines = [line for line in output.splitlines() if line.strip()][-8:]
+    for line in lines:
+        click.secho(f"     {line}", fg="bright_black")
+    click.echo(
+        "  The release tags the bundle with the code, so it does not go on "
+        "without one.\n"
+        "  webpack runs in the product's web container (splent product:up "
+        "--dev starts it).\n"
+        f"  Try the build on its own with: splent feature:compile {feature_ref} "
+        "--release\n"
+        "  No version bump, no commit, no tag, no release."
+    )
+    raise SystemExit(1)
+
+
+def _build_bundle(feature_path: str, namespace: str, feature_name: str):
+    """Build the frontend bundle the release ships, or stop the release.
+
+    None for a feature without ``assets/js/webpack.config.js``, which has no
+    bundle. Otherwise the sha256 of every file the build left in
+    ``assets/dist``, by path relative to the feature, for
+    :func:`_stage_bundle`.
+
+    Every channel installs what the tag holds: the snapshot in .splent_cache
+    is a clone of it, pip builds a git+ install from it, and the wheel is
+    built from the same tree. assets/dist is gitignored, so the tags of 13
+    of uvlhub's 14 webpack features carried no bundle. Development served it
+    from the working copy at the workspace root, and the forge CI and an
+    image that installed from a tag answered 404. The release builds the
+    bundle in production mode, into an emptied assets/dist, before the
+    tests, and its commit carries it, so the tag, the wheel and the sdist
+    hold the same bytes (SD-01: what is verified is what is deployed).
+
+    A build that cannot run, fails, or writes no bundle stops the release
+    before anything versioned changes. It used to go on, and the package
+    then shipped whatever bundle the working tree had, stale or none.
     """
-    click.echo("  compile  building frontend assets...")
+    assets = _assets_dir(feature_path, namespace, feature_name)
+    if not (assets / "js" / "webpack.config.js").is_file():
+        return None
+    feature_ref = f"{namespace}/{feature_name}"
+    click.echo("  bundle   building assets/dist in production mode...")
+    # This same CLI (sys.executable -m splent_cli), not whatever splent is
+    # first on PATH, and webpack runs in the product's web container, found
+    # from the host too.
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "splent_cli", "feature:compile", feature_name],
+            [
+                sys.executable,
+                "-m",
+                "splent_cli",
+                "feature:compile",
+                feature_ref,
+                "--release",
+            ],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=_BUNDLE_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        click.secho("  compile  timed out (120s)", fg="yellow")
-        return
+        _refuse_bundle(
+            feature_ref, f"webpack did not finish within {_BUNDLE_TIMEOUT} seconds"
+        )
     except OSError as e:
-        click.secho(f"  compile  skipped, the CLI could not run ({e})", fg="yellow")
-        return
-    if result.returncode == 0:
-        click.echo("  compile  done")
-        return
-    output = (result.stderr or result.stdout or "").strip()
-    detail = output.removeprefix("Error: ").strip()[:200] or "feature:compile failed"
-    click.secho(f"  compile  skipped, {detail}", fg="yellow")
+        _refuse_bundle(feature_ref, f"the CLI could not run ({e})")
+    if result.returncode != 0:
+        output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+        _refuse_bundle(feature_ref, "feature:compile --release failed", output)
+
+    built = _bundle_files(feature_path, assets / "dist")
+    if not any(path.endswith(".js") for path in built):
+        _refuse_bundle(feature_ref, "webpack wrote no bundle to assets/dist")
+    click.echo(f"  bundle   built, {len(built)} file(s) in assets/dist")
+    return built
+
+
+def _stage_bundle(feature_path: str, namespace: str, feature_name: str, built) -> None:
+    """Put the bundle :func:`_build_bundle` built into the release commit.
+
+    assets/dist is gitignored, and the release commit stages what git tracks
+    and the new files it does not ignore, so the bundle is added here by
+    name (``git add -f``). A file the build no longer writes, a bundle
+    renamed or a source map dropped, is a tracked file gone, which the
+    commit stages as a deletion.
+
+    The commit has to carry the bundle the build wrote. Anything that
+    rewrote assets/dist since (a watch build of the same working copy)
+    would tag another one, and that stops the release here.
+    """
+    dist = _assets_dir(feature_path, namespace, feature_name) / "dist"
+    if _bundle_files(feature_path, dist) != built:
+        click.secho(
+            "  error: assets/dist changed after the release built it, so the "
+            "release commit would carry another bundle.",
+            fg="red",
+        )
+        click.echo(
+            "  Stop whatever rebuilds it (feature:compile --watch) and release "
+            "again.\n"
+            "  The version was bumped but not committed."
+        )
+        raise SystemExit(1)
+    try:
+        subprocess.run(
+            ["git", "add", "-f", "--", *built],
+            cwd=feature_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as e:
+        click.secho(
+            f"  error: git could not stage the bundle: {(e.stderr or '').strip() or e}",
+            fg="red",
+        )
+        click.echo("  The version was bumped but not committed.")
+        raise SystemExit(1)
+    click.echo("  bundle   assets/dist goes into the release commit")
 
 
 # ── Versioned snapshot ────────────────────────────────────────────────
@@ -2183,17 +2309,22 @@ def feature_release(
         else "this package does not publish to the forge"
     )
 
+    # The bundle the release ships, by path: built before the tests, so they
+    # run against it, and staged into the release commit, so the tag, the
+    # wheel and the sdist all carry it.
+    bundle: dict = {}
+
+    def _build(path, ver):
+        bundle["files"] = _build_bundle(path, namespace, feature_name)
+
     def _pre_commit(path, ver):
         click.echo("  contract updating from source code...")
         from splent_cli.commands.feature.feature_contract import update_contract
 
         update_contract(path, namespace, feature_name)
         click.echo("  contract written to pyproject.toml")
-        # Before the package is built, because the wheel ships assets/dist.
-        # Before the local release commit too, which stages everything, so a
-        # feature that tracks its bundles in git (auth does) commits the
-        # bundle just built, the same one the wheel ships.
-        _compile_before_release(feature_name)
+        if bundle.get("files") is not None:
+            _stage_bundle(path, namespace, feature_name, bundle["files"])
 
     def _post_pypi(path, ver):
         if release_gate.FORGE in channels:
@@ -2221,6 +2352,7 @@ def feature_release(
         channels=channels,
         resume_target=feature_name,
         allow_unfinished=allow_unfinished,
+        build_hook=_build,
         pre_commit_hook=_pre_commit,
         post_pypi_hook=_post_pypi,
         wait=wait,

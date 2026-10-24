@@ -36,10 +36,11 @@ def ws(tmp_path, monkeypatch):
 @pytest.fixture
 def calls(ws, monkeypatch):
     """Stub the pipeline (it calls the hooks), the snapshot and attach."""
-    seen = {"contract": [], "snapshot": [], "attach": [], "compile": []}
+    seen = {"contract": [], "snapshot": [], "attach": [], "bundle": []}
 
     def pipeline(name, path, version, **kw):
         seen["channels"] = kw["channels"]
+        kw["build_hook"](path, version.lstrip("v"))
         kw["pre_commit_hook"](path, version.lstrip("v"))
         kw["post_pypi_hook"](path, version.lstrip("v"))
 
@@ -58,7 +59,9 @@ def calls(ws, monkeypatch):
         lambda path, ns, name: seen["contract"].append((path, ns, name)),
     )
     monkeypatch.setattr(
-        fr, "_compile_before_release", lambda name: seen["compile"].append(name)
+        fr,
+        "_build_bundle",
+        lambda path, ns, name: seen["bundle"].append((ns, name)),
     )
     monkeypatch.setattr(
         fr,

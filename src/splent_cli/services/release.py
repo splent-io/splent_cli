@@ -1581,6 +1581,7 @@ def run_release_pipeline(
     resume_target: str | None = None,
     allow_unfinished: bool = False,
     image_targets=None,
+    build_hook=None,
     pre_commit_hook=None,
     post_pypi_hook=None,
     wait: bool = False,
@@ -1592,7 +1593,7 @@ def run_release_pipeline(
      1. Validate the environment (presence of credentials)
      2. Release gate, every enabled channel, before anything is mutated
         and, when the upload creates a NEW PyPI project, the creation budget
-     3. Lint and tests
+     3. (optional) build_hook, e.g. the frontend bundle, then lint and tests
      4. Release gate and budget again, so the verdict acted on is seconds old
      -- everything below changes something --
      5. Update the version in pyproject.toml           (local, revertible)
@@ -1704,6 +1705,13 @@ def run_release_pipeline(
     # one acted on; pass 2 below is. The creation budget is asked here too, so
     # a release that would have to stop does so before the test run.
     _creation_budget(_gate(deep=False))
+
+    # What the release builds and ships besides the package (a feature's
+    # frontend bundle), before the tests so they run against it. It writes
+    # build output only, and a build that fails stops the release here,
+    # before anything versioned changes. Never skipped: it is not a check.
+    if build_hook:
+        build_hook(path, normalized)
 
     # Lint + tests, still before the first mutation. Skippable for emergencies.
     if skip_checks:

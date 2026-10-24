@@ -158,13 +158,17 @@ class TestCompileInContainerViaDocker:
 _FC = "splent_cli.commands.feature.feature_compile"
 
 
-def _direct(returncode, feature="splent_io/splent_feature_auth"):
+def _direct(
+    returncode, feature="splent_io/splent_feature_auth", release_build=False, seen=None
+):
+    def _run(cmd, *args, **kwargs):
+        if seen is not None:
+            seen.append(cmd)
+        return MagicMock(returncode=returncode, stdout="", stderr="")
+
     with (
         patch(f"{_FC}.os.path.exists", return_value=True),
-        patch(
-            "splent_cli.utils.proc.subprocess.run",
-            return_value=MagicMock(returncode=returncode, stdout="", stderr=""),
-        ),
+        patch("splent_cli.utils.proc.subprocess.run", side_effect=_run),
     ):
         return _compile_in_container(
             container_id=None,
@@ -173,6 +177,7 @@ def _direct(returncode, feature="splent_io/splent_feature_auth"):
             production=True,
             workspace="/workspace",
             product="my_app",
+            release_build=release_build,
         )
 
 
@@ -201,6 +206,58 @@ class TestCompileReportsTheOutcome:
             )
 
 
+class TestReleaseBuild:
+    """feature:compile --release, the build feature:release ships: webpack
+    empties assets/dist first, and a feature it would skip is a failure, so
+    the release never goes on with whatever bundle was there."""
+
+    def test_webpack_empties_the_output_directory_first(self):
+        seen = []
+
+        assert _direct(0, release_build=True, seen=seen) is True
+
+        shell_cmd = seen[0][2]
+        assert "--output-clean" in shell_cmd
+        assert "--mode production" in shell_cmd
+
+    def test_a_plain_build_leaves_the_output_directory_as_it_is(self):
+        seen = []
+
+        _direct(0, seen=seen)
+
+        assert "--output-clean" not in seen[0][2]
+
+    def test_a_pinned_feature_is_a_failure(self):
+        assert (
+            _direct(0, "splent_io/splent_feature_auth@v1.0.0", release_build=True)
+            is False
+        )
+
+    def test_a_feature_without_webpack_is_a_failure(self, capsys):
+        with patch(f"{_FC}.os.path.exists", return_value=False):
+            assert (
+                _compile_in_container(
+                    container_id=None,
+                    feature="splent_io/splent_feature_auth",
+                    watch=False,
+                    production=True,
+                    workspace="/workspace",
+                    product="my_app",
+                    release_build=True,
+                )
+                is False
+            )
+        assert "no bundle to build" in capsys.readouterr().out
+
+    def test_it_cannot_watch(self):
+        result = CliRunner(mix_stderr=False).invoke(
+            feature_compile, ["splent_feature_auth", "--release", "--watch"]
+        )
+
+        assert result.exit_code == 2
+        assert "--watch" in result.stderr
+
+
 class TestCompileCommandExitCode:
     FEATURES = ["splent_io/splent_feature_auth", "splent_io/splent_feature_notes"]
 
@@ -218,8 +275,9 @@ class TestCompileCommandExitCode:
             workspace,
             product,
             container_workspace=None,
+            release_build=False,
         ):
-            calls.append((feature, production))
+            calls.append((feature, production, release_build))
             return outcomes[feature]
 
         with (
@@ -238,7 +296,7 @@ class TestCompileCommandExitCode:
 
         assert result.exit_code == 1
         # The second feature was still compiled: one report covers them all.
-        assert [f for f, _ in calls] == self.FEATURES
+        assert [f for f, _, _ in calls] == self.FEATURES
         assert "splent_feature_auth" in result.stderr
         assert "Traceback" not in result.stderr
 
@@ -248,7 +306,26 @@ class TestCompileCommandExitCode:
         result, calls = self._invoke(monkeypatch, outcomes, "--prod")
 
         assert result.exit_code == 0, result.output
-        assert all(production for _, production in calls)
+        assert all(production for _, production, _ in calls)
+
+    def test_release_builds_in_production_mode_in_the_development_container(
+        self, monkeypatch, workspace
+    ):
+        """--prod would look for the production stack, which is not up while
+        a feature is released from development."""
+        monkeypatch.delenv("SPLENT_ENV", raising=False)
+        envs = []
+        monkeypatch.setattr(
+            "splent_cli.commands.feature.feature_compile.webpack_container",
+            lambda product, env, ws: envs.append(env) or (None, ws),
+        )
+        outcomes = dict.fromkeys(self.FEATURES, True)
+
+        result, calls = self._invoke(monkeypatch, outcomes, "--release")
+
+        assert result.exit_code == 0, result.output
+        assert envs == ["dev"]
+        assert all(production and release for _, production, release in calls)
 
 
 class TestProductionImageCompile:

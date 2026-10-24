@@ -123,6 +123,63 @@ def _container_workspace(container_id: str, workspace: str) -> tuple[str | None,
     return None, mounted
 
 
+def webpack_container(product: str, env: str, workspace: str) -> tuple[str | None, str]:
+    """Where webpack runs for *product*: ``(container id, its workspace path)``.
+
+    The container is None inside the product's web container, where webpack
+    is at hand. Elsewhere (the CLI container, the host) it is the product's
+    running web container of *env*, and the path is where that container
+    sees *workspace*. Raises ClickException when there is none to run in.
+    feature:release --dry-run asks it too, to say whether the bundle can be
+    built.
+    """
+    if _is_product_container():
+        return None, workspace
+
+    product_path = os.path.join(workspace, product)
+    docker_dir = os.path.join(product_path, "docker")
+    compose_file = compose.resolve_file(product_path, env)
+
+    if not compose_file:
+        raise click.ClickException(
+            f"No docker-compose file found for {product} ({env})"
+        )
+
+    project_name = compose.project_name(product, env)
+    container_id = compose.find_main_container(project_name, compose_file, docker_dir)
+    host = _on_host()
+    if not container_id and host:
+        container_id = _web_container_by_label(product, env)
+
+    if not container_id:
+        raise click.ClickException(
+            f"No running container found for {product} ({env}). "
+            f"Start it with splent product:up --{env}"
+        )
+
+    if not host:
+        return container_id, workspace
+
+    # webpack runs in the container, so it needs the container's paths, and
+    # only a container that mounts this workspace has the sources being
+    # compiled.
+    container_workspace, mounted = _container_workspace(container_id, workspace)
+    if container_workspace is None and mounted:
+        raise click.ClickException(
+            f"The {product} web container runs the workspace at "
+            f"{mounted}, not this one ({workspace}). Start this "
+            "workspace's product, or compile from the workspace that "
+            "runs it."
+        )
+    if container_workspace is None:
+        raise click.ClickException(
+            f"The {product} web container does not mount this "
+            f"workspace ({workspace}), so webpack cannot reach the "
+            "sources there."
+        )
+    return container_id, container_workspace
+
+
 @click.command(
     "feature:compile",
     short_help="Compile frontend assets (webpack) for one or all features.",
@@ -131,8 +188,20 @@ def _container_workspace(container_id: str, workspace: str) -> tuple[str | None,
 @click.option("--watch", is_flag=True, help="Enable watch mode for development.")
 @click.option("--dev", "env_dev", is_flag=True, help="Use development environment.")
 @click.option("--prod", "env_prod", is_flag=True, help="Use production environment.")
-def feature_compile(feature_name, watch, env_dev, env_prod):
-    production = os.getenv("FLASK_ENV", "develop") == "production" or env_prod
+@click.option(
+    "--release",
+    "release_build",
+    is_flag=True,
+    help="Build the bundle a release ships: production mode, into an emptied "
+    "assets/dist, and fail when the feature has nothing to build. "
+    "feature:release runs it.",
+)
+def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
+    if release_build and watch:
+        raise click.UsageError("--release builds the bundle once; drop --watch.")
+    production = (
+        os.getenv("FLASK_ENV", "develop") == "production" or env_prod or release_build
+    )
 
     features = (
         [get_normalize_feature_name_in_splent_format(feature_name)]
@@ -143,54 +212,10 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
     env = context.resolve_env(env_dev, env_prod)
     product = context.require_app()
     workspace = str(context.workspace())
-    product_path = os.path.join(workspace, product)
 
     # If running inside the product's web container, webpack is available locally.
     # Otherwise (CLI container or host), delegate to the product container via docker exec.
-    container_workspace = workspace
-    if _is_product_container():
-        container_id = None
-    else:
-        docker_dir = os.path.join(product_path, "docker")
-        compose_file = compose.resolve_file(product_path, env)
-
-        if not compose_file:
-            raise click.ClickException(
-                f"No docker-compose file found for {product} ({env})"
-            )
-
-        project_name = compose.project_name(product, env)
-        container_id = compose.find_main_container(
-            project_name, compose_file, docker_dir
-        )
-        host = _on_host()
-        if not container_id and host:
-            container_id = _web_container_by_label(product, env)
-
-        if not container_id:
-            raise click.ClickException(
-                f"No running container found for {product} ({env}). "
-                f"Start it with splent product:up --{env}"
-            )
-
-        if host:
-            # webpack runs in the container, so it needs the container's
-            # paths, and only a container that mounts this workspace has the
-            # sources being compiled.
-            container_workspace, mounted = _container_workspace(container_id, workspace)
-            if container_workspace is None and mounted:
-                raise click.ClickException(
-                    f"The {product} web container runs the workspace at "
-                    f"{mounted}, not this one ({workspace}). Start this "
-                    "workspace's product, or compile from the workspace that "
-                    "runs it."
-                )
-            if container_workspace is None:
-                raise click.ClickException(
-                    f"The {product} web container does not mount this "
-                    f"workspace ({workspace}), so webpack cannot reach the "
-                    "sources there."
-                )
+    container_id, container_workspace = webpack_container(product, env, workspace)
 
     # Every feature is attempted, so one run reports every broken bundle, and
     # the exit code then says whether any failed: the production Dockerfile
@@ -206,6 +231,7 @@ def feature_compile(feature_name, watch, env_dev, env_prod):
             workspace,
             product,
             container_workspace=container_workspace,
+            release_build=release_build,
         )
     ]
     if failed and not watch:
@@ -242,6 +268,7 @@ def _compile_in_container(
     workspace,
     product,
     container_workspace=None,
+    release_build=False,
 ):
     """Compile one feature's assets. False only when webpack itself failed;
     a skipped feature (pinned, or without webpack.config.js) is not a failure.
@@ -249,6 +276,12 @@ def _compile_in_container(
     *container_workspace* is where the container that runs webpack sees the
     workspace. It differs from *workspace* only when the command runs on the
     host and delegates to the product's container.
+
+    *release_build* is feature:release's build (``--release``): webpack
+    empties assets/dist before it writes the bundle, so nothing a former
+    build left there ships with it, and a feature that would be skipped is a
+    failure, because the release would otherwise go on with whatever bundle
+    was there.
     """
     parts = feature.split("/")
     if len(parts) == 2:
@@ -263,6 +296,13 @@ def _compile_in_container(
     # Pinned features are immutable — never compile them.
     # Assets must be included at release time via feature:release.
     if version:
+        if release_build:
+            click.secho(
+                f"❌ {feature} is pinned ({version}): a release builds the "
+                "bundle of the working copy at the workspace root.",
+                fg="red",
+            )
+            return False
         click.echo(
             click.style(
                 f"    {feature} is pinned ({version}), skipping.",
@@ -274,6 +314,13 @@ def _compile_in_container(
     webpack_file = _find_webpack(workspace, product, org_safe, base_name, version)
 
     if not webpack_file:
+        if release_build:
+            click.secho(
+                f"❌ No webpack.config.js found in {feature} at the workspace "
+                "root, so there is no bundle to build.",
+                fg="red",
+            )
+            return False
         click.echo(
             click.style(
                 f"⚠ No webpack.config.js found in {feature}, skipping...", fg="yellow"
@@ -300,6 +347,8 @@ def _compile_in_container(
         cmd_parts.append("--watch")
     if not production:
         cmd_parts.extend(["--devtool=source-map", "--no-cache"])
+    if release_build:
+        cmd_parts.append("--output-clean")
 
     shell_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
     cd_cmd = f"cd {shlex.quote(product_root)} && {shell_cmd}"
