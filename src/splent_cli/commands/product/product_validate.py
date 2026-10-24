@@ -1,5 +1,5 @@
 """
-product:validate checks a product in five phases.
+product:validate checks a product in six phases.
 
   1. Configuration (UVL). Is the feature selection satisfiable?
   2. Compatibility (contracts). Route, blueprint, model or service collisions?
@@ -9,6 +9,9 @@ product:validate checks a product in five phases.
   5. Menus (layout keys). Does every key [tool.splent.layout.menu] names have
      an entry? A warning, an error with --strict. A table the boot refuses
      is an error either way.
+  6. Parameters ([tool.splent.config]). Does every key the product sets
+     belong to one of its features, and does the value fit what that
+     feature declares in [tool.splent.config_schema]?
 """
 
 import os
@@ -437,12 +440,60 @@ def _report_menus(menus, strict: bool) -> bool:
     return not (strict and flagged)
 
 
+# ── Phase 6: Parameters ──────────────────────────────────────────────
+
+
+def _run_params_check(workspace, product_dir, data, env=None):
+    """Phase 6. Returns a feature_params.ParamsCheck."""
+    from splent_cli.utils.feature_params import check_product
+
+    return check_product(workspace, product_dir, data, env)
+
+
+def _report_params(check) -> bool:
+    """Print phase 6. Returns True when it passed.
+
+    A value a feature's schema refuses, a required key left unset, a
+    secret in the committed pyproject and a declaration that cannot be used
+    are errors. A key no feature declares is a warning while some feature
+    has no schema (it may read the key without declaring it), and the keys
+    of a feature without a schema are said to be unchecked, in one line.
+    """
+    for error in check.errors:
+        click.secho(f"     ❌ {error}", fg="red")
+    for warning in check.warnings:
+        click.secho(f"     ⚠️  {warning}", fg="yellow")
+    if check.ok:
+        if check.checked:
+            click.secho(
+                "     ✅ Every value checked fits its feature's schema "
+                f"({_plural(check.checked, 'value')})",
+                fg="green",
+            )
+        elif check.with_schema:
+            click.secho(
+                "     ✅ The product sets none of the keys its features declare "
+                "a schema for",
+                fg="green",
+            )
+        else:
+            click.secho(
+                "     ✅ No feature of this product declares "
+                "[tool.splent.config_schema]",
+                fg="green",
+            )
+    for info in check.infos:
+        click.secho(f"     ℹ️  {info}", fg="bright_black")
+    return check.ok
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
 @click.command(
     "product:validate",
-    short_help="Validate the product's UVL selection, contracts, imports and refiners.",
+    short_help="Validate the product's UVL selection, contracts, imports, refiners "
+    "and parameters.",
 )
 @click.option(
     "--features",
@@ -455,11 +506,12 @@ def _report_menus(menus, strict: bool) -> bool:
 @click.option(
     "--only",
     type=click.Choice(
-        ["config", "compat", "deps", "refinement", "menus"], case_sensitive=False
+        ["config", "compat", "deps", "refinement", "menus", "params"],
+        case_sensitive=False,
     ),
     default=None,
     help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports), "
-    "refinement (refiners) or menus (layout keys).",
+    "refinement (refiners), menus (layout keys) or params ([tool.splent.config]).",
 )
 @click.option(
     "--strict",
@@ -471,7 +523,7 @@ def _report_menus(menus, strict: bool) -> bool:
 )
 def product_validate(feature_list, pyproject, print_config, only, strict):
     """
-    Validate the active product in five phases.
+    Validate the active product in six phases.
 
     \b
     1. Configuration (UVL). Is the feature selection satisfiable?
@@ -486,11 +538,17 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
        container lacks. A key only features_dev or features_prod registers
        is said, not counted. One no feature read registers, while a feature
        that may register it has no local copy, was not checked.
+    6. Parameters ([tool.splent.config]). Each key the product sets must
+       belong to one of its features. When that feature declares
+       [tool.splent.config_schema], the value must fit it (type, range,
+       choices, pattern, an existing template), a required key bound at
+       derivation must be set and a secret must not be there at all. The
+       keys of a feature without a schema are only said to be unchecked.
 
     \b
-    The first four must pass for the product to be valid. Phase 5 warns,
-    and with --strict it must pass too. A [tool.splent.layout.menu] the
-    boot refuses fails phase 5 even without --strict, since the product
+    Phases 1 to 4 and 6 must pass for the product to be valid. Phase 5
+    warns, and with --strict it must pass too. A [tool.splent.layout.menu]
+    the boot refuses fails phase 5 even without --strict, since the product
     would not start.
 
     \b
@@ -500,6 +558,7 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
       splent product:validate --only deps
       splent product:validate --only refinement
       splent product:validate --only menus
+      splent product:validate --only params
 
     \b
     Other examples:
@@ -521,6 +580,7 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
     run_deps = only is None or only == "deps"
     run_refinement = only is None or only == "refinement"
     run_menus = only is None or only == "menus"
+    run_params = only is None or only == "params"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
@@ -736,6 +796,27 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
             click.secho(
                 f"     ⚠️  The menu keys were not checked, {not_checked}", fg="yellow"
             )
+
+        click.echo()
+
+    # ── Phase 6: Parameters ([tool.splent.config]) ───────────────────
+    if run_params:
+        click.echo(
+            click.style("  6. Parameters", bold=True)
+            + click.style(
+                "  ([tool.splent.config], splent product:validate --only params)  ",
+                dim=True,
+            )
+        )
+
+        try:
+            params = _run_params_check(workspace, product_dir, data)
+        except Exception as e:
+            click.secho(f"     ❌ The parameter check crashed: {e}", fg="red")
+            failed = True
+        else:
+            if not _report_params(params):
+                failed = True
 
         click.echo()
 

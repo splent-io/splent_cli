@@ -402,6 +402,37 @@ def run_preflight(
                 fg="yellow",
             )
 
+    # Phase 2c: Parameters, product:validate phase 6 for the features of
+    # the environment being derived or built. A value a feature's schema
+    # refuses would stop the app at boot, and a required key left unset
+    # too, so they stop the derivation here. Warnings stay in validate.
+    from splent_cli.commands.product.product_validate import _run_params_check
+
+    try:
+        params = _run_params_check(workspace, product_dir, data, env)
+    except Exception as exc:
+        if interactive:
+            click.secho(f"  params   check crashed: {exc}", fg="red")
+            click.secho(
+                "           run 'splent product:validate' to inspect",
+                fg="bright_black",
+            )
+        failed = True
+    else:
+        if params.ok:
+            if interactive and params.checked:
+                fit = "value fits" if params.checked == 1 else "values fit"
+                click.echo(f"  params   {params.checked} {fit} the features' schemas")
+        else:
+            if interactive:
+                for error in params.errors:
+                    click.secho(f"  params   {error}", fg="red")
+                click.secho(
+                    "           run 'splent product:validate --only params' to inspect",
+                    fg="bright_black",
+                )
+            failed = True
+
     # Phase 3: Feature readiness (build/deploy only)
     if build_mode:
         if not _check_features_ready(workspace, product_dir, interactive):
