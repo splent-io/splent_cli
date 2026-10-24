@@ -1,15 +1,21 @@
-"""feature:test in a neutral app (SD-12).
+"""feature:test in a neutral app (SD-12, SD-13).
 
 A feature the active product does not declare used to be refused ("is not
 declared in uvlhub_splent"), so feature:release could not gate it. It now
 runs in a neutral app, automatically, and --neutral chooses that app for a
 feature the product declares.
+
+The neutral app ran in the product's image and refused a feature whose
+dependencies that image lacks (backup: pyrage, boto3), which only a release
+pinned by the product could put there. The run installs them in a virtual
+environment of its own now.
 """
 
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from packaging.requirements import Requirement
 
 from splent_cli.commands.feature import feature_test
 from splent_cli.services import neutral_app
@@ -137,13 +143,22 @@ class TestInTheProductContainer:
             "run",
             lambda cmd, **kw: runs.append((cmd, kw)) or SimpleNamespace(returncode=0),
         )
-        monkeypatch.setattr(neutral_app, "missing_distributions", lambda members: [])
+        monkeypatch.setattr(neutral_app, "unmet_requirements", lambda members: [])
+        installed = []
+
+        def install(directory, unmet):
+            installed.append([str(u.requirement) for u in unmet])
+            return Path(directory) / "venv"
+
+        monkeypatch.setattr(neutral_app, "install_requirements", install)
         auth = _member(shop, "splent_feature_auth", "v1.22.0")
         recaptcha = _member(shop, "splent_feature_recaptcha")
         unit = recaptcha.root / "src/splent_io/splent_feature_recaptcha/tests/unit"
         unit.mkdir(parents=True)
         (unit / "test_x.py").write_text("def test_x():\n    pass\n")
-        return SimpleNamespace(runs=runs, auth=auth, recaptcha=recaptcha)
+        return SimpleNamespace(
+            runs=runs, auth=auth, recaptcha=recaptcha, installed=installed
+        )
 
     def _invoke(self, runner, *args):
         return runner.invoke(
@@ -193,19 +208,55 @@ class TestInTheProductContainer:
         assert "'test' in its name" in result.output
         assert inside.runs == []
 
-    def test_a_missing_dependency_is_named_before_any_test(
+    def _unmet(self, monkeypatch, *requirements):
+        unmet = [
+            neutral_app.Unmet(Requirement(r), "recaptcha", None) for r in requirements
+        ]
+        monkeypatch.setattr(neutral_app, "unmet_requirements", lambda members: unmet)
+
+    def test_what_the_image_lacks_is_installed_for_the_run(
         self, runner, inside, monkeypatch
     ):
-        monkeypatch.setattr(
-            neutral_app,
-            "missing_distributions",
-            lambda members: ["stripe>=5 (recaptcha needs it, not installed)"],
-        )
+        self._unmet(monkeypatch, "stripe>=5")
+
+        result = self._invoke(runner, "--unit")
+
+        assert result.exit_code == 0, result.output
+        assert "stripe>=5 (recaptcha needs it, not installed)" in result.output
+        assert inside.installed == [["stripe>=5"]]
+        [(cmd, kwargs)] = inside.runs
+        venv_dir = Path(kwargs["env"]["WORKING_DIR"]) / "venv"
+        assert cmd[:3] == [str(venv_dir / "bin" / "python"), "-m", "pytest"]
+        assert kwargs["env"]["VIRTUAL_ENV"] == str(venv_dir)
+        assert kwargs["env"]["PATH"].startswith(str(venv_dir / "bin"))
+
+    def test_a_splent_package_is_never_installed_over_the_workspace(
+        self, runner, inside, monkeypatch
+    ):
+        self._unmet(monkeypatch, "splent_framework>=9", "stripe>=5")
 
         result = self._invoke(runner)
 
         assert result.exit_code == 1
-        assert "stripe>=5 (recaptcha needs it, not installed)" in result.output
+        assert "splent_framework>=9 (recaptcha needs it, not installed)" in (
+            result.output
+        )
+        assert "Update the" in result.output
+        assert inside.installed == []
+        assert inside.runs == []
+
+    def test_an_install_that_fails_stops_the_run(self, runner, inside, monkeypatch):
+        self._unmet(monkeypatch, "stripe>=5")
+
+        def fail(directory, unmet):
+            raise neutral_app.NeutralAppError("pip could not install it: offline")
+
+        monkeypatch.setattr(neutral_app, "install_requirements", fail)
+
+        result = self._invoke(runner)
+
+        assert result.exit_code == 1
+        assert "pip could not install it: offline" in result.output
         assert inside.runs == []
 
 

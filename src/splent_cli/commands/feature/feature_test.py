@@ -694,15 +694,19 @@ def _run_neutral(
     problem = neutral_app.database_problem(dict(os.environ))
     if problem:
         _neutral_refusal(problem)
-    missing = neutral_app.missing_distributions(members)
-    if missing:
-        product = context.require_app()
+    product = context.require_app()
+    unmet = neutral_app.unmet_requirements(members)
+    from_workspace = [str(u) for u in unmet if not u.installable]
+    if from_workspace:
+        # The framework, the CLI and the features are the workspace's
+        # copies, which a run never replaces with a release.
         _neutral_refusal(
-            f"The neutral app needs packages that {product}'s image does not\n"
-            "   have at the version asked for:\n"
-            + "\n".join(f"     {line}" for line in missing)
-            + "\n   Install them in the container, or run the tests in a product\n"
-            "   that declares the feature."
+            f"The neutral app needs SPLENT packages that {product}'s container\n"
+            "   does not have at the version asked for:\n"
+            + "\n".join(f"     {line}" for line in from_workspace)
+            + "\n   The container has the workspace's copies of them. Update the\n"
+            "   working copy, or run the tests in a product that declares the\n"
+            "   feature."
         )
 
     test_paths = _collect_test_paths([(feature.name, feature.root)])
@@ -710,15 +714,33 @@ def _run_neutral(
         click.secho("⚠️  No test directories found.", fg="yellow")
         return
 
-    click.secho(
-        f"\n🧪 Running tests for {feature_ref} in a neutral app "
-        f"[{', '.join(levels)}]...",
-        fg="cyan",
-    )
     with tempfile.TemporaryDirectory(prefix="splent-neutral-") as tmp:
+        venv_dir = None
+        if unmet:
+            click.echo(
+                f"  {product}'s image lacks what these need, so the run installs "
+                "it in a\n  virtual environment of its own, removed after it:"
+            )
+            for line in unmet:
+                click.echo(f"    {line}")
+            try:
+                venv_dir = neutral_app.install_requirements(Path(tmp), unmet)
+            except neutral_app.NeutralAppError as e:
+                _neutral_refusal(
+                    f"{e}\n   Install them in the container, or run the tests "
+                    "in a product\n   that declares the feature."
+                )
+        click.secho(
+            f"\n🧪 Running tests for {feature_ref} in a neutral app "
+            f"[{', '.join(levels)}]...",
+            fg="cyan",
+        )
         neutral_app.write_app(Path(tmp), members)
-        env = neutral_app.environment(Path(tmp), members)
-        _run_pytest(test_paths, levels, keyword, verbose, environment=env)
+        env = neutral_app.environment(Path(tmp), members, venv_dir=venv_dir)
+        python = str(venv_dir / "bin" / "python") if venv_dir else None
+        _run_pytest(
+            test_paths, levels, keyword, verbose, environment=env, python=python
+        )
 
 
 def _resolve_levels(unit, integration, functional, e2e, load) -> tuple[str, ...]:
@@ -744,12 +766,15 @@ def _run_pytest(
     verbose: bool,
     extra_sources: list[tuple[str, Path]] = (),
     environment: dict | None = None,
+    python: str | None = None,
 ):
     """Run each feature's tests, level by level, and exit 1 if any failed.
 
     ENVIRONMENT, when given, is the whole environment of every run (the
     neutral app's). Otherwise each run gets this process's, with the import
-    path and the feature sources of the active product.
+    path and the feature sources of the active product. PYTHON, when given,
+    is the interpreter that runs pytest (the neutral app's virtual
+    environment).
     """
     passed = failed = skipped = 0
     for pkg, test_dir, src_dir in test_paths:
@@ -790,7 +815,7 @@ def _run_pytest(
                 )
 
             cmd = [
-                "pytest",
+                *([python, "-m", "pytest"] if python else ["pytest"]),
                 str(level_dir),
                 "--rootdir=.",
                 "-W",

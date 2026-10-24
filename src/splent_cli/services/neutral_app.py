@@ -32,6 +32,14 @@ The database is the active product's test database and nothing else of the
 product's environment reaches the tests. The app is written to a temporary
 directory, which becomes WORKING_DIR for the run, so the workspace is never
 touched.
+
+The run happens in the active product's container, whose image installs
+the dependencies of that product's features. A member that asks for a
+package the image lacks (a feature the product does not declare yet, or a
+release that added one) gets it in a virtual environment of the run's own,
+in the same temporary directory: it sees the image's packages and holds
+only what pip adds on top of them (:func:`install_requirements`). The
+image's site-packages is never written to.
 """
 
 from __future__ import annotations
@@ -40,11 +48,13 @@ import ast
 import importlib.metadata
 import os
 import tomllib
+import venv
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import tomli_w
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from splent_cli.utils.feature_requirements import (
     requirement_name,
@@ -430,14 +440,37 @@ def describe(members: list[Member]) -> list[str]:
     return lines
 
 
-def missing_distributions(members: list[Member]) -> list[str]:
+@dataclass(frozen=True)
+class Unmet:
+    """A ``[project].dependencies`` entry of a member this Python does not meet."""
+
+    requirement: Requirement
+    by: str  # the member's short name
+    installed: str | None  # the version this Python has, None when none
+
+    def __str__(self) -> str:
+        have = f"{self.installed} is installed" if self.installed else "not installed"
+        return f"{self.requirement} ({self.by} needs it, {have})"
+
+    @property
+    def installable(self) -> bool:
+        """Whether the run may install it from the package index.
+
+        Not the framework, the CLI or a feature: the container has the
+        workspace's copies of those, and one from the index would replace
+        the copy under test without a word.
+        """
+        return not canonicalize_name(self.requirement.name).startswith("splent-")
+
+
+def unmet_requirements(members: list[Member]) -> list[Unmet]:
     """What the members' ``[project].dependencies`` ask for and this Python lacks.
 
     The neutral app runs in the active product's container, whose image
     installs the dependencies of the product's features, not of every
     feature in the catalogue.
     """
-    problems = []
+    unmet = []
     for member in members:
         deps = _pyproject(member.root).get("project", {}).get("dependencies", [])
         for raw in deps if isinstance(deps, list) else []:
@@ -450,15 +483,70 @@ def missing_distributions(members: list[Member]) -> list[str]:
             try:
                 installed = importlib.metadata.version(req.name)
             except importlib.metadata.PackageNotFoundError:
-                problems.append(f"{req} ({member.short} needs it, not installed)")
+                unmet.append(Unmet(req, member.short, None))
                 continue
             if req.specifier and not req.specifier.contains(
                 installed, prereleases=True
             ):
-                problems.append(
-                    f"{req} ({member.short} needs it, {installed} is installed)"
-                )
-    return problems
+                unmet.append(Unmet(req, member.short, installed))
+    return unmet
+
+
+def missing_distributions(members: list[Member]) -> list[str]:
+    """:func:`unmet_requirements`, one line each, as the CLI prints them."""
+    return [str(unmet) for unmet in unmet_requirements(members)]
+
+
+#: The virtual environment of a run, in the app's temporary directory.
+VENV_DIR = "venv"
+
+# Long enough for a cold download of a large wheel, short enough that an
+# index nobody answers for does not hold the test lock for ever.
+PIP_TIMEOUT = 900
+
+
+def install_requirements(directory: Path, unmet: list[Unmet]) -> Path:
+    """A virtual environment in DIRECTORY with UNMET installed. Returns it.
+
+    The environment sees the packages of the image (system site packages),
+    so pip resolves against them and installs only what is missing, or
+    what has to be at another version, into the environment's own
+    site-packages, which the tests then import first. It goes with
+    DIRECTORY when the run ends. The image is never written to: a package
+    the run installed there would stay in the product's container, and the
+    product's own tests would run against it without the product asking
+    for it.
+    """
+    from splent_cli.utils.proc import run
+
+    target = Path(directory) / VENV_DIR
+    venv.EnvBuilder(system_site_packages=True, with_pip=False, symlinks=True).create(
+        target
+    )
+    # pip comes from the image too, and installs into the environment that
+    # runs it.
+    result = run(
+        [
+            str(target / "bin" / "python"),
+            "-m",
+            "pip",
+            "install",
+            "--quiet",
+            "--disable-pip-version-check",
+            "--no-input",
+            *(str(u.requirement) for u in unmet),
+        ],
+        check=False,
+        capture=True,
+        timeout=PIP_TIMEOUT,
+    )
+    if result.returncode != 0:
+        output = (result.stderr or result.stdout or "").strip().splitlines()
+        raise NeutralAppError(
+            "pip could not install what the neutral app needs:\n"
+            + "\n".join(f"     {line}" for line in output[-15:])
+        )
+    return target
 
 
 def write_app(directory: Path, members: list[Member]) -> Path:
@@ -522,7 +610,10 @@ def declared_config(root: Path) -> dict[str, str]:
 
 
 def environment(
-    directory: Path, members: list[Member], source: dict | None = None
+    directory: Path,
+    members: list[Member],
+    source: dict | None = None,
+    venv_dir: Path | None = None,
 ) -> dict[str, str]:
     """The environment the tests run with: nothing of the product's but its
     test database.
@@ -533,7 +624,9 @@ def environment(
     SOURCE (this process's environment by default). Then the app itself:
     WORKING_DIR is DIRECTORY, SPLENT_APP the neutral app, and PYTHONPATH the
     app's src/ and each member's, the last member (the feature under test)
-    first, since pytest imports them before any app exists.
+    first, since pytest imports them before any app exists. VENV_DIR, the
+    run's virtual environment when :func:`install_requirements` made one,
+    goes first on PATH, as an activated one would.
     """
     source = os.environ if source is None else source
     env: dict[str, str] = {}
@@ -550,6 +643,11 @@ def environment(
     paths = [str(Path(directory) / APP_NAME / "src")]
     paths += [str(Path(m.root) / "src") for m in reversed(members)]
     env["PYTHONPATH"] = os.pathsep.join(paths)
+    if venv_dir is not None:
+        env["VIRTUAL_ENV"] = str(venv_dir)
+        env["PATH"] = os.pathsep.join(
+            p for p in (str(Path(venv_dir) / "bin"), env.get("PATH", "")) if p
+        )
     return env
 
 

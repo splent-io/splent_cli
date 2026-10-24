@@ -1,4 +1,4 @@
-"""The neutral app a feature's tests run in (SD-12).
+"""The neutral app a feature's tests run in (SD-12, SD-13).
 
 The release gate ran a feature's tests inside the active product, so a
 feature the product did not declare could not be released, and a template or
@@ -10,8 +10,10 @@ the product but its test database.
 
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from packaging.requirements import Requirement
 
 from splent_cli.services import neutral_app, registry
 from splent_cli.services.neutral_app import Member, NeutralAppError
@@ -438,3 +440,82 @@ def test_a_dependency_this_python_lacks_is_named(tmp_path):
     assert len(problems) == 2
     assert problems[0].startswith("packaging<1 (f needs it,")
     assert "surely-not-installed-anywhere>=1 (f needs it, not installed)" in problems
+
+
+def test_only_what_is_not_splents_may_be_installed(tmp_path):
+    root = tmp_path / "f"
+    root.mkdir()
+    (root / "pyproject.toml").write_text(
+        "[project]\n"
+        'dependencies = ["splent_framework>=99", "splent-feature-auth>=99", '
+        '"surely-not-installed-anywhere>=1"]\n'
+    )
+
+    unmet = neutral_app.unmet_requirements(
+        [Member("splent_io", "splent_feature_f", None, root)]
+    )
+
+    assert [(u.requirement.name, u.installable) for u in unmet] == [
+        ("splent_framework", False),
+        ("splent-feature-auth", False),
+        ("surely-not-installed-anywhere", True),
+    ]
+    assert unmet[0].installed is not None
+
+
+# ── What the image lacks (SD-13) ─────────────────────────────────────────
+
+
+def _unmet(*requirements):
+    return [neutral_app.Unmet(Requirement(r), "backup", None) for r in requirements]
+
+
+def test_what_the_image_lacks_goes_to_a_venv_over_the_image(tmp_path, monkeypatch):
+    from splent_cli.utils import proc
+
+    calls = []
+    monkeypatch.setattr(
+        proc,
+        "run",
+        lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(returncode=0),
+    )
+
+    venv_dir = neutral_app.install_requirements(
+        tmp_path, _unmet("pyrage>=1.2.0", "boto3>=1.34")
+    )
+
+    assert venv_dir == tmp_path / neutral_app.VENV_DIR
+    # It sees the image's packages, and pip comes from there too.
+    config = (venv_dir / "pyvenv.cfg").read_text()
+    assert "include-system-site-packages = true" in config
+    [(cmd, kwargs)] = calls
+    assert cmd[:4] == [str(venv_dir / "bin" / "python"), "-m", "pip", "install"]
+    assert cmd[-2:] == ["pyrage>=1.2.0", "boto3>=1.34"]
+    assert kwargs["timeout"] == neutral_app.PIP_TIMEOUT
+
+
+def test_a_failed_install_says_what_pip_said(tmp_path, monkeypatch):
+    from splent_cli.utils import proc
+
+    monkeypatch.setattr(
+        proc,
+        "run",
+        lambda cmd, **kw: SimpleNamespace(
+            returncode=1, stdout="", stderr="ERROR: No matching distribution"
+        ),
+    )
+
+    with pytest.raises(NeutralAppError, match="No matching distribution"):
+        neutral_app.install_requirements(tmp_path, _unmet("pyrage>=99"))
+
+
+def test_the_venv_goes_first_on_the_path(tmp_path):
+    members = _members(tmp_path)
+    venv_dir = tmp_path / "run" / "venv"
+
+    env = neutral_app.environment(
+        tmp_path / "run", members, {"PATH": "/usr/bin"}, venv_dir=venv_dir
+    )
+
+    assert env["PATH"] == f"{venv_dir / 'bin'}:/usr/bin"
+    assert env["VIRTUAL_ENV"] == str(venv_dir)
