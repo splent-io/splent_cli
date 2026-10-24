@@ -1,0 +1,8 @@
+class {{ short_name | pascalcase }}Service:
+    """What {{ feature_name }} does for the app.
+
+    A service feature has no models, so there is no repository to build on:
+    BaseService, which the service of a full feature extends, wraps one.
+    init_feature registers this class, and other features reach it with
+    service_proxy("{{ short_name | pascalcase }}Service").
+    """

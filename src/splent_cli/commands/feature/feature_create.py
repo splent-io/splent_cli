@@ -276,7 +276,8 @@ def _build_file_map(feature_type, short_name, docker=False, js=False):
         src = {
             "__init__.py": f"{T}feature_init_service.py.j2",
             "config.py": f"{T}feature_config.py.j2",
-            "services.py": f"{T}feature_services.py.j2",
+            # No models, so no repository for the service to wrap.
+            "services.py": f"{T}feature_services_service.py.j2",
             "signals.py": f"{T}feature_signals.py.j2",
             "commands.py": f"{T}feature_commands.py.j2",
         }
