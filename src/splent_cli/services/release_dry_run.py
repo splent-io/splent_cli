@@ -246,7 +246,9 @@ def _check_channels(
 # ── Lint and tests ────────────────────────────────────────────────────
 
 
-def _check_lint_and_tests(r: Rehearsal, name: str, path: str) -> None:
+def _check_lint_and_tests(
+    r: Rehearsal, name: str, path: str, *, neutral: bool = False
+) -> None:
     """The real gate's lint and tests, both run even when the first one fails."""
     click.echo()
     click.secho("  Pre-release checks (lint + tests)", bold=True)
@@ -274,7 +276,7 @@ def _check_lint_and_tests(r: Rehearsal, name: str, path: str) -> None:
             )
             r.block("lint failed")
         click.echo("  checks   tests...")
-        if release._test_entity("feature", name, path):
+        if release._test_entity("feature", name, path, neutral=neutral):
             click.secho("  checks   tests OK", fg="green")
         else:
             click.secho("  checks   tests FAILED, a real run would stop here", fg="red")
@@ -455,6 +457,7 @@ def rehearse_feature_release(
     workspace: str,
     product: str | None,
     attach: bool,
+    neutral: bool = False,
 ) -> Rehearsal:
     """Run everything up to the first irreversible step, and print the plan."""
     r = Rehearsal()
@@ -494,7 +497,9 @@ def rehearse_feature_release(
             fg="yellow",
         )
     else:
-        _check_lint_and_tests(r, f"{namespace}/{feature_name}", feature_path)
+        _check_lint_and_tests(
+            r, f"{namespace}/{feature_name}", feature_path, neutral=neutral
+        )
 
     click.echo()
     click.secho("  Contract and package (in a temporary copy)", bold=True)

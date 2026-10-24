@@ -2008,6 +2008,14 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
+@click.option(
+    "--neutral",
+    is_flag=True,
+    help="Gate on the tests in a neutral app (the framework, the feature, the "
+    "releases of what it requires, the default configuration), and run them in "
+    "the active product as a check that does not block. Automatic when the "
+    "product does not declare the feature.",
+)
 def feature_release(
     feature_ref,
     version,
@@ -2020,6 +2028,7 @@ def feature_release(
     no_github,
     allow_unfinished,
     wait,
+    neutral,
 ):
     no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
@@ -2056,6 +2065,7 @@ def feature_release(
             skip_checks=skip_checks,
             attach=attach,
             workspace=workspace,
+            neutral=neutral,
         )
         return
 
@@ -2154,6 +2164,7 @@ def feature_release(
         pre_commit_hook=_pre_commit,
         post_pypi_hook=_post_pypi,
         wait=wait,
+        neutral=neutral,
     )
 
     attach_cmd = f"splent feature:attach {feature_ref} {tag}"
@@ -2282,6 +2293,7 @@ def _dry_run(
     skip_checks,
     attach,
     workspace,
+    neutral=False,
 ):
     """feature:release --dry-run. Changes nothing, exits 1 if a real run would stop."""
     from splent_cli.services import release_dry_run
@@ -2350,6 +2362,7 @@ def _dry_run(
         workspace=workspace,
         product=product,
         attach=attach,
+        neutral=neutral,
     )
     if rehearsal.blockers:
         raise SystemExit(1)

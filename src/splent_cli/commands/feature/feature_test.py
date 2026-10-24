@@ -2,6 +2,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 import click
 from dotenv import dotenv_values
@@ -14,7 +15,7 @@ from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     parse_feature_entry,
 )
-from splent_cli.services import context, web_container
+from splent_cli.services import context, neutral_app, web_container
 
 
 # Test levels in execution order (default = first three)
@@ -229,7 +230,7 @@ def _database_name(db_url) -> str:
         return ""
 
 
-def _validate_testing_environment():
+def _refuse_production() -> None:
     if _is_prod_active():
         click.secho(
             "❌ Cannot run tests in production.\n"
@@ -240,6 +241,10 @@ def _validate_testing_environment():
             fg="red",
         )
         raise SystemExit(1)
+
+
+def _validate_testing_environment():
+    _refuse_production()
 
     try:
         env = get_current_app_config_value("TESTING")
@@ -561,6 +566,161 @@ def with_import_path(dirs: list[str], env: dict) -> str:
     return os.pathsep.join([*dirs, *(p for p in existing if p and p not in dirs)])
 
 
+# ── The neutral app ───────────────────────────────────────────────────
+
+
+def declaring_product(feature_ref: str) -> str | None:
+    """The active product when it declares the feature FEATURE_REF names.
+
+    None when it does not: its tests then run in the neutral app, since the
+    product's app does not load the feature.
+    """
+    product = context.require_app()
+    name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
+    declared = any(_pkg_name(ref) == name for ref in get_features_from_pyproject())
+    return product if declared else None
+
+
+def _neutral_refusal(text: str) -> None:
+    click.secho(f"❌ {text}", fg="red")
+    raise SystemExit(1)
+
+
+def _feature_under_test(feature_ref: str, workspace: Path) -> neutral_app.Member:
+    """The copy of FEATURE_REF whose tests the neutral app runs.
+
+    Its working copy at the workspace root, or the release FEATURE_REF names
+    (``recaptcha@v0.2.2``), from the cache.
+    """
+    from splent_cli.utils.feature_resolution import resolve_feature_ref
+
+    found = resolve_feature_ref(feature_ref, workspace)
+    name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
+    if found is None:
+        _neutral_refusal(
+            f"There is no copy of {name} in the workspace to test: no working\n"
+            f"   copy at its root and no release in .splent_cache.\n"
+            f"   Clone one first, for example with\n"
+            f"     splent feature:clone splent-io/{name}"
+        )
+    root, namespace, name = found
+    version = root.name.partition("@")[2] or None
+    return neutral_app.Member(namespace, name, version, root, "under test")
+
+
+def _tests_dir(member: neutral_app.Member) -> Path | None:
+    found = _collect_test_paths([(member.name, member.root)])
+    return found[0][1] if found else None
+
+
+def _neutral_working_copies(with_refs, workspace: Path) -> list[tuple[str, Path]]:
+    """The working copies --with names, for the neutral app.
+
+    Unlike in the product's app, a feature need not be declared anywhere:
+    the neutral app loads it from its working copy, in place of its release
+    when the feature under test requires it, and in addition otherwise.
+    """
+    copies: list[tuple[str, Path]] = []
+    for ref in with_refs:
+        name = get_normalize_feature_name_in_splent_format(_pkg_name(ref))
+        path = editable_feature_dir(workspace, name)
+        if path is None:
+            short = name.removeprefix("splent_feature_")
+            _neutral_refusal(
+                f"--with {ref}, but {name} has no working copy at the workspace root.\n"
+                f"   Run 'splent feature:unlock {short}' to make one."
+            )
+        if all(existing != name for existing, _ in copies):
+            copies.append((name, Path(path)))
+    return copies
+
+
+def neutral_plan(feature_ref: str, with_refs=()) -> list[neutral_app.Member]:
+    """The features of the neutral app for FEATURE_REF's tests, printed.
+
+    Every release is fetched into the cache here, so the run in the
+    product's container finds them all.
+    """
+    workspace = context.workspace()
+    product = context.require_app()
+    feature = _feature_under_test(feature_ref, workspace)
+    if declaring_product(feature_ref) is None:
+        click.secho(
+            f"  {feature.name} is not declared in {product}, so its tests run "
+            "in a neutral app.",
+            fg="yellow",
+        )
+    copies = _neutral_working_copies(with_refs, workspace)
+    try:
+        members = neutral_app.plan(
+            workspace, feature, _tests_dir(feature), copies, say=click.echo
+        )
+    except neutral_app.NeutralAppError as e:
+        _neutral_refusal(f"The neutral app cannot be put together: {e}")
+    click.echo(
+        "  Neutral app: the framework, these features and their default "
+        f"configuration.\n  Nothing of {product} reaches it but its test database."
+    )
+    for line in neutral_app.describe(members):
+        click.echo(line)
+    return members
+
+
+def _run_neutral(
+    feature_ref, member_entries, with_refs, levels, keyword, verbose
+) -> None:
+    """Run FEATURE_REF's tests in the neutral app, in this container."""
+    if "e2e" in levels:
+        _neutral_refusal(
+            "End-to-end tests drive the product's running server, and the\n"
+            "   neutral app is never served. Run them in a product that declares\n"
+            "   the feature, without --neutral."
+        )
+    workspace = context.workspace()
+    try:
+        members = (
+            neutral_app.parse_members(workspace, member_entries)
+            if member_entries
+            else neutral_plan(feature_ref, with_refs)
+        )
+    except neutral_app.NeutralAppError as e:
+        _neutral_refusal(str(e))
+    name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
+    feature = next((m for m in members if m.name == name), None)
+    if feature is None:
+        _neutral_refusal(f"The neutral app given does not hold {name}.")
+
+    _refuse_production()
+    problem = neutral_app.database_problem(dict(os.environ))
+    if problem:
+        _neutral_refusal(problem)
+    missing = neutral_app.missing_distributions(members)
+    if missing:
+        product = context.require_app()
+        _neutral_refusal(
+            f"The neutral app needs packages that {product}'s image does not\n"
+            "   have at the version asked for:\n"
+            + "\n".join(f"     {line}" for line in missing)
+            + "\n   Install them in the container, or run the tests in a product\n"
+            "   that declares the feature."
+        )
+
+    test_paths = _collect_test_paths([(feature.name, feature.root)])
+    if not test_paths:
+        click.secho("⚠️  No test directories found.", fg="yellow")
+        return
+
+    click.secho(
+        f"\n🧪 Running tests for {feature_ref} in a neutral app "
+        f"[{', '.join(levels)}]...",
+        fg="cyan",
+    )
+    with tempfile.TemporaryDirectory(prefix="splent-neutral-") as tmp:
+        neutral_app.write_app(Path(tmp), members)
+        env = neutral_app.environment(Path(tmp), members)
+        _run_pytest(test_paths, levels, keyword, verbose, environment=env)
+
+
 def _resolve_levels(unit, integration, functional, e2e, load) -> tuple[str, ...]:
     """Determine which test levels to run based on CLI flags."""
     explicit = []
@@ -583,7 +743,14 @@ def _run_pytest(
     keyword: str | None,
     verbose: bool,
     extra_sources: list[tuple[str, Path]] = (),
+    environment: dict | None = None,
 ):
+    """Run each feature's tests, level by level, and exit 1 if any failed.
+
+    ENVIRONMENT, when given, is the whole environment of every run (the
+    neutral app's). Otherwise each run gets this process's, with the import
+    path and the feature sources of the active product.
+    """
     passed = failed = skipped = 0
     for pkg, test_dir, src_dir in test_paths:
         click.secho(f"\n  ▶  {pkg}", fg="cyan", bold=True)
@@ -596,7 +763,7 @@ def _run_pytest(
         sources = [(pkg, Path(src_dir).parent)] + [
             (name, Path(root)) for name, root in extra_sources if name != pkg
         ]
-        import_path = feature_src_dirs(sources)
+        import_path = feature_src_dirs(sources) if environment is None else []
 
         for level in levels:
             level_dir = test_dir / level
@@ -613,11 +780,14 @@ def _run_pytest(
                 click.secho(note, fg="yellow")
                 continue
 
-            env = os.environ.copy()
-            env["PYTHONPATH"] = with_import_path(import_path, env)
-            env["SPLENT_FEATURE_SOURCES"] = ",".join(
-                f"{name}={root}" for name, root in sources
-            )
+            if environment is not None:
+                env = dict(environment)
+            else:
+                env = os.environ.copy()
+                env["PYTHONPATH"] = with_import_path(import_path, env)
+                env["SPLENT_FEATURE_SOURCES"] = ",".join(
+                    f"{name}={root}" for name, root in sources
+                )
 
             cmd = [
                 "pytest",
@@ -710,6 +880,17 @@ def _run_pytest(
     help="Load FEATURE from its working copy at the workspace root too, instead "
     "of the version the product pins. Repeatable.",
 )
+@click.option(
+    "--neutral",
+    is_flag=True,
+    help="Run the tests in a neutral app instead of the product's: the "
+    "framework, the feature, the releases of what it requires and the "
+    "default configuration. Automatic for a feature the product does not "
+    "declare.",
+)
+# The neutral app as the CLI container resolved it, for the run in the
+# product's container, which then fetches nothing.
+@click.option("--neutral-member", "neutral_members", multiple=True, hidden=True)
 def feature_test(
     feature_ref,
     keyword,
@@ -720,6 +901,8 @@ def feature_test(
     e2e,
     load,
     with_features,
+    neutral,
+    neutral_members,
 ):
     """
     Run the test suite for features declared in the active product.
@@ -736,12 +919,22 @@ def feature_test(
         splent feature:test auth --functional  # functional tests for auth
         splent feature:test -k test_login -v   # keyword filter, verbose
         splent feature:test profile --with auth  # profile's tests, auth's working copy
+        splent feature:test recaptcha          # not in the product: a neutral app
+        splent feature:test theme --neutral    # in the product, tested without it
 
     \b
     The app under test loads the feature whose tests run from the copy those
     tests come from. --with does the same for other features the tests
     cross into, so changes made to two features together are tested
     together.
+
+    A feature the product does not declare is tested in a neutral app, and
+    --neutral chooses it for one the product declares. The neutral app is a
+    new product holding the framework, the feature, the newest releases of
+    what it requires and of what its tests import, and their default
+    configuration. Nothing of the product's templates, config.py or .env
+    reaches it, only its test database. --with puts a working copy in place
+    of a release there.
     """
     levels_flags = (
         ("unit", unit),
@@ -750,12 +943,33 @@ def feature_test(
         ("e2e", e2e),
         ("load", load),
     )
-    if not _is_product_container():
-        _delegate_to_web_container(
-            _passthrough_args(
-                feature_ref, keyword, verbose, levels_flags, with_features
-            )
+    neutral = neutral or bool(neutral_members)
+    if neutral and not feature_ref:
+        raise click.UsageError(
+            "--neutral builds the app for one feature. Name it: "
+            "splent feature:test <feature> --neutral"
         )
+    if not _is_product_container():
+        argv = _passthrough_args(
+            feature_ref, keyword, verbose, levels_flags, with_features
+        )
+        if feature_ref and (neutral or declaring_product(feature_ref) is None):
+            members = neutral_plan(feature_ref, with_features)
+            argv.append("--neutral")
+            for member in members:
+                argv += ["--neutral-member", member.entry]
+        _delegate_to_web_container(argv)
+
+    if feature_ref and (neutral or declaring_product(feature_ref) is None):
+        _run_neutral(
+            feature_ref,
+            neutral_members,
+            with_features,
+            _resolve_levels(unit, integration, functional, e2e, load),
+            keyword,
+            verbose,
+        )
+        return
 
     # Look the feature up first: an undeclared one is refused before the
     # guard builds an app that could not load it anyway.

@@ -156,7 +156,7 @@ def stubs(monkeypatch):
     monkeypatch.setattr(release_gate, "run_gate", gate)
     monkeypatch.setattr(release, "fetch_latest_tag", lambda *a, **k: None)
     monkeypatch.setattr(release, "_lint_path", lambda path: True)
-    monkeypatch.setattr(release, "_test_entity", lambda *a: True)
+    monkeypatch.setattr(release, "_test_entity", lambda *a, **k: True)
     monkeypatch.setattr(registry, "pypi_project_exists", lambda *a, **k: False)
     monkeypatch.setattr(registry, "fetch_repo", lambda *a, **k: None)
     monkeypatch.setattr(
@@ -199,6 +199,18 @@ def _invoke(args):
     return CliRunner(mix_stderr=False).invoke(
         fr.feature_release, args, catch_exceptions=False
     )
+
+
+def test_neutral_reaches_the_tests_of_the_rehearsal(feature_ws, stubs, monkeypatch):
+    seen = []
+    monkeypatch.setattr(release, "_test_entity", lambda *a, **k: seen.append(k) or True)
+
+    result = _invoke(
+        ["splent-io/splent_feature_notes", "--dry-run", "--bump", "patch", "--neutral"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen == [{"neutral": True}]
 
 
 def _with_an_invalid_specifier(ws):
@@ -295,7 +307,7 @@ class TestNothingChanges:
         self, feature_ws, stubs, monkeypatch
     ):
         monkeypatch.setattr(release, "_lint_path", lambda path: False)
-        monkeypatch.setattr(release, "_test_entity", lambda *a: False)
+        monkeypatch.setattr(release, "_test_entity", lambda *a, **k: False)
         result = _invoke(["splent_feature_notes", "--dry-run", "--bump", "patch"])
         assert result.exit_code == 1
         assert "- lint failed" in result.output

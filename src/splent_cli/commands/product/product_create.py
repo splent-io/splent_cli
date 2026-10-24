@@ -309,6 +309,37 @@ def make_product(name, spl_name, spl_doi, features_file, force):
     )
 
 
+def app_package_files(name: str) -> tuple[dict[str, str], dict[str, str]]:
+    """The product's own package, src/<name>/, as ``(rendered, copied)``.
+
+    Each maps a path inside the product to its template. product:create
+    writes them, and so does the neutral app feature:test runs a feature
+    in, which is a product created with that feature and nothing else
+    (services/neutral_app.py).
+    """
+    rendered = {
+        f"src/{name}/__init__.py": "product/product_init.py.j2",
+        f"src/{name}/config.py": "product/product_config.py.j2",
+        f"src/{name}/errors.py": "product/product_errors.py.j2",
+        f"src/{name}/logging.py": "product/product_logging.py.j2",
+    }
+    copied = {
+        f"src/{name}/static/css/app.css": "product/product_app.css",
+        f"src/{name}/static/css/dropzone.css": "product/product_dropzone.css",
+        f"src/{name}/static/css/own.css": "product/product_own.css",
+        f"src/{name}/static/favicon.svg": "product/product_favicon.svg",
+        f"src/{name}/static/js/app.js": "product/product_app.js",
+        # 400/401 are the framework fallback's lookups; 404/500 come from
+        # the theme (errors/404.html, errors/500.html) so they wear the skin.
+        # There is no 403.html. Without one the framework draws the 403
+        # inside base_template.html, so the account keeps its sidebar.
+        f"src/{name}/templates/400.html": "product/product_400.html",
+        f"src/{name}/templates/401.html": "product/product_401.html",
+        f"src/{name}/templates/base_template.html": "product/product_base_template.html",
+    }
+    return rendered, copied
+
+
 def _write_product(env, name, base_path, template_ctx):
     """Render the product tree into base_path, which does not exist yet."""
     for subdir in [
@@ -353,26 +384,9 @@ def _write_product(env, name, base_path, template_ctx):
         "package.json": "product/product_package.json.j2",
         "pyproject.toml": "product/product_pyproject.toml.j2",
         "README.md": "product/product_README.md.j2",
-        f"src/{name}/__init__.py": "product/product_init.py.j2",
-        f"src/{name}/config.py": "product/product_config.py.j2",
-        f"src/{name}/errors.py": "product/product_errors.py.j2",
-        f"src/{name}/logging.py": "product/product_logging.py.j2",
     }
-
-    raw_files = {
-        f"src/{name}/static/css/app.css": "product/product_app.css",
-        f"src/{name}/static/css/dropzone.css": "product/product_dropzone.css",
-        f"src/{name}/static/css/own.css": "product/product_own.css",
-        f"src/{name}/static/favicon.svg": "product/product_favicon.svg",
-        f"src/{name}/static/js/app.js": "product/product_app.js",
-        # 400/401 are the framework fallback's lookups; 404/500 come from
-        # the theme (errors/404.html, errors/500.html) so they wear the skin.
-        # There is no 403.html. Without one the framework draws the 403
-        # inside base_template.html, so the account keeps its sidebar.
-        f"src/{name}/templates/400.html": "product/product_400.html",
-        f"src/{name}/templates/401.html": "product/product_401.html",
-        f"src/{name}/templates/base_template.html": "product/product_base_template.html",
-    }
+    package_templates, raw_files = app_package_files(name)
+    jinja_templates.update(package_templates)
 
     for rel_path, tpl in jinja_templates.items():
         abs_path = os.path.join(base_path, rel_path)

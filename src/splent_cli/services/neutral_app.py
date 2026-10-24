@@ -1,0 +1,567 @@
+"""The neutral app a feature's tests run in when no product should decide them.
+
+feature:test runs a feature's tests in the active product's app, which loads
+everything that product is: its templates, its config.py, its error
+handlers, its .env (MEDIA_PUBLIC_GALLERY=false, a site name, the forms it
+protects). That is the right test of the product, and the wrong gate for a
+release of a feature in the catalogue: a template of the same name or a
+setting of one product failed the tests of a feature other products use,
+and a feature the active product does not declare could not be tested at
+all.
+
+The neutral app is a product created for the run and thrown away after it,
+with nothing in it but:
+
+- the framework, and the files product:create writes for a new product
+  (its pyproject, its package, base_template.html, the 400 and 401 pages);
+- the feature under test, from the copy whose tests run;
+- what it requires (``[tool.splent.contract.requires]`` features and
+  features_manual, and the base it refines), at the newest release that
+  meets the specifier, and what those require in turn;
+- the features its tests import (``from splent_io.splent_feature_auth...``),
+  which a feature does not require but its tests need to sign someone in;
+- the platform every product has, because the framework leaves to a
+  feature what it cannot do without (:data:`PLATFORM`): a session store,
+  auth, and the theme, each one unless a feature above already is it;
+- ``--with`` working copies, in place of a release or in addition to them;
+- the default configuration: the framework's, and each feature's
+  ``[tool.splent.config]``, as product:env --merge writes it for a new
+  product.
+
+The database is the active product's test database and nothing else of the
+product's environment reaches the tests. The app is written to a temporary
+directory, which becomes WORKING_DIR for the run, so the workspace is never
+touched.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.metadata
+import os
+import tomllib
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import tomli_w
+from packaging.requirements import InvalidRequirement, Requirement
+
+from splent_cli.utils.feature_requirements import (
+    requirement_name,
+    satisfies,
+    specifier_text,
+)
+from splent_cli.utils.feature_resolution import snapshot_order
+from splent_cli.utils.feature_utils import (
+    editable_feature_dir,
+    get_normalize_feature_name_in_splent_format,
+    normalize_namespace,
+    parse_feature_entry,
+)
+
+#: The package, and SPLENT_APP, of the neutral app.
+APP_NAME = "splent_neutral_app"
+
+# What the tests get from the environment they are started from. The
+# system's, pytest's, and where the database is: the active product's test
+# database, the only part of the product the tests share. Everything else
+# the product's container carries (its .env, its feature settings) is left
+# out, which is the point.
+_SYSTEM_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "TMPDIR",
+    "HOSTNAME",
+    "PYTHONUNBUFFERED",
+    "PYTHONIOENCODING",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTEST_ADDOPTS",
+    "SPLENT_CONTAINER",
+)
+DATABASE_KEYS = (
+    "MARIADB_HOSTNAME",
+    "MARIADB_PORT",
+    "MARIADB_USER",
+    "MARIADB_PASSWORD",
+    "MARIADB_DATABASE",
+    "MARIADB_TEST_DATABASE",
+)
+
+
+#: Why the neutral app holds a feature only the tests import.
+TESTS_REASON = "imported by its tests"
+
+#: The features every product has, because the framework leaves to them what
+#: it cannot do without, as ``(namespace, name, reason, kept by)``. Where the
+#: sessions live: SessionManager stops the app without a session feature.
+#: Who is signed in: role_required and login_required ask auth's login
+#: manager, and the roles are a column of auth's User. What pages are drawn
+#: in: the theme ships public_base.html, the public shell (layout/shells.py),
+#: and the 404 and 500 pages a product created by product:create leaves to
+#: it. A feature of the app whose name starts with ``kept by`` already is
+#: the platform piece, as session_redis is a session store.
+PLATFORM = (
+    (
+        "splent_io",
+        "splent_feature_session_filesystem",
+        "platform: where the sessions live",
+        "splent_feature_session_",
+    ),
+    (
+        "splent_io",
+        "splent_feature_auth",
+        "platform: who is signed in",
+        "splent_feature_auth",
+    ),
+    (
+        "splent_io",
+        "splent_feature_theme",
+        "platform: the shells and the error pages",
+        "splent_feature_theme",
+    ),
+)
+
+
+class NeutralAppError(Exception):
+    """Why the neutral app cannot be put together."""
+
+
+@dataclass(frozen=True)
+class Member:
+    """A feature of the neutral app."""
+
+    namespace: str  # filesystem spelling, splent_io
+    name: str  # splent_feature_auth
+    version: str | None  # None: the working copy at the workspace root
+    root: Path
+    reason: str = ""
+
+    @property
+    def entry(self) -> str:
+        """As the app's pyproject declares it, and as --neutral-member passes it."""
+        base = f"{self.namespace.replace('_', '-')}/{self.name}"
+        return f"{base}@{self.version}" if self.version else base
+
+    @property
+    def short(self) -> str:
+        return self.name.removeprefix("splent_feature_")
+
+    @property
+    def link(self) -> str:
+        """Its link in the app's features/<namespace>/."""
+        return f"{self.name}@{self.version}" if self.version else self.name
+
+
+def cache_dir(workspace: Path, namespace: str, name: str, version: str) -> Path:
+    return (
+        Path(workspace)
+        / ".splent_cache"
+        / "features"
+        / normalize_namespace(namespace)
+        / f"{name}@{version}"
+    )
+
+
+def _pyproject(root: Path) -> dict:
+    try:
+        with open(Path(root) / "pyproject.toml", "rb") as f:
+            return tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def requirements(root: Path) -> list[str]:
+    """What the feature at ROOT requires, as its contract writes it.
+
+    ``requires.features`` and ``requires.features_manual`` (each entry may
+    carry a specifier, ``auth>=1.20.0``), and the feature it refines.
+    ``features_optional`` is left out: the neutral app has only what the
+    feature cannot do without.
+    """
+    splent = _pyproject(root).get("tool", {}).get("splent", {})
+    requires = splent.get("contract", {}).get("requires", {})
+    entries: list[str] = []
+    for key in ("features", "features_manual"):
+        value = requires.get(key, [])
+        if isinstance(value, list):
+            entries += [e for e in value if isinstance(e, str) and e.strip()]
+    refines = splent.get("refinement", {}).get("refines")
+    if isinstance(refines, str) and refines.strip():
+        entries.append(refines.strip())
+    return entries
+
+
+def imported_by_tests(tests_dir: Path, own: str) -> list[tuple[str, str]]:
+    """The features the test files under TESTS_DIR import, as ``(namespace, name)``.
+
+    Read from the import statements, so nothing runs. A feature that does
+    not require auth may still sign someone in in its tests, and the app
+    then needs auth. OWN, the feature the tests belong to, is left out.
+    """
+    found: dict[str, str] = {}
+    for path in sorted(Path(tests_dir).rglob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                parts = module.split(".")
+                if len(parts) >= 2 and parts[1].startswith("splent_feature_"):
+                    if parts[1] != own:
+                        found.setdefault(parts[1], parts[0])
+    return [(namespace, name) for name, namespace in found.items()]
+
+
+def cached_versions(workspace: Path, namespace: str, name: str) -> list[str]:
+    """The releases of NAME in the cache, newest first."""
+    ns_dir = (
+        Path(workspace) / ".splent_cache" / "features" / normalize_namespace(namespace)
+    )
+    try:
+        leaves = [d.name for d in ns_dir.iterdir() if d.is_dir()]
+    except OSError:
+        return []
+    versions = [
+        leaf.partition("@")[2]
+        for leaf in leaves
+        if leaf.partition("@")[0] == name and leaf.partition("@")[2]
+    ]
+    return sorted(versions, key=snapshot_order, reverse=True)
+
+
+def published_version(
+    workspace: Path, namespace: str, name: str, specifier: str = "", *, say=None
+) -> str:
+    """The newest release of NAME that meets SPECIFIER.
+
+    Asked of the forge. When the forge does not answer, the newest release
+    in the cache that meets it, which SAY reports.
+    """
+    from splent_cli.services import registry
+
+    org = namespace.replace("_", "-")
+    tags = registry.list_semver_tags(org, name, token=registry.github_token())
+    offline = not tags
+    candidates = tags or cached_versions(workspace, namespace, name)
+    for version in candidates:
+        if not specifier or satisfies(specifier, version):
+            if offline and say:
+                say(
+                    f"  The forge did not list the releases of {name}; "
+                    f"using {version}, the newest in the cache."
+                )
+            return version
+    wanted = f" that meets {specifier}" if specifier else ""
+    where = "in the cache, and the forge did not answer" if offline else "on the forge"
+    raise NeutralAppError(f"{name} has no release{wanted} {where}.")
+
+
+def ensure_cached(workspace: Path, namespace: str, name: str, version: str) -> Path:
+    """The snapshot of NAME at VERSION, cloned into the cache when missing."""
+    path = cache_dir(workspace, namespace, name, version)
+    if path.is_dir():
+        return path
+    from splent_cli.commands.feature.feature_clone import feature_clone
+    from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+
+    outcome = feature_clone.callback(
+        full_name=f"{namespace.replace('_', '-')}/{name}@{version}",
+        allow_default_branch=False,
+    )
+    if outcome == CLONE_REF_NOT_FOUND or not path.is_dir():
+        raise NeutralAppError(f"{name}@{version} could not be fetched into the cache.")
+    return path
+
+
+def _requirement_namespace(workspace: Path, name: str) -> str:
+    """The namespace of a feature a contract names by its short name alone."""
+    from splent_cli.commands.feature.feature_install import _dependency_namespace
+
+    return normalize_namespace(_dependency_namespace(str(workspace), name))
+
+
+def plan(
+    workspace: Path,
+    feature: Member,
+    tests_dir: Path | None,
+    with_copies: list[tuple[str, Path]] = (),
+    *,
+    say=None,
+) -> list[Member]:
+    """The features of the neutral app for FEATURE's tests, in load order.
+
+    The platform first, then each feature after what it requires, FEATURE
+    last. WITH_COPIES, as ``(name, working copy)``, replace the release a
+    feature would load, and are added when nothing requires them. Every
+    release is fetched into the cache when it is not there yet.
+    """
+    workspace = Path(workspace)
+    copies = dict(with_copies)
+    members: dict[str, Member] = {feature.name: feature}
+    specs: dict[str, set[tuple[str, str]]] = {}
+
+    def needs(member: Member) -> list[tuple[str | None, str, str, str]]:
+        """``(namespace or None, name, specifier, reason)`` of each need.
+
+        For FEATURE, what its tests import comes first: those are the
+        features others build on (auth, to sign someone in), and a product
+        loads them early.
+        """
+        found = []
+        if member is feature and tests_dir is not None:
+            found += [
+                (namespace, name, "", TESTS_REASON)
+                for namespace, name in imported_by_tests(tests_dir, feature.name)
+            ]
+        found += [
+            (
+                None,
+                get_normalize_feature_name_in_splent_format(requirement_name(entry)),
+                specifier_text(entry),
+                f"required by {member.short}",
+            )
+            for entry in requirements(member.root)
+            if requirement_name(entry)
+        ]
+        if member is feature:
+            found += [(None, name, "", "--with") for name in copies]
+        return found
+
+    def locate(namespace: str | None, name: str, specifier: str, reason: str):
+        namespace = namespace or _requirement_namespace(workspace, name)
+        if name in copies:
+            return Member(namespace, name, None, Path(copies[name]), "--with")
+        version = published_version(workspace, namespace, name, specifier, say=say)
+        root = ensure_cached(workspace, namespace, name, version)
+        return Member(namespace, name, version, root, reason)
+
+    def walk(roots: list[Member]) -> list[str]:
+        """The names of ROOTS and of all they need, each after its needs."""
+        order: list[str] = []
+        done: set[str] = set()
+
+        def visit(member: Member, path: tuple[str, ...]) -> None:
+            done.add(member.name)
+            for namespace, name, specifier, reason in needs(member):
+                if name == member.name or name in path:
+                    continue
+                if specifier:
+                    specs.setdefault(name, set()).add((specifier, member.short))
+                if name not in members:
+                    members[name] = locate(namespace, name, specifier, reason)
+                elif members[name].reason == TESTS_REASON and reason != TESTS_REASON:
+                    # Required as well: that is the reason worth showing.
+                    members[name] = replace(members[name], reason=reason)
+                if name not in done:
+                    visit(members[name], (*path, name))
+            order.append(member.name)
+
+        for root in roots:
+            if root.name not in done:
+                visit(root, (root.name,))
+        return order
+
+    # What the feature brings decides which platform pieces are missing,
+    # and the platform then loads first, with what it requires before it.
+    walk([feature])
+    for namespace, name, reason, kept_by in PLATFORM:
+        if not any(existing.startswith(kept_by) for existing in members):
+            members[name] = locate(namespace, name, "", reason)
+        elif name in members and members[name].reason == TESTS_REASON:
+            members[name] = replace(members[name], reason=reason)
+    platform = [
+        members[name]
+        for _, name, _, _ in PLATFORM
+        if name in members and name != feature.name
+    ]
+    order = walk([*platform, feature])
+
+    for name, wanted in sorted(specs.items()):
+        member = members[name]
+        if member.version is None:
+            continue
+        for specifier, by in sorted(wanted):
+            if satisfies(specifier, member.version) is False:
+                raise NeutralAppError(
+                    f"{by} requires {member.short}{specifier}, and the release "
+                    f"the neutral app loads is {member.version}."
+                )
+    return [members[name] for name in order]
+
+
+def parse_members(workspace: Path, entries) -> list[Member]:
+    """The members --neutral-member names, as :attr:`Member.entry` wrote them."""
+    members = []
+    for entry in entries:
+        namespace, name, version = parse_feature_entry(entry)
+        if version:
+            root = cache_dir(workspace, namespace, name, version)
+        else:
+            found = editable_feature_dir(workspace, name)
+            root = Path(found) if found else Path(workspace) / name
+        if not root.is_dir():
+            raise NeutralAppError(f"{entry} is not in the workspace ({root}).")
+        members.append(Member(namespace, name, version, root))
+    return members
+
+
+def describe(members: list[Member]) -> list[str]:
+    """One line per member, for the plan the CLI prints."""
+    width = max((len(m.name) for m in members), default=0)
+    versions = [m.version or "working copy" for m in members]
+    vwidth = max((len(v) for v in versions), default=0)
+    lines = []
+    for m, version in zip(members, versions):
+        line = f"    {m.name:<{width}}  {version:<{vwidth}}  {m.reason}"
+        lines.append(line.rstrip())
+    return lines
+
+
+def missing_distributions(members: list[Member]) -> list[str]:
+    """What the members' ``[project].dependencies`` ask for and this Python lacks.
+
+    The neutral app runs in the active product's container, whose image
+    installs the dependencies of the product's features, not of every
+    feature in the catalogue.
+    """
+    problems = []
+    for member in members:
+        deps = _pyproject(member.root).get("project", {}).get("dependencies", [])
+        for raw in deps if isinstance(deps, list) else []:
+            try:
+                req = Requirement(raw)
+            except (InvalidRequirement, TypeError):
+                continue
+            if req.marker is not None and not req.marker.evaluate():
+                continue
+            try:
+                installed = importlib.metadata.version(req.name)
+            except importlib.metadata.PackageNotFoundError:
+                problems.append(f"{req} ({member.short} needs it, not installed)")
+                continue
+            if req.specifier and not req.specifier.contains(
+                installed, prereleases=True
+            ):
+                problems.append(
+                    f"{req} ({member.short} needs it, {installed} is installed)"
+                )
+    return problems
+
+
+def write_app(directory: Path, members: list[Member]) -> Path:
+    """Write the neutral app into DIRECTORY, which becomes WORKING_DIR.
+
+    The files product:create writes for a new product's package, a
+    pyproject that declares MEMBERS in their order, without an SPL (the
+    order is already the one the requirements give), and a link to each
+    member under features/, where the framework looks for them.
+    """
+    from splent_cli.commands.product.product_create import (
+        _CLI_VERSION,
+        app_package_files,
+        copy_raw_file,
+        pascalcase,
+        render_and_write_file,
+        setup_jinja_env,
+    )
+
+    product_dir = Path(directory) / APP_NAME
+    env = setup_jinja_env()
+    context = {
+        "product_name": APP_NAME,
+        "pascal_name": pascalcase(APP_NAME),
+        "cli_version": _CLI_VERSION,
+        "spl_name": "",
+        "runtime_framework": "",
+        "runtime_cli": "",
+    }
+    data = tomllib.loads(
+        env.get_template("product/product_pyproject.toml.j2").render(context)
+    )
+    splent = data.setdefault("tool", {}).setdefault("splent", {})
+    splent["features"] = [m.entry for m in members]
+    splent["features_dev"] = []
+    splent["features_prod"] = []
+    splent.pop("spl", None)
+    splent.pop("spl_model", None)
+    product_dir.mkdir(parents=True)
+    with open(product_dir / "pyproject.toml", "wb") as f:
+        tomli_w.dump(data, f)
+
+    rendered, copied = app_package_files(APP_NAME)
+    for rel, template in rendered.items():
+        render_and_write_file(env, template, str(product_dir / rel), context)
+    for rel, template in copied.items():
+        copy_raw_file(template, str(product_dir / rel))
+
+    for m in members:
+        link = product_dir / "features" / normalize_namespace(m.namespace) / m.link
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(Path(m.root).resolve(), target_is_directory=True)
+    return product_dir
+
+
+def declared_config(root: Path) -> dict[str, str]:
+    """The feature's ``[tool.splent.config]``, as product:env writes it."""
+    from splent_cli.commands.product.product_env import _declared_config
+
+    return _declared_config(str(Path(root) / "pyproject.toml"))
+
+
+def environment(
+    directory: Path, members: list[Member], source: dict | None = None
+) -> dict[str, str]:
+    """The environment the tests run with: nothing of the product's but its
+    test database.
+
+    Each member's ``[tool.splent.config]`` in load order, the later one
+    winning, as product:env --merge writes them into a new product's .env.
+    Then what :data:`_SYSTEM_KEYS` and :data:`DATABASE_KEYS` name, from
+    SOURCE (this process's environment by default). Then the app itself:
+    WORKING_DIR is DIRECTORY, SPLENT_APP the neutral app, and PYTHONPATH the
+    app's src/ and each member's, the last member (the feature under test)
+    first, since pytest imports them before any app exists.
+    """
+    source = os.environ if source is None else source
+    env: dict[str, str] = {}
+    for member in members:
+        env.update(declared_config(member.root))
+    for key in (*_SYSTEM_KEYS, *DATABASE_KEYS):
+        if key in source:
+            env[key] = source[key]
+    env["SPLENT_ENV"] = source.get("SPLENT_ENV") or "dev"
+    # The session files go with the app, not to the container's /tmp.
+    env["SESSION_FILE_DIR"] = str(Path(directory) / "sessions")
+    env["WORKING_DIR"] = str(directory)
+    env["SPLENT_APP"] = APP_NAME
+    paths = [str(Path(directory) / APP_NAME / "src")]
+    paths += [str(Path(m.root) / "src") for m in reversed(members)]
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    return env
+
+
+def database_problem(env: dict[str, str]) -> str | None:
+    """Why ENV's test database is not one the tests may reset, or None."""
+    database = env.get("MARIADB_TEST_DATABASE", "")
+    if not database:
+        return "MARIADB_TEST_DATABASE is not set, so there is no test database."
+    if "test" not in database.lower() or database == env.get("MARIADB_DATABASE"):
+        return (
+            f"The test database is {database}. Tests require a database with "
+            "'test' in its name, other than the development database "
+            "(MARIADB_DATABASE)."
+        )
+    return None

@@ -108,6 +108,7 @@ def test_inside_the_product_container_nothing_is_delegated(
     runner, workspace, monkeypatch
 ):
     monkeypatch.setenv("SPLENT_CONTAINER", "product")
+    monkeypatch.setattr(feature_test, "declaring_product", lambda ref: "app")
     steps = []
     monkeypatch.setattr(
         feature_test,
@@ -132,6 +133,7 @@ def test_inside_the_product_container_nothing_is_delegated(
 
 def test_from_the_cli_container_the_command_delegates(runner, workspace, monkeypatch):
     monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+    monkeypatch.setattr(feature_test, "declaring_product", lambda ref: "app")
     seen = []
 
     def fake_delegate(argv):
@@ -368,10 +370,13 @@ def test_undeclared_namespaced_ref_names_the_feature(declared, capsys):
     assert "'splent_feature_careers' is not declared" in out
 
 
-def test_undeclared_feature_is_refused_before_the_app_is_built(
+def test_an_undeclared_feature_nowhere_in_the_workspace_is_refused(
     runner, declared, monkeypatch
 ):
+    # Undeclared, so its tests would run in a neutral app, and there is no
+    # copy of it to run them from. The product's app is never built.
     monkeypatch.setenv("SPLENT_CONTAINER", "product")
+    monkeypatch.setattr(feature_test.context, "require_app", lambda: "app")
     monkeypatch.setattr(
         feature_test,
         "_validate_testing_environment",
@@ -381,7 +386,9 @@ def test_undeclared_feature_is_refused_before_the_app_is_built(
     result = runner.invoke(feature_test.feature_test, ["careers"])
 
     assert result.exit_code == 1
-    assert "is not declared in app" in result.output
+    assert "There is no copy of splent_feature_careers in the workspace" in (
+        result.output
+    )
 
 
 def test_a_feature_missing_on_disk_is_skipped_with_a_warning(

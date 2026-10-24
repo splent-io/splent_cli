@@ -171,3 +171,99 @@ class TestLintPathReal:
         # Bad import order + formatting ruff will object to.
         (tmp_path / "bad.py").write_text("import os,sys\nx=1\n")
         assert release._lint_path(str(tmp_path)) is False
+
+
+class TestTheFeatureGateInANeutralApp:
+    """SD-12: a product's own templates and settings no longer gate a feature.
+
+    feature:test goes to a neutral app by itself for a feature the product
+    does not declare. With --neutral the gate is the neutral app's run even
+    for one it declares, and the product's run follows as a check that
+    never blocks.
+    """
+
+    @staticmethod
+    def _runs(*codes):
+        calls = []
+        results = iter(codes)
+
+        def run(cmd, **kwargs):
+            calls.append(cmd[3:])
+            return _cp(next(results))
+
+        return calls, run
+
+    def test_without_neutral_the_gate_is_one_run(self):
+        calls, run = self._runs(0)
+        with patch.object(release, "run", side_effect=run):
+            assert release._test_entity("feature", "ns/splent_feature_x", "/x")
+        assert calls == [["feature:test", "splent_feature_x"]]
+
+    def test_neutral_gates_on_the_neutral_app_then_checks_the_product(self, capsys):
+        calls, run = self._runs(0, 0)
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value="shop"),
+        ):
+            assert release._test_entity(
+                "feature", "ns/splent_feature_x", "/x", neutral=True
+            )
+        assert calls == [
+            ["feature:test", "splent_feature_x", "--neutral"],
+            ["feature:test", "splent_feature_x"],
+        ]
+        assert "tests in shop OK" in capsys.readouterr().out
+
+    def test_a_product_that_fails_them_does_not_block(self, capsys):
+        calls, run = self._runs(0, 1)
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value="shop"),
+        ):
+            assert release._test_entity(
+                "feature", "ns/splent_feature_x", "/x", neutral=True
+            )
+        out = capsys.readouterr().out
+        assert "pass in the neutral app and fail in shop" in out
+        assert "The release goes on" in out
+
+    def test_a_failure_in_the_neutral_app_blocks_and_skips_the_product(self):
+        calls, run = self._runs(1)
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value="shop"),
+        ):
+            assert not release._test_entity(
+                "feature", "ns/splent_feature_x", "/x", neutral=True
+            )
+        assert calls == [["feature:test", "splent_feature_x", "--neutral"]]
+
+    def test_a_product_that_does_not_declare_it_has_nothing_to_check(self):
+        calls, run = self._runs(0)
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value=None),
+        ):
+            assert release._test_entity(
+                "feature", "ns/splent_feature_x", "/x", neutral=True
+            )
+        assert len(calls) == 1
+
+    def test_the_checks_pass_neutral_to_the_tests(self):
+        with (
+            patch.object(release, "_lint_path", return_value=True),
+            patch.object(release, "_test_entity", return_value=True) as tests,
+        ):
+            release.run_pre_release_checks("feature", "ns/f", "/x", neutral=True)
+        assert tests.call_args.kwargs == {"neutral": True}
+
+    def test_no_product_selected_declares_nothing(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_APP", raising=False)
+        from splent_cli.commands.feature import feature_test
+
+        monkeypatch.setattr(
+            feature_test.context,
+            "require_app",
+            lambda: (_ for _ in ()).throw(SystemExit(1)),
+        )
+        assert release._declaring_product("splent_feature_x") is None

@@ -1336,13 +1336,63 @@ def _lint_path(path: str) -> bool:
     return ok
 
 
-def _test_entity(kind: str, name: str, path: str) -> bool:
+def _declaring_product(feature_name: str) -> str | None:
+    """The active product, when it declares FEATURE_NAME; else None."""
+    from splent_cli.commands.feature.feature_test import declaring_product
+
+    try:
+        return declaring_product(feature_name)
+    except (SystemExit, OSError, RuntimeError, ValueError):
+        return None
+
+
+def _test_feature(feature_name: str, neutral: bool = False) -> bool:
+    """A feature's tests, as the release gate runs them. True if they pass.
+
+    feature:test runs them in the active product's app, or in a neutral app
+    when the product does not declare the feature (the framework, the
+    feature, the releases of what it requires, the default configuration;
+    services/neutral_app.py).
+
+    With NEUTRAL the gate is the neutral app's run even for a feature the
+    product declares, and the product runs them afterwards as a check of
+    its own that does not block. A template, a setting or an error handler
+    of one product used to stop the release of a feature other products
+    use; the product still learns that the release breaks it.
+    """
+    command = [sys.executable, "-m", "splent_cli", "feature:test", feature_name]
+    if not neutral:
+        return run(command, check=False).returncode == 0
+    if run([*command, "--neutral"], check=False).returncode != 0:
+        return False
+    product = _declaring_product(feature_name)
+    if product is None:
+        return True
+    click.echo(f"  checks   tests in {product} too, as a check that does not block...")
+    if run(command, check=False).returncode == 0:
+        click.secho(f"  checks   tests in {product} OK", fg="green")
+    else:
+        click.secho(
+            f"  warning: the tests of {feature_name} pass in the neutral app and "
+            f"fail in {product}.\n"
+            f"           The release goes on: the difference is {product}'s (a "
+            "template, a setting,\n"
+            "           an error handler of its own, the versions it pins). Look "
+            f"at {product} before it\n"
+            "           pins this release.",
+            fg="yellow",
+        )
+    return True
+
+
+def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> bool:
     """Run the released entity's test suite. True if it passes.
 
     Uses the project's own test runners so "passing tests" means the same here
     as everywhere else:
       - cli / framework: pytest in the package directory
-      - feature:         splent feature:test <name>
+      - feature:         splent feature:test <name> (see _test_feature, which
+                         NEUTRAL is for)
       - product:         splent product:test --product <name>
     """
     if kind in ("cli", "framework"):
@@ -1352,11 +1402,7 @@ def _test_entity(kind: str, name: str, path: str) -> bool:
             check=False,
         )
     elif kind == "feature":
-        feature_name = name.split("/")[-1]
-        result = run(
-            [sys.executable, "-m", "splent_cli", "feature:test", feature_name],
-            check=False,
-        )
+        return _test_feature(name.split("/")[-1], neutral)
     elif kind == "product":
         # The product being released, not whichever one is active.
         result = run(
@@ -1368,12 +1414,15 @@ def _test_entity(kind: str, name: str, path: str) -> bool:
     return result.returncode == 0
 
 
-def run_pre_release_checks(kind: str, name: str, path: str) -> None:
+def run_pre_release_checks(
+    kind: str, name: str, path: str, *, neutral: bool = False
+) -> None:
     """Gate a release on lint + tests for the entity.
 
     Aborts with SystemExit(1) on any failure. Always called BEFORE the first
     irreversible step (version bump / commit / tag push / PyPI upload), so a
-    failure leaves the repo and remotes untouched.
+    failure leaves the repo and remotes untouched. NEUTRAL gates a feature
+    on its tests in a neutral app (see _test_feature).
     """
     click.echo()
     click.secho("  Pre-release checks (lint + tests)", bold=True)
@@ -1390,7 +1439,7 @@ def run_pre_release_checks(kind: str, name: str, path: str) -> None:
         raise SystemExit(1)
 
     click.echo("  checks   tests...")
-    if _test_entity(kind, name, path):
+    if _test_entity(kind, name, path, neutral=neutral):
         click.secho("  checks   tests OK", fg="green")
     else:
         click.secho(
@@ -1535,6 +1584,7 @@ def run_release_pipeline(
     pre_commit_hook=None,
     post_pypi_hook=None,
     wait: bool = False,
+    neutral: bool = False,
 ):
     """Run the standard release pipeline.
 
@@ -1663,7 +1713,7 @@ def run_release_pipeline(
             fg="yellow",
         )
     else:
-        run_pre_release_checks(kind, name, path)
+        run_pre_release_checks(kind, name, path, neutral=neutral)
 
     # Gate, pass 2: the binding one. It runs immediately before the first
     # mutation, so the answer acted on cannot have gone stale during the test
