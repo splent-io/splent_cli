@@ -19,6 +19,8 @@ def delegating(monkeypatch):
     monkeypatch.setattr(feature_test.context, "require_app", lambda: "app")
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    # Who the exec runs as has tests of its own (test_feature_test_user.py).
+    monkeypatch.setattr(feature_test, "workspace_user", lambda container: [])
 
 
 def test_not_running_refuses_with_the_documented_message(

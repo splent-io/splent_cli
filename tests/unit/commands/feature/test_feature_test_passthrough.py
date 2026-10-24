@@ -5,6 +5,12 @@ import pytest
 from splent_cli.commands.feature import feature_test
 
 
+@pytest.fixture(autouse=True)
+def _as_the_images_user(monkeypatch):
+    # Who the exec runs as has tests of its own (test_feature_test_user.py).
+    monkeypatch.setattr(feature_test, "workspace_user", lambda container: [])
+
+
 def test_pytest_addopts_reaches_the_container(monkeypatch):
     calls = []
 

@@ -46,12 +46,15 @@ def _tied_to_the_cli(command: str, lock: str = TEST_LOCK) -> str:
     The CLI holds the exec's stdin open while it runs (see
     _delegate_to_web_container). When the CLI goes, stdin closes, and the
     watcher stops the whole run. A run that finds another one holding the
-    lock waits for it instead of running beside it.
+    lock waits for it instead of running beside it. The lock is opened for
+    reading, which flock needs no more than: a run as the workspace's user
+    shares the file a run as root created.
     """
     return f"""set -m
 exec 3<&0
 if command -v flock >/dev/null 2>&1; then
-  exec 9>{lock}
+  [ -e {lock} ] || : > {lock}
+  exec 9<{lock}
   if ! flock -n 9; then
     echo "  Another test run is using this product's test database. Waiting for it to finish..."
     flock 9
@@ -84,13 +87,78 @@ def _delegate_to_web_container(argv: list[str]) -> None:
     )
 
 
+def workspace_user(container: str) -> list[str]:
+    """The docker exec options that run a command in CONTAINER as the user
+    who owns the workspace.
+
+    An exec runs as the image's user, root in a development image, and a
+    test run writes into the working copies: bytecode, .pytest_cache, what
+    the tests leave. As root they stayed root's, and the next release of
+    the feature could not rewrite them. The owner is read from the
+    workspace's files, whoever this process runs as. A development image
+    has no account for that uid as a rule; Docker runs a bare uid all the
+    same, and the exec then names it in USER and LOGNAME, which
+    getpass.getuser() reads before the account it does not find (pymysql
+    asks it), with HOME a directory of its own under /tmp. A workspace root
+    owns stays root's, and so does a container where the account cannot be
+    looked up.
+    """
+    owner = _workspace_owner()
+    if owner is None or owner[0] == 0:
+        return []
+    uid, gid = owner
+    found = run(
+        ["docker", "exec", container, "getent", "passwd", str(uid)],
+        check=False,
+        capture=True,
+    )
+    if found.returncode not in (0, 2):
+        # 2 is getent's "no such entry"; anything else is a container that
+        # cannot answer, where the exec keeps the image's user.
+        return []
+    options = ["-u", f"{uid}:{gid}"]
+    fields = (found.stdout or "").strip().split(":")
+    if found.returncode != 0 or len(fields) < 6 or not fields[5]:
+        user = _account_name(uid)
+        options += [
+            "-e",
+            f"HOME=/tmp/splent-home-{uid}",
+            "-e",
+            f"USER={user}",
+            "-e",
+            f"LOGNAME={user}",
+        ]
+    return options
+
+
+def _account_name(uid: int) -> str:
+    """The name this machine gives UID, ``splent`` when it gives none."""
+    import pwd
+
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return "splent"
+
+
+def _workspace_owner() -> tuple[int, int] | None:
+    """``(uid, gid)`` of the workspace's root directory, or None."""
+    try:
+        owner = context.workspace().stat()
+    except OSError:
+        return None
+    return owner.st_uid, owner.st_gid
+
+
 def run_tests_in_web_container(product: str, argv: list[str]) -> int:
     """Run ``splent <argv>`` in PRODUCT's web container, as a test run.
 
     Returns its exit code, or 1 when the container is not running. The run
     waits for any other test run in that container and stops when this
-    process does (see :func:`_tied_to_the_cli`). feature:test runs there
-    this way, and so do the product's own tests (product:test).
+    process does (see :func:`_tied_to_the_cli`), and runs as the workspace's
+    owner (:func:`workspace_user`). feature:test runs there this way, and so
+    do the product's own tests (product:test) and the release gate, which
+    runs feature:test.
     """
     name = web_container.name(product)
     if not _container_running(name):
@@ -121,6 +189,7 @@ def run_tests_in_web_container(product: str, argv: list[str]) -> int:
                 "docker",
                 "exec",
                 "-i",
+                *workspace_user(name),
                 "-e",
                 f"SPLENT_APP={product}",
                 *passthrough,
