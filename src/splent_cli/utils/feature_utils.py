@@ -71,6 +71,8 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
         click.secho(msg, fg="red")
         raise SystemExit(1)
 
+    _give_back_to_workspace_owner(container_id, install_path)
+
     # Touch the app's __init__.py to trigger watchmedo auto-restart
     init_py = f"/workspace/{product}/src/{product}/__init__.py"
     touch = run(
@@ -83,6 +85,62 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
         msg = (
             "    could not touch __init__.py to trigger reload "
             f"(exit {touch.returncode}); restart the web container manually."
+        )
+        if detail:
+            msg += f"\n{detail}"
+        click.secho(msg, fg="yellow")
+
+
+def _give_back_to_workspace_owner(container_id: str, install_path: str) -> None:
+    """Hand what pip wrote under *install_path* to the workspace's owner.
+
+    ``pip install -e`` writes the egg-info into the source it installs from,
+    the feature's snapshot or working copy, and the exec runs as the image's
+    user, root in a development image. Those files stayed root's, and the
+    owner could not rewrite them when releasing the feature or remove the
+    snapshot. pip itself has to run as root, the image's site-packages are
+    root's (installed as the owner, it would go to a user site the app does
+    not read), so the exec that follows gives every file root owns there to
+    the uid and gid that own the workspace, as feature:test runs as them.
+    A workspace root owns is left as it is, and a failure only warns.
+    """
+    import click
+    from splent_cli.services import context
+
+    workspace = context.workspace_in_reach()
+    try:
+        owner = workspace.stat() if workspace is not None else None
+    except OSError:
+        return
+    if owner is None or owner.st_uid == 0:
+        return
+    # -H follows install_path itself, the product's link to the snapshot,
+    # and chown -h changes a link inside the tree, never what it points to.
+    result = run(
+        [
+            "docker",
+            "exec",
+            container_id,
+            "find",
+            "-H",
+            install_path,
+            "-user",
+            "0",
+            "-exec",
+            "chown",
+            "-h",
+            f"{owner.st_uid}:{owner.st_gid}",
+            "{}",
+            "+",
+        ],
+        check=False,
+        capture=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        msg = (
+            f"    could not give {install_path} back to the workspace's owner "
+            f"(exit {result.returncode}); files pip wrote there stay root's."
         )
         if detail:
             msg += f"\n{detail}"

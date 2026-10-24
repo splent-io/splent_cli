@@ -19,6 +19,7 @@ are mocked.
 """
 
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +30,20 @@ def _completed(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(
         args=["docker"], returncode=returncode, stdout=stdout, stderr=stderr
     )
+
+
+@pytest.fixture(autouse=True)
+def workspace_owner(monkeypatch):
+    """The workspace belongs to uid 1000, as a developer's does."""
+    from splent_cli.services import context
+
+    owner = SimpleNamespace(st_uid=1000, st_gid=1000)
+    monkeypatch.setattr(
+        context,
+        "workspace_in_reach",
+        lambda: SimpleNamespace(stat=lambda: owner),
+    )
+    return owner
 
 
 @pytest.fixture
@@ -125,8 +140,8 @@ class TestTouchFailureWarnsButContinues:
     def test_reinstall_touch_failure_warns_no_raise(
         self, monkeypatch, capsys, fake_compose
     ):
-        # pip ok (rc 0), touch fails (rc 1).
-        rcs = iter([0, 1])
+        # pip ok (rc 0), handing its files back ok, touch fails (rc 1).
+        rcs = iter([0, 0, 1])
 
         def fake_run(cmd, *args, **kwargs):
             return _completed(returncode=next(rcs), stderr="touch: no such file")
@@ -269,11 +284,28 @@ class TestHappyPath:
             "/some/myproduct", "/workspace/splent_feature_auth", "auth"
         )
 
-        # Two docker exec invocations: pip install, then touch.
-        assert len(calls) == 2
-        pip_call, touch_call = calls
+        # Three docker exec invocations: pip install, handing what it wrote
+        # back to the workspace's owner, then touch.
+        assert len(calls) == 3
+        pip_call, owner_call, touch_call = calls
         assert pip_call[:5] == ["docker", "exec", "cid123", "pip", "install"]
         assert pip_call[-2:] == ["-e", "/workspace/splent_feature_auth"]
+        assert owner_call == [
+            "docker",
+            "exec",
+            "cid123",
+            "find",
+            "-H",
+            "/workspace/splent_feature_auth",
+            "-user",
+            "0",
+            "-exec",
+            "chown",
+            "-h",
+            "1000:1000",
+            "{}",
+            "+",
+        ]
         # touch targets the product's __init__.py to trigger reload.
         assert touch_call == [
             "docker",
@@ -309,3 +341,49 @@ class TestHappyPath:
         out = capsys.readouterr().out
         assert "uninstalling from web container" in out
         assert "Traceback" not in out
+
+
+# --------------------------------------------------------------------------- #
+# What pip writes into the source is the workspace owner's
+# --------------------------------------------------------------------------- #
+
+
+class TestPipWritesAreHandedBack:
+    """pip install -e writes the egg-info into the snapshot or working copy
+    it installs from, as root, the image's user, and the owner then could
+    not release the feature or remove the snapshot. pip stays root (the
+    image's site-packages are root's), what it wrote is handed back."""
+
+    def _run(self, monkeypatch, rcs):
+        calls = []
+        codes = iter(rcs)
+
+        def fake_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+            return _completed(returncode=next(codes), stderr="chown: denied")
+
+        monkeypatch.setattr("splent_cli.utils.proc.subprocess.run", fake_run)
+        feature_utils.hot_reinstall("/p", "/workspace/x", "x")
+        return calls
+
+    def test_pip_itself_still_runs_as_the_images_user(self, monkeypatch, fake_compose):
+        calls = self._run(monkeypatch, [0, 0, 0])
+
+        assert "-u" not in calls[0]
+
+    def test_a_failure_to_hand_back_only_warns(self, monkeypatch, capsys, fake_compose):
+        calls = self._run(monkeypatch, [0, 1, 0])
+
+        assert len(calls) == 3
+        out = capsys.readouterr().out
+        assert "stay root's" in out
+        assert "chown: denied" in out
+
+    def test_a_workspace_root_owns_is_left_alone(
+        self, monkeypatch, fake_compose, workspace_owner
+    ):
+        monkeypatch.setattr(workspace_owner, "st_uid", 0)
+
+        calls = self._run(monkeypatch, [0, 0])
+
+        assert [c[3] for c in calls] == ["pip", "touch"]

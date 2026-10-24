@@ -57,7 +57,16 @@ def test_hot_uninstall_passes_the_name_as_one_argument(calls):
     ]
 
 
-def test_hot_reinstall_passes_the_path_as_one_argument(calls):
+def test_hot_reinstall_passes_the_path_as_one_argument(calls, monkeypatch):
+    from types import SimpleNamespace
+
+    from splent_cli.services import context
+
+    owner = SimpleNamespace(st_uid=1000, st_gid=1000)
+    monkeypatch.setattr(
+        context, "workspace_in_reach", lambda: SimpleNamespace(stat=lambda: owner)
+    )
+
     feature_utils.hot_reinstall(
         "/ws/my_app", "/workspace/splent_feature_x && id", "splent_feature_x"
     )
@@ -75,4 +84,6 @@ def test_hot_reinstall_passes_the_path_as_one_argument(calls):
         "-e",
         "/workspace/splent_feature_x && id",
     ]
-    assert calls[1][-2:] == ["touch", "/workspace/my_app/src/my_app/__init__.py"]
+    # What pip wrote there goes back to the workspace's owner.
+    assert calls[1][3:6] == ["find", "-H", "/workspace/splent_feature_x && id"]
+    assert calls[2][-2:] == ["touch", "/workspace/my_app/src/my_app/__init__.py"]
