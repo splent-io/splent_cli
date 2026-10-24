@@ -365,7 +365,20 @@ def _compile_in_container(
     # From the host: run via `docker exec` so webpack uses the container's
     # node_modules.
     if container_id:
-        run_cmd = ["docker", "exec", container_id, "bash", "-c", cd_cmd]
+        # As the workspace's owner, as feature:test runs there: an exec runs
+        # as root in a development image, and a file webpack creates in
+        # assets/dist (a release's <bundle>.LICENSE.txt) stayed root's.
+        from splent_cli.commands.feature.feature_test import workspace_user
+
+        run_cmd = [
+            "docker",
+            "exec",
+            *workspace_user(container_id),
+            container_id,
+            "bash",
+            "-c",
+            cd_cmd,
+        ]
         tool_hint = (
             "Install Docker Desktop or Docker Engine: "
             "https://docs.docker.com/get-docker/"

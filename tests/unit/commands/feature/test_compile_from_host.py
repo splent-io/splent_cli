@@ -22,6 +22,7 @@ from click.testing import CliRunner
 
 from splent_cli.commands.feature import feature_compile as fc
 from splent_cli.commands.feature import feature_release as fr
+from splent_cli.commands.feature import feature_test
 
 FEATURE = "splent_feature_editions"
 SERVICE_FMT = '{{ index .Config.Labels "com.docker.compose.service" }}'
@@ -75,6 +76,8 @@ def ws(product_workspace, monkeypatch):
     monkeypatch.delenv("FLASK_ENV", raising=False)
     monkeypatch.setattr(fc, "_on_host", lambda: True)
     monkeypatch.setattr(fc, "_is_product_container", lambda: False)
+    # Who the exec runs as is TestTheExecUser's; these are about paths.
+    monkeypatch.setattr(feature_test, "workspace_user", lambda container: [])
     return product_workspace
 
 
@@ -154,6 +157,34 @@ class TestFromTheHost:
         assert result.exit_code == 0, result.output + result.stderr
         assert docker.execs[0][5].startswith(f"cd {ws}/test_app && ")
         assert not [c for c in docker.calls if c[:2] == ["docker", "ps"]]
+
+
+class TestTheExecUser:
+    def test_webpack_runs_as_the_workspaces_owner(self, ws, monkeypatch):
+        """An exec runs as root in a development image, and the files
+        webpack created in assets/dist (a release's .LICENSE.txt) stayed
+        root's in the working copy."""
+        monkeypatch.setattr(fc, "_on_host", lambda: False)
+        seen = []
+        monkeypatch.setattr(
+            feature_test,
+            "workspace_user",
+            lambda container: seen.append(container) or ["-u", "1000:1000"],
+        )
+        docker = FakeDocker(compose_works=True, mount_source="/elsewhere")
+
+        result = _compile(monkeypatch, docker)
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert seen == ["web1"]
+        assert docker.execs[0][:6] == [
+            "docker",
+            "exec",
+            "-u",
+            "1000:1000",
+            "web1",
+            "bash",
+        ]
 
 
 def _release_ws(tmp_path, monkeypatch, *, webpack=True, tracked=()):
