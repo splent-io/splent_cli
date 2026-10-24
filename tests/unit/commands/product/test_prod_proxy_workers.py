@@ -23,8 +23,10 @@ from splent_cli.commands.product.product_build import (
     render_deploy_env,
 )
 from splent_cli.commands.product.product_deploy import (
+    nginx_version,
     product_deploy,
     sync_with_template,
+    trusted_proxies_advice,
 )
 from splent_cli.utils.template_drift import product_ctx, render_template
 
@@ -54,8 +56,11 @@ class TestTheEnvTemplate:
         text = _rendered_env_template(tmp_path).read_text()
         before = text.split("SPLENT_TRUSTED_PROXIES=1")[0].rsplit("\n\n", 1)[-1]
         assert "TLS front" in before
-        assert "nginx feature" in before
         assert "0 means nothing is in front" in before
+        # With the nginx feature it stays 1: nginx forwards one value of
+        # each header, and with 2 the app ignored them.
+        assert "It\n# stays 1 when the product runs the nginx feature" in before
+        assert "so 2 when" not in before
 
     def test_gunicorn_settings_are_documented_but_unset(self, tmp_path):
         path = _rendered_env_template(tmp_path)
@@ -151,11 +156,18 @@ class TestSyncKeepsWhatTheOperatorSet:
 # ---------------------------------------------------------------------------
 
 
-def _deploy(tmp_path, monkeypatch, deploy_env):
+def _deploy(tmp_path, monkeypatch, deploy_env, features=None):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     monkeypatch.setenv("SPLENT_APP", "test_app")
     docker_dir = tmp_path / "test_app" / "docker"
     docker_dir.mkdir(parents=True)
+    if features is not None:
+        (docker_dir.parent / "pyproject.toml").write_text(
+            '[project]\nname = "test_app"\n[tool.splent]\nfeatures = '
+            + "["
+            + ", ".join(f'"{f}"' for f in features)
+            + "]\n"
+        )
     (docker_dir.parent / "deploy").mkdir(exist_ok=True)
     (docker_dir.parent / "deploy" / ".env.example").write_text("FLASK_APP=app\n")
     (docker_dir.parent / "deploy" / ".env").write_text(deploy_env)
@@ -212,6 +224,107 @@ class TestProductDeploy:
         assert values["GUNICORN_WORKERS"] == "3"
         assert values["SPLENT_TRUSTED_PROXIES"] == "0"
         assert "SPLENT_TRUSTED_PROXIES is not set" not in result.output
+
+    def test_two_proxies_with_the_nginx_feature_are_reported_twice(
+        self, tmp_path, monkeypatch
+    ):
+        result, _ = _deploy(
+            tmp_path,
+            monkeypatch,
+            "FLASK_APP=app\nSPLENT_TRUSTED_PROXIES=2\n",
+            features=["splent-io/splent_feature_nginx@v1.4.0"],
+        )
+        head = result.output[: result.output.index("deploying")]
+        tail = result.output[result.output.index("deploying") :]
+        for part in (head, tail):
+            assert "SPLENT_TRUSTED_PROXIES is 2 in deploy/.env" in part
+            assert "Set it to 1." in part
+        assert tail.rstrip().endswith("product:deploy again.")
+
+    def test_two_proxies_without_nginx_are_left_alone(self, tmp_path, monkeypatch):
+        result, _ = _deploy(
+            tmp_path,
+            monkeypatch,
+            "FLASK_APP=app\nSPLENT_TRUSTED_PROXIES=2\n",
+            features=["splent-io/splent_feature_auth@v1.22.0"],
+        )
+        assert "SPLENT_TRUSTED_PROXIES" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# What product:deploy says about SPLENT_TRUSTED_PROXIES
+# ---------------------------------------------------------------------------
+
+
+class TestTheProxyAdvice:
+    """nginx 1.4.0 is the only hop the app talks to and forwards one value of
+    each X-Forwarded header, edge or behind a TLS front, so the number is 1
+    with it. The 2 the CLI used to suggest there made the app ignore the
+    headers: http:// links, cookies without Secure, no HSTS."""
+
+    def test_unset_with_nginx_asks_for_one(self):
+        advice = " ".join(trusted_proxies_advice({}, "v1.4.0"))
+        assert "is not set" in advice
+        assert "nginx feature" in advice
+        assert "set it to 1" in advice
+        assert "2" not in advice
+
+    def test_unset_without_nginx_counts_the_proxies(self):
+        advice = " ".join(trusted_proxies_advice({}, None))
+        assert "is not set" in advice
+        assert "1 behind the usual TLS front" in advice
+        assert "0 when nothing is in front" in advice
+        assert "nginx" not in advice
+
+    @pytest.mark.parametrize("value", ["2", "3"])
+    def test_more_than_one_with_nginx_is_wrong(self, value):
+        advice = trusted_proxies_advice({"SPLENT_TRUSTED_PROXIES": value}, "v1.4.0")
+        assert f"SPLENT_TRUSTED_PROXIES is {value}" in advice[0]
+        assert "Set it to 1." in advice[1]
+        assert len(advice) == 2
+
+    def test_an_nginx_before_one_value_is_told_to_upgrade(self):
+        advice = trusted_proxies_advice({"SPLENT_TRUSTED_PROXIES": "2"}, "v1.3.0")
+        assert "splent_feature_nginx v1.3.0" in advice[-1]
+        assert "v1.4.0 or later" in advice[-1]
+
+    @pytest.mark.parametrize(
+        "value, nginx",
+        [
+            ("1", "v1.4.0"),
+            ("1", ""),
+            ("0", "v1.4.0"),
+            ("2", None),
+            ("1", None),
+            ("0", None),
+            ("many", "v1.4.0"),
+        ],
+    )
+    def test_a_value_that_fits_says_nothing(self, value, nginx):
+        assert trusted_proxies_advice({"SPLENT_TRUSTED_PROXIES": value}, nginx) == []
+
+    def test_nginx_is_found_among_the_production_features(self, tmp_path):
+        (tmp_path / "pyproject.toml").write_text(
+            "[tool.splent]\n"
+            'features = ["splent-io/splent_feature_auth@v1.22.0"]\n'
+            'features_prod = ["splent-io/splent_feature_nginx@v1.4.0"]\n'
+            'features_dev = ["splent-io/splent_feature_mailhog@v1.2.0"]\n'
+        )
+        assert nginx_version(str(tmp_path)) == "v1.4.0"
+
+    def test_an_unpinned_nginx_and_none_at_all(self, tmp_path):
+        (tmp_path / "pyproject.toml").write_text(
+            '[tool.splent]\nfeatures = ["splent-io/splent_feature_nginx"]\n'
+        )
+        assert nginx_version(str(tmp_path)) == ""
+        assert nginx_version(str(tmp_path / "missing")) is None
+
+    def test_nginx_only_in_development_is_not_in_front_of_production(self, tmp_path):
+        (tmp_path / "pyproject.toml").write_text(
+            "[tool.splent]\nfeatures = []\n"
+            'features_dev = ["splent-io/splent_feature_nginx@v1.4.0"]\n'
+        )
+        assert nginx_version(str(tmp_path)) is None
 
 
 # ---------------------------------------------------------------------------

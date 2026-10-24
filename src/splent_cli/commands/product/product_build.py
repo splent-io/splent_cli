@@ -98,10 +98,13 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "SPLENT_TRUSTED_PROXIES",
         "1",
         (
-            "Reverse proxies in front of the app. 1 behind the usual TLS front,",
-            "one more for each proxy inside the stack (the nginx feature), 0 when",
-            "nothing is in front. Unset means 0, so behind a proxy every caller",
-            "shares the proxy's address and X-Forwarded-Proto is ignored.",
+            "Reverse proxies whose X-Forwarded headers reach the app. 1 behind",
+            "the usual TLS front, and 1 with the nginx feature too, at the edge",
+            "or behind that front, since nginx is the only hop the app talks to",
+            "and forwards one value of each header. One more only for a proxy",
+            "that adds its own value to them. 0 when nothing is in front. Unset",
+            "means 0, so behind a proxy every caller shares the proxy's address",
+            "and X-Forwarded-Proto is ignored.",
         ),
     ),
     (

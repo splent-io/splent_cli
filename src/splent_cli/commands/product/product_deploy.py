@@ -417,6 +417,95 @@ def compose_environment(
     return env
 
 
+# ── SPLENT_TRUSTED_PROXIES ──────────────────────────────────────────────
+
+NGINX_FEATURE = "splent_feature_nginx"
+#: The first nginx release that forwards one value of each X-Forwarded
+#: header, after deciding with realip whether to believe a TLS front.
+NGINX_ONE_VALUE = (1, 4, 0)
+
+
+def nginx_version(product_path: str) -> str | None:
+    """The version of the nginx feature the product deploys.
+
+    ``""`` when it declares nginx without a version, None when it does not
+    declare it, for production, at all.
+    """
+    from splent_cli.utils.feature_utils import (
+        load_product_features,
+        parse_feature_entry,
+    )
+
+    try:
+        entries = load_product_features(product_path, "prod")
+    except Exception:  # noqa: BLE001 - only the advice depends on it
+        return None
+    for entry in entries:
+        _, name, version = parse_feature_entry(entry)
+        if name == NGINX_FEATURE:
+            return version or ""
+    return None
+
+
+def _release(version: str) -> tuple[int, ...] | None:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", version or "")
+    return tuple(int(g) for g in m.groups()) if m else None
+
+
+def trusted_proxies_advice(env_vars: dict, nginx: str | None) -> list[str]:
+    """What to tell the operator about SPLENT_TRUSTED_PROXIES, line by line.
+
+    Empty when the value looks right. The number counts the proxies whose
+    X-Forwarded values reach the app, one value per proxy, and the app
+    ignores the headers when it finds fewer values than that.
+
+    NGINX is the version of the nginx feature the product deploys (see
+    :func:`nginx_version`). That feature is the only hop the app talks to,
+    whether it is the edge or sits behind a TLS front: it decides with
+    NGINX_TRUSTED_PROXY_CIDRS whether to believe the front and forwards one
+    value of each header, so the right number with it is 1. 2, which the
+    CLI used to suggest for nginx behind a TLS front, made the app ignore
+    the headers: http:// links, cookies without Secure, no HSTS.
+    """
+    raw = (env_vars.get("SPLENT_TRUSTED_PROXIES") or "").strip()
+    if not raw:
+        if nginx is not None:
+            return [
+                "SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the app "
+                "believes no X-Forwarded header.",
+                "The product runs the nginx feature, the only hop the app talks "
+                "to, so set it to 1, whether nginx is the edge or sits behind a "
+                "TLS front.",
+            ]
+        return [
+            "SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the app "
+            "believes no X-Forwarded header.",
+            "Behind a reverse proxy set it to the number of proxies in front "
+            "(1 behind the usual TLS front). Set it to 0 when nothing is in "
+            "front.",
+        ]
+    try:
+        hops = int(raw)
+    except ValueError:
+        return []
+    if nginx is None or hops <= 1:
+        return []
+    lines = [
+        f"SPLENT_TRUSTED_PROXIES is {hops} in deploy/.env, and the app talks to "
+        "nginx alone, which forwards one value of each X-Forwarded header.",
+        f"The app looks for {hops}, finds one and ignores them all: http:// "
+        "links, cookies without Secure, no HSTS. Set it to 1.",
+    ]
+    release = _release(nginx)
+    if release is not None and release < NGINX_ONE_VALUE:
+        lines.append(
+            f"splent_feature_nginx {nginx} adds the TLS front to X-Forwarded-For "
+            "as well, so behind one the app takes the front for the client. "
+            "Upgrade it to v1.4.0 or later."
+        )
+    return lines
+
+
 def _compose_cmd(product: str, product_path: str, env_path: str, *args) -> list:
     """``docker compose`` aimed at the deploy bundle, as a host would run it."""
     return [
@@ -645,16 +734,11 @@ def product_deploy(down, ci, image):
     # this setting the app takes the proxy for the caller: one address for
     # every client and plain http in every link it builds. A deployment that
     # predates the template line (or deleted it) is told once per deploy;
-    # an explicit 0 says nothing is in front and silences it.
-    proxies_unset = "SPLENT_TRUSTED_PROXIES" not in env_vars
-    if proxies_unset:
-        click.secho(
-            "  SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the app "
-            "believes no X-Forwarded header.\n"
-            "  Behind a reverse proxy set it to the number of proxies (1 behind "
-            "the usual TLS front). Set it to 0 when nothing is in front.",
-            fg="yellow",
-        )
+    # an explicit 0 says nothing is in front and silences it. With the nginx
+    # feature a number above 1 is as bad, and said too.
+    proxy_advice = trusted_proxies_advice(env_vars, nginx_version(product_path))
+    if proxy_advice:
+        click.secho("\n".join(f"  {line}" for line in proxy_advice), fg="yellow")
 
     # ---------------------------------------------------------
     # Warn about write directories no volume preserves
@@ -897,14 +981,11 @@ def product_deploy(down, ci, image):
     # compose output. Never set automatically, because a deployment that
     # publishes the app port beyond the host would then let any client forge
     # X-Forwarded-For.
-    if proxies_unset:
+    if proxy_advice:
         click.echo()
         click.secho(
-            "  SPLENT_TRUSTED_PROXIES is not set in deploy/.env, so the "
-            "app believes no X-Forwarded header.\n"
-            "  Uncomment '# SPLENT_TRUSTED_PROXIES=1' there (2 with the nginx "
-            "feature behind the TLS front, 0 when nothing is in front) and run "
-            "product:deploy again.",
+            "\n".join(f"  {line}" for line in proxy_advice)
+            + "\n  Change it in deploy/.env and run product:deploy again.",
             fg="yellow",
         )
 
