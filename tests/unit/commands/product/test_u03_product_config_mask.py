@@ -110,3 +110,39 @@ def test_a_note_says_values_are_masked(runner):
     )
     shown = runner.invoke(product_config, ["--show-secrets"], catch_exceptions=False)
     assert "use --show-secrets" not in shown.output
+
+
+def test_a_secret_the_schema_marks_is_masked_whatever_its_name(runner, app):
+    """ZENODO_ACCESS has no SECRET, PASS or TOKEN in its name: only the
+    feature's [tool.splent.config_schema] says it is a secret (P10)."""
+    app.config["ZENODO_ACCESS"] = "zenodo-credential-42"
+    app.extensions["splent_config_trace"]["ZENODO_ACCESS"] = {
+        "source": "operator environment",
+        "layer": "environment",
+        "action": "set",
+        "param": "secret",
+        "secret": True,
+        "value": "zenodo-credential-42",
+    }
+    result = runner.invoke(product_config, [], catch_exceptions=False)
+    assert "zenodo-credential-42" not in result.output
+    assert "'ze****42'" in _line(result.output, "ZENODO_ACCESS")
+
+
+def test_drift_is_said(runner, app):
+    app.config["CAPTCHA_FORMS"] = ["contact"]
+    app.extensions["splent_config_trace"]["CAPTCHA_FORMS"] = {
+        "source": "operator environment",
+        "layer": "environment",
+        "action": "set",
+        "value": ["contact"],
+        "drift": True,
+        "overruled_source": "product pyproject ([tool.splent.config])",
+        "overruled_value": ["signup"],
+    }
+    result = runner.invoke(product_config, [], catch_exceptions=False)
+    drift = result.output.split("Drift")[1]
+    assert "CAPTCHA_FORMS: ['signup'] (product pyproject" in drift
+    assert "['contact'] (operator environment)" in drift
+    # The trace's own source, not a feature called "config])".
+    assert "operator environment" in _line(result.output, "CAPTCHA_FORMS")

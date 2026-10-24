@@ -10,6 +10,10 @@ older per-command masks leaked most:
 * a longer one keeps at most its first and last four characters, and never
   more than a quarter of it, with ``****`` in between (so the length is not
   told either).
+
+A key is a secret when its name says so (SECRET, PASS, TOKEN, KEY...) or
+when the feature that declares it marks it ``type = "secret"`` in its
+[tool.splent.config_schema], whatever it is called.
 """
 
 import re
@@ -41,8 +45,15 @@ def mask_value(value: str) -> str:
     return value[:keep] + MASK + value[-keep:]
 
 
-def is_secret_key(key: str) -> bool:
-    """Whether a variable or config key named *key* holds a secret."""
+def is_secret_key(key: str, secrets=()) -> bool:
+    """Whether a variable or config key named *key* holds a secret.
+
+    ``secrets`` are the keys a feature's [tool.splent.config_schema] marks
+    ``type = "secret"``, which are secrets whatever they are called. Any
+    other key is judged by its name.
+    """
+    if key in secrets:
+        return True
     upper = (key or "").upper()
     return any(marker in upper for marker in _SECRET_MARKERS)
 
@@ -54,9 +65,10 @@ def redact_uri(text: str) -> str:
     return _URI_PASSWORD.sub(lambda m: m.group("head") + MASK + m.group("at"), text)
 
 
-def redact(key: str, value: str) -> str:
-    """The value of *key* as it may be printed: masked when the name says it
-    is a secret, with any URI password dropped otherwise."""
-    if is_secret_key(key):
+def redact(key: str, value: str, secrets=()) -> str:
+    """The value of *key* as it may be printed: masked when the name or the
+    schema (``secrets``) says it is a secret, with any URI password dropped
+    otherwise."""
+    if is_secret_key(key, secrets):
         return mask_value(value)
     return redact_uri(value)

@@ -50,14 +50,16 @@ def _short_value(value, max_len: int = 50) -> str:
     return _truncate(repr(value), max_len)
 
 
-def _redacted(key: str, value) -> tuple[str, bool]:
+def _redacted(key: str, value, secrets=()) -> tuple[str, bool]:
     """repr(*value*) as it may be printed, and whether anything was hidden.
 
-    A secret-looking key's string is masked, and the password of any URI is
-    dropped, also inside a dict or a list such as SQLALCHEMY_BINDS.
+    A secret-looking key's string is masked, and so is one a feature's
+    [tool.splent.config_schema] marks as a secret (``secrets``), and the
+    password of any URI is dropped, also inside a dict or a list such as
+    SQLALCHEMY_BINDS.
     """
     masked = False
-    if is_secret_key(key) and isinstance(value, (str, bytes)) and value:
+    if is_secret_key(key, secrets) and isinstance(value, (str, bytes)) and value:
         value = mask_value(value) if isinstance(value, str) else MASK.encode()
         masked = True
     text = repr(value)
@@ -68,10 +70,13 @@ def _redacted(key: str, value) -> tuple[str, bool]:
 def _source_label(info: dict) -> str:
     """Human-readable label for who set this key."""
     source = info.get("source", "unknown")
-    # Prettify feature import names: "splent_io.splent_feature_redis" -> "feature (splent_feature_redis)"
-    if "." in source:
-        parts = source.rsplit(".", 1)
-        return f"feature ({parts[1]})"
+    # Prettify feature import names: "splent_io.splent_feature_redis" -> "feature (splent_feature_redis)",
+    # and a feature's default parameter: "... (default)" -> "feature (...) default".
+    # Only an import name: "product pyproject ([tool.splent.config])" has dots too.
+    name, default, _ = source.partition(" (default)")
+    if "." in name and " " not in name:
+        label = f"feature ({name.rsplit('.', 1)[1]})"
+        return f"{label} default" if default else label
     return source
 
 
@@ -120,11 +125,13 @@ def product_config(show_all, filter_feature, filter_key, show_secrets):
     """
     masked_any = False
 
+    secrets: set = set()
+
     def shown(key, value, max_len=50):
         nonlocal masked_any
         if show_secrets:
             return _short_value(value, max_len)
-        text, changed = _redacted(key, value)
+        text, changed = _redacted(key, value, secrets)
         masked_any = masked_any or changed
         return _truncate(text, max_len)
 
@@ -140,6 +147,9 @@ def product_config(show_all, filter_feature, filter_key, show_secrets):
         raise click.ClickException(f"could not boot app: {exc}")
 
     trace: dict = app.extensions.get("splent_config_trace", {})
+    # The keys the features' schemas mark as secrets, masked like the ones
+    # whose name says so.
+    secrets |= {key for key, info in trace.items() if info.get("secret")}
 
     # Separate overwritten keys
     overwrites = {k: v for k, v in trace.items() if v.get("action") == "overwritten"}
@@ -212,6 +222,24 @@ def product_config(show_all, filter_feature, filter_key, show_secrets):
             new_val = shown(key, info.get("value", "?"), 30)
             click.echo(
                 f"     {key}: {prev_val} ({prev_src}) \u2192 {new_val} ({new_src})"
+            )
+
+    # Drift: the environment replaced what the product decided (for a
+    # declared parameter, one bound at derivation). Accepted, and said.
+    drifted = {k: v for k, v in trace.items() if v.get("drift")}
+    if drifted:
+        click.echo()
+        click.secho(
+            "  \u26a0  Drift, the environment overrides what the product decided:",
+            fg="yellow",
+            bold=True,
+        )
+        for key, info in sorted(drifted.items()):
+            before = shown(key, info.get("overruled_value"), 30)
+            after = shown(key, info.get("value"), 30)
+            click.echo(
+                f"     {key}: {before} ({info.get('overruled_source', '?')}) "
+                f"\u2192 {after} (operator environment)"
             )
 
     if masked_any:
