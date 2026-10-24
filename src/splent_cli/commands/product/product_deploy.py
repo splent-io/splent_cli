@@ -11,6 +11,7 @@ from splent_cli.services import compose, context, deploy_bundle
 from splent_cli.commands.product.product_build import (
     _DATABASE_NAMES,
     OPTIONAL_DEPLOY_KEYS,
+    WEB_HEALTH_PROBE,
     host_deploy_dir_env,
     is_user_tunable_marker,
     load_env_file_with_markers,
@@ -918,6 +919,8 @@ def product_deploy(down, ci, image):
             # NOT ``<product>_web`` (that is the dev container). A cold start runs
             # migrations and compiles assets before gunicorn binds, so allow a
             # generous window (~90s) before declaring the app unhealthy.
+            # The probe is the container's own healthcheck, the framework's
+            # /readyz: "/" answers 400 to localhost once TRUSTED_HOSTS is set.
             for attempt in range(45):
                 try:
                     result = subprocess.run(
@@ -925,16 +928,15 @@ def product_deploy(down, ci, image):
                             "docker",
                             "exec",
                             f"{product}_web_deploy",
-                            "bash",
+                            "python3",
                             "-c",
-                            "curl -s -o /dev/null -w '%{http_code}' http://localhost:5000/",
+                            WEB_HEALTH_PROBE,
                         ],
                         capture_output=True,
                         text=True,
-                        timeout=5,
+                        timeout=10,
                     )
-                    code = result.stdout.strip()
-                    if code in ("200", "302"):
+                    if result.returncode == 0:
                         healthy = True
                         break
                 except (subprocess.TimeoutExpired, Exception):
@@ -944,7 +946,7 @@ def product_deploy(down, ci, image):
             if healthy:
                 click.echo(
                     click.style("  health   ", dim=True)
-                    + click.style(f"HTTP {code}", fg="green")
+                    + click.style("ready", fg="green")
                 )
                 click.echo()
                 click.echo(

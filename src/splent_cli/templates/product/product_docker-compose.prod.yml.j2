@@ -31,10 +31,14 @@ services:
       - {{ network_name }}
     command: [ "bash", "-c", "bash /workspace/{{ product_name }}/entrypoints/entrypoint.prod.sh" ]
     # Python is in every production image, so the probe needs no extra
-    # package. Any answer below 500 means gunicorn and the app are serving.
-    # The start period covers a cold start, which runs every migration first.
+    # package. Ready, not just alive: the framework's /readyz answers 200
+    # when the database and the services the product declares answer,
+    # before any of the app's code runs and whatever the Host. An app
+    # without it is asked at "/", where any answer below 500 will do.
+    # product:build writes the same probe (WEB_HEALTH_PROBE). The start
+    # period covers a cold start, which runs every migration first.
     healthcheck:
-      test: ["CMD", "python3", "-c", "import http.client as h; c = h.HTTPConnection('127.0.0.1', 5000, timeout=4); c.request('GET', '/'); raise SystemExit(c.getresponse().status >= 500)"]
+      test: ["CMD", "python3", "-c", "import http.client as h\ndef status(path):\n    c = h.HTTPConnection('127.0.0.1', 5000, timeout=4)\n    c.request('GET', path)\n    return c.getresponse().status\nready = status('/readyz')\nok = ready == 200 if ready in (200, 503) else status('/') < 500\nraise SystemExit(not ok)\n"]
       interval: 30s
       timeout: 5s
       retries: 3

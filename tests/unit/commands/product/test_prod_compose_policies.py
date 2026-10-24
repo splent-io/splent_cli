@@ -25,6 +25,7 @@ from tests.conftest import link_pinned_feature
 
 from splent_cli.commands.product.product_build import (
     DB_HEALTHCHECK,
+    LEGACY_WEB_HEALTH_PROBES,
     RESTART_POLICY,
     WEB_HEALTH_PROBE,
     WEB_HEALTHCHECK,
@@ -83,11 +84,15 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def _serve(status):
+def _serve(status, **by_path):
+    """A server answering STATUS, or BY_PATH's for a path it names
+    (``readyz=503``)."""
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(status)
-            if status in (301, 302):
+            code = by_path.get(self.path.strip("/"), status)
+            self.send_response(code)
+            if code in (301, 302):
                 self.send_header("Location", "/login")
             self.end_headers()
 
@@ -106,21 +111,39 @@ def _probe(port):
     ).returncode
 
 
+def _healthy(status, **by_path):
+    server = _serve(status, **by_path)
+    try:
+        return _probe(server.server_address[1]) == 0
+    finally:
+        server.shutdown()
+
+
 class TestTheWebProbe:
-    @pytest.mark.parametrize("status", [200, 302, 404])
-    def test_an_app_that_answers_is_healthy(self, status):
-        server = _serve(status)
-        try:
-            assert _probe(server.server_address[1]) == 0
-        finally:
-            server.shutdown()
+    def test_ready_is_healthy(self):
+        assert _healthy(200)
+
+    def test_not_ready_is_unhealthy_whatever_the_home_page_says(self):
+        """A broken database behind a home page served from a cache."""
+        assert not _healthy(200, readyz=503)
+
+    def test_trusted_hosts_on_the_home_page_does_not_matter(self):
+        """With TRUSTED_HOSTS set, "/" answers 400 to a probe of 127.0.0.1,
+        and the deploy wait never saw the app come up."""
+        assert _healthy(400, readyz=200)
+
+    @pytest.mark.parametrize("status", [302, 404, 400])
+    def test_an_app_without_readyz_is_asked_at_home(self, status):
+        """A framework before 1.21, or a product that turned the probe off:
+        the app's own routes answer /readyz, and "/" below 500 is healthy,
+        as before."""
+        assert _healthy(status)
+
+    def test_an_app_without_readyz_and_a_broken_home_is_unhealthy(self):
+        assert not _healthy(500, readyz=404)
 
     def test_a_server_error_is_unhealthy(self):
-        server = _serve(500)
-        try:
-            assert _probe(server.server_address[1]) != 0
-        finally:
-            server.shutdown()
+        assert not _healthy(500)
 
     def test_nothing_listening_is_unhealthy(self):
         assert _probe(_free_port()) != 0
@@ -203,6 +226,19 @@ class TestApplyProductionPolicies:
         data = {"services": {f"{APP}_web_deploy": {"image": "x", "healthcheck": own}}}
         apply_production_policies(data, APP)
         assert data["services"][f"{APP}_web_deploy"]["healthcheck"] == own
+
+    def test_the_probe_an_older_cli_wrote_asks_readyz_now(self):
+        """A product created before the probe asked /readyz has the old one,
+        on "/", in its docker-compose.prod.yml."""
+        old = {
+            "test": ["CMD", "python3", "-c", LEGACY_WEB_HEALTH_PROBES[0]],
+            "interval": "10s",
+        }
+        data = {"services": {f"{APP}_web_deploy": {"image": "x", "healthcheck": old}}}
+        apply_production_policies(data, APP)
+        healthcheck = data["services"][f"{APP}_web_deploy"]["healthcheck"]
+        assert healthcheck["test"] == WEB_HEALTHCHECK["test"]
+        assert healthcheck["interval"] == "10s"
 
     def test_a_mariadb_service_without_a_healthcheck_gets_one(self):
         data = {"services": {f"{APP}_db_deploy": {"image": "mariadb:11.4"}}}

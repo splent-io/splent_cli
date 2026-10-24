@@ -824,16 +824,34 @@ def _reset_features_dir(docker_path: str) -> None:
 # with a one-shot service must declare restart: "no", quoted.
 RESTART_POLICY = "unless-stopped"
 
-# The web container's health probe. Python is the one interpreter every
-# production image has, so the probe needs no extra package (curl is not
-# guaranteed). Any answer below 500 counts as healthy: a product without a
-# public home answers 302 or 404 at "/", and that still proves gunicorn and
-# the app are serving. A refused connection, a timeout or a 5xx does not.
+# The web container's health probe, which product:deploy waits on too.
+# Python is the one interpreter every production image has, so the probe
+# needs no extra package (curl is not guaranteed). It asks the framework's
+# /readyz (splent_framework 1.21 and later): 200 when the database and the
+# services the product declares answer, 503 when they do not. The framework
+# answers it before the app's own code runs, so TRUSTED_HOSTS never sees
+# it. "/" did not do: with TRUSTED_HOSTS set it answers 400 to a request
+# for 127.0.0.1, and a broken database could still serve a cached page.
+# Any other answer at /readyz comes from the app's own routes: a framework
+# older than 1.21, or a product that turned the probe off. That app is
+# healthy when "/" answers below 500, the probe it had before.
 WEB_HEALTH_PROBE = (
+    "import http.client as h\n"
+    "def status(path):\n"
+    "    c = h.HTTPConnection('127.0.0.1', 5000, timeout=4)\n"
+    "    c.request('GET', path)\n"
+    "    return c.getresponse().status\n"
+    "ready = status('/readyz')\n"
+    "ok = ready == 200 if ready in (200, 503) else status('/') < 500\n"
+    "raise SystemExit(not ok)\n"
+)
+# The probe CLIs before 1.41 wrote, which product:build replaces with the
+# one above: a product created with them has it in its prod compose file.
+LEGACY_WEB_HEALTH_PROBES = (
     "import http.client as h; "
     "c = h.HTTPConnection('127.0.0.1', 5000, timeout=4); "
     "c.request('GET', '/'); "
-    "raise SystemExit(c.getresponse().status >= 500)"
+    "raise SystemExit(c.getresponse().status >= 500)",
 )
 WEB_HEALTHCHECK = {
     "test": ["CMD", "python3", "-c", WEB_HEALTH_PROBE],
@@ -906,9 +924,11 @@ def local_or_registry_image(product: str) -> str:
 
 def apply_production_policies(compose_data: dict, product: str) -> dict:
     """Give every deployed service a restart policy, and the web and database
-    services a healthcheck, unless the compose file already set one. The web
-    image becomes ``${SPLENT_IMAGE:-<product>:latest}``, so a host can run the
-    image a release published instead of building its own.
+    services a healthcheck, unless the compose file already set one. A web
+    healthcheck that is the probe an older CLI wrote (it asked "/") is
+    brought up to WEB_HEALTH_PROBE. The web image becomes
+    ``${SPLENT_IMAGE:-<product>:latest}``, so a host can run the image a
+    release published instead of building its own.
 
     Applied by product:build to the merged deploy compose, so every product
     gets it on its next build, whatever its docker-compose.prod.yml says and
@@ -924,7 +944,12 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
         None,
     )
     if web_name and isinstance(services[web_name], dict):
-        services[web_name].setdefault("healthcheck", dict(WEB_HEALTHCHECK))
+        healthcheck = services[web_name].setdefault(
+            "healthcheck", dict(WEB_HEALTHCHECK)
+        )
+        test = healthcheck.get("test") if isinstance(healthcheck, dict) else None
+        if isinstance(test, list) and test and test[-1] in LEGACY_WEB_HEALTH_PROBES:
+            healthcheck["test"] = list(WEB_HEALTHCHECK["test"])
         # The local build, unless deploy/.env names a registry image. Only the
         # plain local name is rewritten: an image the product chose on purpose
         # is left alone.
