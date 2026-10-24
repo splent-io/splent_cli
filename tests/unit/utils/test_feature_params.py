@@ -163,8 +163,7 @@ class TestKeys:
         assert check.ok
         assert check.warnings == []
         assert check.infos == [
-            "auth has no [tool.splent.config_schema], so AUTH_PASSWORD_CONFIRM "
-            "and AUTH_LANDING_ENDPOINT are not checked"
+            "2 values not checked, its feature has no [tool.splent.config_schema]: auth"
         ]
 
     def test_an_unknown_key_warns_while_a_feature_has_no_schema(self, workspace):

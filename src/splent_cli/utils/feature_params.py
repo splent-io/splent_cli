@@ -336,11 +336,13 @@ def check_product(
     _report_unknown(unknown, features, result)
     _check_required(features, product_config, product_dir, result)
 
-    for short, keys in unchecked.items():
+    if unchecked:
+        count = sum(len(keys) for keys in unchecked.values())
         result.add(
             INFO,
-            f"{short} has no [tool.splent.config_schema], so {_names(keys)} "
-            f"{'is' if len(keys) == 1 else 'are'} not checked",
+            f"{count} value{'s' if count != 1 else ''} not checked, "
+            f"{'its feature has' if len(unchecked) == 1 else 'their features have'} "
+            f"no [tool.splent.config_schema]: {_names(unchecked)}",
         )
     missing = [f.short for f in features if not f.found]
     if missing:
