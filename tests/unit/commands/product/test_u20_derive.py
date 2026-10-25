@@ -129,6 +129,60 @@ class TestGuards:
         assert rec.calls == []
 
 
+class TestSkipValidate:
+    """A product that needs a change of the line's model could not get past
+    the pre-flight, and ran resolve, env, up and run by hand."""
+
+    def test_dev_derives_past_a_failed_preflight_and_says_so(
+        self, ws, rec, runner, monkeypatch
+    ):
+        monkeypatch.setattr(pd, "run_preflight", lambda **kw: False)
+        _no_docker(monkeypatch)
+
+        result = runner.invoke(pd.product_derive, ["--dev", "--skip-validate"])
+
+        assert result.exit_code == 0, result.output
+        assert "WARNING  --skip-validate" in result.output
+        assert "NOT a valid product of its line" in result.output
+        assert rec.names() == ["resolve", "env", "env", "up", "run", "port"]
+
+    def test_a_preflight_that_passes_says_nothing_more(
+        self, ws, rec, runner, monkeypatch
+    ):
+        _no_docker(monkeypatch)
+
+        result = runner.invoke(pd.product_derive, ["--dev", "--skip-validate"])
+
+        assert result.exit_code == 0, result.output
+        assert "WARNING" not in result.output
+
+    def test_never_for_production(self, ws, rec, runner, monkeypatch):
+        _no_docker(monkeypatch)
+
+        result = runner.invoke(pd.product_derive, ["--prod", "--skip-validate"])
+
+        assert result.exit_code == 1
+        assert "--skip-validate is for --dev only" in result.output
+        assert rec.calls == [] and rec.preflight == []
+
+    def test_port_conflicts_still_stop_it(self, ws, rec, runner, monkeypatch):
+        monkeypatch.setattr(pd, "run_preflight", lambda **kw: False)
+        monkeypatch.setattr(
+            pd,
+            "_run_port_check",
+            lambda *a, **k: [
+                {"port": 5000, "service": "test_app/web", "containers": [("c1", "x")]}
+            ],
+        )
+
+        result = runner.invoke(
+            pd.product_derive, ["--dev", "--skip-validate"], input="n\n"
+        )
+
+        assert result.exit_code == 1
+        assert rec.calls == []
+
+
 class TestPreflightMode:
     def test_dev_checks_the_dev_selection_without_readiness(
         self, ws, rec, runner, monkeypatch

@@ -161,8 +161,14 @@ def _run_port_check(
 )
 @click.option("--dev", "mode", flag_value="dev", help="Derive in development mode.")
 @click.option("--prod", "mode", flag_value="prod", help="Derive in production mode.")
+@click.option(
+    "--skip-validate",
+    is_flag=True,
+    help="Development only: derive although product:validate fails, to try a "
+    "selection the line's model does not allow yet. Never with --prod.",
+)
 @keeps_ci_workflows
-def product_derive(mode):
+def product_derive(mode, skip_validate):
     """
     Full SPL product derivation pipeline.
 
@@ -193,9 +199,22 @@ def product_derive(mode):
 
     \b
     The pipeline stops at the first step that fails.
+
+    \b
+    --skip-validate, with --dev only, derives although pre-flight checks 1
+    and 2 fail: a product that needs a change of the line's model can run
+    before the model is published. The port check still runs. A product
+    derived this way is not a valid product of its line, and its CI says so.
     """
     if not mode:
         click.secho("  error: you must specify --dev or --prod.", fg="red")
+        raise SystemExit(1)
+    if skip_validate and mode != "dev":
+        click.secho(
+            "  error: --skip-validate is for --dev only. A production deployment "
+            "is always a valid product of its line.",
+            fg="red",
+        )
         raise SystemExit(1)
 
     workspace = str(context.workspace())
@@ -213,6 +232,20 @@ def product_derive(mode):
     preflight_failed = not run_preflight(
         interactive=True, build_mode=(mode == "prod"), env=mode
     )
+    if preflight_failed and skip_validate:
+        # Until now the only way past was resolve, env, up and run by hand.
+        click.echo()
+        click.secho(
+            "  WARNING  --skip-validate: the checks above failed and the "
+            f"derivation goes on.\n"
+            f"           {product} is NOT a valid product of its line as it "
+            "stands. Development only:\n"
+            "           fix the selection or publish the model before any "
+            "release, as its CI will refuse it.",
+            fg="yellow",
+            bold=True,
+        )
+        preflight_failed = False
 
     # ports — port conflict check
     def _identify_env(container_name: str) -> str:
