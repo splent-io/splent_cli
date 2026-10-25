@@ -62,6 +62,10 @@ LEGACY_REQUIREMENTS_FILE = "requirements.prod.txt"
 # Dockerfile applies it as a constraint on every pip install, so two builds of
 # one commit install the same set. Versioned in docker/.
 LOCK_FILE = "requirements.lock"
+# What the features' bundles are and ship, which the image verifies the
+# installed ones against (splent_cli.utils.frontend_check). Versioned in
+# docker/ too.
+FRONTEND_LOCK_FILE = "frontend.lock.json"
 LOCK_HEADER = (
     "# Every third-party package the production image installs, at the version\n"
     "# the last build resolved. Written by splent product:build and\n"
@@ -1202,6 +1206,30 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
     return {"format": CONTRACTS_FORMAT, "features": features}
 
 
+def write_frontend_lock(
+    workspace: str, product_path: str, data: dict, declared_features: Sequence[str]
+) -> str:
+    """Write docker/frontend.lock.json for the features the image installs.
+
+    For each one with frontend/, the release, the sha256 of the manifest its
+    bundle carries and what the bundle ships, with the provider that
+    satisfies each of its peers; the shell; and the features still built in
+    legacy mode (splent_cli.utils.frontend_check.lock). The production
+    image checks every bundle pip installed against it, and the product's
+    CI audits what they ship from it. Returns its path.
+    """
+    from splent_cli.utils import frontend_check
+
+    check = frontend_check.check_product(workspace, product_path, declared_features)
+    path = os.path.join(product_path, "docker", FRONTEND_LOCK_FILE)
+    atomic_write(
+        path,
+        frontend_check.lock_text(frontend_check.lock(check, data)),
+        dir_owner=True,
+    )
+    return path
+
+
 def _not_shipped(directory, names):
     """Bytecode a local run of a feature left behind, never part of the bundle."""
     return {n for n in names if n == "__pycache__" or n.endswith(".pyc")}
@@ -1481,7 +1509,8 @@ def write_deploy_artifacts(
     * ``[tool.splent.runtime]`` in pyproject.toml, the framework and CLI the
       image installs from PyPI;
     * ``splent.contracts.json`` and ``docker/spl/``, the refinement metadata
-      and the UVL model the image reads.
+      and the UVL model the image reads;
+    * ``docker/frontend.lock.json``, the bundles the image verifies.
 
     All of them are versioned with the product. product:build and
     product:release both go through here, so a release commits exactly what
@@ -1790,6 +1819,12 @@ def write_deploy_artifacts(
     )
     written.append(CONTRACTS_SNAPSHOT)
     click.echo(f"✅ Created: {contracts_path}")
+
+    frontend_lock = write_frontend_lock(
+        workspace, product_path, data, declared_features
+    )
+    written.append(f"docker/{FRONTEND_LOCK_FILE}")
+    click.echo(f"✅ Created: {frontend_lock}")
 
     staged_model = stage_spl_model(workspace, product, docker_path)
     if staged_model:

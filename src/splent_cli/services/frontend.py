@@ -548,8 +548,21 @@ def verify(
     it holds.
     """
     root = Path(feature_root)
-    manifest = read_meta(root, namespace, feature_name, "manifest.json")
-    if manifest is None:
+    return verify_assets(
+        assets_dir(root, namespace, feature_name),
+        lock=root / FRONTEND_DIR / LOCK,
+        production=production,
+    )
+
+
+def verify_assets(assets, *, lock=None, production: bool = False) -> list[str]:
+    """:func:`verify` for the assets/ of a feature wherever it is: a working
+    copy, a snapshot, or a package pip installed, which has no frontend/ and
+    so no LOCK to compare."""
+    assets = Path(assets)
+    try:
+        manifest = json.loads((assets / "meta" / "manifest.json").read_text())
+    except (OSError, ValueError):
         return ["assets/meta/manifest.json is missing: the toolchain never built it"]
     problems = []
     if production and manifest.get("mode") != "production":
@@ -557,7 +570,7 @@ def verify(
             f"the bundle is a {manifest.get('mode') or 'unknown'} build, not a "
             "production one"
         )
-    dist = assets_dir(root, namespace, feature_name) / "dist"
+    dist = assets / "dist"
     listed = manifest.get("files") or {}
     for name, entry in sorted(listed.items()):
         path = dist / name
@@ -570,10 +583,32 @@ def verify(
             name = path.relative_to(dist).as_posix()
             if path.is_file() and name not in listed:
                 problems.append(f"assets/dist/{name} is not in the manifest")
-    lock = root / FRONTEND_DIR / LOCK
-    if lock.is_file() and _sha256(lock) != manifest.get("lock_sha256"):
-        problems.append("frontend/package-lock.json changed after the build")
+    if lock is not None and Path(lock).is_file():
+        if _sha256(Path(lock)) != manifest.get("lock_sha256"):
+            problems.append("frontend/package-lock.json changed after the build")
     return problems
+
+
+def manifest_sha256(assets) -> str | None:
+    """The sha256 of assets/meta/manifest.json, which the contract's
+    projection and docker/frontend.lock.json record. None without one."""
+    path = Path(assets) / "meta" / "manifest.json"
+    return _sha256(path) if path.is_file() else None
+
+
+def singletons() -> dict:
+    """The registry of singletons the toolchain builds with, as
+    ``{package: {provider, global, capability, reason}}``.
+
+    The shell provides the ones whose provider is ``"shell"``, each as the
+    global it names, and a feature takes them as peers. One feature at most
+    bundles each of the others, since a page holds one of it.
+    """
+    path = toolchain_context() / _CONTEXT / "splent" / "singletons.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise FrontendError(f"{path} cannot be read: {e}")
 
 
 # ── Audit, licences, SBOM ─────────────────────────────────────────────

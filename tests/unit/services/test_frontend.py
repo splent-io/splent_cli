@@ -183,6 +183,19 @@ def test_the_context_is_package_data_a_wheel_carries():
     assert "toolchain/**/*" in data
 
 
+def test_the_registry_says_which_singletons_the_shell_provides():
+    registry = frontend.singletons()
+    assert registry["bootstrap"] == {
+        "provider": "shell",
+        "global": "bootstrap",
+        "capability": "bootstrap",
+        "reason": "its data-API listens on document",
+    }
+    # One feature bundles it, and it is no global anyone takes as a peer.
+    assert registry["dropzone"]["provider"] == "feature"
+    assert "global" not in registry["dropzone"]
+
+
 def test_the_image_is_built_once_and_reused_by_its_label(tmp_path, monkeypatch):
     _toolchain(tmp_path, monkeypatch)
     monkeypatch.setattr(frontend, "require_docker", lambda: None)

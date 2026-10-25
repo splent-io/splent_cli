@@ -7,9 +7,9 @@
 # line. The features the product pins are resolved at their releases, the
 # selection is checked against the line's UVL model, and the contracts,
 # refiners and dependencies of the features have to agree. Then the deploy
-# artifacts are generated, as product:build would on a server. Neither the
-# product nor any feature it pins, for production or development, may carry
-# Keenthemes code. A product that fails here is not a valid product of its
+# artifacts are generated, as product:build would on a server, and what the
+# features' bundles ship is audited as one set. Neither the product nor any
+# feature it pins, for production or development, may carry Keenthemes code. A product that fails here is not a valid product of its
 # line, whatever its own tests say.
 #
 # The product's own code is linted with the Ruff the CLI pins, and, once it
@@ -74,7 +74,7 @@ jobs:
       - name: The versioned deploy artifacts are the ones the product generates
         working-directory: {{ product_name }}
         run: |
-          paths="deploy docker/requirements.lock splent.contracts.json docker/spl"
+          paths="deploy docker/requirements.lock docker/frontend.lock.json splent.contracts.json docker/spl"
           if [ -n "$(git status --porcelain -- $paths)" ]; then
             git status --short -- $paths
             git --no-pager diff --stat -- $paths
@@ -82,6 +82,23 @@ jobs:
             echo "Run splent product:build and commit them."
             exit 1
           fi
+
+      # What the features' bundles ship, as one set (docker/frontend.lock.json).
+      # A bundle is immutable, so an advisory published after a feature's
+      # release reaches the product only through a new release of that
+      # feature: a critical one fails here and names the features to release
+      # again. The SBOM of all the bundles is kept with the run.
+      - name: Audit what the features' bundles ship
+        run: splent product:frontend:audit --sbom frontend.sbom.cdx.json
+
+      - name: Keep the SBOM of the bundles
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-sbom
+          path: frontend.sbom.cdx.json
+          if-no-files-found: ignore
 
       # check:vendor only searches the features that have a local copy, and
       # the job resolved those of production. The features of development

@@ -54,6 +54,13 @@ function entriesOf(pkg, short) {
   return normalized;
 }
 
+// The singletons the shell sets as globals, the only ones a feature can
+// take as peers. The others of the registry (dropzone) are bundled by the
+// one feature that provides them, and product:validate checks it is one.
+const SHELL_SINGLETONS = Object.fromEntries(
+  Object.entries(SINGLETONS).filter(([, singleton]) => singleton.provider === "shell")
+);
+
 // A peer is imported, never bundled: its root becomes the global the
 // registry of singletons names, which its provider (the shell) sets. A path
 // inside it would bundle a part of a second copy, so it stops the build.
@@ -61,13 +68,13 @@ function externalsFor(peers) {
   const names = Object.keys(peers);
   return ({ request }, callback) => {
     for (const peer of names) {
-      const singleton = SINGLETONS[peer];
+      const singleton = SHELL_SINGLETONS[peer];
       if (request === peer) {
         if (!singleton) {
           return callback(
             new PresetError(
-              `${peer} is a peerDependency, but no shell provides it: SPLENT's ` +
-                `singletons are ${Object.keys(SINGLETONS).join(", ")}. Make it a ` +
+              `${peer} is a peerDependency, but no shell provides it: the shell's ` +
+                `singletons are ${Object.keys(SHELL_SINGLETONS).join(", ")}. Make it a ` +
                 "dependency, which the bundle then ships."
             )
           );
@@ -165,7 +172,7 @@ function presetConfig({ frontend, assets, feature, mode }) {
         feature,
         mode,
         pkg,
-        singletons: SINGLETONS,
+        singletons: SHELL_SINGLETONS,
         entryTypes: Object.fromEntries(
           Object.entries(entries).map(([name, entry]) => [name, entry.type])
         ),

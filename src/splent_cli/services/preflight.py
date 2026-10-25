@@ -436,6 +436,36 @@ def run_preflight(
                 )
             failed = True
 
+    # Phase 2d: Frontend, product:validate phase 7 for the features of the
+    # environment being derived or built. A peer the shell does not provide
+    # at a version in range, or a bundle that is not the one its release
+    # built, breaks the pages that load it, so they stop the derivation
+    # here. Legacy features and origins are warnings, left to validate.
+    from splent_cli.commands.product.product_validate import _run_frontend_check
+
+    try:
+        frontend_check = _run_frontend_check(workspace, product_dir, data, env)
+    except Exception as exc:
+        if interactive:
+            click.secho(f"  frontend check crashed: {exc}", fg="red")
+            click.secho(
+                "           run 'splent product:validate --only frontend' to inspect",
+                fg="bright_black",
+            )
+        failed = True
+    else:
+        if not frontend_check.ok:
+            if interactive:
+                for finding in frontend_check.errors:
+                    click.secho(
+                        f"  frontend [{finding.code}] {finding.message}", fg="red"
+                    )
+                click.secho(
+                    "           run 'splent product:validate --only frontend' to inspect",
+                    fg="bright_black",
+                )
+            failed = True
+
     # Phase 3: Feature readiness (build/deploy only)
     if build_mode:
         if not _check_features_ready(workspace, product_dir, interactive):

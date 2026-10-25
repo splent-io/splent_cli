@@ -11,6 +11,7 @@ import tempfile
 import click
 from splent_cli.commands.product.product_build import (
     CONTRACTS_SNAPSHOT,
+    FRONTEND_LOCK_FILE,
     LOCK_FILE,
     SPL_STAGING_DIR,
     build_production_image,
@@ -126,6 +127,7 @@ RELEASE_ARTIFACTS = (
     # before they exist.
     f"{deploy_bundle.BUNDLE_DIR}/",
     f"docker/{LOCK_FILE}",
+    f"docker/{FRONTEND_LOCK_FILE}",
     CONTRACTS_SNAPSHOT,
     f"docker/{SPL_STAGING_DIR}/",
 )

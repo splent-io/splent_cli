@@ -337,9 +337,11 @@ class TestALeanReproducibleImage:
     def test_node_comes_from_the_official_image_not_a_fetched_script(self):
         text = self._text()
         assert "curl -fsSL" not in text
+        # The toolchain's Node, its official image pinned by digest.
         assert (
-            "COPY --from=node:22-trixie-slim /usr/local/bin/node /opt/node/bin/node"
-            in text
+            "COPY --from=node:24.22.1-trixie-slim@sha256:"
+            "43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea "
+            "/usr/local/bin/node /opt/node/bin/node" in text
         )
         # Outside /usr/local, which the runtime stage copies whole.
         assert "/usr/local/bin/node /usr/local" not in text
@@ -351,4 +353,4 @@ class TestALeanReproducibleImage:
         assert text.index(cleanup) < text.index(
             "COPY --from=builder --chown=splent:splent /workspace/ /workspace/"
         )
-        assert text.index(cleanup) > text.index("splent feature:compile --prod")
+        assert text.index(cleanup) > text.index("splent feature:compile --verify")

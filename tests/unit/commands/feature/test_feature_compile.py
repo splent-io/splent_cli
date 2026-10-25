@@ -374,7 +374,10 @@ class TestCompileCommandExitCode:
 
 
 class TestProductionImageCompile:
-    def test_the_prod_dockerfile_compiles_in_production_mode(self):
+    def test_the_prod_dockerfile_verifies_the_bundles_and_compiles_none(self):
+        """A feature brings its bundle in its wheel (SD-01): the image checks
+        each installed one against docker/frontend.lock.json and builds only
+        the product's own frontend, when it has a build script."""
         dockerfile = (
             Path(splent_cli.__file__).parent
             / "templates"
@@ -382,4 +385,7 @@ class TestProductionImageCompile:
             / "product_Dockerfile.prod.j2"
         ).read_text()
 
-        assert "splent feature:compile --prod" in dockerfile
+        assert "RUN splent feature:compile --verify" in dockerfile
+        assert "feature:compile --prod" not in dockerfile
+        assert '"$(npm pkg get scripts.build)" != "{}"' in dockerfile
+        assert "npm ci --ignore-scripts" in dockerfile

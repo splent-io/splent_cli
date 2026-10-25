@@ -1,8 +1,10 @@
+import dataclasses
 import logging
 import os
 import posixpath
 import shlex
 import subprocess
+from pathlib import Path
 
 import click
 
@@ -368,20 +370,43 @@ def _compile_frontend(root, feature, *, watch, production, release_build) -> boo
 
 
 def _verify_features(features, workspace: str) -> int:
-    """feature:compile --verify: 1 when the manifest of any feature with
-    frontend/ does not match its files, else 0. A pinned feature is checked
-    in the copy the product links, which is what its app serves."""
+    """feature:compile --verify: 1 when the bundle of any feature with
+    frontend/ does not match its manifest, else 0.
+
+    A working copy is checked at the workspace root, a pinned feature in the
+    copy the product links, which is what its app serves, and where neither
+    is, as in the production image, in the package pip installed. When the
+    product has docker/frontend.lock.json (product:build writes it), every
+    feature it lists is checked too, and has to carry the manifest the lock
+    names, of the version it names: the bundle its release built.
+    """
+    from splent_cli.utils.frontend_check import read_lock
+
+    product = context.active_app(workspace)
+    lock = read_lock(os.path.join(workspace, product)) if product else None
+    locked = (lock or {}).get("features") or {}
+    refs = list(features)
+    named = {_split_ref(feature)[1] for feature in refs}
+    for name, entry in sorted(locked.items()):
+        if name not in named:
+            version = entry.get("version")
+            namespace = entry.get("namespace") or "splent_io"
+            refs.append(f"{namespace}/{name}" + (f"@v{version}" if version else ""))
+
     failed = 0
-    for feature in features:
+    for feature in refs:
         namespace, base_name, version = _split_ref(feature)
-        if version:
-            product = context.require_app()
-            root = os.path.join(
-                workspace, product, "features", namespace, f"{base_name}@{version}"
+        entry = locked.get(base_name)
+        copy = _copy_of(workspace, product, namespace, base_name, version)
+        if copy is None and entry is not None:
+            failed += 1
+            click.secho(
+                f"❌ {feature}: docker/frontend.lock.json lists it, and it is "
+                "neither here nor installed",
+                fg="red",
             )
-        else:
-            root = os.path.join(workspace, base_name)
-        if not frontend.declares(root):
+            continue
+        if entry is None and (copy is None or not copy.declares):
             click.echo(
                 click.style(
                     f"    {feature} has no frontend/, nothing to verify.",
@@ -389,7 +414,11 @@ def _verify_features(features, workspace: str) -> int:
                 )
             )
             continue
-        problems = frontend.verify(root, namespace, base_name)
+        problems = frontend.verify_assets(
+            copy.assets, lock=copy.lock, production=bool(version) or copy.installed
+        )
+        if entry is not None:
+            problems += _against_lock(copy, entry, base_name)
         if problems:
             failed += 1
             click.secho(
@@ -400,6 +429,101 @@ def _verify_features(features, workspace: str) -> int:
         else:
             click.secho(f"✅ {feature}: the bundle matches its manifest", fg="green")
     return 1 if failed else 0
+
+
+@dataclasses.dataclass
+class _Copy:
+    """The copy of a feature --verify checks: its assets/, its frontend
+    lock (a package pip installed has none), whether pip installed it, and
+    whether it declares frontend/ (an installed one does when it carries a
+    manifest)."""
+
+    assets: Path
+    lock: Path | None
+    installed: bool
+    declares: bool
+
+
+def _copy_of(workspace, product, namespace, base_name, version) -> _Copy | None:
+    """The working copy, the product's link to a pinned release, or else
+    the package pip installed. None when there is none."""
+    if version:
+        root = (
+            os.path.join(
+                workspace, product, "features", namespace, f"{base_name}@{version}"
+            )
+            if product
+            else None
+        )
+    else:
+        root = os.path.join(workspace, base_name)
+    if root and os.path.isdir(root):
+        return _Copy(
+            frontend.assets_dir(root, namespace, base_name),
+            Path(root) / frontend.FRONTEND_DIR / frontend.LOCK,
+            False,
+            frontend.declares(root),
+        )
+    import importlib.util
+
+    try:
+        spec = importlib.util.find_spec(f"{namespace}.{base_name}")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    assets = Path(list(spec.submodule_search_locations)[0]) / "assets"
+    return _Copy(assets, None, True, (assets / "meta" / "manifest.json").is_file())
+
+
+def _against_lock(copy: _Copy, entry: dict, base_name: str) -> list[str]:
+    """What does not match between a feature's bundle and its entry in
+    docker/frontend.lock.json."""
+    problems = []
+    wanted = entry.get("manifest_sha256")
+    found = frontend.manifest_sha256(copy.assets)
+    if wanted and found and found != wanted:
+        problems.append(
+            "assets/meta/manifest.json is not the one docker/frontend.lock.json "
+            "names: run splent product:build"
+        )
+    if not copy.installed:
+        return problems
+    import importlib.metadata
+
+    distribution = entry.get("distribution") or base_name
+    try:
+        installed = importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        installed = None
+    if entry.get("version") and installed != entry["version"]:
+        problems.append(
+            f"pip installed {installed or 'no version'}, and "
+            f"docker/frontend.lock.json names {entry['version']}"
+        )
+    if found is None:
+        problems.append(
+            f"it was installed {_channel(distribution)}, without the bundle its "
+            "release built: release it again, so its wheel and its tag carry it"
+        )
+    return problems
+
+
+def _channel(distribution: str) -> str:
+    """How pip installed DISTRIBUTION: from its git tag (git+) or a wheel."""
+    import importlib.metadata
+    import json
+
+    try:
+        direct = importlib.metadata.distribution(distribution).read_text(
+            "direct_url.json"
+        )
+        url = json.loads(direct or "{}")
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        url = {}
+    if "vcs_info" in url:
+        return f"from its git tag (git+{url.get('url', '')})"
+    return "from a wheel"
 
 
 def _feature_ref(name: str) -> str:

@@ -1,5 +1,5 @@
 """
-product:validate checks a product in six phases.
+product:validate checks a product in seven phases.
 
   1. Configuration (UVL). Is the feature selection satisfiable? The
      selection is the product's features, the nodes without a package its
@@ -16,6 +16,11 @@ product:validate checks a product in six phases.
      belong to one of its features, and does the value fit what that
      feature declares in [tool.splent.config_schema]? Do the model's
      parameter nodes and the schemas' uvl = true parameters agree?
+  7. Frontend (bundles). Does the shell provide, at a version in range,
+     what each feature with frontend/ takes from the page? Does each bundle
+     match its manifest, ship what its licence allows and no singleton
+     another one ships? What legacy features use, and what anything loads
+     from other origins, is said (splent_cli.utils.frontend_check).
 """
 
 import os
@@ -595,13 +600,72 @@ def _report_params(check) -> bool:
     return check.ok
 
 
+# ── Phase 7: Frontend ────────────────────────────────────────────────
+
+
+def _run_frontend_check(workspace, product_dir, data, env=None):
+    """Phase 7, for the features DATA declares in ``env`` (SPLENT_ENV, else
+    dev). Returns a frontend_check.FrontendCheck."""
+    from splent_cli.utils.feature_utils import read_features_from_data
+    from splent_cli.utils.frontend_check import check_product
+
+    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    return check_product(workspace, product_dir, entries)
+
+
+def _report_frontend(check) -> bool:
+    """Print phase 7. Returns True when it passed.
+
+    What the shell provides comes first, and where it was read. A peer or
+    capability nothing provides, or at a version out of its range, a
+    singleton two bundles ship, a licence the feature cannot ship, a
+    release whose bundle is not the one it built and a global a template
+    takes without declaring it are errors. A legacy feature, a working copy
+    built before its sources changed and anything loaded from another
+    origin are warnings.
+    """
+    from splent_cli.utils.frontend_check import FRONTEND
+
+    shell = check.shell
+    if shell.source:
+        click.secho(
+            f"     ℹ️  The shell of {shell.product} provides {shell.describe()} "
+            f"(read from {shell.source})",
+            fg="bright_black",
+        )
+    else:
+        click.secho(
+            f"     ℹ️  The shell of {shell.product} provides nothing a feature can "
+            "take as a peer",
+            fg="bright_black",
+        )
+    for finding in check.errors:
+        click.secho(f"     ❌ [{finding.code}] {finding.message}", fg="red")
+    for finding in check.warnings:
+        click.secho(f"     ⚠️  [{finding.code}] {finding.message}", fg="yellow")
+    if check.ok:
+        built = len(check.of_kind(FRONTEND))
+        if built:
+            click.secho(
+                f"     ✅ {_plural(built, 'feature')} with frontend/ checked: what "
+                "they take from the page resolves, and their bundles match their "
+                "manifests",
+                fg="green",
+            )
+        else:
+            click.secho("     ✅ No feature of this product has frontend/", fg="green")
+    for finding in check.infos:
+        click.secho(f"     ℹ️  {finding.message}", fg="bright_black")
+    return check.ok
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
 @click.command(
     "product:validate",
-    short_help="Validate the product's UVL selection, contracts, imports, refiners "
-    "and parameters.",
+    short_help="Validate the product's UVL selection, contracts, imports, refiners, "
+    "parameters and frontend.",
 )
 @click.option(
     "--features",
@@ -627,12 +691,13 @@ def _report_params(check) -> bool:
 @click.option(
     "--only",
     type=click.Choice(
-        ["config", "compat", "deps", "refinement", "menus", "params"],
+        ["config", "compat", "deps", "refinement", "menus", "params", "frontend"],
         case_sensitive=False,
     ),
     default=None,
     help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports), "
-    "refinement (refiners), menus (layout keys) or params ([tool.splent.config]).",
+    "refinement (refiners), menus (layout keys), params ([tool.splent.config]) or "
+    "frontend (bundles).",
 )
 @click.option(
     "--strict",
@@ -644,7 +709,7 @@ def _report_params(check) -> bool:
 )
 def product_validate(feature_list, pyproject, model, print_config, only, strict):
     """
-    Validate the active product in six phases.
+    Validate the active product in seven phases.
 
     \b
     1. Configuration (UVL). Is the feature selection satisfiable? A
@@ -669,9 +734,19 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
        keys of a feature without a schema are only said to be unchecked.
        A uvl = true parameter the model has no node for, or a node that
        stands for a parameter or value no schema declares, is a warning.
+    7. Frontend (bundles). For each feature with frontend/: the shell, or
+       the feature that provides it, provides each of its peers and of the
+       capabilities it declares at a version in range; its bundle matches
+       its manifest and ships no licence it cannot ship, and no singleton
+       the shell provides or another bundle ships; its templates use no
+       global of the page it does not declare. Read without Node, network
+       or wheel: a release from its contract and its snapshot. A legacy
+       feature, the globals it uses, a working copy whose bundle is older
+       than its sources and anything loaded from another origin are
+       warnings.
 
     \b
-    Phases 1 to 4 and 6 must pass for the product to be valid. Phase 5
+    Phases 1 to 4, 6 and 7 must pass for the product to be valid. Phase 5
     warns, and with --strict it must pass too. A [tool.splent.layout.menu]
     the boot refuses fails phase 5 even without --strict, since the product
     would not start.
@@ -684,6 +759,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
       splent product:validate --only refinement
       splent product:validate --only menus
       splent product:validate --only params
+      splent product:validate --only frontend
 
     \b
     --pyproject validates another pyproject.toml, such as a candidate one,
@@ -714,6 +790,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
     run_refinement = only is None or only == "refinement"
     run_menus = only is None or only == "menus"
     run_params = only is None or only == "params"
+    run_frontend = only is None or only == "frontend"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
@@ -966,6 +1043,26 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             failed = True
         else:
             if not _report_params(params):
+                failed = True
+
+        click.echo()
+
+    # ── Phase 7: Frontend (bundles) ──────────────────────────────────
+    if run_frontend:
+        click.echo(
+            click.style("  7. Frontend", bold=True)
+            + click.style(
+                "  (bundles, splent product:validate --only frontend)  ", dim=True
+            )
+        )
+
+        try:
+            frontend_check = _run_frontend_check(workspace, product_dir, data)
+        except Exception as e:
+            click.secho(f"     ❌ The frontend check crashed: {e}", fg="red")
+            failed = True
+        else:
+            if not _report_frontend(frontend_check):
                 failed = True
 
         click.echo()

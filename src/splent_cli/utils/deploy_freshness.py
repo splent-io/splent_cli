@@ -1,8 +1,8 @@
 """Keep a product's deploy artifacts in step with the releases it pins.
 
 product:build writes what a host and the production image read from the
-pinned releases: ``deploy/``, ``splent.contracts.json`` and ``docker/spl/``
-(see write_deploy_artifacts). They are versioned with the product, and its
+pinned releases: ``deploy/``, ``splent.contracts.json``, ``docker/spl/``
+and ``docker/frontend.lock.json`` (see write_deploy_artifacts). They are versioned with the product, and its
 CI regenerates them and fails when the committed ones differ. A release
 pinned with --attach, feature:upgrade or a pin edited by hand left them
 describing the releases before, until somebody ran product:build again.
@@ -35,7 +35,12 @@ import click
 
 #: What the refresh writes and the product's CI compares, relative to the
 #: product, for the line that says what changed.
-CHECKED_PATHS = ("deploy", "splent.contracts.json", "docker/spl")
+CHECKED_PATHS = (
+    "deploy",
+    "splent.contracts.json",
+    "docker/spl",
+    "docker/frontend.lock.json",
+)
 
 
 def _declared(workspace: str, product: str) -> list[str] | None:

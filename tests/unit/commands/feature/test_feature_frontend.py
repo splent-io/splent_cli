@@ -109,11 +109,13 @@ def test_the_product_container_leaves_a_frontend_feature_to_the_cli(
 def test_verify_checks_the_manifest_and_builds_nothing(workspace, monkeypatch):
     _feature(workspace)
     monkeypatch.setattr(frontend, "build", lambda *a, **k: pytest.fail("built"))
-    monkeypatch.setattr(frontend, "verify", lambda *a, **k: ["assets/dist/x changed"])
+    monkeypatch.setattr(
+        frontend, "verify_assets", lambda *a, **k: ["assets/dist/x changed"]
+    )
     result = CliRunner().invoke(fc.feature_compile, ["charts", "--verify"])
     assert result.exit_code == 1
     assert "assets/dist/x changed" in result.output
-    monkeypatch.setattr(frontend, "verify", lambda *a, **k: [])
+    monkeypatch.setattr(frontend, "verify_assets", lambda *a, **k: [])
     assert CliRunner().invoke(fc.feature_compile, ["charts", "--verify"]).exit_code == 0
 
 

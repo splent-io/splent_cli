@@ -12,7 +12,7 @@ verdict:
 
 * ``allowed``: ships.
 * ``review``: ships, with a warning (fonts under OFL, CC-BY data and icons,
-  AGPL in a GPL feature).
+  LaTeX packages under LPPL, AGPL in a GPL feature).
 * ``blocked``: stops the release. So does a licence the policy does not know,
   a package without one, ``UNLICENSED`` and ``SEE LICENSE IN ...``, unless
   ``splent.licenseExceptions`` in frontend/package.json names the package
@@ -68,7 +68,9 @@ GPL_COMPATIBLE_WITH_3 = frozenset(
 )
 GPL_2_ONLY = frozenset({"GPL-2.0-only"})
 AFFERO = frozenset({"AGPL-3.0-only", "AGPL-3.0-or-later"})
-NEEDS_REVIEW = frozenset({"OFL-1.1", "CC-BY-4.0"})
+# Fonts, icons and data, and LaTeX packages (LPPL, a free licence with terms
+# of its own on modified copies), which a feature ships beside its code.
+NEEDS_REVIEW = frozenset({"OFL-1.1", "CC-BY-4.0", "LPPL-1.3c"})
 
 _KNOWN = (
     PERMISSIVE

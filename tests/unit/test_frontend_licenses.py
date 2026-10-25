@@ -60,6 +60,8 @@ def test_spdx_spellings_npm_still_carries_are_understood():
         ("AGPL-3.0-only", GPL, REVIEW),
         ("AGPL-3.0-only", AGPL, ALLOWED),
         ("OFL-1.1", LGPL, REVIEW),
+        # A LaTeX package a feature hands out beside its code.
+        ("LPPL-1.3c", GPL, REVIEW),
         # jszip: one of the options is enough.
         ("(MIT OR GPL-3.0-or-later)", LGPL, ALLOWED),
         # Both have to be: the worst of them.

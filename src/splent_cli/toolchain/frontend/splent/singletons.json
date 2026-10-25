@@ -1,6 +1,18 @@
 {
   "bootstrap": {
+    "provider": "shell",
     "global": "bootstrap",
-    "capability": "bootstrap"
+    "capability": "bootstrap",
+    "reason": "its data-API listens on document"
+  },
+  "feather-icons": {
+    "provider": "shell",
+    "global": "feather",
+    "capability": "icons",
+    "reason": "feather.replace() rewrites every data-feather icon of the page"
+  },
+  "dropzone": {
+    "provider": "feature",
+    "reason": "Dropzone.autoDiscover makes every .dropzone of the page a zone"
   }
 }
