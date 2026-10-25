@@ -199,6 +199,12 @@ class SPLENTCLI(click.Group):
             from splent_cli.utils.dynamic_imports import get_app
             from splent_cli.utils.db_utils import check_db_connection
 
+            # The environment a command that boots the app builds it in when
+            # nothing says which (utils.decorators.boots_the_app).
+            boot_env = getattr(command, "boot_env", None)
+            if boot_env:
+                os.environ.setdefault("SPLENT_ENV", boot_env)
+
             # For another product than the selection the CLI's container stays
             # on the selection's network (compose.attach_self_to_network), so
             # what reaches this product's services runs where they are.

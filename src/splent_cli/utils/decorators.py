@@ -15,3 +15,20 @@ def requires_db(command):
     command.requires_app = True
     command.requires_db = True
     return command
+
+
+def boots_the_app(command):
+    """Mark a command whose body builds the product's app (product:routes,
+    product:config, product:signals, product:console).
+
+    It is built where requires_app builds it: in the product's web container
+    for another product than the selection (SPLENT_APP=<name>), or when the
+    features need packages the CLI's image lacks, and here otherwise. They
+    used to build it here whatever the product, and failed on the first
+    package of the product's image ("needs qrcode"). Unless SPLENT_ENV says
+    otherwise the app is the development one, as these commands always
+    built it.
+    """
+    command.requires_app = True
+    command.boot_env = "dev"
+    return command

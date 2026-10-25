@@ -3,6 +3,7 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.decorators import boots_the_app
 from splent_cli.utils.redact import MASK, is_secret_key, mask_value, redact_uri
 
 
@@ -90,6 +91,7 @@ def _source_color(label: str) -> str:
     return "white"
 
 
+@boots_the_app
 @click.command(
     "product:config",
     short_help="Display the resolved Flask configuration with origin tracing.",

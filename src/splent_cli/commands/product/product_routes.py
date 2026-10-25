@@ -3,6 +3,7 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.decorators import boots_the_app
 
 
 def _source_label(blueprint_name: str, trace: dict) -> str:
@@ -24,6 +25,7 @@ def _source_color(label: str) -> str:
     return "white"
 
 
+@boots_the_app
 @click.command(
     "product:routes",
     short_help="Show all routes with feature attribution.",

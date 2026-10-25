@@ -11,6 +11,7 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.decorators import boots_the_app
 
 
 def _collect_models(app):
@@ -34,6 +35,7 @@ def _collect_services(app):
     return services
 
 
+@boots_the_app
 @click.command(
     "product:console",
     short_help="Interactive Python shell with the Flask app loaded.",

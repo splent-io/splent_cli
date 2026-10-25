@@ -288,3 +288,39 @@ class TestTheNetworkStaysTheSelections:
 
         assert not any(cmd[:3] == ["docker", "network", "connect"] for cmd in calls)
         assert not any(cmd[:3] == ["docker", "network", "disconnect"] for cmd in calls)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["product:routes", "product:config", "product:signals", "product:console"],
+)
+def test_a_command_that_boots_the_app_runs_in_the_overridden_products_container(
+    overridden, monkeypatch, command
+):
+    """SPLENT_APP=filehub_splent splent product:routes built filehub's app
+    in the CLI's container, which lacks its features' packages ("needs
+    qrcode"), instead of running in filehub_splent_web."""
+    monkeypatch.setattr(cli_module.SPLENTCLI, "_load_feature_commands", lambda self: {})
+    delegated, built = [], []
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    monkeypatch.setattr(
+        web_container,
+        "delegate",
+        lambda product, argv: delegated.append((product, argv)) or 0,
+    )
+    monkeypatch.setattr(
+        "splent_cli.utils.dynamic_imports.get_app", lambda: built.append(True)
+    )
+
+    result = CliRunner().invoke(cli_module.cli, [command])
+
+    assert delegated == [(OTHER, [command])]
+    assert built == []
+    assert result.exit_code == 0
+
+
+def test_a_command_that_boots_the_app_builds_the_development_one(monkeypatch):
+    from splent_cli.commands.product.product_routes import product_routes
+
+    assert product_routes.requires_app is True
+    assert product_routes.boot_env == "dev"

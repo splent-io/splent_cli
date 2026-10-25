@@ -3,8 +3,10 @@ import os
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.decorators import boots_the_app
 
 
+@boots_the_app
 @click.command(
     "product:signals",
     short_help="Show all feature signals and their listeners.",
