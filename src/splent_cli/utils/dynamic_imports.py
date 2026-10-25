@@ -27,6 +27,9 @@ load_dotenv()
 _app_instance = None
 _module_cache = None
 
+# The product of context.active_app, read where the framework reads it: the
+# app is built for the one in the environment, which load_dotenv() above has
+# just filled from the workspace .env unless the process already had one.
 module_name = os.getenv("SPLENT_APP")
 dotenv_path = None
 

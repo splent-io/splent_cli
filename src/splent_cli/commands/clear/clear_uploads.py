@@ -99,7 +99,7 @@ def resolve_uploads_dir(app=None) -> str:
     product or its package, anything holding one of them, or a directory with
     code at its top.
     """
-    product = os.getenv("SPLENT_APP", "")
+    product = context.active_app() or ""
     if not product or product in (".", "..") or os.sep in product or "/" in product:
         raise UploadsDirError(f"'{product}' is not a valid product name.")
 
@@ -279,7 +279,7 @@ def clear_uploads(env_dev, env_prod, yes):
         click.echo(click.style("Cannot specify both --dev and --prod.", fg="red"))
         raise SystemExit(1)
     env = context.resolve_env(env_dev, env_prod)
-    _run_where_the_uploads_are(os.getenv("SPLENT_APP", ""), env, yes)
+    _run_where_the_uploads_are(context.active_app() or "", env, yes)
 
     try:
         uploads_dir = resolve_uploads_dir()

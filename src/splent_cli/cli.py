@@ -5,10 +5,13 @@ import os
 import click
 from dotenv import load_dotenv
 
+from splent_cli.services import context
 from splent_cli.utils.command_loader import load_commands
 
 # From here on os.environ holds the workspace .env as well. What the shell
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
+# Nothing exported is replaced, so a SPLENT_APP given to one command beats
+# the selection in the file (context.active_app has the whole rule).
 load_dotenv()
 
 
@@ -122,7 +125,7 @@ class SPLENTCLI(click.Group):
                 app = get_app()
                 with app.app_context():
                     self._own_cmds_cache = own_commands.collect(
-                        os.getenv("SPLENT_APP"), set(self.commands)
+                        context.active_app(), set(self.commands)
                     )
         except Exception as e:
             if debug:
@@ -170,7 +173,7 @@ class SPLENTCLI(click.Group):
         """
         from splent_cli.services import web_container
 
-        product = os.getenv("SPLENT_APP")
+        product = context.active_app()
         if not product or web_container.is_product_container():
             return
         if not web_container.running(web_container.name(product)):
@@ -205,7 +208,7 @@ class SPLENTCLI(click.Group):
                 # Only then: where the app builds here, the command runs here
                 # with the tools the CLI image has (ruff formats migrations).
                 self._delegate_to_the_product(ctx)
-                product = os.getenv("SPLENT_APP", "The product")
+                product = context.active_app() or "The product"
                 raise click.ClickException(
                     f"{product}'s features need {missing}, which the product's "
                     "image installs and the CLI's does not.\n"

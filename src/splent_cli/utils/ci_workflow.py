@@ -75,7 +75,9 @@ def _workspace() -> Path | None:
 
 
 def _product() -> str | None:
-    product = os.getenv("SPLENT_APP", "").strip()
+    from splent_cli.services import context
+
+    product = (context.active_app() or "").strip()
     if not product or "/" in product or "\\" in product or product in (".", ".."):
         return None
     return product

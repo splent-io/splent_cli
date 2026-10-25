@@ -79,7 +79,7 @@ def _mark_without_migrations(
 
 def _resolve_product():
     """Return (product_path, product_name) from env."""
-    product = os.getenv("SPLENT_APP", "")
+    product = context.active_app() or ""
     product_path = PathUtils.get_app_base_dir()
     return product_path, product
 

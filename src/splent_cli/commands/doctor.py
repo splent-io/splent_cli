@@ -19,6 +19,7 @@ from splent_cli.commands.check.check_product import check_product
 from splent_cli.commands.feature.feature_status import feature_status
 from splent_cli.commands.database.db_status import db_status
 from splent_cli.commands.product.product_containers import product_docker
+from splent_cli.services import context
 
 
 SECTIONS = [
@@ -74,7 +75,7 @@ def _check_workspace_precondition():
     elif not os.path.isdir(wd):
         problems.append(f"WORKING_DIR points to a missing directory: {wd}")
 
-    app = os.getenv("SPLENT_APP")
+    app = context.active_app(workspace)
     if not app:
         problems.append("SPLENT_APP is not set")
     elif not os.path.isdir(os.path.join(workspace, app)):

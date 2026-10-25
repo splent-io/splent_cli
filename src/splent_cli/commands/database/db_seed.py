@@ -23,7 +23,7 @@ def _resolve_feature_order(features_raw: list[str]) -> list[str]:
     feature it refines (the refinement metadata the boot reads), with or
     without a UVL. Features with neither keep their declared order.
     """
-    splent_app = os.getenv("SPLENT_APP", "")
+    splent_app = context.active_app() or ""
     working_dir = os.getenv("WORKING_DIR", "/workspace")
     product_dir = os.path.join(working_dir, splent_app) if splent_app else ""
 
@@ -112,7 +112,7 @@ def _product_seeders(errors):
     They are always loaded, also when a single module is seeded, because
     their ``replaces`` decide which feature seeders may run at all.
     """
-    product = os.getenv("SPLENT_APP", "")
+    product = context.active_app()
     if not product:
         return []
     return _load_seeders(f"{product}.seeders", errors, label="product seeders")
@@ -154,7 +154,7 @@ def get_installed_seeders(specific_module=None):
     )
 
     targets = _module_names(specific_module) if specific_module else None
-    if targets and os.getenv("SPLENT_APP", "") in targets:
+    if targets and context.active_app() in targets:
         return product_seeders, errors
 
     seeders = []

@@ -393,7 +393,6 @@ def _left_out_flags(channels) -> list[str]:
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
-@context.requires_product
 def product_release(
     version,
     product,
@@ -406,7 +405,7 @@ def product_release(
     wait,
 ):
     no_forge = release.no_forge_requested(no_forge, no_github)
-    product = product or os.getenv("SPLENT_APP")
+    product = product or context.active_app()
     if not product:
         click.secho("  error: no product specified and SPLENT_APP not set", fg="red")
         raise SystemExit(1)

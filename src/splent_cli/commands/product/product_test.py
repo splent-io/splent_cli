@@ -179,7 +179,7 @@ def _run_own_tests(product, verbose) -> None:
     if product:
         # Everything below reads the product from SPLENT_APP, as the
         # container does, where the exec sets it.
-        os.environ["SPLENT_APP"] = product
+        context.use_app(product)
     product = context.require_app()
     if not web_container.is_product_container():
         argv = ["product:test", "--own-tests"] + (["-v"] if verbose else [])

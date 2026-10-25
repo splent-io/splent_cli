@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import click
+from dotenv import dotenv_values
 
 
 def workspace_in_reach() -> Path | None:
@@ -37,7 +38,7 @@ def require_app() -> str:
     name product:create would reject, so a product with an older name still
     works.
     """
-    product = os.getenv("SPLENT_APP")
+    product = active_app()
     if not product:
         click.secho("❌ SPLENT_APP not set.", fg="red")
         raise SystemExit(1)
@@ -56,9 +57,63 @@ def require_app() -> str:
     return product
 
 
-def active_app() -> str | None:
-    """Return SPLENT_APP or None if not set (no error)."""
-    return os.getenv("SPLENT_APP") or None
+def active_app(workspace_path: str | os.PathLike | None = None) -> str | None:
+    """The active product, or None in detached mode (no error).
+
+    One rule decides it, for every command:
+
+    1. The command's own option, where it has one (product:test --product,
+       product:release --product), which the command puts in the
+       environment for what it runs (:func:`use_app`).
+    2. SPLENT_APP in the process environment, an override for one command
+       that leaves the workspace's selection alone::
+
+           SPLENT_APP=other_product splent product:validate
+
+       Set but empty, it means no product, for that command alone.
+    3. The workspace-wide selection, SPLENT_APP in the workspace .env
+       (:func:`selected_app`), which product:select writes and every other
+       command, agent and release gate reads.
+
+    The environment carries the first two because the framework and every
+    subprocess read the product there too. cli.py loads the workspace .env
+    into it before any command runs, never over a variable the process
+    already has, so the third is usually there as well; it is read from the
+    file here for code the CLI's entry point has not loaded it for.
+    ``workspace_path`` is the workspace whose .env that is, WORKING_DIR's by
+    default.
+
+    Read the product here, never with os.getenv("SPLENT_APP"), so the rule
+    stays in one place.
+    """
+    if "SPLENT_APP" in os.environ:
+        return os.environ["SPLENT_APP"] or None
+    return selected_app(workspace_path)
+
+
+def selected_app(workspace_path: str | os.PathLike | None = None) -> str | None:
+    """The product the workspace .env selects, or None.
+
+    The selection product:select writes and product:deselect removes,
+    parsed like every other .env reader (quotes, ``export`` and inline
+    comments). Not the active product, which an override can change for one
+    command (:func:`active_app`).
+    """
+    root = Path(workspace_path) if workspace_path else workspace_in_reach()
+    env_file = root / ".env" if root else None
+    if env_file is None or not env_file.is_file():
+        return None
+    return (dotenv_values(env_file).get("SPLENT_APP") or "").strip() or None
+
+
+def use_app(product: str) -> None:
+    """Make PRODUCT the active product of this run: a command's own option.
+
+    Only this process's environment changes, which is where the framework
+    and every subprocess read the product. The workspace .env, the selection
+    every other command sees, is left as it is.
+    """
+    os.environ["SPLENT_APP"] = product
 
 
 def is_detached() -> bool:
@@ -155,7 +210,7 @@ def refuses_production(fn):
     def wrapper(*args, **kwargs):
         if normalize_env(os.getenv("SPLENT_ENV")) == "prod":
             name = click.get_current_context().info_name
-            app = os.getenv("SPLENT_APP") or "the product"
+            app = active_app() or "the product"
             click.secho(
                 f"  {name} refuses to run against production: {app} is "
                 "deployed, and this would change its database.",

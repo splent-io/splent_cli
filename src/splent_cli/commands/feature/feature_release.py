@@ -2572,7 +2572,7 @@ def _dry_run(
 
     tag = f"v{version.lstrip('v')}"
     git_state = release_dry_run.read_git_state(feature_path, tag)
-    product = os.getenv("SPLENT_APP") or None
+    product = context.active_app()
 
     rehearsal = release_dry_run.rehearse_feature_release(
         feature_path=feature_path,

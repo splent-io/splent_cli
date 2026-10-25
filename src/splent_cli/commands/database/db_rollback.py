@@ -140,7 +140,7 @@ def _downgrade(directory: str, revision: str) -> None:
 def db_rollback(feature, steps, to_base, cascade):
     app = current_app
     product_path = PathUtils.get_app_base_dir()
-    product_name = os.getenv("SPLENT_APP", "")
+    product_name = context.active_app() or ""
 
     if to_base:
         source = click.get_current_context().get_parameter_source("steps")

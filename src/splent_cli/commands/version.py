@@ -105,7 +105,7 @@ def version(as_json: bool) -> None:
     mean identical workspace states.
     """
     workspace = str(context.workspace())
-    app_name = os.getenv("SPLENT_APP")
+    app_name = context.active_app()
 
     cli_v = _workspace_pkg_version(workspace, "splent_cli") or "unknown"
     fw_v = _workspace_pkg_version(workspace, "splent_framework") or "unknown"

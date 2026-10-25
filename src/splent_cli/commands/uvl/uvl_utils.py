@@ -11,8 +11,8 @@ from pathlib import Path
 
 import click
 import tomllib
-from dotenv import dotenv_values
 
+from splent_cli.services import context
 from splent_cli.utils.feature_utils import read_features_from_data
 
 DEFAULT_UVLHUB_URL = "https://www.uvlhub.io"
@@ -40,16 +40,9 @@ def _discover_metamodels():
 
 
 def read_splent_app(workspace: str) -> str:
-    """Read SPLENT_APP from env var or workspace .env and validate the product directory exists."""
-    # Prefer environment variable (set by product:select or passed via -e)
-    app_name = os.getenv("SPLENT_APP")
-
-    # Fallback: read from .env file, parsed like every other .env reader
-    # (quotes, 'export ' and inline comments).
-    if not app_name:
-        env_path = os.path.join(workspace, ".env")
-        if os.path.exists(env_path):
-            app_name = (dotenv_values(env_path).get("SPLENT_APP") or "").strip()
+    """The active product (context.active_app, WORKSPACE's .env selecting
+    when the environment does not), checked to be a folder of WORKSPACE."""
+    app_name = context.active_app(workspace)
 
     if not app_name:
         raise click.ClickException(

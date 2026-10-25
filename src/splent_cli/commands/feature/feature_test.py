@@ -243,13 +243,13 @@ def _is_prod_active(product: str | None = None) -> bool:
        ``export``), so a hand-edited ``SPLENT_ENV="prod"`` still counts
     3. SPLENT_ENV from the product's running web container
     """
-    product = product or os.getenv("SPLENT_APP", "")
+    product = product or context.active_app()
     if not product:
         return False
 
     if (
         _is_product_container()
-        and product == os.getenv("SPLENT_APP")
+        and product == context.active_app()
         and _is_prod(os.getenv("SPLENT_ENV"))
     ):
         return True
@@ -614,7 +614,7 @@ def feature_src_dirs(sources: list[tuple[str, Path]] = ()) -> list[str]:
     and the app then failed on a module only the pinned auth has.
     """
     workspace = context.workspace()
-    product = os.getenv("SPLENT_APP", "")
+    product = context.active_app()
     dirs: list[str] = []
     seen: set[str] = set()
     for name, root in sources:

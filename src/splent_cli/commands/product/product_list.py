@@ -1,4 +1,3 @@
-import os
 import tomllib
 import click
 from pathlib import Path
@@ -30,7 +29,7 @@ def _product_info(product_dir: Path) -> dict | None:
 def product_list():
     """Lists all products found in the workspace, with their version and feature count."""
     workspace = context.workspace()
-    active = os.getenv("SPLENT_APP")
+    active = context.active_app()
 
     if not workspace.exists():
         click.secho(f"❌ Workspace not found: {workspace}", fg="red")

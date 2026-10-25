@@ -96,9 +96,8 @@ def feature_rename(old_name, new_name, namespace):
     # -----------------------------
     # Context
     # -----------------------------
-    splent_app = os.getenv(
-        "SPLENT_APP"
-    )  # optional — used to update pyproject.toml if set
+    # Optional: the active product's pyproject.toml is updated when there is one.
+    splent_app = context.active_app()
     pyproject_path = None
     features_list = []
     feature_is_active = False

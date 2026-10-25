@@ -8,6 +8,7 @@ import sys
 import click
 import importlib.metadata
 
+from splent_cli.services import context
 from splent_cli.services.release_gate import pypi_credentials
 from splent_cli.utils import forge
 
@@ -61,7 +62,7 @@ def check_env():
         _warn(".env file not found in workspace")
 
     # SPLENT_APP
-    app = os.getenv("SPLENT_APP")
+    app = context.active_app(workspace)
     if app:
         app_path = os.path.join(workspace, app)
         if os.path.isdir(app_path):

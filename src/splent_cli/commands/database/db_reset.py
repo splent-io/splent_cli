@@ -199,7 +199,7 @@ def db_reset(feature_name, yes):
     """
     app = current_app
     product_path = PathUtils.get_app_base_dir()
-    product_name = os.getenv("SPLENT_APP", "")
+    product_name = context.active_app() or ""
 
     if feature_name:
         _reset_one_feature(app, feature_name, yes, product_path, product_name)

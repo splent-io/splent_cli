@@ -56,6 +56,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.services import context
 from splent_cli.utils.io_utils import atomic_write
 
 WORKING_COPY_PREFIX = "splent_spl_"
@@ -607,8 +608,8 @@ def read_product_pin(workspace: str | os.PathLike, product: str) -> SplPin | Non
 
 
 def active_product_pin(workspace: str | os.PathLike) -> SplPin | None:
-    """The pin of the selected product, when one is selected."""
-    product = os.getenv("SPLENT_APP")
+    """The pin of the active product, when there is one."""
+    product = context.active_app()
     if not product:
         return None
     return read_product_pin(workspace, product)

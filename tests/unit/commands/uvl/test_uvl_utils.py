@@ -215,6 +215,17 @@ class TestReadSplentApp:
         (tmp_path / ".env").write_text("SPLENT_APP=from_file\n")
         assert read_splent_app(str(tmp_path)) == "from_env"
 
+    def test_an_empty_env_var_is_no_product_whatever_dotenv_selects(
+        self, tmp_path, monkeypatch
+    ):
+        """`SPLENT_APP= splent ...` is detached for that command, here as in
+        every other command (context.active_app)."""
+        monkeypatch.setenv("SPLENT_APP", "")
+        (tmp_path / "from_file").mkdir()
+        (tmp_path / ".env").write_text("SPLENT_APP=from_file\n")
+        with pytest.raises(click.ClickException, match="SPLENT_APP not set"):
+            read_splent_app(str(tmp_path))
+
     @pytest.mark.parametrize(
         "line",
         [

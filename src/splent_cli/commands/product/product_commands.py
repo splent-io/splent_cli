@@ -1,5 +1,3 @@
-import os
-
 import click
 from flask import current_app
 
@@ -66,7 +64,7 @@ def _own_commands():
     """The product's own commands, against the CLI's built-in names."""
     from splent_cli.cli import cli
 
-    return own_commands.collect(os.getenv("SPLENT_APP"), set(cli.commands))
+    return own_commands.collect(context.active_app(), set(cli.commands))
 
 
 @requires_app
@@ -80,7 +78,7 @@ def product_commands():
     product's own (product:<name>, from its commands module)."""
     registry = current_app.extensions.get("splent_feature_commands", {})
     own = _own_commands()
-    product = os.getenv("SPLENT_APP", "product")
+    product = context.active_app() or "product"
 
     if not registry and not own.commands and not own.shadowed and not own.error:
         click.echo()
