@@ -220,7 +220,9 @@ class SplentPlugin {
   }
 
   // The license texts of what shipped, and what the feature declares it
-  // vendors outside npm, for the release's license gate and its SBOM.
+  // vendors outside npm, for the release's license gate and its SBOM. A
+  // package published without its license file takes the one the feature
+  // keeps for it in frontend/, by splent.licenseTexts ({package: path}).
   thirdParty(bundled) {
     const texts = (dir) => {
       const found = {};
@@ -232,6 +234,7 @@ class SplentPlugin {
       }
       return found;
     };
+    const declared = (this.pkg.splent || {}).licenseTexts || {};
     const packages = bundled.map(({ name, version, license, origin, dir }) => {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
       const repository =
@@ -243,7 +246,7 @@ class SplentPlugin {
         origin,
         homepage: pkg.homepage || null,
         repository: repository || null,
-        texts: texts(dir),
+        texts: { ...texts(dir), ...this.declaredText(declared[name]) },
       };
     });
     const vendored = ((this.pkg.splent || {}).vendored || []).map((entry) => ({
@@ -251,6 +254,19 @@ class SplentPlugin {
       texts: entry.path ? this.vendoredTexts(entry.path) : {},
     }));
     return { schema: SCHEMA, feature: this.feature, packages, vendored };
+  }
+
+  // A license file the feature keeps in frontend/ for a package published
+  // without one, by its name. Nothing outside frontend/ is read.
+  declaredText(relative) {
+    if (typeof relative !== "string") return {};
+    const file = path.resolve(this.frontend, relative);
+    if (!file.startsWith(this.frontend + path.sep) || !fs.existsSync(file)) {
+      throw new Error(
+        `splent.licenseTexts names ${relative}, which is not a file in frontend/`
+      );
+    }
+    return { [path.basename(file)]: fs.readFileSync(file, "utf8") };
   }
 
   // The license files beside a vendored file, or inside a vendored folder.

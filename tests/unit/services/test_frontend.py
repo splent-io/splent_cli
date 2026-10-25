@@ -312,6 +312,29 @@ def test_install_runs_only_when_the_lock_changed(tmp_path, monkeypatch):
     assert len(runs) == 3
 
 
+def test_a_lock_out_of_step_names_its_cause_and_the_fix(tmp_path, monkeypatch):
+    """npm says why first and prints the usage of ci after it: the cause is
+    what the error shows, with the command that writes the lock again."""
+    feature = _feature(tmp_path)
+    said = (
+        "npm error code EUSAGE\nnpm error\nnpm error `npm ci` can only install "
+        "packages when your package.json and package-lock.json are in sync.\n"
+        "npm error\nnpm error Missing: bootstrap@5.3.8 from lock file\n"
+        + "npm error   --install-links\n"
+        * 30
+    )
+    monkeypatch.setattr(
+        frontend,
+        "npm",
+        lambda root, args, **k: subprocess.CompletedProcess(args, 1, "", said),
+    )
+    with pytest.raises(click.ClickException) as raised:
+        frontend.install(feature, image="img", echo=lambda t: None)
+    message = raised.value.format_message()
+    assert "Missing: bootstrap@5.3.8 from lock file" in message
+    assert "splent feature:npm charts install writes it again" in message
+
+
 def test_dependencies_without_a_lock_are_refused(tmp_path):
     feature = _feature(tmp_path, lock=False)
     with pytest.raises(click.ClickException, match="package-lock.json is missing"):
@@ -505,3 +528,59 @@ def test_the_audit_report_is_read_from_npm_json(tmp_path, monkeypatch):
     found = frontend.audit(feature, image="img")
     assert found.ran and found.findings == [("lodash", "high")]
     assert found.counts["total"] == 1
+
+
+# ── The SPLENT plugin ─────────────────────────────────────────────────
+
+_THIRD_PARTY = r"""
+const { SplentPlugin } = require(process.argv[2]);
+const [frontend, dir] = [process.argv[3], process.argv[4]];
+const pkg = JSON.parse(require("fs").readFileSync(frontend + "/package.json", "utf8"));
+const plugin = new SplentPlugin({ frontend, assets: "", feature: "f", mode: "production", pkg });
+const bundled = [{ name: "parser", version: "0.5.0", license: null, origin: "feature", dir }];
+try {
+  process.stdout.write(JSON.stringify(plugin.thirdParty(bundled)));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ error: error.message }));
+}
+"""
+
+
+def _third_party(tmp_path, license_texts):
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    frontend_dir = tmp_path / "frontend"
+    (frontend_dir / "licenses").mkdir(parents=True)
+    (frontend_dir / "licenses" / "parser.LICENSE").write_text("LGPL-3.0 text\n")
+    (frontend_dir / "package.json").write_text(
+        json.dumps({"splent": {"licenseTexts": license_texts}})
+    )
+    package = frontend_dir / "node_modules" / "parser"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"name": "parser", "version": "0.5.0"}')
+    harness = tmp_path / "harness.js"
+    harness.write_text(_THIRD_PARTY)
+    plugin = frontend.toolchain_context() / "frontend" / "splent" / "plugin.js"
+    result = subprocess.run(
+        [node, str(harness), str(plugin), str(frontend_dir), str(package)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_package_published_without_its_licence_takes_the_one_the_feature_keeps(
+    tmp_path,
+):
+    found = _third_party(tmp_path, {"parser": "licenses/parser.LICENSE"})
+    assert found["packages"][0]["texts"] == {"parser.LICENSE": "LGPL-3.0 text\n"}
+
+
+def test_a_licence_text_outside_frontend_stops_the_build(tmp_path):
+    found = _third_party(tmp_path, {"parser": "../../etc/passwd"})
+    assert "not a file in frontend/" in found["error"]
