@@ -1603,7 +1603,16 @@ def infer_contract(
         "extensible_hooks": sorted(set(hooks + template_hook_slots)),
         "extensible_routes": bool(blueprints),
         "docker_contract": docker_contract,
+        "frontend": _frontend_contract(feature_root, src_dir),
     }
+
+
+def _frontend_contract(feature_root: Path, src_dir: Path) -> dict:
+    """``[tool.splent.contract.frontend]``, a projection of the manifest the
+    feature's last build wrote. Empty for a feature without frontend/."""
+    from splent_cli.services import frontend
+
+    return frontend.contract_projection(feature_root, src_dir)
 
 
 def _sections_not_owned_by_the_contract(tail: str) -> str:
@@ -1979,6 +1988,26 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
             f"services = {_toml_value(dc.get('depends_on_services', []))}\n"
         )
 
+    # The frontend projection (only for a feature with frontend/). Without a
+    # manifest to project, a fresh clone that has built nothing yet, the
+    # one written by the last release stays.
+    fe = contract.get("frontend") or (
+        splent_contract.get("frontend")
+        if (path.parent / "frontend" / "package.json").is_file()
+        else None
+    )
+    if fe:
+        contract_block += (
+            "\n"
+            "[tool.splent.contract.frontend]\n"
+            + "".join(
+                f"{key:<8} = {_toml_value(fe.get(key, {}))}\n"
+                for key in ("entries", "peers", "shell", "provides", "consumes", "csp")
+            )
+            + f"bundled  = {_toml_value(fe.get('bundled', {}))}\n"
+            + f"manifest_sha256 = {_toml_value(fe.get('manifest_sha256', ''))}\n"
+        )
+
     path.write_text(text + _with_comments(contract_block, comments) + refinement_block)
 
 
@@ -2016,22 +2045,24 @@ def _assets_dir(feature_path: str, namespace: str, feature_name: str) -> Path:
     )
 
 
-def _bundle_files(feature_path: str, dist: Path) -> dict[str, str]:
-    """The sha256 of every file under *dist*, by path relative to the feature."""
+def _bundle_files(feature_path: str, *dirs: Path) -> dict[str, str]:
+    """The sha256 of every file under *dirs*, by path relative to the feature."""
     import hashlib
 
-    if not dist.is_dir():
-        return {}
     return {
         path.relative_to(feature_path).as_posix(): hashlib.sha256(
             path.read_bytes()
         ).hexdigest()
-        for path in sorted(dist.rglob("*"))
+        for directory in dirs
+        if directory.is_dir()
+        for path in sorted(directory.rglob("*"))
         if path.is_file()
     }
 
 
-def _refuse_bundle(feature_ref: str, reason: str, output: str = "") -> None:
+def _refuse_bundle(
+    feature_ref: str, reason: str, output: str = "", *, toolchain: bool = False
+) -> None:
     click.secho(
         f"  error: the frontend bundle of {feature_ref} was not built: {reason}.",
         fg="red",
@@ -2039,19 +2070,77 @@ def _refuse_bundle(feature_ref: str, reason: str, output: str = "") -> None:
     lines = [line for line in output.splitlines() if line.strip()][-8:]
     for line in lines:
         click.secho(f"     {line}", fg="bright_black")
+    where = (
+        "  It builds in the SPLENT toolchain image, from frontend/ (Docker runs it).\n"
+        if toolchain
+        else "  webpack runs in the product's web container (splent product:up "
+        "--dev starts it).\n"
+    )
     click.echo(
         "  The release tags the bundle with the code, so it does not go on "
         "without one.\n"
-        "  webpack runs in the product's web container (splent product:up "
-        "--dev starts it).\n"
-        f"  Try the build on its own with: splent feature:compile {feature_ref} "
+        + where
+        + f"  Try the build on its own with: splent feature:compile {feature_ref} "
         "--release\n"
         "  No version bump, no commit, no tag, no release."
     )
     raise SystemExit(1)
 
 
-def _build_bundle(feature_path: str, namespace: str, feature_name: str):
+def _build_frontend_bundle(
+    feature_path: str, namespace: str, feature_name: str, version: str | None
+):
+    """The release's build of a feature with frontend/ (SD-01), and its gates.
+
+    In the SPLENT toolchain: ``npm ci`` and ``npm audit`` with the network,
+    then the production build offline. The manifest has to match the files,
+    every package the bundle ships has to have a licence the feature's own
+    allows (or an exception that has not expired), and no dependency may
+    have a critical vulnerability (a high one is a warning). Any of it
+    stops the release before anything versioned changes. The sha256 of each
+    file of assets/dist and assets/meta, for :func:`_stage_bundle`.
+    """
+    from splent_cli.services import frontend
+
+    feature_ref = f"{namespace}/{feature_name}"
+    click.echo(
+        "  bundle   building assets/dist in production mode, in the SPLENT toolchain..."
+    )
+    try:
+        built = frontend.release_build(
+            feature_path, namespace, feature_name, version or "0.0.0"
+        )
+    except click.ClickException as e:
+        _refuse_bundle(feature_ref, e.format_message(), toolchain=True)
+    for warning in built.warnings:
+        click.secho(f"  warning: {warning}", fg="yellow")
+    if "the production build failed" in built.problems:
+        _refuse_bundle(
+            feature_ref, "the production build failed", built.output, toolchain=True
+        )
+    if built.problems:
+        for problem in built.problems:
+            click.secho(f"  error: {problem}", fg="red")
+        _refuse_bundle(feature_ref, "its gates did not pass", toolchain=True)
+    licences = ", ".join(
+        f"{name} x{count}" for name, count in sorted(built.licenses.items())
+    )
+    click.echo(
+        f"  bundle   built, {len(built.files)} file(s) in assets/dist and "
+        f"assets/meta; {len(built.bundled)} package(s) shipped"
+        + (f" ({licences})" if licences else "")
+    )
+    if built.audit and built.audit.ran:
+        click.echo(
+            f"  bundle   npm audit: {built.audit.counts.get('total', 0)} known "
+            "vulnerabilities in the dependencies"
+        )
+    return built.files
+
+
+def _build_bundle(
+    feature_path: str, namespace: str, feature_name: str, version: str | None = None
+):
     """Build the frontend bundle the release ships, or stop the release.
 
     None for a feature without ``assets/js/webpack.config.js``, which has no
@@ -2072,7 +2161,15 @@ def _build_bundle(feature_path: str, namespace: str, feature_name: str):
     A build that cannot run, fails, or writes no bundle stops the release
     before anything versioned changes. It used to go on, and the package
     then shipped whatever bundle the working tree had, stale or none.
+
+    A feature with frontend/ builds in the SPLENT toolchain instead
+    (:func:`_build_frontend_bundle`), and its assets/meta goes with the
+    bundle.
     """
+    from splent_cli.services import frontend
+
+    if frontend.declares(feature_path):
+        return _build_frontend_bundle(feature_path, namespace, feature_name, version)
     assets = _assets_dir(feature_path, namespace, feature_name)
     if not (assets / "js" / "webpack.config.js").is_file():
         return None
@@ -2124,9 +2221,18 @@ def _stage_bundle(feature_path: str, namespace: str, feature_name: str, built) -
     The commit has to carry the bundle the build wrote. Anything that
     rewrote assets/dist since (a watch build of the same working copy)
     would tag another one, and that stops the release here.
+
+    A feature with frontend/ carries assets/meta too, the manifest, the
+    licences and the SBOM of that bundle, and its manifest still has to
+    match the files (feature:compile --verify).
     """
-    dist = _assets_dir(feature_path, namespace, feature_name) / "dist"
-    if _bundle_files(feature_path, dist) != built:
+    from splent_cli.services import frontend
+
+    assets = _assets_dir(feature_path, namespace, feature_name)
+    dirs = [assets / "dist"]
+    if frontend.declares(feature_path):
+        dirs.append(assets / "meta")
+    if _bundle_files(feature_path, *dirs) != built:
         click.secho(
             "  error: assets/dist changed after the release built it, so the "
             "release commit would carry another bundle.",
@@ -2138,6 +2244,16 @@ def _stage_bundle(feature_path: str, namespace: str, feature_name: str, built) -
             "  The version was bumped but not committed."
         )
         raise SystemExit(1)
+    if frontend.declares(feature_path):
+        problems = frontend.verify(
+            feature_path, namespace, feature_name, production=True
+        )
+        if problems:
+            click.secho("  error: the bundle does not match its manifest:", fg="red")
+            for problem in problems:
+                click.secho(f"     {problem}", fg="red")
+            click.echo("  The version was bumped but not committed.")
+            raise SystemExit(1)
     try:
         subprocess.run(
             ["git", "add", "-f", "--", *built],
@@ -2466,7 +2582,7 @@ def feature_release(
     bundle: dict = {}
 
     def _build(path, ver):
-        bundle["files"] = _build_bundle(path, namespace, feature_name)
+        bundle["files"] = _build_bundle(path, namespace, feature_name, ver)
 
     def _pre_commit(path, ver):
         click.echo("  contract updating from source code...")

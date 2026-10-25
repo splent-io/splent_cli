@@ -1,0 +1,45 @@
+# The SPLENT frontend toolchain (SD-01): what builds a feature's frontend/.
+#
+# A feature declares its JavaScript dependencies in frontend/package.json,
+# and this image brings everything else: Node, npm, webpack, the loaders and
+# plugins, the SPLENT preset and the registry of singletons. webpack is no
+# devDependency of any feature, so a feature's node_modules holds what its
+# bundle ships and nothing more, and every feature builds with the same
+# toolchain, the way a Python package builds in an isolated [build-system].
+#
+# The CLI builds it locally from docker/images/frontend and tags it with the
+# sha256 of this file and of that directory (services/frontend.py), so the
+# same inputs are always the same image and any change is a new one. Nothing
+# pushes it to a registry yet.
+#
+# Node is the LTS line the official image carries. The base is pinned by
+# digest, and the npm it brings is checked, because two npm versions write
+# the same lock differently.
+FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+
+ARG NPM_VERSION=11.19.1
+RUN test "$(npm --version)" = "$NPM_VERSION" || \
+    { echo "the base image brings npm $(npm --version), not $NPM_VERSION"; exit 1; }
+
+WORKDIR /opt/splent
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force
+
+COPY splent/ splent/
+RUN chmod +x splent/build.js splent/legacy.js && \
+    ln -s /opt/splent/splent/build.js /usr/local/bin/splent-build && \
+    ln -s /opt/splent/splent/legacy.js /usr/local/bin/splent-legacy-config
+
+# What the manifest of every build records about the toolchain that made it.
+# NODE_PATH is where Node looks once a feature's own node_modules has not
+# got a package: its webpack.extra.js requires the toolchain's plugins
+# (copy-webpack-plugin) by name.
+ARG SPLENT_TOOLCHAIN=unversioned
+LABEL io.splent.toolchain=$SPLENT_TOOLCHAIN
+ENV SPLENT_TOOLCHAIN=$SPLENT_TOOLCHAIN \
+    SPLENT_NPM_VERSION=$NPM_VERSION \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_FUND=false \
+    NODE_PATH=/opt/splent/node_modules
+
+WORKDIR /w/frontend

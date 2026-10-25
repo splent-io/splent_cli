@@ -7,7 +7,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_resolution import resolve_feature_ref
 from splent_cli.utils.template_drift import (
     CLI_VERSION,
-    FEATURE_FILES,
+    feature_files,
     count_changed_lines,
     feature_ctx,
     file_diff,
@@ -74,7 +74,8 @@ def _print_diff_lines(diff: list[str]) -> None:
 def feature_drift(feature_identifier, verbose):
     """
     Compare SPLENT-owned files in a feature against the current templates.
-    Only scaffold files are checked (webpack.config.js, MANIFEST.in, .gitignore).
+    Only scaffold files are checked (webpack.config.js, MANIFEST.in, .gitignore;
+    for a feature with frontend/, MANIFEST.in, .gitignore and frontend/.npmrc).
     Developer-owned source files are never touched.
     Does not modify any files. Reads the editable copy at the workspace
     root, or else the snapshot the product pins (or the newest one).
@@ -125,10 +126,11 @@ def feature_drift(feature_identifier, verbose):
         )
     )
 
-    ctx = feature_ctx(org_safe, feature_name)
+    files, extra = feature_files(cache_path)
+    ctx = feature_ctx(org_safe, feature_name, **extra)
     any_drift = False
 
-    for rel_tpl, tpl_name in FEATURE_FILES.items():
+    for rel_tpl, tpl_name in files.items():
         rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
         abs_path = cache_path / rel_path
         expected = render_template(tpl_name, ctx)

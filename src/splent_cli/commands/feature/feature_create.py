@@ -200,13 +200,24 @@ JS_FILES = {
     "assets/js/webpack.config.js": "feature/feature_webpack.config.js.j2",
 }
 
+# What --frontend writes instead: the entry point under the package, and
+# frontend/ at the root of the repository, whose package.json
+# (services/frontend.py writes it) declares the bundle and its dependencies.
+FRONTEND_SRC_FILES = {
+    "assets/js/scripts.js": "feature/feature_frontend_scripts.js.j2",
+}
+FRONTEND_BASE_FILES = {
+    "frontend/.npmrc": "feature/feature_frontend.npmrc.j2",
+}
 
-def _build_file_map(feature_type, short_name, docker=False, js=False):
+
+def _build_file_map(feature_type, short_name, docker=False, js=False, frontend=False):
     """Return (src_files, base_files) dicts for the given feature type.
 
     ``js`` adds the webpack entry point and config (JS_FILES). Code that
     recognises what feature:create wrote passes it: a feature created with
-    --js, or by a CLI that always wrote them, has them.
+    --js, or by a CLI that always wrote them, has them. ``frontend`` adds the
+    entry point and frontend/ of a feature built by the SPLENT toolchain.
     """
     T = "feature/"  # template prefix
 
@@ -309,6 +320,9 @@ def _build_file_map(feature_type, short_name, docker=False, js=False):
     # for nothing.
     if js:
         src = {**src, **JS_FILES}
+    if frontend:
+        src = {**src, **FRONTEND_SRC_FILES}
+        base_common = {**base_common, **FRONTEND_BASE_FILES}
 
     # Merge common files (type-specific wins on conflict)
     merged_src = {**src_common, **src}
@@ -342,12 +356,20 @@ def _build_file_map(feature_type, short_name, docker=False, js=False):
     "feature with a JavaScript bundle of its own.",
 )
 @click.option(
+    "--frontend",
+    is_flag=True,
+    default=False,
+    help="Also scaffold frontend/ (package.json and .npmrc) and assets/js/scripts.js "
+    "for a feature whose bundle the SPLENT toolchain builds, with JavaScript "
+    "dependencies of its own.",
+)
+@click.option(
     "--no-git",
     is_flag=True,
     default=False,
     help="Do not make the feature a git repository.",
 )
-def make_feature(full_name, feature_type, docker, js, no_git):
+def make_feature(full_name, feature_type, docker, js, frontend, no_git):
     """
     Creates a new feature in the workspace.
     The name must follow the pattern <namespace>/<feature_name>.
@@ -372,6 +394,13 @@ def make_feature(full_name, feature_type, docker, js, no_git):
     stylesheets and vendored libraries need neither (register_asset).
 
     \b
+    --frontend adds frontend/package.json, which declares the bundle and the
+    npm packages it imports (splent feature:npm <feature> install <package>),
+    frontend/.npmrc and assets/js/scripts.js. The SPLENT toolchain builds it,
+    against the feature's own frontend/node_modules, with no webpack config
+    of the feature's. Not with --js, which writes the legacy one.
+
+    \b
     The feature becomes a git repository on main, with the scaffold as its
     first commit made with your git identity, unless it is created inside a
     repository already or --no-git is given.
@@ -384,7 +413,13 @@ def make_feature(full_name, feature_type, docker, js, no_git):
       splent feature:create splent-io/splent_feature_email_queue --type service
       splent feature:create splent-io/splent_feature_rabbitmq --type service --docker
       splent feature:create splent-io/splent_feature_charts --js
+      splent feature:create splent-io/splent_feature_charts --frontend
     """
+    if js and frontend:
+        raise click.UsageError(
+            "--js writes the legacy webpack.config.js and --frontend the "
+            "toolchain's frontend/: choose one."
+        )
 
     # --- Validate input pattern ---
     if "/" not in full_name:
@@ -452,11 +487,12 @@ def make_feature(full_name, feature_type, docker, js, no_git):
         # inline turns a line that has to be read literally into noise.
         "env_prefix": env_prefix,
         "host_port_ref": "${" + env_prefix + "_HOST_PORT}",
+        "frontend": frontend,
     }
 
     # --- Build file maps for the selected type ---
     src_files, base_files = _build_file_map(
-        feature_type, short_name, docker=docker, js=js
+        feature_type, short_name, docker=docker, js=js, frontend=frontend
     )
 
     # --- Create src structure ---
@@ -478,6 +514,14 @@ def make_feature(full_name, feature_type, docker, js, no_git):
             Path(full_path).touch()
 
     write_license_files(feature_dir)
+
+    if frontend:
+        from splent_cli.services import frontend as toolchain
+
+        toolchain.write_package(
+            feature_dir,
+            toolchain.new_package(org_safe, feature_name, license_="LGPL-3.0-or-later"),
+        )
 
     # --- src/__init__.py (namespace root) ---
     src_root = os.path.join(feature_dir, "src")
@@ -516,6 +560,16 @@ def make_feature(full_name, feature_type, docker, js, no_git):
     if git_state:
         _report_git(*git_state, feature_dir)
     click.echo()
+
+    if frontend:
+        click.echo(
+            click.style("     frontend/  ", fg="cyan")
+            + "add a dependency with "
+            + click.style(f"feature:npm {short_name} install <package>", bold=True)
+            + ", build with "
+            + click.style(f"feature:compile {short_name}", bold=True)
+        )
+        click.echo()
 
     if docker:
         click.echo(

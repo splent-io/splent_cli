@@ -308,10 +308,34 @@ def _check_bundle(
     release commit, and the release stops when it cannot be built. The
     rehearsal builds nothing (the build rewrites assets/dist); it looks for
     the container webpack would run in.
+
+    A feature with frontend/ builds in the SPLENT toolchain instead, and
+    needs no product. Here the rehearsal only makes sure the toolchain is
+    there; the build and its gates run in the copy (:func:`_build_in_copy`),
+    which nothing serves.
     """
     from splent_cli.commands.feature.feature_compile import webpack_container
-    from splent_cli.services import context
+    from splent_cli.services import context, frontend
     from splent_cli.utils.feature_utils import normalize_namespace
+
+    if frontend.declares(feature_path):
+        click.echo()
+        click.secho("  Frontend bundle (frontend/, SPLENT toolchain)", bold=True)
+        try:
+            image = frontend.ensure_toolchain(
+                echo=lambda text: _line("bundle", text.strip())
+            )
+        except click.ClickException as e:
+            _line("bundle", f"cannot be built: {e.format_message()}", fg="red")
+            r.block("the frontend bundle cannot be built, and the release ships it")
+            return True
+        _line(
+            "bundle",
+            f"the toolchain {image} is here; the bundle and its gates are "
+            "rehearsed in the copy below",
+            fg="green",
+        )
+        return True
 
     config = os.path.join(
         feature_path,
@@ -414,14 +438,28 @@ def _build_in_copy(
     package: str,
     version: str,
 ) -> None:
-    """Write the version and the contract into a copy and build the package there."""
-    from splent_cli.commands.feature.feature_contract import update_contract
+    """Write the version and the contract into a copy and build the package there.
 
-    tmp = tempfile.mkdtemp(prefix="splent-dry-run-")
+    A feature with frontend/ has its bundle built and gated in the copy
+    first (:func:`_rehearse_frontend`), so the contract projects its
+    manifest and the package carries it. That copy is made inside the
+    workspace, where the toolchain's container can mount it.
+    """
+    from splent_cli.commands.feature.feature_contract import update_contract
+    from splent_cli.services import context, frontend
+
+    own_frontend = frontend.declares(path)
+    parent = None
+    if own_frontend:
+        parent = os.path.join(str(context.workspace()), ".splent_cache", "tmp")
+        os.makedirs(parent, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix="splent-dry-run-", dir=parent)
     try:
         copy = os.path.join(tmp, os.path.basename(path.rstrip(os.sep)))
         shutil.copytree(path, copy, ignore=_COPY_IGNORE, symlinks=True)
         pyproject = os.path.join(copy, "pyproject.toml")
+        if own_frontend:
+            _rehearse_frontend(r, copy, namespace, feature_name, version)
 
         with open(pyproject, encoding="utf-8") as f:
             before = f.read()
@@ -507,6 +545,74 @@ def _build_in_copy(
                         _hint(line.strip())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _rehearse_frontend(
+    r: Rehearsal, copy: str, namespace: str, feature_name: str, version: str
+) -> None:
+    """The release's frontend build and gates (npm ci, npm audit, the
+    production build, the manifest, the licences), run on COPY. What would
+    stop the real run is a blocker here."""
+    from splent_cli.services import frontend
+
+    click.echo(
+        "  bundle   building the frontend in the copy, in the SPLENT toolchain..."
+    )
+    try:
+        built = frontend.release_build(
+            copy,
+            namespace,
+            feature_name,
+            version,
+            echo=lambda text: _line("bundle", text.strip().removeprefix("npm").strip()),
+        )
+    except click.ClickException as e:
+        _line("bundle", f"FAILED: {e.format_message()}", fg="red")
+        r.block("the frontend bundle does not build")
+        return
+    for warning in built.warnings:
+        _line("bundle", warning, fg="yellow")
+    if "the production build failed" in built.problems:
+        _line(
+            "bundle",
+            "the production build FAILED, a real run would stop here",
+            fg="red",
+        )
+        for line in [x for x in built.output.splitlines() if x.strip()][-8:]:
+            _hint(line)
+        r.block("the frontend bundle does not build")
+        return
+    for problem in built.problems:
+        _line("bundle", problem, fg="red")
+        r.block(f"frontend: {problem}")
+    if built.problems:
+        return
+    licences = ", ".join(
+        f"{name} x{count}" for name, count in sorted(built.licenses.items())
+    )
+    _line(
+        "bundle",
+        f"built: {len(built.files)} file(s) in assets/dist and assets/meta, "
+        f"{len(built.bundled)} package(s) shipped"
+        + (f" ({licences})" if licences else ""),
+        fg="green",
+    )
+    for entry in built.bundled:
+        _hint(
+            f"{entry['name']} {entry['version']}  {entry.get('license')}  ({entry.get('origin')})"
+        )
+    if built.audit and built.audit.ran:
+        _line(
+            "audit",
+            f"npm audit: {built.audit.counts.get('total', 0)} known vulnerabilities",
+            fg="green" if not built.audit.findings else "yellow",
+        )
+    elif built.audit:
+        _line(
+            "audit",
+            "nothing to audit, the feature has no dependency",
+            fg="bright_black",
+        )
 
 
 def _canonical(name: str | None) -> str:
@@ -606,7 +712,16 @@ def rehearse_feature_release(
     # ── What a real run would do ──────────────────────────────────────
     from splent_cli.utils.feature_utils import normalize_namespace
 
-    if builds_bundle:
+    from splent_cli.services import frontend
+
+    if builds_bundle and frontend.declares(feature_path):
+        r.step(
+            "bundle",
+            "built in production mode in the SPLENT toolchain into an emptied "
+            "assets/dist and assets/meta, with its licences and npm audit gated, "
+            "before the tests, and carried by the release commit",
+        )
+    elif builds_bundle:
         r.step(
             "bundle",
             "built in production mode into an emptied assets/dist, before the "

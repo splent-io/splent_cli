@@ -3,7 +3,7 @@ from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.utils.template_drift import (
-    FEATURE_FILES,
+    feature_files,
     count_changed_lines,
     feature_ctx,
     file_diff,
@@ -32,7 +32,9 @@ from splent_cli.utils.feature_resolution import resolve_feature_ref
 def feature_sync_template(feature_identifier, dry_run, yes):
     """
     Update SPLENT-owned scaffold files in a feature to match the current
-    templates. Only touches: webpack.config.js, MANIFEST.in, .gitignore.
+    templates. Only touches: webpack.config.js, MANIFEST.in, .gitignore,
+    or, for a feature with frontend/, MANIFEST.in, .gitignore and
+    frontend/.npmrc.
     Never touches developer-owned source files (routes, models, services…).
     Works on the editable copy at the workspace root. A pinned snapshot in
     .splent_cache is never modified: run feature:unlock first.
@@ -84,11 +86,12 @@ def feature_sync_template(feature_identifier, dry_run, yes):
         )
         raise SystemExit(1)
 
-    ctx = feature_ctx(org_safe, feature_name)
+    files, extra = feature_files(cache_path)
+    ctx = feature_ctx(org_safe, feature_name, **extra)
 
     # Collect changed files
     changes: dict[str, tuple[Path, str, int]] = {}
-    for rel_tpl, tpl_name in FEATURE_FILES.items():
+    for rel_tpl, tpl_name in files.items():
         rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
         abs_path = cache_path / rel_path
         expected = render_template(tpl_name, ctx)

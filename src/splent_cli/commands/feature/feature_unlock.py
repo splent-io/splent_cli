@@ -220,14 +220,35 @@ def _hot_reinstall(workspace: str, product_path: str, editable_path: str, name: 
 # WEBPACK COMPILATION
 # =====================================================================
 def _compile_assets(workspace: str, product_path: str, name: str):
-    """Compile webpack assets using the product's node_modules via the web container."""
+    """Compile webpack assets using the product's node_modules via the web container.
+
+    A feature with frontend/ of its own builds in the SPLENT toolchain
+    instead, and its frontend/node_modules is never searched for a config.
+    """
     import shlex
+
+    from splent_cli.services import frontend
 
     product = os.path.basename(product_path)
     env = os.getenv("SPLENT_ENV", "dev")
 
     # Find webpack config
     editable_path = os.path.join(workspace, name)
+    if frontend.declares(editable_path):
+        namespace = frontend.namespace_of(editable_path, name)
+        if namespace is None:
+            return
+        click.echo(
+            click.style("    compiling assets in the SPLENT toolchain...", dim=True)
+        )
+        try:
+            frontend.install(editable_path, echo=lambda text: None)
+            built = frontend.build(editable_path, namespace, name, capture=True)
+        except click.ClickException:
+            built = None
+        if built is None or built.returncode != 0:
+            click.secho("    asset compilation failed.", fg="yellow")
+        return
     webpack_file = None
     for root, dirs, files in os.walk(editable_path):
         if "webpack.config.js" in files:

@@ -1,0 +1,15 @@
+// Entry point of {{ feature_name }}'s bundle. The SPLENT toolchain builds it
+// from frontend/package.json into assets/dist/{{ short_name }}.bundle.js:
+//
+//   splent feature:compile {{ short_name }}            # once, in development mode
+//   splent feature:compile {{ short_name }} --watch    # again on every change
+//
+// Import what frontend/package.json declares. A dependency goes there with
+//
+//   splent feature:npm {{ short_name }} install <package>
+//
+// and Bootstrap, which the shell provides, as a peerDependency instead.
+//
+// Load the bundle from the template that needs it:
+//
+//   <script src="{% raw %}{{ url_for('{% endraw %}{{ short_name }}{% raw %}.assets', subfolder='dist', filename='{% endraw %}{{ short_name }}{% raw %}.bundle.js') }}" nonce="{{ csp_nonce() }}"{% endraw %}></script>

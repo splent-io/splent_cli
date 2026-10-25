@@ -61,7 +61,7 @@ def calls(ws, monkeypatch):
     monkeypatch.setattr(
         fr,
         "_build_bundle",
-        lambda path, ns, name: seen["bundle"].append((ns, name)),
+        lambda path, ns, name, version=None: seen["bundle"].append((ns, name)),
     )
     monkeypatch.setattr(
         fr,

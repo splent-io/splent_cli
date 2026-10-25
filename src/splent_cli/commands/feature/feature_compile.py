@@ -6,7 +6,7 @@ import subprocess
 
 import click
 
-from splent_cli.services import compose, context
+from splent_cli.services import compose, context, frontend
 from splent_cli.utils.proc import run
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
@@ -196,17 +196,67 @@ def webpack_container(product: str, env: str, workspace: str) -> tuple[str | Non
     "assets/dist, and fail when the feature has nothing to build. "
     "feature:release runs it.",
 )
-def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
+@click.option(
+    "--verify",
+    is_flag=True,
+    help="Build nothing: check that assets/meta/manifest.json matches the "
+    "files of assets/dist and the lock, for each feature with frontend/.",
+)
+def feature_compile(feature_name, watch, env_dev, env_prod, release_build, verify):
     if release_build and watch:
         raise click.UsageError("--release builds the bundle once; drop --watch.")
+    if verify and (watch or release_build):
+        raise click.UsageError("--verify builds nothing; drop --watch and --release.")
     production = (
         os.getenv("FLASK_ENV", "develop") == "production" or env_prod or release_build
     )
+    workspace = str(context.workspace())
 
-    features = (
-        [_feature_ref(feature_name)] if feature_name else get_features_from_pyproject()
-    )
+    # A feature with frontend/ of its own builds in the SPLENT toolchain and
+    # needs no product at all, so naming one is enough.
+    if feature_name and _frontend_root(workspace, _feature_ref(feature_name)):
+        features = [_feature_ref(feature_name)]
+    else:
+        features = (
+            [_feature_ref(feature_name)]
+            if feature_name
+            else get_features_from_pyproject()
+        )
 
+    if verify:
+        raise SystemExit(_verify_features(features, workspace))
+
+    frontend_features = [f for f in features if _frontend_root(workspace, f)]
+    legacy_features = [f for f in features if f not in frontend_features]
+    failed = [
+        feature
+        for feature in frontend_features
+        if not _compile_frontend(
+            _frontend_root(workspace, feature),
+            feature,
+            watch=watch,
+            production=production,
+            release_build=release_build,
+        )
+    ]
+
+    if legacy_features:
+        failed += _compile_legacy(
+            legacy_features, watch, production, env_dev, env_prod, release_build
+        )
+    if failed and not watch:
+        click.secho(
+            f"Compilation failed for {len(failed)} feature(s): {', '.join(failed)}",
+            fg="red",
+            err=True,
+        )
+        raise SystemExit(1)
+
+
+def _compile_legacy(features, watch, production, env_dev, env_prod, release_build):
+    """Compile features without frontend/ (legacy mode): their own
+    webpack.config.js, run in the product's web container against the
+    product's node_modules. The features that failed."""
     env = context.resolve_env(env_dev, env_prod)
     product = context.require_app()
     workspace = str(context.workspace())
@@ -218,7 +268,7 @@ def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
     # Every feature is attempted, so one run reports every broken bundle, and
     # the exit code then says whether any failed: the production Dockerfile
     # chains `splent feature:compile && ...` and must stop on a failure.
-    failed = [
+    return [
         feature
         for feature in features
         if not _compile_in_container(
@@ -232,13 +282,124 @@ def feature_compile(feature_name, watch, env_dev, env_prod, release_build):
             release_build=release_build,
         )
     ]
-    if failed and not watch:
+
+
+def _split_ref(feature: str) -> tuple[str, str, str | None]:
+    """``(namespace, name, version)`` of a feature ref, splent_io by default."""
+    parts = feature.split("/")
+    if len(parts) == 2:
+        org_raw, name_version = parts
+        org_safe = normalize_namespace(org_raw)
+    else:
+        org_safe, name_version = "splent_io", parts[0]
+    base_name, _, version = name_version.partition("@")
+    return org_safe, base_name, version or None
+
+
+def _frontend_root(workspace: str, feature: str) -> str | None:
+    """The working copy at the workspace root of an unpinned FEATURE when it
+    has frontend/ of its own, else None. A pinned one is never compiled."""
+    _, base_name, version = _split_ref(feature)
+    if version:
+        return None
+    root = os.path.join(workspace, base_name)
+    return root if frontend.declares(root) else None
+
+
+def _compile_frontend(root, feature, *, watch, production, release_build) -> bool:
+    """Build one feature's frontend/ in the SPLENT toolchain. False only
+    when the build failed or could not run.
+
+    Inside the product's web container there is no Docker daemon to run the
+    toolchain in. Its startup script compiles every feature with --watch,
+    and a feature with frontend/ is left to the CLI there, with a note.
+    """
+    namespace, base_name, _ = _split_ref(feature)
+    if _is_product_container() and not release_build:
         click.secho(
-            f"Compilation failed for {len(failed)} feature(s): {', '.join(failed)}",
-            fg="red",
-            err=True,
+            f"    {feature} builds in the SPLENT toolchain, not in this container: "
+            f"run splent feature:compile {base_name} --watch from the CLI.",
+            fg="bright_black",
         )
-        raise SystemExit(1)
+        return True
+
+    mode = "production" if production else "development"
+    click.echo(
+        click.style(f"🚀 Compiling {feature} in the SPLENT toolchain...", fg="cyan")
+    )
+    try:
+        image = frontend.ensure_toolchain()
+        frontend.install(root, image=image, force=release_build)
+        result = frontend.build(
+            root,
+            namespace,
+            base_name,
+            mode=mode,
+            watch=watch and not production,
+            image=image,
+        )
+    except click.ClickException as e:
+        click.secho(f"❌ Error compiling {feature}: {e.format_message()}", fg="red")
+        return False
+    if watch and not production:
+        if result.returncode != 0:
+            click.secho(
+                f"❌ The watch container of {feature} did not start:\n"
+                f"{(result.stderr or '').strip()}",
+                fg="red",
+            )
+            return False
+        name = frontend.watch_container(base_name)
+        click.echo(click.style(f"👀 Watching {feature} in {mode} mode...", fg="blue"))
+        click.echo(
+            click.style(
+                f"    log: docker logs -f {name}    stop: docker stop {name}",
+                fg="bright_black",
+            )
+        )
+        return True
+    if result.returncode != 0:
+        click.secho(f"❌ Error compiling {feature}: the build failed", fg="red")
+        return False
+    click.echo(
+        click.style(f"✅ Successfully compiled {feature} in {mode} mode!", fg="green")
+    )
+    return True
+
+
+def _verify_features(features, workspace: str) -> int:
+    """feature:compile --verify: 1 when the manifest of any feature with
+    frontend/ does not match its files, else 0. A pinned feature is checked
+    in the copy the product links, which is what its app serves."""
+    failed = 0
+    for feature in features:
+        namespace, base_name, version = _split_ref(feature)
+        if version:
+            product = context.require_app()
+            root = os.path.join(
+                workspace, product, "features", namespace, f"{base_name}@{version}"
+            )
+        else:
+            root = os.path.join(workspace, base_name)
+        if not frontend.declares(root):
+            click.echo(
+                click.style(
+                    f"    {feature} has no frontend/, nothing to verify.",
+                    fg="bright_black",
+                )
+            )
+            continue
+        problems = frontend.verify(root, namespace, base_name)
+        if problems:
+            failed += 1
+            click.secho(
+                f"❌ {feature}: the bundle does not match its manifest", fg="red"
+            )
+            for problem in problems:
+                click.secho(f"     {problem}", fg="red")
+        else:
+            click.secho(f"✅ {feature}: the bundle matches its manifest", fg="green")
+    return 1 if failed else 0
 
 
 def _feature_ref(name: str) -> str:

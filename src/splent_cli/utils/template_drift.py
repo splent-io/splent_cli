@@ -157,7 +157,7 @@ def product_ctx(product_name: str) -> dict:
     }
 
 
-def feature_ctx(org_safe: str, feature_name: str) -> dict:
+def feature_ctx(org_safe: str, feature_name: str, frontend: bool = False) -> dict:
     short_name = feature_name
     if short_name.startswith("splent_feature_"):
         short_name = short_name[len("splent_feature_") :]
@@ -167,6 +167,9 @@ def feature_ctx(org_safe: str, feature_name: str) -> dict:
         "org_safe": org_safe,
         "feature_import": f"{org_safe}.{feature_name}",
         "cli_version": CLI_VERSION,
+        # A feature with frontend/ of its own (SD-01) gets the frontend
+        # variants of .gitignore and MANIFEST.in.
+        "frontend": frontend,
     }
 
 
@@ -356,6 +359,26 @@ FEATURE_FILES: dict[str, str] = {
     "MANIFEST.in": "feature/feature_MANIFEST.in.j2",
     "src/{org}/{name}/assets/js/webpack.config.js": "feature/feature_webpack.config.js.j2",
 }
+
+
+# A feature with frontend/ of its own builds with the preset of the SPLENT
+# toolchain, so there is no webpack.config.js of its for SPLENT to own, and
+# frontend/.npmrc is SPLENT's instead.
+FRONTEND_FEATURE_FILES: dict[str, str] = {
+    ".gitignore": "feature/feature_.gitignore.j2",
+    "MANIFEST.in": "feature/feature_MANIFEST.in.j2",
+    "frontend/.npmrc": "feature/feature_frontend.npmrc.j2",
+}
+
+
+def feature_files(feature_root) -> tuple[dict[str, str], dict]:
+    """The scaffold files SPLENT owns in the feature at FEATURE_ROOT, and
+    whether it has frontend/ of its own: ``(files, extra context)``."""
+    from splent_cli.services import frontend
+
+    if frontend.declares(feature_root):
+        return FRONTEND_FEATURE_FILES, {"frontend": True}
+    return FEATURE_FILES, {}
 
 
 def resolve_feature_rel(rel_tpl: str, org_safe: str, feature_name: str) -> str:
