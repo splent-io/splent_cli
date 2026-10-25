@@ -21,6 +21,7 @@ from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
+    _interactive,
     infer_contract,
     merge_preserved,
     requirement_problems,
@@ -341,8 +342,16 @@ def _print_diff(current: dict, inferred: dict) -> bool:
     is_flag=True,
     help="Write the inferred contract to pyproject.toml (default: dry-run only).",
 )
+@click.option(
+    "--inject-config/--no-inject-config",
+    "inject_config",
+    default=None,
+    help="With --write, run feature:inject-config when config.py is missing or "
+    "lacks a variable, without asking. Without a terminal and without either "
+    "flag it is not run.",
+)
 @context.requires_product
-def feature_contract(feature_ref, write):
+def feature_contract(feature_ref, write, inject_config):
     """
     Infer the feature contract from source code at any time during development.
 
@@ -361,6 +370,12 @@ def feature_contract(feature_ref, write):
     (current_app.config.get, app.config[...]) and sets nowhere itself,
     which a product's config.py may set. The keys of Flask, the framework,
     the extensions it sets up and other features are left out.
+
+    \b
+    When --write finds config.py missing, or missing a variable the feature
+    reads, it offers feature:inject-config. --inject-config runs it without
+    asking and --no-inject-config never does; without a terminal and
+    without either flag it is not run, and the command says how to run it.
 
     \b
     FEATURE_REF is a short name (notes), a package name
@@ -482,7 +497,7 @@ def feature_contract(feature_ref, write):
     click.secho("  ✅ Contract written to pyproject.toml.", fg="green")
 
     # Check if config.py needs updating
-    _check_config_py(cache_path, ns, name, inferred)
+    _check_config_py(cache_path, ns, name, inferred, inject_config)
 
     # And whether the settings it reads are declared where a product looks
     _check_declared_config(cache_path, inferred)
@@ -637,8 +652,29 @@ def _report_params(feature_path, name):
         )
 
 
-def _check_config_py(feature_path, ns, name, inferred):
-    """Warn if config.py is missing or stale relative to the inferred contract."""
+def _wants_inject_config(question: str, name: str, inject: bool | None) -> bool:
+    """Whether to run feature:inject-config: the flag when one was given,
+    else the answer to QUESTION. Without a terminal nobody can answer, and
+    click.confirm aborted the whole command after the contract was written,
+    so it is not asked and not run."""
+    if inject is not None:
+        return inject
+    if not _interactive():
+        click.secho(
+            f"     Not asked without a terminal. Run 'splent feature:inject-config "
+            f"{name}', or pass --inject-config.",
+            dim=True,
+        )
+        return False
+    return click.confirm(question, default=True)
+
+
+def _check_config_py(feature_path, ns, name, inferred, inject=None):
+    """Warn if config.py is missing or stale relative to the inferred contract.
+
+    ``inject`` is --inject-config (True), --no-inject-config (False) or
+    neither (None), see :func:`_wants_inject_config`.
+    """
     from splent_cli.commands.feature.feature_inject_config import (
         _is_regenerable,
         read_config_env_vars,
@@ -660,8 +696,8 @@ def _check_config_py(feature_path, ns, name, inferred):
             f"  ⚠  config.py not found — {len(env_vars)} env var(s) detected but not injected into app.config.",
             fg="yellow",
         )
-        if click.confirm(
-            "     Run feature:inject-config to generate it?", default=True
+        if _wants_inject_config(
+            "     Run feature:inject-config to generate it?", name, inject
         ):
             from splent_cli.commands.feature.feature_inject_config import (
                 feature_inject_config,
@@ -691,7 +727,9 @@ def _check_config_py(feature_path, ns, name, inferred):
                 dim=True,
             )
             return
-        if click.confirm("     Run feature:inject-config to update it?", default=True):
+        if _wants_inject_config(
+            "     Run feature:inject-config to update it?", name, inject
+        ):
             from splent_cli.commands.feature.feature_inject_config import (
                 feature_inject_config,
             )

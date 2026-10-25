@@ -196,6 +196,35 @@ def _extract_registered_services(init_path: Path) -> list[str]:
     )
 
 
+def _extract_registered_providers(init_path: Path) -> list[str]:
+    """Classes handed to another feature's ``register_<kind>_provider(app, X)``.
+
+    dataset's register_deposition_provider and captcha's
+    register_captcha_provider put the class in the service locator for the
+    feature that calls them (zenodo, recaptcha), so it is a service that
+    feature provides, as one it registers with register_service is. Only a
+    class named in the call counts, not one built there.
+    """
+    if not init_path.exists():
+        return []
+    try:
+        tree = ast.parse(init_path.read_text())
+    except (SyntaxError, OSError, UnicodeDecodeError):
+        return []
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or len(node.args) < 2:
+            continue
+        name = _call_name(node).rsplit(".", 1)[-1]
+        provider = node.args[1]
+        if _PROVIDER_REGISTRATION.fullmatch(name) and isinstance(provider, ast.Name):
+            found.add(provider.id)
+    return sorted(found)
+
+
+_PROVIDER_REGISTRATION = re.compile(r"register_\w+_provider")
+
+
 def _extract_templates(src_dir: Path) -> list[str]:
     templates_dir = src_dir / "templates"
     if not templates_dir.exists():
@@ -867,13 +896,16 @@ def _scan_dependencies(
         except SyntaxError:
             tree = None
         if tree is not None:
+            # An import inside a try that carries on without the module is an
+            # optional dependency (_extract_guarded_imports), not a hard one.
+            guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
             imported: list[str] = []
             for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    imported.extend(alias.name for alias in node.names)
-                elif isinstance(node, ast.ImportFrom):
-                    imported.append(node.module or "")
-                    imported.extend(alias.name for alias in node.names)
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                if _in_ranges(node.lineno, guarded):
+                    continue
+                imported.extend(_imported_names(node))
         else:
             # Unparseable file: the line scan, on the code alone.
             imported = [
@@ -897,6 +929,38 @@ def _scan_dependencies(
             env_vars.add(var)
 
     return sorted(required_features), sorted(env_vars)
+
+
+def _imported_names(node) -> list[str]:
+    """The dotted names an import statement mentions."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    return [node.module or "", *(alias.name for alias in node.names)]
+
+
+def _extract_guarded_imports(src_dir: Path, own_feature_name: str) -> set[str]:
+    """Other features an import statement names only inside a tolerant try.
+
+    ``try: from splent_io.splent_feature_x import y`` with a handler that
+    catches ``ImportError`` (``ModuleNotFoundError``, ``Exception``, a bare
+    ``except``) and carries on is the static spelling of the optional
+    import :func:`_extract_dynamic_imports` reads. The same statement
+    outside such a try fails without the feature, so it stays a hard
+    requirement there (:func:`_scan_dependencies`).
+    """
+    found: set[str] = set()
+    for _, tree in _parsed_sources(src_dir):
+        guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            if not _in_ranges(node.lineno, guarded):
+                continue
+            for item in _imported_names(node):
+                for short in re.findall(r"splent_feature_(\w+)", item):
+                    if f"splent_feature_{short}" != own_feature_name:
+                        found.add(short)
+    return found
 
 
 def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
@@ -1224,6 +1288,8 @@ def build_service_map(workspace: str) -> dict[str, str]:
         for init_path in feature_dir.glob(f"src/*/{dir_name}/__init__.py"):
             for svc in _extract_registered_services(init_path):
                 _add(svc, short)
+            for svc in _extract_registered_providers(init_path):
+                _add(svc, short)
 
         try:
             data = tomllib.loads(py_path.read_text())
@@ -1420,6 +1486,7 @@ def infer_contract(
     services = sorted(
         set(_extract_services(src_dir / "services.py"))
         | set(_extract_registered_services(src_dir / "__init__.py"))
+        | set(_extract_registered_providers(src_dir / "__init__.py"))
     )
     templates = _extract_templates(src_dir)
     template_hook_slots = _extract_template_hook_slots(src_dir)
@@ -1495,6 +1562,7 @@ def infer_contract(
         slot_map = _default_map(build_slot_map)
     candidates = {service_map.get(svc) for svc in soft_proxies - own_services}
     candidates |= soft_imports
+    candidates |= _extract_guarded_imports(src_dir, feature_name)
     candidates |= {
         signal_map.get(name)
         for name in _extract_calls_named(src_dir, "connect_signal")
@@ -1579,6 +1647,87 @@ def _sections_not_owned_by_the_contract(tail: str) -> str:
         if body:
             kept.append(body)
     return "\n\n".join(kept)
+
+
+_KEY_LINE = re.compile(r"^\s*([A-Za-z0-9_-]+|\"[^\"]*\")\s*=(.*)$")
+
+
+def _inline_comment(rest: str) -> str:
+    """The comment after a value written on one line, ``""`` without one.
+
+    ``rest`` is what follows the ``=``. A ``#`` inside a string is not a
+    comment, so the cut is the first one before which the value parses.
+    """
+    for index, char in enumerate(rest):
+        if char != "#":
+            continue
+        value = rest[:index].strip()
+        if not value:
+            return ""
+        try:
+            tomllib.loads(f"v = {value}")
+        except tomllib.TOMLDecodeError:
+            continue
+        return rest[index:].strip()
+    return ""
+
+
+def _contract_comments(region: str) -> dict:
+    """The comments a maintainer wrote inside the contract's tables.
+
+    ``{(table, key): (lines above, inline comment)}``, where ``key`` is None
+    for the comments above a subtable's header. The contract is written
+    again from the source, so the comments go with what they are about: the
+    key under or after them in the same table. The banner above
+    ``[tool.splent.contract]`` is the writer's own and is written anyway.
+    """
+    comments: dict = {}
+    table = None
+    above: list[str] = []
+    for line in region.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            header = stripped.split("#", 1)[0].strip()
+            if not header.startswith("[tool.splent.contract"):
+                break
+            if above and header != "[tool.splent.contract]":
+                comments[(header, None)] = (above, "")
+            table, above = header, []
+        elif stripped.startswith("#"):
+            above.append(stripped)
+        elif stripped:
+            match = _KEY_LINE.match(line)
+            if match and table is not None:
+                inline = _inline_comment(match.group(2))
+                if above or inline:
+                    comments[(table, match.group(1))] = (above, inline)
+            above = []
+    return comments
+
+
+def _with_comments(block: str, comments: dict) -> str:
+    """BLOCK, the contract as written from the source, with COMMENTS back
+    above and after the keys and subtables they were written for."""
+    if not comments:
+        return block
+    out: list[str] = []
+    table = None
+    for line in block.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            table = stripped
+            above, _ = comments.get((table, None), ([], ""))
+            out.extend(above)
+            out.append(line)
+            continue
+        match = _KEY_LINE.match(line)
+        if match and (table, match.group(1)) in comments:
+            above, inline = comments[(table, match.group(1))]
+            out.extend(above)
+            out.append(f"{line}  {inline}" if inline else line)
+            continue
+        out.append(line)
+    return "\n".join(out)
 
 
 def _toml_value(value) -> str:
@@ -1726,7 +1875,9 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
     # [tool.splent.config] vanished from five features the moment they were
     # released, silently taking every declared default with them.
     refinement_block = ""
+    comments: dict = {}
     if match:
+        comments = _contract_comments(text[match.start() :])
         preserved = _sections_not_owned_by_the_contract(text[match.start() :])
         if preserved:
             refinement_block = "\n" + preserved + "\n"
@@ -1828,7 +1979,7 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
             f"services = {_toml_value(dc.get('depends_on_services', []))}\n"
         )
 
-    path.write_text(text + contract_block + refinement_block)
+    path.write_text(text + _with_comments(contract_block, comments) + refinement_block)
 
 
 def _commands_help_block(commands_help: dict) -> str:
