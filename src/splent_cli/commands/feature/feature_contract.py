@@ -446,7 +446,7 @@ def feature_contract(feature_ref, write, inject_config):
         for problem in problems:
             click.secho(f"     {problem}", fg="red")
         click.echo(
-            '     Write a short name with an optional PEP 440 specifier, such as "auth>=1.20.0".'
+            '     Write a short name with an optional PEP 440 specifier, such as "notes>=1.20.0".'
         )
         raise SystemExit(1)
 

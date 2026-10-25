@@ -39,8 +39,8 @@ def _validate_feature(ctx, param, value):
         or (at and not _plain(version, _VERSION_RE))
     ):
         raise click.BadParameter(
-            "must be a feature name such as splent_feature_auth, optionally"
-            " with a namespace and a version (splent-io/splent_feature_auth@v1.2.0)."
+            "must be a feature name such as splent_feature_notes, optionally"
+            " with a namespace and a version (splent-io/splent_feature_notes@v1.2.0)."
         )
     ns, name, version = parse_feature_entry(value)
     return {

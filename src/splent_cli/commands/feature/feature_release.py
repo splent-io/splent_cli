@@ -2300,7 +2300,7 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
             "contract was not rewritten:\n  "
             + "\n  ".join(problems)
             + "\nWrite them as a short name with an optional PEP 440 "
-            'specifier, such as "auth>=1.20.0".'
+            'specifier, such as "notes>=1.20.0".'
         )
 
     match = re.search(r"^# ── Feature Contract\b.*$", text, re.MULTILINE)
@@ -3178,7 +3178,7 @@ def _refuse_invalid_requirements(feature_path, namespace, feature_name) -> None:
         click.secho(f"    {problem}", fg="red")
     click.echo(
         "  Write a short name with an optional PEP 440 specifier, such as "
-        '"auth>=1.20.0", in pyproject.toml.\n'
+        '"notes>=1.20.0", in pyproject.toml.\n'
         "  Nothing was changed. No version bump, no commit, no tag, no release."
     )
     raise SystemExit(1)
