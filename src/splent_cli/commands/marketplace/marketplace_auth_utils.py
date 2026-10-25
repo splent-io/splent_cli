@@ -106,6 +106,24 @@ def retry_hint(retry_after: str | None) -> str:
     return f"The server asked to retry after {raw}."
 
 
+def quota_hint(retry_after: str | None) -> str:
+    """When the next release can go, from the ``Retry-After`` of a spent
+    quota: the marketplace sends its whole window, so it is the latest."""
+    raw = (retry_after or "").strip()
+    if not raw.isdigit():
+        return "Publish again once the quota's window has passed."
+    hours = int(raw) / 3600
+    if hours >= 1:
+        spelled = f"{round(hours)} hour{'s' if round(hours) != 1 else ''}"
+    else:
+        minutes = max(1, round(int(raw) / 60))
+        spelled = f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return (
+        f"The next release can go at the latest in about {spelled}, when the "
+        "oldest release it counts leaves its window."
+    )
+
+
 def credential_source_label(cred: credentials.Credential) -> str:
     if cred.from_environment:
         return f"environment variable {cred.source_label}"
@@ -203,6 +221,21 @@ def report_error(err: marketplace_api.MarketplaceError, *, url: str) -> None:
         click.echo("  sign-in attempts, so this clears on its own.")
         if err.server_message:
             click.secho(f"  Server said {err.server_message}", fg="bright_black")
+        return
+
+    if code == api.CODE_QUOTA_EXCEEDED:
+        # The marketplace counts releases per product line, per account and
+        # in all, over a window, and says which one is spent; its Retry-After
+        # is the whole window, the latest the next release can go.
+        click.secho("  The marketplace's publishing quota is spent.", fg="red")
+        if err.server_message:
+            click.echo(f"  {err.server_message}")
+        click.echo(f"  {quota_hint(err.retry_after)}")
+        click.echo(
+            "  Nothing was published, and nothing is wrong with your sign-in: the "
+            "quota counts"
+        )
+        click.echo("  releases, not attempts to sign in.")
         return
 
     if code == api.CODE_NOT_FOUND:

@@ -313,26 +313,49 @@ class TestServerFailures:
         assert "does not parse" in _all_output(result)
         assert (spl_dir / "metadata.toml").read_bytes() == before
 
-    def test_a_quota_refusal_is_reported_as_throttling_not_as_a_bad_token(
+    def test_a_spent_quota_is_named_and_not_called_sign_in_throttling(
         self, workspace, runner, net, logged_in
     ):
+        """openhubs_spl hit the marketplace's releases per line, and the CLI
+        said "rate limiting this client ... Marketplaces throttle repeated
+        sign-in attempts"."""
         _make_spl(workspace)
         net.route(
             "POST",
             "/releases",
             FakeResponse(
                 429,
-                {"error": "Try later.", "code": "quota_exceeded"},
-                headers={"Retry-After": "3600"},
+                {
+                    "error": f"'{SPL}' has had as many releases as it can in 24 hours.",
+                    "code": "quota_exceeded",
+                },
+                headers={"Retry-After": "86400"},
             ),
         )
 
         result = runner.invoke(spl_publish, [SPL])
 
+        out = _all_output(result)
         assert result.exit_code == 1
-        assert "rate limiting" in _all_output(result)
+        assert "publishing quota is spent" in out
+        assert f"'{SPL}' has had as many releases as it can in 24 hours." in out
+        assert "at the latest in about 24 hours" in out
+        assert "rate limiting" not in out
+        assert "sign-in attempts" not in out
         # A 429 says nothing about the token, so the credential survives.
         assert credentials.get(REGISTRY) is not None
+
+    def test_throttling_is_still_throttling(self, workspace, runner, net, logged_in):
+        _make_spl(workspace)
+        net.route(
+            "POST",
+            "/releases",
+            FakeResponse(429, {"error": "slow down"}, headers={"Retry-After": "30"}),
+        )
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        assert "rate limiting" in _all_output(result)
 
     def test_a_dead_token_is_dropped_from_the_store(
         self, workspace, runner, net, logged_in

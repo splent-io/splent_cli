@@ -438,6 +438,13 @@ def spl_publish(spl_name, registry_option, dry_run):
         click.echo("    - record the DOI it reports")
         if metadata_path:
             click.echo(f"    - write doi/file into {metadata_path}")
+        # The marketplace counts the releases of each line, of each account
+        # and in all over a window, and no endpoint says how many are left.
+        click.echo(
+            "  The marketplace may refuse it if a release quota for its window is "
+            "spent: of this\n  line, of your account or in all. It does not say "
+            "beforehand how much is left."
+        )
         if cred is None:
             click.echo()
             click.secho(

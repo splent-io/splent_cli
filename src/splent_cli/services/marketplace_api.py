@@ -67,6 +67,10 @@ CODE_NOT_FOUND = "not_found"
 CODE_INVALID_REQUEST = "invalid_request"
 CODE_CONFLICT = "conflict"
 CODE_RATE_LIMITED = "rate_limited"
+#: A publishing quota is spent: the releases one product line, one account or
+#: the whole marketplace may make in its window. Not throttling, which a
+#: retry in a moment clears, and nothing to do with signing in.
+CODE_QUOTA_EXCEEDED = "quota_exceeded"
 CODE_PUBLISHING_DISABLED = "publishing_disabled"
 CODE_SERVER_ERROR = "server_error"
 CODE_BAD_RESPONSE = "bad_response"
@@ -108,7 +112,7 @@ _SERVER_CODE_ALIASES = {
     "rate_limit_exceeded": CODE_RATE_LIMITED,
     "too_many_requests": CODE_RATE_LIMITED,
     "throttled": CODE_RATE_LIMITED,
-    "quota_exceeded": CODE_RATE_LIMITED,
+    "quota_exceeded": CODE_QUOTA_EXCEEDED,
     "invalid_request": CODE_INVALID_REQUEST,
     "publishing_disabled": CODE_PUBLISHING_DISABLED,
 }
@@ -187,6 +191,12 @@ class MarketplaceError(Exception):
         both registries answer the same question the same way.
         """
         return self.code == CODE_RATE_LIMITED
+
+    @property
+    def quota_exceeded(self) -> bool:
+        """A publishing quota of the marketplace is spent (see
+        CODE_QUOTA_EXCEEDED). Not a credential problem either."""
+        return self.code == CODE_QUOTA_EXCEEDED
 
     @property
     def dead_token(self) -> bool:
