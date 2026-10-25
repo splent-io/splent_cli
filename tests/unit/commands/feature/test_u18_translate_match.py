@@ -155,3 +155,61 @@ def test_translate_ref_with_no_features_declared_exits_1(product_workspace):
     assert result.exit_code == 1
     assert "not declared" in result.output + result.stderr
     run.assert_not_called()
+
+
+# A feature the product does not declare is translated in its working copy:
+# its translations are its own files, and agents ran pybabel by hand.
+
+
+def _working_copy(workspace, name, namespace="splent_io"):
+    root = workspace / name
+    (root / "src" / namespace / name / "templates").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    return root
+
+
+def test_an_undeclared_working_copy_is_translated(translate_workspace):
+    _working_copy(translate_workspace, "splent_feature_notes")
+
+    result, run = _invoke(["notes", "--extract"])
+
+    assert result.exit_code == 0, result.output + result.stderr
+    assert _extracted(result) == ["splent_feature_notes"]
+    assert run.call_args.kwargs["cwd"] == str(
+        translate_workspace / "splent_feature_notes"
+    )
+
+
+def test_no_product_is_needed_to_name_a_working_copy(tmp_path, monkeypatch):
+    _working_copy(tmp_path, "splent_feature_notes")
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.delenv("SPLENT_APP", raising=False)
+    monkeypatch.setattr(
+        "splent_cli.services.context.is_detached", lambda: True, raising=True
+    )
+
+    result, _ = _invoke(["splent-io/notes", "--extract"])
+
+    assert result.exit_code == 0, result.output + result.stderr
+    assert _extracted(result) == ["splent_feature_notes"]
+
+
+def test_without_a_feature_a_product_is_still_needed(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+    monkeypatch.setattr("splent_cli.services.context.is_detached", lambda: True)
+
+    result, run = _invoke(["--extract"])
+
+    assert result.exit_code == 1
+    assert "No product selected" in result.output
+    run.assert_not_called()
+
+
+def test_a_namespace_must_be_the_working_copys(translate_workspace):
+    _working_copy(translate_workspace, "splent_feature_notes")
+
+    result, run = _invoke(["other-org/notes", "--extract"])
+
+    assert result.exit_code == 1
+    assert "no working copy at the workspace root" in result.output
+    run.assert_not_called()

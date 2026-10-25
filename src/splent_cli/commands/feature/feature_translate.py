@@ -15,8 +15,10 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
+    editable_feature_dirs,
     get_normalize_feature_name_in_splent_format,
     load_product_features,
+    normalize_namespace,
     parse_feature_entry,
 )
 from splent_cli.utils.proc import run
@@ -58,6 +60,22 @@ def _target_name(feature_ref):
     if "/" in ref:
         ref = ref.split("/", 1)[1]
     return get_normalize_feature_name_in_splent_format(ref.strip())
+
+
+def _working_copy_entry(workspace, feature_ref, name):
+    """The entry of NAME's working copy at the workspace root, or None.
+
+    A namespace in FEATURE_REF must be the copy's. Its translations are
+    the feature's own files, so no product needs to declare it: a feature
+    being written, or one released for products other than the active
+    one, is translated where it is edited.
+    """
+    base = feature_ref.split("@", 1)[0]
+    wanted = normalize_namespace(base.split("/", 1)[0]) if "/" in base else None
+    for ns, leaf, _ in editable_feature_dirs(workspace):
+        if leaf == name and (wanted is None or ns == wanted):
+            return f"{ns}/{leaf}"
+    return None
 
 
 def _run_pybabel(args, cwd):
@@ -197,29 +215,42 @@ def _compile_feature(feature_root, translations_dir, name):
     help="Initialize a new locale (e.g. --init es)",
 )
 @click.option("--compile", "do_compile", is_flag=True, help="Compile .po files to .mo")
-@context.requires_product
 def feature_translate(feature_ref, do_extract, init_locale, do_compile):
     """Extract, initialize, or compile translations for one or all features.
 
     \b
+    Without FEATURE_REF, every feature the active product declares. A
+    feature named is the product's, or else its working copy at the
+    workspace root, which needs no product at all.
+
+    \b
     Examples:
       splent feature:translate --extract                    # all features
-      splent feature:translate auth --extract               # single feature
-      splent feature:translate auth --init es               # add Spanish
+      splent feature:translate notes --extract              # single feature
+      splent feature:translate notes --init es              # add Spanish
       splent feature:translate --compile                    # compile all
     """
     if not do_extract and not init_locale and not do_compile:
         click.secho("Specify --extract, --init <locale>, or --compile.", fg="yellow")
         return
 
+    target = _target_name(feature_ref) if feature_ref else None
+    if target is None and context.is_detached():
+        click.secho(
+            "  No product selected. Run: splent product:select <name>, or name "
+            "a feature.",
+            fg="red",
+        )
+        raise SystemExit(1)
+
     _require_babel()
 
     workspace = str(context.workspace())
-    product = context.require_app()
-    product_dir = os.path.join(workspace, product)
-
-    features = load_product_features(product_dir, os.getenv("SPLENT_ENV"))
-    target = _target_name(feature_ref) if feature_ref else None
+    product = None if context.is_detached() else context.require_app()
+    features = []
+    if product:
+        product_dir = os.path.join(workspace, product)
+        features = load_product_features(product_dir, os.getenv("SPLENT_ENV"))
     if not features and not target:
         click.secho("No features declared.", fg="yellow")
         return
@@ -227,10 +258,18 @@ def feature_translate(feature_ref, do_extract, init_locale, do_compile):
     if target:
         features = [e for e in features if parse_feature_entry(e)[1] == target]
         if not features:
-            click.secho(
-                f"Feature '{feature_ref}' is not declared in {product}.", fg="red"
-            )
-            raise SystemExit(1)
+            entry = _working_copy_entry(workspace, feature_ref, target)
+            if entry is None:
+                declared = (
+                    f"is not declared in {product}" if product else "is not declared"
+                )
+                click.secho(
+                    f"Feature '{feature_ref}' {declared}, and has no working copy "
+                    "at the workspace root.",
+                    fg="red",
+                )
+                raise SystemExit(1)
+            features = [entry]
 
     click.echo()
 
