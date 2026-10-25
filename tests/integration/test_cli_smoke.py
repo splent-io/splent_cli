@@ -80,6 +80,22 @@ def test_builtin_commands_loaded():
     assert isinstance(builtin["version"], click.Command)
 
 
+def test_no_subcommand_of_a_group_is_also_a_top_level_command():
+    """The loader registers every command a module holds when the module
+    names none. env_set.py named none, so env:set's forge, pypi and github
+    were also `splent forge`, `splent pypi` and `splent github`."""
+    group = SPLENTCLI(name="fresh")
+    load_commands(group)
+    leaked = []
+    for name, command in group.commands.items():
+        if isinstance(command, click.Group):
+            for sub in command.commands.values():
+                if any(top is sub for top in group.commands.values()):
+                    leaked.append(f"{name} {sub.name}")
+    assert leaked == []
+    assert not {"forge", "pypi", "github"} & set(group.commands)
+
+
 def test_load_commands_is_idempotent_on_fresh_group():
     """load_commands can populate a fresh Group without raising.
 

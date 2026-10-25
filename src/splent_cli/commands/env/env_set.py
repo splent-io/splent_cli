@@ -263,3 +263,9 @@ def run_wizard():
             break
         else:
             click.secho("Invalid option. Try again.", fg="red")
+
+
+# The group alone. The loader's fallback registers every command it finds in
+# a module, and found the subcommands too, so `splent forge`, `splent pypi`
+# and `splent github` existed as top-level copies of env:set's.
+cli_command = env_set_group
