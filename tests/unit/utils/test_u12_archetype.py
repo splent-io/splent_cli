@@ -144,3 +144,24 @@ def test_has_module_code_sees_calls_classes_and_decorators():
     assert has_module_code("def f(app):\n    app.config['A'] = 1\n")
     assert has_module_code("PAGE_SIZE = 25\n")
     assert has_module_code("def broken(:\n")
+
+
+def test_migrations_without_a_model_are_a_full_feature(tmp_path):
+    """confirmemail dropped its scaffold model and kept the migrations that
+    made and dropped its table: it was labelled light, an archetype with no
+    migrations, which feature:clean reads as their being unneeded."""
+    (tmp_path / "routes.py").write_text(
+        "@bp.route('/confirm')\ndef confirm():\n    pass\n"
+    )
+    versions = tmp_path / "migrations" / "versions"
+    versions.mkdir(parents=True)
+    (versions / "0001_drop_scaffold.py").write_text("revision = '1'\n")
+    assert detect_archetype(str(tmp_path)) == "full"
+
+
+def test_an_empty_versions_directory_is_no_migration(tmp_path):
+    (tmp_path / "routes.py").write_text("@bp.route('/x')\ndef x():\n    pass\n")
+    versions = tmp_path / "migrations" / "versions"
+    versions.mkdir(parents=True)
+    (versions / ".gitkeep").write_text("")
+    assert detect_archetype(str(tmp_path)) == "light"

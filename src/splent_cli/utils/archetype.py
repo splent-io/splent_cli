@@ -1,8 +1,9 @@
 """Feature archetype detection (full / light / service / config).
 
 The archetype is DERIVED from source code, never declared by hand: a
-feature with real models is ``full``, with routes but no models ``light``,
-with implemented services only ``service``, otherwise ``config``.
+feature with real models or migrations of its own is ``full``, with routes
+but neither ``light``, with implemented services only ``service``, otherwise
+``config``.
 
 Shared by ``feature:clean`` and the contract generator so the marketplace
 index can rely on a single definition of "what kind of feature is this".
@@ -226,6 +227,20 @@ def seeders_are_stub(text: str) -> bool:
     return True
 
 
+def has_migrations(src_dir: str) -> bool:
+    """True when the feature ships migration scripts (migrations/versions/*.py).
+
+    A feature can own a schema without a model: confirmemail dropped its
+    scaffold model, and the migration that drops its table is still part of
+    every product's history, so the feature is full and its migrations stay.
+    """
+    versions = os.path.join(src_dir, "migrations", "versions")
+    try:
+        return any(name.endswith(".py") for name in os.listdir(versions))
+    except OSError:
+        return False
+
+
 def detect_archetype(src_dir: str) -> str:
     """Detect the real archetype from source file contents."""
     models = _read(os.path.join(src_dir, "models.py"))
@@ -236,7 +251,7 @@ def detect_archetype(src_dir: str) -> str:
     has_routes = routes and ROUTE_PATTERN.search(routes)
     has_services = services and has_real_functions(services)
 
-    if has_models:
+    if has_models or has_migrations(src_dir):
         return "full"
     if has_routes:
         return "light"
