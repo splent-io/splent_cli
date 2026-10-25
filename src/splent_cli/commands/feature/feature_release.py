@@ -348,6 +348,127 @@ def _extract_template_hook_slots(src_dir: Path) -> list[str]:
     return sorted(slots)
 
 
+# What a template guard and a link are called, as the framework's Jinja
+# globals name them (managers/jinja_manager.py).
+_ENDPOINT_GUARD = "has_endpoint"
+_LINK = "url_for"
+
+
+def _template_env():
+    """A Jinja environment that parses a feature's templates, never renders.
+
+    With the extensions a SPLENT product's templates may use, so a
+    ``{% trans %}`` or a ``{% do %}`` does not stop the parse.
+    """
+    from jinja2 import Environment
+
+    return Environment(
+        extensions=["jinja2.ext.i18n", "jinja2.ext.do", "jinja2.ext.loopcontrols"]
+    )
+
+
+def _guard_blueprints(test) -> tuple[set[str], set[str]]:
+    """The blueprints a template test asserts the product serves, and the
+    ones it asserts the product does not serve, as ``(when true, when
+    false)``.
+
+    ``has_endpoint("x.y")`` says x serves y. ``and`` holds both sides when
+    true, ``or`` neither side alone, and ``not`` turns them over, so the
+    ``{% else %}`` of ``{% if not has_endpoint("x.y") %}`` is guarded too.
+    """
+    from jinja2 import nodes
+
+    if isinstance(test, nodes.Not):
+        when_true, when_false = _guard_blueprints(test.node)
+        return when_false, when_true
+    if isinstance(test, nodes.And):
+        left, right = _guard_blueprints(test.left), _guard_blueprints(test.right)
+        return left[0] | right[0], set()
+    if isinstance(test, nodes.Or):
+        left, right = _guard_blueprints(test.left), _guard_blueprints(test.right)
+        return set(), left[1] | right[1]
+    if (
+        isinstance(test, nodes.Call)
+        and isinstance(test.node, nodes.Name)
+        and test.node.name == _ENDPOINT_GUARD
+        and test.args
+        and isinstance(test.args[0], nodes.Const)
+        and isinstance(test.args[0].value, str)
+        and "." in test.args[0].value
+    ):
+        return {test.args[0].value.split(".", 1)[0]}, set()
+    return set(), set()
+
+
+def _guarded_links(node, guarded: frozenset, found: set[str]) -> None:
+    """Add to FOUND the blueprint of every ``url_for("x.y")`` under NODE
+    that a ``has_endpoint`` on the same blueprint guards."""
+    from jinja2 import nodes
+
+    if isinstance(node, nodes.If):
+        when_true, when_false = _guard_blueprints(node.test)
+        _guarded_links(node.test, guarded, found)
+        for child in node.body:
+            _guarded_links(child, guarded | when_true, found)
+        # An elif runs where every test above it failed.
+        failed = set(when_false)
+        for branch in node.elif_:
+            branch_true, branch_false = _guard_blueprints(branch.test)
+            _guarded_links(branch.test, guarded | failed, found)
+            for child in branch.body:
+                _guarded_links(child, guarded | failed | branch_true, found)
+            failed |= branch_false
+        for child in node.else_:
+            _guarded_links(child, guarded | failed, found)
+        return
+    if isinstance(node, nodes.CondExpr):
+        when_true, when_false = _guard_blueprints(node.test)
+        _guarded_links(node.test, guarded, found)
+        _guarded_links(node.expr1, guarded | when_true, found)
+        if node.expr2 is not None:
+            _guarded_links(node.expr2, guarded | when_false, found)
+        return
+    if (
+        isinstance(node, nodes.Call)
+        and isinstance(node.node, nodes.Name)
+        and node.node.name == _LINK
+        and node.args
+        and isinstance(node.args[0], nodes.Const)
+        and isinstance(node.args[0].value, str)
+        and "." in node.args[0].value
+    ):
+        blueprint = node.args[0].value.split(".", 1)[0]
+        if blueprint in guarded:
+            found.add(blueprint)
+    for child in node.iter_child_nodes():
+        _guarded_links(child, guarded, found)
+
+
+def _extract_guarded_links(src_dir: Path) -> set[str]:
+    """The blueprints the feature's templates link to only where a
+    ``has_endpoint`` on that blueprint says the product serves it.
+
+    ``{% if has_endpoint("x.y") %}<a href="{{ url_for("x.y") }}">``
+    renders the link only in a product that has x, and the page works
+    without it: an optional dependency on x. A template that does not
+    parse is left out.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    templates_dir = src_dir / "templates"
+    if not templates_dir.exists():
+        return set()
+    env = _template_env()
+    found: set[str] = set()
+    for html_file in sorted(templates_dir.rglob("*.html")):
+        try:
+            tree = env.parse(html_file.read_text())
+        except (OSError, UnicodeDecodeError, TemplateSyntaxError):
+            continue
+        _guarded_links(tree, frozenset(), found)
+    return found
+
+
 def _extract_docker(feature_root: Path) -> list[str]:
     """List docker-compose filenames (legacy field for provides.docker)."""
     found = []
@@ -1470,6 +1591,16 @@ def build_slot_map(workspace: str) -> dict[str, str]:
     return mapping
 
 
+def build_blueprint_map(workspace: str) -> dict[str, str]:
+    """Map blueprint name → the feature short that registers it.
+
+    create_blueprint names a feature's blueprint after the feature, so the
+    endpoint ``x.y`` is feature x's when x is in reach. Any other
+    blueprint (the product's, Flask's static) names no feature.
+    """
+    return {short: short for short, _, _, _ in _feature_dirs_in_reach(workspace)}
+
+
 def _model_tables(models_path: Path) -> set[str]:
     """Tables a models.py declares, by the SQLAlchemy naming convention."""
     try:
@@ -1566,6 +1697,7 @@ def infer_contract(
     signal_map: dict[str, str] | None = None,
     slot_map: dict[str, str] | None = None,
     config_map: dict[str, frozenset[str]] | None = None,
+    blueprint_map: dict[str, str] | None = None,
 ) -> dict:
     feature_root = Path(feature_path)
     src_dir = feature_root / "src" / normalize_namespace(namespace) / feature_name
@@ -1645,12 +1777,15 @@ def infer_contract(
     # it. A service reached inside a tolerant try, a feature imported by name
     # inside one, a signal of another feature it listens to (connect_signal
     # never fails when the producer is absent: the handler simply never
-    # runs) and a slot of another feature's templates it fills (the hook
-    # simply never renders).
+    # runs), a slot of another feature's templates it fills (the hook
+    # simply never renders) and a page of another feature its templates
+    # link to only where has_endpoint says the product serves it.
     if signal_map is None:
         signal_map = _default_map(build_signal_map)
     if slot_map is None:
         slot_map = _default_map(build_slot_map)
+    if blueprint_map is None:
+        blueprint_map = _default_map(build_blueprint_map)
     candidates = {service_map.get(svc) for svc in soft_proxies - own_services}
     candidates |= soft_imports
     candidates |= _extract_guarded_imports(src_dir, feature_name)
@@ -1664,6 +1799,9 @@ def infer_contract(
         slot_map.get(slot)
         for slot in _extract_calls_named(src_dir, "register_template_hook")
         if slot not in own_slots and not slot.startswith(_PRODUCT_SLOT_PREFIX)
+    }
+    candidates |= {
+        blueprint_map.get(blueprint) for blueprint in _extract_guarded_links(src_dir)
     }
     req_optional = [
         dep_short
