@@ -236,24 +236,34 @@ def _extract_templates(src_dir: Path) -> list[str]:
     )
 
 
+_SLOT_CALL = re.compile(r"""(?:get|render)_template_hooks\s*\(\s*['"]([^'"]+)['"]""")
+
+
 def _extract_template_hook_slots(src_dir: Path) -> list[str]:
-    """Extract hook slot names declared in templates.
+    """Extract hook slot names declared in templates and in the code.
 
     A template opens a slot either by iterating ``get_template_hooks(name)``
     or by asking for the joined output with ``render_template_hooks(name)``
     (the form used when the template keeps a fallback for an empty slot).
+    The feature's Python opens one the same way, a helper that stacks what
+    the slot's hooks return and hands it to its templates as a global, and
+    that slot is as much the feature's: a scan of the templates alone left
+    it out of ``extensible.hooks``. Tests are not the feature's code, and a
+    layout.* slot the code reads is the product's.
     """
-    templates_dir = src_dir / "templates"
-    if not templates_dir.exists():
+    if not src_dir.exists():
         return []
     slots: set[str] = set()
-    for html_file in templates_dir.rglob("*.html"):
-        text = html_file.read_text()
-        slots.update(
-            re.findall(
-                r"""(?:get|render)_template_hooks\s*\(\s*['"]([^'"]+)['"]""", text
-            )
-        )
+    templates_dir = src_dir / "templates"
+    if templates_dir.exists():
+        for html_file in templates_dir.rglob("*.html"):
+            slots.update(_SLOT_CALL.findall(html_file.read_text()))
+    for py_file in _feature_sources(src_dir):
+        try:
+            found = _SLOT_CALL.findall(py_file.read_text())
+        except (OSError, UnicodeDecodeError):
+            continue
+        slots.update(s for s in found if not s.startswith(_PRODUCT_SLOT_PREFIX))
     return sorted(slots)
 
 
