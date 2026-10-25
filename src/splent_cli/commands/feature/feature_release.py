@@ -237,6 +237,65 @@ def _extract_templates(src_dir: Path) -> list[str]:
 
 
 _SLOT_CALL = re.compile(r"""(?:get|render)_template_hooks\s*\(\s*['"]([^'"]+)['"]""")
+_SLOT_FUNCTIONS = ("get_template_hooks", "render_template_hooks")
+_MACRO = re.compile(
+    r"\{%-?\s*macro\s+(\w+)\s*\(\s*(\w+)(.*?)\{%-?\s*endmacro", re.DOTALL
+)
+
+
+def _python_slot_helpers(source: str) -> set[str]:
+    """The functions of SOURCE that open the slot their first argument
+    names: they hand it to get_template_hooks or render_template_hooks."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    helpers = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = [arg.arg for arg in node.args.posonlyargs + node.args.args]
+        if params[:1] in (["self"], ["cls"]):
+            params = params[1:]
+        if not params:
+            continue
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call) or not call.args:
+                continue
+            called = call.func
+            name = called.attr if isinstance(called, ast.Attribute) else (
+                called.id if isinstance(called, ast.Name) else None
+            )
+            first = call.args[0]
+            if (
+                name in _SLOT_FUNCTIONS
+                and isinstance(first, ast.Name)
+                and first.id == params[0]
+            ):
+                helpers.add(node.name)
+                break
+    return helpers
+
+
+def _template_slot_helpers(source: str) -> set[str]:
+    """The macros of SOURCE that open the slot their first argument names."""
+    helpers = set()
+    for name, param, body in _MACRO.findall(source):
+        opens = re.compile(
+            r"(?:get|render)_template_hooks\s*\(\s*" + re.escape(param) + r"\s*[,)]"
+        )
+        if opens.search(body):
+            helpers.add(name)
+    return helpers
+
+
+def _helper_calls(helpers: set[str]) -> re.Pattern | None:
+    """A call of one of HELPERS with a slot name as its first argument, as
+    a template writes it: ``hub.slot_of("x.y", …)`` or ``slot_of('x.y')``."""
+    if not helpers:
+        return None
+    names = "|".join(re.escape(name) for name in sorted(helpers))
+    return re.compile(r"""\b(?:""" + names + r""")\s*\(\s*['"]([^'"]+)['"]""")
 
 
 def _extract_template_hook_slots(src_dir: Path) -> list[str]:
@@ -250,19 +309,38 @@ def _extract_template_hook_slots(src_dir: Path) -> list[str]:
     that slot is as much the feature's: a scan of the templates alone left
     it out of ``extensible.hooks``. Tests are not the feature's code, and a
     layout.* slot the code reads is the product's.
+
+    A helper may also take the slot's name from its caller: a function of
+    the feature's Python, or a macro of its templates, that hands its first
+    argument to one of the two. Then the slot is the literal a template
+    (or the code) passes it, ``shell.slot_of("layout.sidebar", …)``.
     """
     if not src_dir.exists():
         return []
     slots: set[str] = set()
     templates_dir = src_dir / "templates"
+    templates = {}
     if templates_dir.exists():
         for html_file in templates_dir.rglob("*.html"):
-            slots.update(_SLOT_CALL.findall(html_file.read_text()))
+            templates[html_file] = html_file.read_text()
+    sources = {}
     for py_file in _feature_sources(src_dir):
         try:
-            found = _SLOT_CALL.findall(py_file.read_text())
+            sources[py_file] = py_file.read_text()
         except (OSError, UnicodeDecodeError):
             continue
+    helpers = set()
+    for text in sources.values():
+        helpers |= _python_slot_helpers(text)
+    for text in templates.values():
+        helpers |= _template_slot_helpers(text)
+    calls = _helper_calls(helpers)
+    for text in templates.values():
+        slots.update(_SLOT_CALL.findall(text))
+        if calls:
+            slots.update(calls.findall(text))
+    for text in sources.values():
+        found = _SLOT_CALL.findall(text) + (calls.findall(text) if calls else [])
         slots.update(s for s in found if not s.startswith(_PRODUCT_SLOT_PREFIX))
     return sorted(slots)
 

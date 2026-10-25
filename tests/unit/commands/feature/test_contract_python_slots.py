@@ -23,3 +23,26 @@ def test_a_slot_the_feature_opens_in_python_is_extensible(tmp_path):
     )
     (package / "tests" / "test_x.py").write_text('get_template_hooks("other.slot")\n')
     assert fr._extract_template_hook_slots(package) == ["charts.nouns", "charts.top"]
+
+
+def test_a_slot_a_template_draws_through_a_helper_is_extensible(tmp_path):
+    package = tmp_path / "src" / "splent_io" / "splent_feature_frame"
+    (package / "templates" / "frame").mkdir(parents=True)
+    (package / "shell.py").write_text(
+        "from splent_framework.hooks import template_hooks\n\n\n"
+        "def slot_beyond_menus(slot, sections):\n"
+        "    return [hook() for hook in template_hooks.get_template_hooks(slot)]\n\n\n"
+        "def unrelated(name):\n"
+        "    return get_template_hooks('frame.fixed')\n"
+    )
+    (package / "templates" / "frame" / "app.html").write_text(
+        '{% set admin = frame.slot_beyond_menus("layout.authenticated_sidebar", s) %}\n'
+        "{% macro stack(where) %}{{ render_template_hooks(where) }}{% endmacro %}\n"
+        "{{ stack('frame.footer') }}\n"
+        "{{ unrelated('not.a.slot') }}\n"
+    )
+    assert fr._extract_template_hook_slots(package) == [
+        "frame.fixed",
+        "frame.footer",
+        "layout.authenticated_sidebar",
+    ]
