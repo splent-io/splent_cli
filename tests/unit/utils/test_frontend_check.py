@@ -519,9 +519,20 @@ def test_what_the_product_does_not_approve_is_said(ws):
 
 
 def test_a_product_without_the_table_approves_nothing(ws):
-    _models(ws, {"connect-src": ["https://weights.example.org"]})
+    _models(
+        ws,
+        {
+            "connect-src": ["https://weights.example.org", "https://*.example.org"],
+            "script-src": ["'wasm-unsafe-eval'"],
+        },
+    )
     result = check(ws, "splent_feature_models")
     assert codes(result, WARNING) == ["F-CSP-UNAPPROVED"]
+    # One line per directive, as [tool.splent.csp] is written.
+    assert (
+        'models = ["connect-src https://weights.example.org https://*.example.org", '
+        "\"script-src 'wasm-unsafe-eval'\"]" in messages(result)
+    )
 
 
 def test_a_source_the_policy_never_takes_fails_whoever_asks(ws):

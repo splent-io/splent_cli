@@ -920,6 +920,7 @@ def _check_csp(check, built, approvals) -> None:
         granted = approved.get(feature.short) or {}
         missing = []
         for directive, sources in sorted(asked.items()):
+            unapproved = []
             for source in sources:
                 why = rules.forbidden(directive, source)
                 if why:
@@ -930,7 +931,9 @@ def _check_csp(check, built, approvals) -> None:
                         f"(splent.csp): {why}.",
                     )
                 elif source not in (granted.get(directive) or []):
-                    missing.append(f"{directive} {source}")
+                    unapproved.append(source)
+            if unapproved:
+                missing.append(f"{directive} {' '.join(unapproved)}")
         if missing:
             lines = ", ".join(f'"{line}"' for line in missing)
             check.add(
