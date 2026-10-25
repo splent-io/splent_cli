@@ -14,8 +14,9 @@ the features the product selects, without Node, network or wheel:
   an API a feature consumes, against the feature that provides it
   (F-CONSUMES-RANGE); two providers of one thing are an error
   (F-PROVIDER-DUP);
-* no bundle ships a singleton the shell provides, and no two bundle the one
-  a feature provides (F-SINGLETON-BUNDLED);
+* no bundle ships a singleton the shell provides, but the shell's own when
+  a feature is the shell, and no two bundle the one a feature provides
+  (F-SINGLETON-BUNDLED);
 * what a bundle ships is under a licence the feature may ship (F-LICENSE);
 * each bundle matches its manifest (F-DIST-MISSING; F-DIST-STALE, a warning,
   for a working copy);
@@ -667,16 +668,28 @@ def _bundled_entries(feature) -> list[tuple[str, str, str | None]]:
     return found
 
 
+def provides_singleton(provides: dict, singleton: dict) -> bool:
+    """Whether PROVIDES, a feature's ``splent.provides``, names SINGLETON's
+    capability under the global the registry gives it: the feature is then
+    the shell, the one that sets it on the page, and bundles it."""
+    entry = (provides or {}).get(singleton.get("capability"))
+    return isinstance(entry, dict) and entry.get("global") == singleton.get("global")
+
+
 def _check_singletons(check, built, registry) -> None:
     """F-SINGLETON-BUNDLED: a bundle ships a singleton the shell provides,
-    or two bundle the one a feature provides."""
+    unless its feature is the one that provides it, or two bundle the one a
+    feature provides."""
     bundlers: dict[str, list[str]] = {}
     for feature in built:
+        provides = feature.declaration.get("provides") or {}
         for name, version, _ in _bundled_entries(feature):
             singleton = registry.get(name)
             if not singleton:
                 continue
             if singleton.get("provider") == "shell":
+                if provides_singleton(provides, singleton):
+                    continue
                 check.add(
                     ERROR,
                     "F-SINGLETON-BUNDLED",

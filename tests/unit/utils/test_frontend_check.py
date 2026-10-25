@@ -265,6 +265,61 @@ def test_a_bundle_that_ships_the_shells_bootstrap_fails(ws):
     assert "which the shell provides as window.bootstrap" in messages(result)
 
 
+def _shell_feature(ws, *, bootstrap_global="bootstrap"):
+    """A feature that is the product's shell: it bundles Bootstrap and
+    feather, and provides them under the globals the registry names. The
+    product's own package.json then provides nothing."""
+    (ws / APP / "package.json").write_text(
+        json.dumps({"name": APP, "splent": {"provides": {}}})
+    )
+    feature(
+        ws,
+        "frame",
+        package={
+            "splent": {
+                "schema": 1,
+                "provides": {
+                    "bootstrap": {
+                        "kind": "lib",
+                        "global": bootstrap_global,
+                        "version": "5.2.0",
+                    },
+                    "icons": {"kind": "icons", "set": "feather", "global": "feather"},
+                },
+            }
+        },
+        bundled=[("bootstrap", "5.2.0", "MIT"), ("feather-icons", "4.29.0", "MIT")],
+    )
+
+
+def test_the_feature_that_is_the_shell_bundles_what_it_provides(ws):
+    _shell_feature(ws)
+    feature(
+        ws,
+        "wizard",
+        package={"peerDependencies": {"bootstrap": "^5.2.0"}},
+    )
+    result = check(ws, "splent_feature_frame", "splent_feature_wizard")
+    assert result.ok, messages(result)
+    assert result.resolved["splent_feature_wizard"]["bootstrap"] == ("frame", "5.2.0")
+
+
+def test_only_the_shell_bundles_its_singletons(ws):
+    _shell_feature(ws)
+    feature(ws, "wizard", package={}, bundled=[("bootstrap", "5.3.3", "MIT")])
+    result = check(ws, "splent_feature_frame", "splent_feature_wizard")
+    assert codes(result, ERROR) == ["F-SINGLETON-BUNDLED"]
+    assert "wizard bundles bootstrap 5.3.3" in messages(result)
+    assert "frame bundles" not in messages(result)
+
+
+def test_a_provider_under_another_global_does_not_bundle_the_singleton(ws):
+    _shell_feature(ws, bootstrap_global="Bootstrap")
+    result = check(ws, "splent_feature_frame")
+    assert codes(result, ERROR) == ["F-SINGLETON-BUNDLED"]
+    assert "frame bundles bootstrap 5.2.0" in messages(result)
+
+
 def test_one_feature_may_bundle_dropzone_and_two_may_not(ws):
     feature(ws, "files", package={}, bundled=[("dropzone", "5.9.3", "MIT")])
     assert check(ws, "splent_feature_files").ok

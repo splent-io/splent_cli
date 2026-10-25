@@ -49,6 +49,14 @@ function packageDir(file) {
   return parts.slice(0, at + length).join(path.sep);
 }
 
+// Whether PROVIDES, a feature's splent.provides, names SINGLETON's
+// capability under the global the registry gives it: the feature is then
+// the one that sets it on the page.
+function providesSingleton(provides, singleton) {
+  const entry = provides[singleton.capability];
+  return Boolean(entry && typeof entry === "object" && entry.global === singleton.global);
+}
+
 class SplentPlugin {
   constructor({ frontend, assets, feature, mode, pkg, singletons, entryTypes }) {
     this.frontend = frontend;
@@ -65,16 +73,23 @@ class SplentPlugin {
     compiler.hooks.thisCompilation.tap(NAME, (compilation) => {
       // A singleton is the shell's to provide. Bundling a copy of it, which
       // happens when it is a dependency instead of a peer, puts a second
-      // Bootstrap on the page with handlers of its own on document.
+      // Bootstrap on the page with handlers of its own on document. The
+      // feature that provides it, its capability under the global the
+      // registry names, is the shell, and bundles the one copy.
+      const provides = (this.pkg.splent || {}).provides || {};
       compilation.hooks.afterSeal.tap(NAME, () => {
         for (const found of this.bundled(compilation)) {
-          if (this.singletons[found.name]) {
+          const singleton = this.singletons[found.name];
+          if (singleton && !providesSingleton(provides, singleton)) {
             const { WebpackError } = compiler.webpack;
             compilation.errors.push(
               new WebpackError(
                 `${found.name} is a singleton the shell provides, as window.` +
-                  `${this.singletons[found.name].global}: move it from ` +
-                  `dependencies to peerDependencies in frontend/package.json.`
+                  `${singleton.global}: move it from dependencies to ` +
+                  `peerDependencies in frontend/package.json. Only the feature ` +
+                  `that is the shell bundles it, and it says so in ` +
+                  `splent.provides: "${singleton.capability}": ` +
+                  `{"global": "${singleton.global}", ...}.`
               )
             );
           }
@@ -285,4 +300,4 @@ class SplentPlugin {
   }
 }
 
-module.exports = { SplentPlugin, licenseOf, packageDir };
+module.exports = { SplentPlugin, licenseOf, packageDir, providesSingleton };

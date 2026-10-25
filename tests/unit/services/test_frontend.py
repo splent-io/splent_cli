@@ -584,3 +584,45 @@ def test_a_package_published_without_its_licence_takes_the_one_the_feature_keeps
 def test_a_licence_text_outside_frontend_stops_the_build(tmp_path):
     found = _third_party(tmp_path, {"parser": "../../etc/passwd"})
     assert "not a file in frontend/" in found["error"]
+
+
+_PROVIDES = r"""
+const { providesSingleton } = require(process.argv[2]);
+const registry = JSON.parse(require("fs").readFileSync(process.argv[3], "utf8"));
+const cases = JSON.parse(process.argv[4]);
+process.stdout.write(
+  JSON.stringify(cases.map(([name, provides]) => providesSingleton(provides, registry[name])))
+);
+"""
+
+
+def test_the_plugin_lets_only_the_shell_bundle_its_singletons(tmp_path):
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    harness = tmp_path / "harness.js"
+    harness.write_text(_PROVIDES)
+    splent = frontend.toolchain_context() / "frontend" / "splent"
+    cases = [
+        ["bootstrap", {"bootstrap": {"kind": "lib", "global": "bootstrap"}}],
+        ["bootstrap", {}],
+        ["bootstrap", {"bootstrap": {"kind": "lib", "global": "Bootstrap"}}],
+        ["feather-icons", {"icons": {"kind": "icons", "global": "feather"}}],
+        ["feather-icons", {"icons": {"kind": "icons", "set": "feather"}}],
+    ]
+    result = subprocess.run(
+        [
+            node,
+            str(harness),
+            str(splent / "plugin.js"),
+            str(splent / "singletons.json"),
+            json.dumps(cases),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [True, False, False, True, False]
