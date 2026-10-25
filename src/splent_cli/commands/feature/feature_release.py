@@ -1108,16 +1108,25 @@ def _scan_dependencies(
         except SyntaxError:
             tree = None
         if tree is not None:
-            # An import inside a try that carries on without the module is an
+            # An import inside a try that carries on without the module, or
+            # under an if that asks whether the product has the feature, is an
             # optional dependency (_extract_guarded_imports), not a hard one.
             guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
+            present = _presence_guards(tree, _module_string_constants(tree))
             imported: list[str] = []
             for node in ast.walk(tree):
                 if not isinstance(node, (ast.Import, ast.ImportFrom)):
                     continue
                 if _in_ranges(node.lineno, guarded):
                     continue
-                imported.extend(_imported_names(node))
+                imported.extend(
+                    name
+                    for name in _imported_names(node)
+                    if not any(
+                        _in_ranges(node.lineno, present.get(short, ()))
+                        for short in re.findall(r"splent_feature_(\w+)", name)
+                    )
+                )
         else:
             # Unparseable file: the line scan, on the code alone.
             imported = [
@@ -1156,21 +1165,26 @@ def _extract_guarded_imports(src_dir: Path, own_feature_name: str) -> set[str]:
     ``try: from splent_io.splent_feature_x import y`` with a handler that
     catches ``ImportError`` (``ModuleNotFoundError``, ``Exception``, a bare
     ``except``) and carries on is the static spelling of the optional
-    import :func:`_extract_dynamic_imports` reads. The same statement
-    outside such a try fails without the feature, so it stays a hard
-    requirement there (:func:`_scan_dependencies`).
+    import :func:`_extract_dynamic_imports` reads, and so is the statement
+    under an ``if`` that asks whether the product has x
+    (:func:`_presence_guards`). The same statement outside both fails
+    without the feature, so it stays a hard requirement there
+    (:func:`_scan_dependencies`).
     """
     found: set[str] = set()
     for _, tree in _parsed_sources(src_dir):
         guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
+        present = _presence_guards(tree, _module_string_constants(tree))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
-            if not _in_ranges(node.lineno, guarded):
-                continue
             for item in _imported_names(node):
                 for short in re.findall(r"splent_feature_(\w+)", item):
-                    if f"splent_feature_{short}" != own_feature_name:
+                    if f"splent_feature_{short}" == own_feature_name:
+                        continue
+                    if _in_ranges(node.lineno, guarded) or _in_ranges(
+                        node.lineno, present.get(short, ())
+                    ):
                         found.add(short)
     return found
 
@@ -1411,6 +1425,161 @@ def _module_string_constants(tree) -> dict[str, str]:
     return found
 
 
+#: Where a module name has a part only known at run time.
+_UNKNOWN = "\0"
+
+
+def _spelled_module(node, names: dict[str, str]) -> str | None:
+    """The module name NODE spells, with :data:`_UNKNOWN` for each part only
+    known at run time, or None when it spells nothing.
+
+    A literal, a name NAMES binds to one, an f-string and a ``+`` of those:
+    ``f"splent_io.splent_feature_x.{module}"`` names x whatever module is,
+    and ``f"splent_io.{_X}"`` names what the constant _X spells.
+    """
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+                continue
+            spelled = None
+            if (
+                isinstance(value, ast.FormattedValue)
+                and value.conversion == -1
+                and value.format_spec is None
+            ):
+                spelled = _spelled_module(value.value, names)
+            parts.append(_UNKNOWN if spelled is None else spelled)
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _spelled_module(node.left, names)
+        right = _spelled_module(node.right, names)
+        if left is None and right is None:
+            return None
+        return (left or _UNKNOWN) + (right or _UNKNOWN)
+    return None
+
+
+def _named_features(module: str, own_feature_name: str) -> set[str]:
+    """The other features MODULE names: the short name of each dotted
+    segment ``splent_feature_<x>`` it spells out whole. A segment with a
+    part only known at run time (``splent_feature_{name}``) names none."""
+    found = set()
+    for segment in module.split("."):
+        short = segment.removeprefix("splent_feature_")
+        if (
+            short != segment
+            and segment != own_feature_name
+            and re.fullmatch(r"\w+", short)
+        ):
+            found.add(short)
+    return found
+
+
+def _local_strings(function, names: dict[str, str]) -> dict[str, str]:
+    """The names FUNCTION binds to a module name it spells, as
+    :func:`_spelled_module` reads it, in its own body (not in the functions
+    it defines)."""
+    found: dict[str, str] = {}
+    pending = list(function.body)
+    while pending:
+        node = pending.pop(0)
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            spelled = _spelled_module(node.value, {**names, **found})
+            if spelled is not None:
+                found[node.targets[0].id] = spelled
+        pending.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _import_module_calls(tree, constants: dict[str, str]):
+    """``(call, names)`` for every ``importlib.import_module`` call of TREE,
+    NAMES being what its module may be spelled through: the module's string
+    constants, and the names the function around the call binds."""
+
+    def visit(node, names):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield from visit(child, {**names, **_local_strings(child, names)})
+                continue
+            if isinstance(child, ast.Call) and _call_name(child) in (
+                "import_module",
+                "importlib.import_module",
+            ):
+                yield child, names
+            yield from visit(child, names)
+
+    yield from visit(tree, constants)
+
+
+def _present_when(test, constants: dict[str, str]) -> tuple[set[str], set[str]]:
+    """The features an ``if`` test says the product has, as ``(when true,
+    when false)`` short names.
+
+    ``"splent_feature_x" in current_app.extensions``, or a membership test
+    with any other container (the framework's registry of the features it
+    loaded), asks for x by its package name, spelled out or through a
+    constant. ``not in`` and ``not`` turn it over, ``and`` holds both sides
+    when true and ``or`` both sides when false.
+    """
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        when_true, when_false = _present_when(test.operand, constants)
+        return when_false, when_true
+    if isinstance(test, ast.BoolOp):
+        sides = [_present_when(value, constants) for value in test.values]
+        if isinstance(test.op, ast.And):
+            return set().union(*(side[0] for side in sides)), set()
+        return set(), set().union(*(side[1] for side in sides))
+    if (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], (ast.In, ast.NotIn))
+    ):
+        spelled = _spelled_module(test.left, constants)
+        named = _named_features(spelled, "") if spelled else set()
+        return (set(), named) if isinstance(test.ops[0], ast.NotIn) else (named, set())
+    return set(), set()
+
+
+def _presence_guards(
+    tree, constants: dict[str, str]
+) -> dict[str, list[tuple[int, int]]]:
+    """Line ranges of the code that runs only when the product has a
+    feature, by its short name: the body of an ``if`` whose test asks for
+    the feature by name (:func:`_present_when`), or its ``else`` when the
+    test asks for its absence.
+
+    ``importlib.util.find_spec`` is not such a test. It says whether the
+    package is installed, and an installed feature is not one the product
+    loads.
+    """
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        when_true, when_false = _present_when(node.test, constants)
+        for shorts, body in ((when_true, node.body), (when_false, node.orelse)):
+            if not body:
+                continue
+            span = (body[0].lineno, body[-1].end_lineno or body[-1].lineno)
+            for short in shorts:
+                ranges.setdefault(short, []).append(span)
+    return ranges
+
+
 def _extract_dynamic_imports(
     src_dir: Path, own_feature_name: str
 ) -> tuple[set[str], set[str]]:
@@ -1420,29 +1589,32 @@ def _extract_dynamic_imports(
     A feature that wants another one only when the product has it imports
     it by name inside a ``try`` whose handler catches ``ImportError`` (or
     ``ModuleNotFoundError``, ``Exception``, a bare ``except``) and carries
-    on: that is an optional dependency. The module may be a literal or a
-    module-level constant. The same call outside such a ``try`` fails when
-    the feature is missing, as an import statement does, so it is a hard
-    one.
+    on, or under an ``if`` that asks whether the product has it
+    (:func:`_presence_guards`): that is an optional dependency. The same
+    call outside both fails when the feature is missing, as an import
+    statement does, so it is a hard one.
+
+    The module may be a literal, a constant of the module or of the function
+    around the call, or a name built from them at run time, as long as the
+    feature's own segment is spelled out (:func:`_spelled_module`). A module
+    whose feature is only known at run time names none: such a dependency
+    belongs in ``requires.features_manual``.
     """
     hard: set[str] = set()
     soft: set[str] = set()
     for _, tree in _parsed_sources(src_dir):
         constants = _module_string_constants(tree)
         ranges = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or _call_name(node) not in (
-                "import_module",
-                "importlib.import_module",
-            ):
-                continue
-            module = _literal_first_arg(node, constants)
+        present = _presence_guards(tree, constants)
+        for node, names in _import_module_calls(tree, constants):
+            module = _spelled_module(node.args[0], names) if node.args else None
             if not module:
                 continue
-            for short in re.findall(r"splent_feature_(\w+)", module):
-                if f"splent_feature_{short}" == own_feature_name:
-                    continue
-                (soft if _in_ranges(node.lineno, ranges) else hard).add(short)
+            for short in _named_features(module, own_feature_name):
+                optional = _in_ranges(node.lineno, ranges) or _in_ranges(
+                    node.lineno, present.get(short, ())
+                )
+                (soft if optional else hard).add(short)
     return hard, soft - hard
 
 
