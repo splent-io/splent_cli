@@ -362,7 +362,6 @@ def _come_back_later(spl_name: str, version, state: str) -> None:
     is_flag=True,
     help="Show what would be done without touching the network or metadata.",
 )
-@context.requires_detached
 def spl_publish(spl_name, registry_option, dry_run):
     """Publish the local UVL model of the SPL through the marketplace.
 
@@ -375,6 +374,11 @@ def spl_publish(spl_name, registry_option, dry_run):
     \b
     Requires `splent login`. There is no UVLHub key here and there is not
     meant to be: the marketplace holds one key for everybody.
+
+    \b
+    The model belongs to the workspace, not to a product, so the command
+    runs whether or not a product is selected, and leaves the selection as
+    it is.
     """
     workspace = str(context.workspace())
     target = resolve_target(registry_option)
@@ -588,9 +592,11 @@ def spl_publish(spl_name, registry_option, dry_run):
         click.echo("  Products pinning this model, none of them updated here:")
         for product, pinned in products:
             click.echo(f"    {product}  {pinned}")
+        # spl:pin works on a product. The override names it for that one
+        # command, so the hint does not send anyone through product:select,
+        # which every other command of the workspace reads.
         click.echo(
-            "  Move one forward with: "
-            f"splent product:select <product> && splent spl:pin {spl_name}"
+            f"  Move one forward with: SPLENT_APP=<product> splent spl:pin {spl_name}"
         )
 
     # Same reason as a feature release: the index the marketplace serves is

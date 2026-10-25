@@ -7,6 +7,8 @@ says how to reach the command its hint names.
   * A working copy without metadata.toml crashed with FileNotFoundError right
     after the DOI was minted, so the DOI was not recorded anywhere.
   * spl:publish runs detached and suggested spl:pin, which needs a product.
+    It now runs with a product selected too, which it leaves selected, and
+    the hint names the product for spl:pin alone (SPLENT_APP=<product>).
 """
 
 import pytest
@@ -197,4 +199,25 @@ class TestTheModeSwitchIsInTheHint:
 
         out = _out(result)
         assert result.exit_code == 0, out
-        assert f"splent product:select <product> && splent spl:pin {SPL}" in out
+        assert f"SPLENT_APP=<product> splent spl:pin {SPL}" in out
+        assert "product:select" not in out
+
+
+class TestAProductMayBeSelected:
+    """Publishing the model is the workspace's business, not a product's:
+    deselecting to publish changed the product of every other command, agent
+    and release gate of the workspace."""
+
+    def test_it_publishes_with_a_product_selected(self, workspace, runner, monkeypatch):
+        _working_copy(workspace)
+        (workspace / "demo_app").mkdir()
+        (workspace / ".env").write_text("SPLENT_APP=demo_app\n")
+        monkeypatch.setenv("SPLENT_APP", "demo_app")
+
+        result = runner.invoke(spl_publish, [SPL])
+
+        out = _out(result)
+        assert result.exit_code == 0, out
+        assert "product:deselect" not in out
+        assert FakeClient.calls and FakeClient.calls[0][0] == SPL
+        assert (workspace / ".env").read_text() == "SPLENT_APP=demo_app\n"
