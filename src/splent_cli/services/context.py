@@ -257,14 +257,24 @@ def requires_detached(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        app = active_app()
-        if app:
-            click.secho(
-                f"  A product is currently selected: {app}\n"
-                f"  Run: splent product:deselect",
-                fg="red",
-            )
-            raise SystemExit(1)
+        refuse_active_app()
         return fn(*args, **kwargs)
 
     return wrapper
+
+
+def refuse_active_app(alternative: str | None = None) -> None:
+    """Exit when a product is active: the check of :func:`requires_detached`,
+    for a command with a flag that skips it (product:create --no-select).
+
+    ``alternative`` is one more line on what to do instead of deselecting.
+    """
+    app = active_app()
+    if app:
+        click.secho(
+            f"  A product is currently selected: {app}\n  Run: splent product:deselect",
+            fg="red",
+        )
+        if alternative:
+            click.secho(f"  {alternative}", fg="red")
+        raise SystemExit(1)

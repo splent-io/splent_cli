@@ -166,6 +166,24 @@ class TestUseApp:
         assert context.selected_app() == "selected_app"
 
 
+class TestRefuseActiveApp:
+    def test_names_the_overridden_product(self, workspace, monkeypatch):
+        _select(workspace)
+        monkeypatch.setenv("SPLENT_APP", "other_app")
+
+        @click.command()
+        def _cmd():
+            context.refuse_active_app("Or pass --no-select.")
+
+        result = CliRunner().invoke(_cmd, [])
+        assert result.exit_code == 1
+        assert "A product is currently selected: other_app" in result.output
+        assert "Or pass --no-select." in result.output
+
+    def test_passes_when_detached(self, workspace):
+        context.refuse_active_app()
+
+
 # ---------------------------------------------------------------------------
 # context.resolve_env()
 # ---------------------------------------------------------------------------

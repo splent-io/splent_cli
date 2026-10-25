@@ -130,8 +130,21 @@ def copy_raw_file(template_name, filename):
 @click.option(
     "--force", is_flag=True, help="Overwrite the product if it already exists."
 )
-@context.requires_detached
-def make_product(name, spl_name, spl_doi, features_file, force):
+@click.option(
+    "--no-select",
+    is_flag=True,
+    help="Leave the selection as it is: create the product while another one "
+    "is selected, and do not select the new one.",
+)
+def make_product(name, spl_name, spl_doi, features_file, force, no_select):
+    # Creating never selects. Without --no-select nothing may be selected,
+    # so a product is not created by mistake while working on another. With
+    # it the product is created while another one is selected, and that one
+    # stays selected: the workspace .env is never written here.
+    if not no_select:
+        context.refuse_active_app(
+            "Or pass --no-select to create it and leave the selection as it is."
+        )
     validate_product_name(name)
     workspace_path = context.workspace()
 

@@ -399,3 +399,73 @@ class TestTheWrittenPinResolves:
 
         assert self.REMOTE in url
         assert "sample_splent_spl.uvl" not in url
+
+
+# ---------------------------------------------------------------------------
+# --no-select: a product is created and the selection stays as it was
+# ---------------------------------------------------------------------------
+
+
+class TestNoSelect:
+    """Creating never selects, and needed the selection empty first. That
+    meant product:deselect, which changes what every other command, agent and
+    release gate in the workspace sees. --no-select creates the product while
+    another one is selected and writes nothing to the workspace .env."""
+
+    ENV = "WORKING_DIR=/workspace\nSPLENT_APP=busy_app\n"
+
+    @pytest.fixture
+    def selected(self, workspace, monkeypatch):
+        (workspace / ".env").write_text(self.ENV)
+        # As the CLI's load_dotenv leaves it.
+        monkeypatch.setenv("SPLENT_APP", "busy_app")
+        return workspace
+
+    def test_without_it_a_selected_product_still_refuses(self, runner, selected):
+        spl = _make_spl(selected)
+        result, _ = _invoke_create(runner, "second_app", spl)
+
+        assert result.exit_code == 1
+        assert "A product is currently selected: busy_app" in result.output
+        assert "--no-select" in result.output
+        assert not (selected / "second_app").exists()
+
+    def test_it_creates_the_product_while_another_is_selected(self, runner, selected):
+        spl = _make_spl(selected)
+        result, _ = _invoke_create(
+            runner, "second_app", spl, extra_args=["--no-select"]
+        )
+
+        assert result.exit_code == 0, result.output + (result.stderr or "")
+        assert (selected / "second_app" / "pyproject.toml").is_file()
+
+    def test_it_leaves_the_selection_as_it_was(self, runner, selected):
+        import os
+
+        spl = _make_spl(selected)
+        _invoke_create(runner, "second_app", spl, extra_args=["--no-select"])
+
+        assert (selected / ".env").read_text() == self.ENV
+        assert os.environ["SPLENT_APP"] == "busy_app"
+
+    def test_detached_it_changes_nothing_either(self, runner, workspace):
+        (workspace / ".env").write_text("WORKING_DIR=/workspace\n")
+        spl = _make_spl(workspace)
+        result, _ = _invoke_create(
+            runner, "second_app", spl, extra_args=["--no-select"]
+        )
+
+        assert result.exit_code == 0, result.output + (result.stderr or "")
+        assert (workspace / ".env").read_text() == "WORKING_DIR=/workspace\n"
+
+    def test_an_empty_override_is_detached_for_create_alone(
+        self, runner, selected, monkeypatch
+    ):
+        """`SPLENT_APP= splent product:create ...`: no product for that one
+        command, so create runs as it does detached."""
+        monkeypatch.setenv("SPLENT_APP", "")
+        spl = _make_spl(selected)
+        result, _ = _invoke_create(runner, "second_app", spl)
+
+        assert result.exit_code == 0, result.output + (result.stderr or "")
+        assert (selected / ".env").read_text() == self.ENV
