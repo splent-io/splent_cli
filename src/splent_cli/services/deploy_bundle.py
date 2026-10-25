@@ -377,17 +377,17 @@ def local_build(product: str) -> dict:
 
     With the forge this workspace uses, so a feature PyPI does not serve is
     installed from its tag on the same forge. None of them is a credential.
+    They are written the same wherever the forge is the same, whichever
+    variables spell it out (forge.build_settings), so the bundle a workspace
+    writes is the one the product's CI writes.
     """
-    from splent_cli.commands.product.product_build import FORGE_BUILD_ARG_VARS
+    from splent_cli.utils import forge
 
-    build = {
+    return {
         "context": "..",
         "dockerfile": f"docker/Dockerfile.{product}.prod",
+        "args": forge.build_settings(),
     }
-    args = {var: os.environ[var] for var in FORGE_BUILD_ARG_VARS if os.environ.get(var)}
-    if args:
-        build["args"] = args
-    return build
 
 
 # ── The operator's file ───────────────────────────────────────────────────────

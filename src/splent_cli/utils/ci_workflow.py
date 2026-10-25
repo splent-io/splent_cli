@@ -19,6 +19,9 @@ Nothing is written then, and one line says what brings it in
 (product:resolve, or feature:install --editable for an editable feature),
 which writes the workflow once the features are there.
 
+The deploy artifacts the workflow checks are kept in step the same way,
+once the workflows are (:mod:`splent_cli.utils.deploy_freshness`).
+
 A command another one runs keeps the workflows in step itself, and every
 line is said once. In the same process (product:derive runs
 product:resolve) the files written or warned about are remembered for the
@@ -338,4 +341,18 @@ def _keep_quietly(product: str | None, before: Expected | None, report: bool) ->
         if os.getenv("SPLENT_DEBUG"):
             click.secho(
                 f"  ⚠ The forge workflows were not checked ({exc}).", fg="yellow"
+            )
+    # The deploy artifacts the workflow checks are generated from the same
+    # pins (splent_cli.utils.deploy_freshness).
+    workspace, current = _workspace(), _product()
+    if workspace is None or current is None:
+        return
+    try:
+        from splent_cli.utils import deploy_freshness
+
+        deploy_freshness.keep_in_step(str(workspace), current, report=report)
+    except Exception as exc:  # never the reason a command fails
+        if os.getenv("SPLENT_DEBUG"):
+            click.secho(
+                f"  ⚠ The deploy artifacts were not checked ({exc}).", fg="yellow"
             )

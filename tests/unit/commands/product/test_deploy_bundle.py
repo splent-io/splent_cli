@@ -103,9 +103,12 @@ class TestMakeSelfContained:
             "services"
         ][f"{APP}_web_deploy"]
         assert web["image"] == "${SPLENT_IMAGE:-test_app:1.0.0}"
+        # The forge is written even when the workspace leaves it to the
+        # default, as the product's CI, which sets it, writes it.
         assert web["build"] == {
             "context": "..",
             "dockerfile": f"docker/Dockerfile.{APP}.prod",
+            "args": {"SPLENT_FORGE_HOST": "git.splent.io"},
         }
 
     def test_compose_refuses_to_start_without_the_required_settings(self):
@@ -588,6 +591,35 @@ class TestReviewFixes:
         monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
         assert deploy_bundle.local_build(APP)["args"] == {
             "SPLENT_FORGE_HOST": "git.example.org"
+        }
+
+    def test_the_default_forge_is_written_the_same_spelled_out_or_not(
+        self, monkeypatch
+    ):
+        """uvlhub's CI sets SPLENT_FORGE_HOST=git.splent.io and the workspace
+        leaves it empty: the bundle the workspace wrote lacked the build
+        arguments, and the CI's check that it is current failed until the
+        variable was passed by hand."""
+        for var in build_module.FORGE_BUILD_ARG_VARS:
+            monkeypatch.delenv(var, raising=False)
+        default = deploy_bundle.local_build(APP)
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_HOST", "git.splent.io")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "2223")
+        monkeypatch.setenv("SPLENT_FORGE_API", "https://git.splent.io/api/v1/")
+        assert deploy_bundle.local_build(APP) == default
+        assert default["args"] == {"SPLENT_FORGE_HOST": "git.splent.io"}
+
+    def test_what_differs_from_the_hosts_defaults_is_written(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_HOST", "ssh.example.org")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "2222")
+        monkeypatch.setenv("SPLENT_FORGE_API", "https://api.example.org/v1")
+        assert deploy_bundle.local_build(APP)["args"] == {
+            "SPLENT_FORGE_HOST": "git.example.org",
+            "SPLENT_FORGE_SSH_HOST": "ssh.example.org",
+            "SPLENT_FORGE_SSH_PORT": "2222",
+            "SPLENT_FORGE_API": "https://api.example.org/v1",
         }
 
 

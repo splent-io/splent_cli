@@ -79,6 +79,32 @@ def ssh_port() -> int | None:
     return None if port == 22 else port
 
 
+def build_settings() -> dict[str, str]:
+    """The forge settings an image build of a product needs, by variable.
+
+    What a deploy bundle records, so it has to be the same on every machine
+    that uses the same forge, whichever of the variables each one spells
+    out. The host is always there: a workspace that leaves
+    SPLENT_FORGE_HOST empty for the default wrote a bundle without it, the
+    product's CI, which sets it, wrote one with it, and the CI's check that
+    the committed bundle is current failed until someone built again with
+    the variable set by hand. The SSH host, the SSH port and the API only
+    when they differ from what the build derives from the host, as above.
+    """
+    settings = {"SPLENT_FORGE_HOST": host()}
+    if ssh_host() != host():
+        settings["SPLENT_FORGE_SSH_HOST"] = ssh_host()
+    default_port = DEFAULT_SSH_PORT if ssh_host() == DEFAULT_HOST else None
+    raw_port = os.getenv("SPLENT_FORGE_SSH_PORT")
+    if raw_port and ssh_port() != default_port:
+        settings["SPLENT_FORGE_SSH_PORT"] = raw_port
+    explicit_api = (os.getenv("SPLENT_FORGE_API") or "").rstrip("/")
+    derived_api = GITHUB_API if host() == GITHUB_HOST else f"https://{host()}/api/v1"
+    if explicit_api and explicit_api != derived_api:
+        settings["SPLENT_FORGE_API"] = explicit_api
+    return settings
+
+
 def kind() -> str:
     """``github`` or ``forgejo``, autodetected from the host when not set."""
     explicit = os.getenv("SPLENT_FORGE_KIND")

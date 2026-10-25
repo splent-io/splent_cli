@@ -1472,6 +1472,7 @@ def write_deploy_artifacts(
     declared_features: Sequence[str],
     *,
     publishes_image: bool | None = None,
+    runtime_pins: bool = True,
 ) -> DeployArtifacts:
     """Write everything a host and an image build need, from the pinned releases.
 
@@ -1486,7 +1487,10 @@ def write_deploy_artifacts(
     product:release both go through here, so a release commits exactly what
     its image was built from. ``publishes_image`` says whether the product's
     releases publish an image the bundle can run; left out, it is read from
-    whether the product has been released.
+    whether the product has been released. ``runtime_pins`` False leaves
+    pyproject.toml alone, and PyPI unasked, for the refresh a pin change
+    triggers (splent_cli.utils.deploy_freshness), which writes what the
+    product's CI checks and nothing else.
     """
     product_path = os.path.join(workspace, product)
     docker_path = os.path.join(product_path, "docker")
@@ -1752,8 +1756,9 @@ def write_deploy_artifacts(
     # ---------------------------------------------------------
     # 4) What the image installs and reads, pinned
     # ---------------------------------------------------------
-    pins = write_runtime_pins(pyproject_path, workspace)
-    written.append("pyproject.toml")
+    pins = write_runtime_pins(pyproject_path, workspace) if runtime_pins else None
+    if runtime_pins:
+        written.append("pyproject.toml")
     if pins:
         click.echo(
             "✅ Pinned "
@@ -1769,7 +1774,7 @@ def write_deploy_artifacts(
         )
     ensure_lock(docker_path)
     written.append(f"docker/{LOCK_FILE}")
-    unpublished = unpublished_runtime_pins(workspace)
+    unpublished = unpublished_runtime_pins(workspace) if runtime_pins else []
     if unpublished:
         click.secho(
             f"  PyPI does not serve {', '.join(unpublished)}, so the image cannot "
