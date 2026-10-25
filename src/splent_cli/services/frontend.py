@@ -5,11 +5,12 @@ declares its JavaScript dependencies there, locks them in
 ``frontend/package-lock.json`` and installs them into
 ``frontend/node_modules``, outside the Python package, so no scan of
 ``src/``, no pybabel and no reloader ever walks them. It never brings
-webpack: the toolchain image does (``docker/images/Dockerfile.frontend``),
-with the SPLENT preset, and resolves nothing outside the feature's own
-node_modules. A feature without the file is legacy: its
-``assets/js/webpack.config.js`` builds against the product's node_modules in
-the product's web container, exactly as before, until CLI 2.0.
+webpack: the toolchain image does (``toolchain/Dockerfile.frontend``, which
+ships in the CLI's package), with the SPLENT preset, and resolves nothing
+outside the feature's own node_modules. A feature without the file is
+legacy: its ``assets/js/webpack.config.js`` builds against the product's
+node_modules in the product's web container, exactly as before, until CLI
+2.0.
 
 A build writes ``assets/dist`` and ``assets/meta/manifest.json``, the files
 it wrote and the packages it put in them. A production build adds
@@ -49,7 +50,7 @@ SEAL = ".splent-lock-sha256"
 
 TOOLCHAIN_REPOSITORY = "splent-frontend"
 TOOLCHAIN_LABEL = "io.splent.toolchain"
-# The Node and npm of the toolchain image (docker/images/Dockerfile.frontend).
+# The Node and npm of the toolchain image (toolchain/Dockerfile.frontend).
 # A feature's package.json requires their lines in "engines", which
 # engine-strict enforces, so an npm of another major on the host refuses to
 # rewrite the lock instead of rewriting it its own way.
@@ -158,9 +159,10 @@ def _sha256(path: Path) -> str:
 
 
 def toolchain_context() -> Path:
-    """docker/images of the CLI's checkout, which holds the toolchain's
-    Dockerfile and its build context."""
-    return Path(__file__).resolve().parents[3] / "docker" / "images"
+    """splent_cli/toolchain, which holds the toolchain's Dockerfile and its
+    build context. It is package data, so a CLI installed from PyPI builds
+    the same image a checkout does."""
+    return Path(__file__).resolve().parents[1] / "toolchain"
 
 
 def _toolchain_inputs() -> list[Path]:
@@ -169,9 +171,9 @@ def _toolchain_inputs() -> list[Path]:
     context_dir = images / _CONTEXT
     if not dockerfile.is_file() or not context_dir.is_dir():
         raise FrontendError(
-            f"The frontend toolchain is not in this CLI ({images}): it ships with "
-            "the CLI's source checkout, docker/images/Dockerfile.frontend and "
-            "docker/images/frontend/, until its image is published."
+            f"The frontend toolchain is not in this CLI ({images}): it ships in "
+            "the package, as splent_cli/toolchain/Dockerfile.frontend and "
+            "splent_cli/toolchain/frontend/. Reinstall the CLI."
         )
     files = [
         path

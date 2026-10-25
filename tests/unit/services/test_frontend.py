@@ -163,8 +163,24 @@ def test_node_modules_of_the_context_do_not_change_the_image(tmp_path, monkeypat
 
 def test_a_cli_without_the_context_says_where_it_is_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(frontend, "toolchain_context", lambda: tmp_path / "none")
-    with pytest.raises(click.ClickException, match="source checkout"):
+    with pytest.raises(click.ClickException, match="splent_cli/toolchain"):
         frontend.toolchain_digest()
+
+
+def test_the_context_is_package_data_a_wheel_carries():
+    """A CLI installed from PyPI builds the image too: the Dockerfile and its
+    context live in the package, and pyproject.toml ships them."""
+    import tomllib
+
+    import splent_cli
+
+    package = Path(splent_cli.__file__).parent
+    assert frontend.toolchain_context() == package / "toolchain"
+    assert (package / "toolchain" / "Dockerfile.frontend").is_file()
+    assert (package / "toolchain" / "frontend" / "splent" / "preset.js").is_file()
+    pyproject = tomllib.loads((package.parents[1] / "pyproject.toml").read_text())
+    data = pyproject["tool"]["setuptools"]["package-data"]["splent_cli"]
+    assert "toolchain/**/*" in data
 
 
 def test_the_image_is_built_once_and_reused_by_its_label(tmp_path, monkeypatch):

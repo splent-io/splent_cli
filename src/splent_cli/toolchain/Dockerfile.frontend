@@ -7,10 +7,11 @@
 # bundle ships and nothing more, and every feature builds with the same
 # toolchain, the way a Python package builds in an isolated [build-system].
 #
-# The CLI builds it locally from docker/images/frontend and tags it with the
+# The CLI builds it locally from toolchain/frontend and tags it with the
 # sha256 of this file and of that directory (services/frontend.py), so the
-# same inputs are always the same image and any change is a new one. Nothing
-# pushes it to a registry yet.
+# same inputs are always the same image and any change is a new one. Both
+# are package data of the CLI, so a CLI installed from PyPI builds it too.
+# Nothing pushes it to a registry yet.
 #
 # Node is the LTS line the official image carries. The base is pinned by
 # digest, and the npm it brings is checked, because two npm versions write

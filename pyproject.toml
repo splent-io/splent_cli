@@ -78,8 +78,10 @@ where = ["src"]
 
 # The templates product:create, feature:create and the rest render. They are
 # data, not modules, so without this a wheel from PyPI shipped none of them.
+# The build context of the frontend toolchain image too, so a CLI installed
+# from PyPI can build the image a feature with frontend/ builds in.
 [tool.setuptools.package-data]
-splent_cli = ["templates/**/*"]
+splent_cli = ["templates/**/*", "toolchain/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
