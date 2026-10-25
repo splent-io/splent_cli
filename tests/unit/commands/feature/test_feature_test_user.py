@@ -105,6 +105,20 @@ def test_the_test_exec_runs_as_the_owner(owned, monkeypatch):
     ]
 
 
+def _run_tied(script):
+    """Run ``script`` the way the CLI does: with its stdin open until it ends.
+
+    A closed stdin is how the script learns the CLI went, so passing
+    input="" stopped the run with TERM (143) whenever the machine was slow
+    enough for the watcher to beat the command, as under a release gate.
+    """
+    proc = subprocess.Popen(["bash", "-c", script], stdin=subprocess.PIPE, text=True)
+    try:
+        return proc.wait(timeout=60)
+    finally:
+        proc.stdin.close()
+
+
 @needs_bash
 def test_a_lock_another_user_created_is_still_shared(tmp_path):
     """The lock a run as root left (0644, root's) is opened for reading."""
@@ -114,7 +128,7 @@ def test_a_lock_another_user_created_is_still_shared(tmp_path):
     marker = tmp_path / "ran"
 
     script = feature_test._tied_to_the_cli(f"touch {marker}", lock=str(lock))
-    rc = subprocess.run(["bash", "-c", script], input="", text=True).returncode
+    rc = _run_tied(script)
 
     assert rc == 0
     assert marker.exists()
@@ -127,7 +141,7 @@ def test_the_lock_is_created_when_missing(tmp_path):
     marker = tmp_path / "ran"
 
     script = feature_test._tied_to_the_cli(f"touch {marker}", lock=str(lock))
-    rc = subprocess.run(["bash", "-c", script], input="", text=True).returncode
+    rc = _run_tied(script)
 
     assert rc == 0
     assert lock.exists() and marker.exists()
