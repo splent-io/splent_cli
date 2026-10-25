@@ -1,0 +1,121 @@
+"""The base_template.html product:create writes draws the menu registry.
+
+It drew the menu slots alone, so the entries features register with
+register_menu_item never showed in a new product, and it loaded Inter from
+Google Fonts on every page.
+"""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask
+
+TEMPLATE = (
+    Path(__file__).resolve().parents[4]
+    / "src"
+    / "splent_cli"
+    / "templates"
+    / "product"
+    / "product_base_template.html"
+)
+
+
+def _entry(key, label, url, **extra):
+    return {
+        "key": key,
+        "label": label,
+        "url": url,
+        "icon": extra.get("icon"),
+        "active": extra.get("active", False),
+        "aria_current": "page" if extra.get("active") else None,
+        "badge": extra.get("badge"),
+        "external": extra.get("external", False),
+        "section": extra.get("section", "main"),
+    }
+
+
+def _render(*, signed_in=True, sections=(), user_sections=(), hooks=None):
+    hooks = hooks or {}
+    app = Flask(__name__)
+    app.config["SITE_NAME"] = "Demo hub"
+    app.jinja_env.globals.update(
+        SPLENT_APP="demo_app",
+        get_template_hooks=lambda name: [
+            (lambda html=html: html) for html in hooks.get(name, [])
+        ],
+        menu_sections=lambda: list(sections),
+        user_menu_sections=lambda: list(user_sections),
+        current_user=SimpleNamespace(
+            is_authenticated=signed_in, is_anonymous=not signed_in, email="a@b.c"
+        ),
+    )
+    with app.test_request_context("/"):
+        return app.jinja_env.from_string(TEMPLATE.read_text()).render()
+
+
+MAIN = {
+    "key": "main",
+    "label": "Menu",
+    "entries": [
+        _entry("explore", "Explore", "/explore", icon="search", active=True),
+        _entry("docs", "Docs", "https://docs.example", external=True, badge=3),
+    ],
+}
+
+
+def test_the_registry_entries_are_drawn():
+    html = _render(sections=[MAIN])
+
+    assert '<li class="sidebar-header">Menu</li>' in html
+    assert 'class="sidebar-item active"' in html
+    assert 'href="/explore" aria-current="page"' in html
+    assert 'data-feather="search"' in html
+    assert 'target="_blank" rel="noopener"' in html
+    assert '<span class="badge bg-primary ms-1">3</span>' in html
+
+
+def test_the_slots_still_draw_under_the_section_of_their_audience():
+    html = _render(
+        sections=[MAIN],
+        hooks={"layout.authenticated_sidebar": ["<li>legacy entry</li>"]},
+    )
+
+    assert html.count('<li class="sidebar-header">Menu</li>') == 1
+    assert html.index("Explore") < html.index("legacy entry")
+
+
+def test_without_the_registry_the_slots_get_their_headings():
+    html = _render(
+        signed_in=False,
+        hooks={"layout.anonymous_sidebar": ["<li>Log in</li>"]},
+    )
+
+    assert '<li class="sidebar-header">Get started</li>' in html
+    assert "<li>Log in</li>" in html
+
+
+def test_the_account_menu_comes_from_the_registry():
+    user = [
+        {"key": "account", "label": "", "entries": [_entry("p", "Profile", "/p")]},
+        {"key": "x", "label": "", "entries": [_entry("o", "Log out", "/logout")]},
+    ]
+    html = _render(
+        user_sections=user,
+        hooks={"layout.navbar.authenticated": ["<div>legacy menu</div>"]},
+    )
+
+    assert '<a class="dropdown-item" href="/p">' in html
+    assert html.count('class="dropdown-divider"') == 1
+    assert "legacy menu" not in html
+
+
+def test_without_registry_entries_the_feature_draws_the_account_menu():
+    html = _render(hooks={"layout.navbar.authenticated": ["<div>legacy menu</div>"]})
+
+    assert "legacy menu" in html
+
+
+@pytest.mark.parametrize("host", ["fonts.googleapis.com", "fonts.gstatic.com"])
+def test_no_font_comes_from_a_third_party(host):
+    assert host not in TEMPLATE.read_text()

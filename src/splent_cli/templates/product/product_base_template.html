@@ -7,13 +7,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="description" content="App generated with SPLENT (www.splent.io)">
 
-    <link rel="preconnect" href="https://fonts.gstatic.com">
-
     <title>{% block title %}{{ config.SITE_NAME or SPLENT_APP }}{% endblock %}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
 
+    {# No web fonts from a third party: every visit told Google who came, and
+       the content security policy had to let it in. Inter is used where the
+       machine has it and the system's sans-serif elsewhere; a product that
+       wants it everywhere ships the font files with its static assets. #}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/own.css') }}">
 
     {% block head %}{% endblock %}
@@ -22,6 +23,36 @@
         {{ hook() | safe }}
     {% endfor %}
 </head>
+
+{#- The menus come from the framework's menu registry (menu_sections(),
+    user_menu_sections()), which the features fill in their init_feature:
+    the entries the account sees, section by section. The slots the features
+    filled before the registry stay where they were, so a feature that still
+    draws its entries there shows them too. A framework without the registry
+    draws the slots alone. -#}
+{%- macro sidebar_section(section) -%}
+{% if section.label %}<li class="sidebar-header">{{ section.label }}</li>{% endif %}
+{% for entry in section.entries %}
+<li class="sidebar-item{{ ' active' if entry.active }}">
+    <a class="sidebar-link" href="{{ entry.url }}"{% if entry.aria_current %} aria-current="{{ entry.aria_current }}"{% endif %}{% if entry.external %} target="_blank" rel="noopener"{% endif %}>
+        {% if entry.icon %}<i class="align-middle" data-feather="{{ entry.icon }}"></i>{% endif %}
+        <span class="align-middle">{{ entry.label }}</span>
+        {% if entry.badge %}<span class="badge bg-primary ms-1">{{ entry.badge }}</span>{% endif %}
+    </a>
+</li>
+{% endfor %}
+{%- endmacro -%}
+
+{%- macro slot(name) -%}
+{% for hook in get_template_hooks(name) %}{{ hook() | safe }}
+{% endfor %}
+{%- endmacro -%}
+
+{%- set sections = menu_sections() if menu_sections is defined else [] -%}
+{%- set registered = sections | map(attribute='key') | list -%}
+{%- set user_sections = user_menu_sections() if user_menu_sections is defined else [] -%}
+{%- set signed_in = current_user is defined and current_user.is_authenticated -%}
+{%- set anonymous = current_user is defined and current_user.is_anonymous -%}
 
 <body>
 <div class="wrapper">
@@ -38,30 +69,26 @@
 
             <ul class="sidebar-nav">
 
-                {% for hook in get_template_hooks("layout.sidebar.top") %}
-                    {{ hook() | safe }}
+                {{ slot("layout.sidebar.top") }}
+
+                {# The slots' entries go under the registry's section of the
+                   same audience, or under a heading of their own without one. #}
+                {% set visitors = slot("layout.anonymous_sidebar") if anonymous else "" %}
+                {% set members = (slot("layout.authenticated_sidebar") ~ slot("layout.sidebar.authenticated.items")) if signed_in else "" %}
+
+                {% for section in sections %}
+                    {{ sidebar_section(section) }}
+                    {% if section.key == "anonymous" %}{{ visitors }}{% endif %}
+                    {% if section.key == "main" %}{{ members }}{% endif %}
                 {% endfor %}
 
-                {% if current_user is defined and current_user.is_anonymous %}
-
+                {% if visitors | trim and "anonymous" not in registered %}
                     <li class="sidebar-header">Get started</li>
-
-                    {% for hook in get_template_hooks("layout.anonymous_sidebar") %}
-                        {{ hook() | safe }}
-                    {% endfor %}
-
-                {% elif current_user is defined and current_user.is_authenticated %}
-
+                    {{ visitors }}
+                {% endif %}
+                {% if members | trim and "main" not in registered %}
                     <li class="sidebar-header">Menu</li>
-
-                    {% for hook in get_template_hooks("layout.authenticated_sidebar") %}
-                        {{ hook() | safe }}
-                    {% endfor %}
-
-                    {% for hook in get_template_hooks("layout.sidebar.authenticated.items") %}
-                        {{ hook() | safe }}
-                    {% endfor %}
-
+                    {{ members }}
                 {% endif %}
 
             </ul>
@@ -101,14 +128,25 @@
                             {% endif %}
                         </a>
 
-                        {% if current_user is defined and current_user.is_anonymous %}
-                            {% for hook in get_template_hooks("layout.navbar.anonymous") %}
-                                {{ hook() | safe }}
-                            {% endfor %}
-                        {% elif current_user is defined and current_user.is_authenticated %}
-                            {% for hook in get_template_hooks("layout.navbar.authenticated") %}
-                                {{ hook() | safe }}
-                            {% endfor %}
+                        {# The account's menu, from the registry when it has
+                           entries, else the menu a feature draws in its slot. #}
+                        {% if user_sections %}
+                            <div class="dropdown-menu dropdown-menu-end">
+                                {% if signed_in %}{{ slot("layout.navbar.user") }}{% endif %}
+                                {% for section in user_sections %}
+                                    {% if not loop.first %}<div class="dropdown-divider"></div>{% endif %}
+                                    {% for entry in section.entries %}
+                                        <a class="dropdown-item{{ ' active' if entry.active }}" href="{{ entry.url }}"{% if entry.aria_current %} aria-current="{{ entry.aria_current }}"{% endif %}{% if entry.external %} target="_blank" rel="noopener"{% endif %}>
+                                            {% if entry.icon %}<i class="align-middle me-1" data-feather="{{ entry.icon }}"></i>{% endif %}
+                                            {{ entry.label }}{% if entry.badge %} <span class="badge bg-primary ms-1">{{ entry.badge }}</span>{% endif %}
+                                        </a>
+                                    {% endfor %}
+                                {% endfor %}
+                            </div>
+                        {% elif anonymous %}
+                            {{ slot("layout.navbar.anonymous") }}
+                        {% elif signed_in %}
+                            {{ slot("layout.navbar.authenticated") }}
                         {% endif %}
                     </li>
                 </ul>
