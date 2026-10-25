@@ -199,6 +199,12 @@ class SPLENTCLI(click.Group):
             from splent_cli.utils.dynamic_imports import get_app
             from splent_cli.utils.db_utils import check_db_connection
 
+            # For another product than the selection the CLI's container stays
+            # on the selection's network (compose.attach_self_to_network), so
+            # what reaches this product's services runs where they are.
+            if context.is_override():
+                self._delegate_to_the_product(ctx)
+
             try:
                 app = get_app()
             except Exception as exc:

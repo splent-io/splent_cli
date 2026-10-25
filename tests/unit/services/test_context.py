@@ -122,6 +122,24 @@ class TestActiveApp:
         assert context.active_app() is None
 
 
+class TestIsOverride:
+    def test_another_product_than_the_selection(self, workspace, monkeypatch):
+        _select(workspace)
+        monkeypatch.setenv("SPLENT_APP", "other_app")
+        assert context.is_override()
+
+    def test_the_selection_itself_is_not(self, workspace, monkeypatch):
+        _select(workspace)
+        monkeypatch.setenv("SPLENT_APP", "selected_app")
+        assert not context.is_override()
+        monkeypatch.delenv("SPLENT_APP")
+        assert not context.is_override()
+
+    def test_nothing_selected_has_nothing_to_override(self, workspace, monkeypatch):
+        monkeypatch.setenv("SPLENT_APP", "other_app")
+        assert not context.is_override()
+
+
 class TestSelectedApp:
     def test_is_the_file_whatever_the_environment_says(self, workspace, monkeypatch):
         _select(workspace)

@@ -106,6 +106,16 @@ def selected_app(workspace_path: str | os.PathLike | None = None) -> str | None:
     return (dotenv_values(env_file).get("SPLENT_APP") or "").strip() or None
 
 
+def is_override() -> bool:
+    """Whether this command works on another product than the workspace's
+    selection: an override, or a command's own option (:func:`active_app`).
+
+    False in a detached workspace, where there is no selection to keep.
+    """
+    selected = selected_app()
+    return selected is not None and active_app() != selected
+
+
 def use_app(product: str) -> None:
     """Make PRODUCT the active product of this run: a command's own option.
 

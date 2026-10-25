@@ -14,8 +14,10 @@ from splent_cli.services import web_container
 
 
 @pytest.fixture
-def from_the_cli_container(monkeypatch):
+def from_the_cli_container(monkeypatch, workspace):
     monkeypatch.setenv("SPLENT_CONTAINER", "cli")
+    # The selected product, as product:select leaves it: no override.
+    (workspace / ".env").write_text("SPLENT_APP=hub_app\n")
     monkeypatch.setenv("SPLENT_APP", "hub_app")
     # Feature commands are discovered by building the app; nothing to find here.
     monkeypatch.setattr(cli_module.SPLENTCLI, "_load_feature_commands", lambda self: {})

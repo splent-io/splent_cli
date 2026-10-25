@@ -8,8 +8,9 @@ product:select:
     SPLENT_APP=other_app splent product:validate
 
 These pin that the commands that read the product read the override, that
-the ones that go into a web container go into the overridden product's, and
-that the selection in the workspace .env stays as it was.
+the ones that go into a web container go into the overridden product's, that
+the CLI's own container stays on the selected product's network, and that the
+selection in the workspace .env stays as it was.
 """
 
 import json
@@ -122,11 +123,13 @@ def test_the_production_check_reads_the_overridden_products_env(overridden):
 # ---------------------------------------------------------------------------
 
 
-def test_an_app_command_is_delegated_to_the_overridden_products_container(
+def test_an_app_command_runs_in_the_overridden_products_web_container(
     overridden, monkeypatch
 ):
+    """Even where its app builds here: the CLI's container stays on the
+    selected product's network, where the other product's database is not."""
     monkeypatch.setattr(cli_module.SPLENTCLI, "_load_feature_commands", lambda self: {})
-    looked_for, delegated = [], []
+    looked_for, delegated, built = [], [], []
     monkeypatch.setattr(
         web_container, "running", lambda name: looked_for.append(name) or True
     )
@@ -135,19 +138,16 @@ def test_an_app_command_is_delegated_to_the_overridden_products_container(
         "delegate",
         lambda product, argv: delegated.append((product, argv)) or 0,
     )
+    monkeypatch.setattr(
+        "splent_cli.utils.dynamic_imports.get_app", lambda: built.append(True)
+    )
 
-    def needs_a_package():
-        try:
-            raise ModuleNotFoundError("No module named 'authlib'", name="authlib")
-        except ModuleNotFoundError as e:
-            raise RuntimeError("Cannot import a feature") from e
-
-    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", needs_a_package)
-
-    CliRunner().invoke(cli_module.cli, ["db:status"])
+    result = CliRunner().invoke(cli_module.cli, ["db:status"])
 
     assert looked_for == [f"{OTHER}_web"]
     assert delegated == [(OTHER, ["db:status"])]
+    assert built == []
+    assert result.exit_code == 0
 
 
 def test_feature_test_runs_in_the_overridden_products_container(
@@ -212,3 +212,79 @@ def test_product_release_takes_its_product_option_with_nothing_selected(
     assert "pyproject.toml not found in ghost_app" in named.output
     assert "no product specified" in unnamed.output
     assert named.exit_code == unnamed.exit_code == 1
+
+
+# ---------------------------------------------------------------------------
+# The CLI's container stays on the selected product's network
+# ---------------------------------------------------------------------------
+
+
+class TestTheNetworkStaysTheSelections:
+    """compose.attach_self_to_network moves the one CLI container every
+    command of the workspace shares: onto a product's network, and off every
+    other product's. Moved for an override, it took the selected product's
+    database away from whatever was running for it, a release gate included.
+    """
+
+    def _in_a_container(self, monkeypatch, networks):
+        import os
+        import subprocess
+
+        real_exists = os.path.exists
+        monkeypatch.setattr(
+            "os.path.exists", lambda p: p == "/.dockerenv" or real_exists(p)
+        )
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess([], 0, " ".join(networks), "")
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        monkeypatch.setattr("splent_cli.services.compose.subprocess.run", fake)
+        return calls
+
+    def test_an_override_moves_nothing(self, overridden, monkeypatch):
+        from splent_cli.services import compose
+
+        calls = self._in_a_container(
+            monkeypatch, ["splent_network", f"{SELECTED}_network"]
+        )
+
+        assert compose.attach_self_to_network(f"{OTHER}_network") is False
+        assert calls == []
+
+    def test_the_selected_product_still_moves_it(self, overridden, monkeypatch):
+        from splent_cli.services import compose
+
+        monkeypatch.setenv("SPLENT_APP", SELECTED)
+        calls = self._in_a_container(monkeypatch, ["splent_network"])
+
+        assert compose.attach_self_to_network(f"{SELECTED}_network") is True
+        assert ["docker", "network", "connect", f"{SELECTED}_network"] == calls[-1][:4]
+
+    def test_with_nothing_selected_an_override_moves_it(self, workspace, monkeypatch):
+        """There is no selection to keep the network for."""
+        from splent_cli.services import compose
+
+        (workspace / ".env").write_text("WORKING_DIR=/workspace\n")
+        monkeypatch.setenv("SPLENT_APP", OTHER)
+        calls = self._in_a_container(monkeypatch, ["splent_network"])
+
+        assert compose.attach_self_to_network(f"{OTHER}_network") is True
+        assert ["docker", "network", "connect", f"{OTHER}_network"] == calls[-1][:4]
+
+    def test_up_creates_the_other_products_network_without_moving(
+        self, overridden, monkeypatch
+    ):
+        """product:up and feature:install create the network the product's
+        compose files declare external, as they always did."""
+        from splent_cli.services import compose
+
+        calls = self._in_a_container(monkeypatch, [])
+
+        compose.ensure_network(f"{OTHER}_network")
+
+        assert not any(cmd[:3] == ["docker", "network", "connect"] for cmd in calls)
+        assert not any(cmd[:3] == ["docker", "network", "disconnect"] for cmd in calls)

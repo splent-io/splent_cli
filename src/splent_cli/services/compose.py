@@ -9,6 +9,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 
 # Bounded wait for a docker probe that only reads state. Interactive and
@@ -224,8 +225,16 @@ def attach_self_to_network(name: str) -> bool:
     Silent and idempotent. False when there is nothing to attach (running on
     the host rather than in a container) or docker cannot be asked; either way
     the caller carries on and the real command reports the real problem.
+
+    False too, and nothing moves, for a command on another product than the
+    workspace's selection (``SPLENT_APP=other splent ...``). The CLI's
+    container is shared by every command of the workspace, and moving it
+    took the selected product's database away from whatever was running for
+    that product at the time, a release gate included. It stays on the
+    selection's network; the other product's commands that need its
+    services run in its web container (cli.py).
     """
-    if not os.path.exists("/.dockerenv"):
+    if not os.path.exists("/.dockerenv") or context.is_override():
         return False
 
     # A container's hostname is its own short id unless someone overrode it,
