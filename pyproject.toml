@@ -12,10 +12,6 @@ authors = [{ name = "DiversoLab", email = "diversolab@us.es" }]
 license = "LGPL-3.0-or-later"
 license-files = ["COPYING", "COPYING.LESSER"]
 
-# Everything the CLI imports at module level must be listed here (or come
-# with splent_framework, see tests/unit/test_declared_dependencies.py):
-# startup imports every command module, so one undeclared import breaks
-# `splent --help` on a clean `pip install splent_cli`.
 dependencies = [
     "click==8.1.8",
     "jinja2>=3.1",
@@ -23,14 +19,6 @@ dependencies = [
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "requests>=2.31.0",
-    # The CLI drives the framework (paths, feature order, migrations, the
-    # app factory) and only works with the same major version of it. 1.22.0
-    # brings splent_framework.params, the [tool.splent.config_schema] reader
-    # product:validate, product:env and product:build share with the boot;
-    # 1.18.0 resolves a feature to the copy feature:test names
-    # (SPLENT_FEATURE_SOURCES) and brings the production defaults the deploy
-    # templates explain; 1.17.0 the refinement rules product:validate shares
-    # with the boot.
     "splent_framework>=1.22.0,<2",
     "tomli_w>=1.0.0",
 ]
@@ -76,10 +64,6 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
-# The templates product:create, feature:create and the rest render. They are
-# data, not modules, so without this a wheel from PyPI shipped none of them.
-# The build context of the frontend toolchain image too, so a CLI installed
-# from PyPI can build the image a feature with frontend/ builds in.
 [tool.setuptools.package-data]
 splent_cli = ["templates/**/*", "toolchain/**/*"]
 
@@ -87,9 +71,6 @@ splent_cli = ["templates/**/*", "toolchain/**/*"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 
-# Canonical formatter/linter is Ruff (`splent lint` runs `ruff check` +
-# `ruff format`). Ruff's default line length (88) is the project standard;
-# set explicitly here so it is unambiguous.
 [tool.ruff]
 line-length = 88
 

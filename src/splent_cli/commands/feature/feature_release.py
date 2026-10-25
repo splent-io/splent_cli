@@ -2088,8 +2088,8 @@ def _contract_comments(region: str) -> dict:
     ``{(table, key): (lines above, inline comment)}``, where ``key`` is None
     for the comments above a subtable's header. The contract is written
     again from the source, so the comments go with what they are about: the
-    key under or after them in the same table. The banner above
-    ``[tool.splent.contract]`` is the writer's own and is written anyway.
+    key under or after them in the same table. The banner earlier writers
+    put above ``[tool.splent.contract]`` is not kept.
     """
     comments: dict = {}
     table = None
@@ -2333,13 +2333,6 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
 
     contract_block = (
         "\n\n"
-        "# ── Feature Contract (auto-generated) ────────────────────────────────────────\n"
-        "# Run `splent feature:contract --write` to refresh it from the source.\n"
-        "# A refresh keeps description, category, tags, env,\n"
-        "# requires.features_manual (dependencies invisible to static analysis),\n"
-        "# requires.features_optional (what the scan infers is added to it)\n"
-        "# and provides.routes_manual (routes built from configuration at\n"
-        "# registration time, which have no literal path to find in source).\n"
         "[tool.splent.contract]\n"
         f"description = {_toml_value(existing_description)}\n"
         + (

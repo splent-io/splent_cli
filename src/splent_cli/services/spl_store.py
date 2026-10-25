@@ -627,13 +627,9 @@ _SPL_KEY_RE = re.compile(r"^\s*spl\s*=")
 def render_pin_block(pin: SplPin) -> str:
     """The ``[tool.splent.spl_model]`` block as it is written to disk."""
     lines = [
-        "# Where the SPL model itself comes from. The name above is not enough",
-        "# to download anything, so the DOI travels with the product and any",
-        "# clone of this repository can resolve the model from UVLHub alone.",
         _MODEL_HEADER,
         f'mirror = "{_toml_escape(pin.mirror or DEFAULT_MIRROR)}"',
         f'doi = "{_toml_escape(pin.doi or "")}"',
-        "# Same line, every version. Used to report that a newer model exists.",
         f'concept_doi = "{_toml_escape(pin.concept_doi or "")}"',
         f'version = "{_toml_escape(pin.version or "")}"',
     ]

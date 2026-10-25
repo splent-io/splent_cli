@@ -258,10 +258,10 @@ class TestProductBuild:
         assert runtime["gunicorn"] == ">=23,<24"
         assert not (built / "docker" / "requirements.prod.txt").exists()
 
-    def test_the_table_says_what_it_is(self, built):
+    def test_the_table_comes_without_comments(self, built):
         text = (built / "pyproject.toml").read_text()
-        header = text.index("[tool.splent.runtime]")
-        assert "What the production image installs" in text[header - 300 : header]
+        assert "[tool.splent.runtime]" in text
+        assert "#" not in text
 
     def test_the_old_docker_artifacts_go(self, product_workspace, monkeypatch):
         docker = product_workspace / APP / "docker"
@@ -757,7 +757,7 @@ class TestRuntimeTable:
         monkeypatch.setattr(build_module, "framework_version", lambda ws: framework)
         monkeypatch.setattr(build_module, "cli_version", lambda: cli)
 
-    def test_it_is_added_with_its_explanation_and_nothing_else_moves(
+    def test_it_is_added_without_comments_and_nothing_else_moves(
         self, tmp_path, monkeypatch
     ):
         self._pins(monkeypatch)
@@ -768,9 +768,9 @@ class TestRuntimeTable:
 
         text = path.read_text()
         assert text.startswith(self.PYPROJECT)
+        assert text.count("#") == self.PYPROJECT.count("#")
         assert (
-            build_module.RUNTIME_COMMENT
-            + "[tool.splent.runtime]\n"
+            "\n[tool.splent.runtime]\n"
             + 'splent_framework = "1.18.1"\n'
             + 'splent_cli = "1.33.0"\n'
             + 'gunicorn = ">=23,<24"\n'

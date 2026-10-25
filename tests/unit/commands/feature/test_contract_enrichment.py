@@ -296,7 +296,9 @@ class TestWriteContractPreservation:
             "projects/detail.html",
         ]
         assert text.count("[tool.splent.refinement]") == 1
-        assert text.count("# ── Feature Contract") == 1
+        assert text.count("[tool.splent.contract]") == 1
+        # The banner an earlier writer left goes with the rewrite.
+        assert "# ── Feature Contract" not in text
 
     def test_rewrite_is_idempotent(self, tmp_path):
         root, src = _feature(tmp_path)

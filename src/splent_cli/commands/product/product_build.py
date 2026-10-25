@@ -48,11 +48,6 @@ CONTRACTS_FORMAT = 1
 # version, anything else is a pip specifier.
 RUNTIME_TABLE = ("tool", "splent", "runtime")
 RUNTIME_DEFAULTS = {"gunicorn": ">=23,<24"}
-RUNTIME_COMMENT = (
-    "# What the production image installs besides the features. splent\n"
-    "# product:build keeps splent_framework and splent_cli at the versions this\n"
-    "# product is built with; a bare version means exactly that version.\n"
-)
 # Where those pins lived before, in a file of their own. Removed by the build
 # that moves them into pyproject.toml.
 LEGACY_REQUIREMENTS_FILE = "requirements.prod.txt"
@@ -449,15 +444,7 @@ def write_runtime_pins(pyproject_path: str, workspace: str) -> dict | None:
     if wanted == current:
         return None
     splent["runtime"] = wanted
-    result = edit_toml(text, data)
-    header = "[" + ".".join(RUNTIME_TABLE) + "]"
-    lines = result.splitlines(keepends=True)
-    for i, line in enumerate(lines):
-        if line.strip() == header and not (i and lines[i - 1].lstrip().startswith("#")):
-            newline = "\r\n" if line.endswith("\r\n") else "\n"
-            lines[i:i] = [c + newline for c in RUNTIME_COMMENT.splitlines()]
-            break
-    atomic_write(pyproject_path, "".join(lines), newline="")
+    atomic_write(pyproject_path, edit_toml(text, data), newline="")
     return wanted
 
 

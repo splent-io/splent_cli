@@ -14,10 +14,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Installed by the dev image (Dockerfile.dev installs <product>[dev]), so
-# feature:test --e2e and 'splent locust' work inside the web container with
-# nothing else to set up. splent_framework.selenium.common drives the browser
-# through selenium and resolves local driver binaries with webdriver-manager.
 dev = [
     "watchdog",
     "locust",
@@ -31,47 +27,25 @@ core = [
 
 [tool.splent]
 cli_version = "{{ cli_version }}"
-
-# Features active in all environments
 features = []
-
-# Features active only in dev (e.g. debug tools, fake data generators)
 features_dev = []
-
-# Features active only in prod (e.g. monitoring, caching)
 features_prod = []
-
-# SPL reference. The product derives from this SPL's feature model (UVL).
-# The model is not stored inside the product; it is resolved from the working
-# copy at splent_spl_<name>/, then from .splent_cache/spls/, then downloaded.
 spl = "{{ spl_name }}"
 
-# Where the SPL model itself comes from. The name above is not enough to
-# download anything, so the DOI travels with the product and any clone of this
-# repository can resolve the model from UVLHub alone, with nothing else in
-# the way.
 [tool.splent.spl_model]
 mirror = "{{ spl_mirror | default('uvlhub.io') }}"
 doi = "{{ spl_doi | default('') }}"
-# Same line, every version. Used to report that a newer model exists.
 concept_doi = "{{ spl_concept_doi | default('') }}"
 version = "{{ spl_version | default('') }}"
 {%- if spl_file %}
-# The model's filename on UVLHub, which is not always <name>.uvl. Without it
-# the download falls back to the SPL name and 404s.
 file = "{{ spl_file }}"
 {%- endif %}
 
-# What the production image installs besides the features. splent
-# product:build keeps splent_framework and splent_cli at the versions this
-# product is built with; a bare version means exactly that version.
 [tool.splent.runtime]
 splent_framework = "{{ runtime_framework }}"
 splent_cli = "{{ runtime_cli }}"
 gunicorn = ">=23,<24"
 
-# Layout hooks declared in base_template.html.
-# Features register callbacks to these hooks via register_template_hook().
 [tool.splent.layout]
 base_template = "base_template.html"
 hooks = [
