@@ -235,6 +235,7 @@ def run_preflight(
         _run_sat_check,
         _run_compat_check,
         _run_refinement_check,
+        _unsat_reasons,
     )
 
     app_name = _read_splent_app(workspace=workspace)
@@ -301,7 +302,7 @@ def run_preflight(
     # Phase 1: SAT
     try:
         with _splent_env(env):
-            sat_ok, selected, _, _ = _run_sat_check(
+            sat_ok, selected, _, uvl_path = _run_sat_check(
                 workspace, app_name, data, None, False
             )
     except Exception as exc:
@@ -320,6 +321,8 @@ def run_preflight(
         else:
             if interactive:
                 click.secho("  validate UVL configuration is NOT satisfiable", fg="red")
+                for reason in _unsat_reasons(uvl_path, selected):
+                    click.secho(f"           {reason}", fg="red")
                 click.secho(
                     "           run 'splent product:validate' to inspect",
                     fg="bright_black",

@@ -259,14 +259,22 @@ def _parse_pyproject_entry(entry: str) -> tuple[str, str, str | None]:
     return ns, name, version or None
 
 
-def _resolve_all_product_features(
-    product_dir: str, workspace: str
-) -> list[tuple[str, Path]]:
-    """Read all features from the product and resolve to (label, path)."""
+def _product_reader(product_dir: str, pyproject_path: str | None = None):
+    """The reader of the product's pyproject.toml, or of PYPROJECT_PATH, a
+    candidate pyproject checked in its place (product:validate --pyproject)."""
     from splent_framework.utils.pyproject_reader import PyprojectReader
 
+    if pyproject_path:
+        return PyprojectReader(pyproject_path)
+    return PyprojectReader.for_product(product_dir)
+
+
+def _resolve_all_product_features(
+    product_dir: str, workspace: str, pyproject_path: str | None = None
+) -> list[tuple[str, Path]]:
+    """Read all features from the product and resolve to (label, path)."""
     try:
-        features_raw = PyprojectReader.for_product(product_dir).features
+        features_raw = _product_reader(product_dir, pyproject_path).features
     except FileNotFoundError:
         raise SystemExit("❌ pyproject.toml not found in product.")
 
@@ -435,7 +443,9 @@ def _contract_env(path: Path) -> str | None:
     return data.get("tool", {}).get("splent", {}).get("contract", {}).get("env")
 
 
-def env_scope_findings(workspace: str, product_dir: str) -> list[dict]:
+def env_scope_findings(
+    workspace: str, product_dir: str, pyproject_path: str | None = None
+) -> list[dict]:
     """Features confined to one environment, in a list that installs them in
     the other.
 
@@ -443,9 +453,7 @@ def env_scope_findings(workspace: str, product_dir: str) -> list[dict]:
     list the production image installed them too, phpMyAdmin with autologin
     to the database, and nothing said so.
     """
-    from splent_framework.utils.pyproject_reader import PyprojectReader
-
-    reader = PyprojectReader.for_product(product_dir)
+    reader = _product_reader(product_dir, pyproject_path)
     lists = {
         "features": reader.features,
         "features_dev": reader.features_dev,
@@ -501,7 +509,9 @@ def _joins_the_shared_network(compose_file: Path) -> bool:
     return "SPLENT_NETWORK" not in str(spec.get("name", ""))
 
 
-def network_findings(workspace: str, product_dir: str) -> list[dict]:
+def network_findings(
+    workspace: str, product_dir: str, pyproject_path: str | None = None
+) -> list[dict]:
     """Feature services the product cannot reach.
 
     Each product has a network of its own, and a feature's services join it
@@ -509,9 +519,7 @@ def network_findings(workspace: str, product_dir: str) -> list[dict]:
     instead, so the app could not send mail to Mailhog and phpMyAdmin could
     not reach the database, and nothing said why.
     """
-    from splent_framework.utils.pyproject_reader import PyprojectReader
-
-    reader = PyprojectReader.for_product(product_dir)
+    reader = _product_reader(product_dir, pyproject_path)
     findings = []
     for entry in reader.features + reader.features_dev + reader.features_prod:
         ns, name, version = _parse_pyproject_entry(entry)
@@ -537,14 +545,14 @@ def network_findings(workspace: str, product_dir: str) -> list[dict]:
     return findings
 
 
-def naming_findings(workspace: str, product_dir: str) -> list[dict]:
+def naming_findings(
+    workspace: str, product_dir: str, pyproject_path: str | None = None
+) -> list[dict]:
     """Features named after a product (auth_uvlhub). A warning, so the debt
     shows in every validation until the product drops them."""
-    from splent_framework.utils.pyproject_reader import PyprojectReader
-
     from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
 
-    reader = PyprojectReader.for_product(product_dir)
+    reader = _product_reader(product_dir, pyproject_path)
     findings = []
     for entry in reader.features + reader.features_dev + reader.features_prod:
         _, name, _ = _parse_pyproject_entry(entry)
@@ -688,16 +696,14 @@ def version_floor_findings(labeled_paths: list[tuple[str, Path]]) -> list[dict]:
 
 
 def _environment_only_features(
-    product_dir: str, workspace: str, env: str | None
+    product_dir: str, workspace: str, env: str | None, pyproject_path: str | None = None
 ) -> list[tuple[str, Path]]:
     """The features ``features_<env>`` adds to the base list, resolved."""
-    from splent_framework.utils.pyproject_reader import PyprojectReader
-
     env = context.normalize_env(env)
     if not env:
         return []
     try:
-        reader = PyprojectReader.for_product(product_dir)
+        reader = _product_reader(product_dir, pyproject_path)
         base = set(reader.features)
         extra = [e for e in reader.features_for_env(env) if e not in base]
     except (FileNotFoundError, ValueError):
@@ -706,7 +712,10 @@ def _environment_only_features(
 
 
 def run_all_product_check(
-    workspace: str, product_dir: str, env: str | None = None
+    workspace: str,
+    product_dir: str,
+    env: str | None = None,
+    pyproject_path: str | None = None,
 ) -> list[dict]:
     """Run the full product compatibility check. Returns findings list.
 
@@ -714,9 +723,13 @@ def run_all_product_check(
     floors are checked across the features the product loads in ``env``
     (SPLENT_ENV when None, ``dev`` when that is unset too), base plus
     ``features_dev`` or ``features_prod``, the selection phase 1 checks.
+    ``pyproject_path`` names a candidate pyproject to read the features
+    from instead of the product's.
     """
     try:
-        labeled_paths = _resolve_all_product_features(product_dir, workspace)
+        labeled_paths = _resolve_all_product_features(
+            product_dir, workspace, pyproject_path
+        )
     except SystemExit:
         return []
     if not labeled_paths:
@@ -725,7 +738,8 @@ def run_all_product_check(
         env = os.getenv("SPLENT_ENV") or "dev"
     labeled_contracts = [(lbl, _read_contract(path)) for lbl, path in labeled_paths]
     findings = _analyse_all(labeled_contracts) + version_floor_findings(
-        labeled_paths + _environment_only_features(product_dir, workspace, env)
+        labeled_paths
+        + _environment_only_features(product_dir, workspace, env, pyproject_path)
     )
     return sorted(findings, key=lambda f: SEVERITY_ORDER[f["severity"]])
 

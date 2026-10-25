@@ -1,0 +1,190 @@
+"""Why a selection does not satisfy a feature model.
+
+product:validate asks the solver whether the product's selection is a
+valid configuration of its line, and the solver only answers yes or no. A
+no left the reader with "NOT satisfiable" and the whole model to search.
+
+The selection phase 1 hands the solver is complete: every node of the
+model is in or out. So what makes it invalid can be read off the model
+directly, rule by rule, and named: a selected node whose parent is out, a
+mandatory child left out, a group whose selected children are too few or
+too many, a cross-tree constraint that does not hold. :func:`why_not` lists
+each of those, in the model's order, and says nothing it cannot evaluate
+(an arithmetic constraint), so an empty list only means the reason is not
+one of these.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+from splent_cli.commands.uvl.uvl_utils import _discover_metamodels
+
+# flamapy's ASTOperation, by member name: flamapy comes with the CLI's uvl
+# extra, so nothing of it is imported before a model is read.
+_IMPLIES = ("REQUIRES", "IMPLIES")
+
+
+def _operation(node) -> str | None:
+    """The name of the operation at NODE, None for a feature's name."""
+    return node.data.name if isinstance(node.data, Enum) else None
+
+
+def _value(node, selected: set[str]) -> bool | None:
+    """The constraint below NODE under the selection, None when it is not a
+    boolean one (a comparison, a sum)."""
+    if node is None:
+        return None
+    op = _operation(node)
+    if op is None:
+        return str(node.data) in selected
+    left = _value(node.left, selected)
+    if op == "NOT":
+        return None if left is None else not left
+    right = _value(node.right, selected)
+    if left is None or right is None:
+        return None
+    if op in _IMPLIES:
+        return (not left) or right
+    if op == "EXCLUDES":
+        return not (left and right)
+    if op == "AND":
+        return left and right
+    if op == "OR":
+        return left or right
+    if op == "XOR":
+        return left != right
+    if op == "EQUIVALENCE":
+        return left == right
+    return None
+
+
+_SYMBOLS = {
+    "AND": "&",
+    "OR": "|",
+    "IMPLIES": "=>",
+    "REQUIRES": "=>",
+    "EQUIVALENCE": "<=>",
+}
+
+
+def _text(node, nested: bool = False) -> str | None:
+    """A boolean constraint as the model writes it (``theme => settings``),
+    None for one the model writes otherwise."""
+    op = _operation(node)
+    if op is None:
+        return str(node.data)
+    if op == "NOT":
+        inner = _text(node.left, nested=True)
+        return None if inner is None else f"!{inner}"
+    if op == "EXCLUDES":
+        inner = _text(node.left), _text(node.right)
+        return None if None in inner else f"!({inner[0]} & {inner[1]})"
+    symbol = _SYMBOLS.get(op)
+    left, right = _text(node.left, True), _text(node.right, True)
+    if symbol is None or left is None or right is None:
+        return None
+    text = f"{left} {symbol} {right}"
+    return f"({text})" if nested else text
+
+
+def _terms(node) -> list[str]:
+    """The features a constraint names, left to right, once each."""
+    if node is None:
+        return []
+    if _operation(node) is None:
+        return [str(node.data)]
+    found = _terms(node.left)
+    found += [name for name in _terms(node.right) if name not in found]
+    return found
+
+
+def _state(names: list[str], selected: set[str]) -> str:
+    """``a is selected, b is not`` for the features of a constraint."""
+    on = [name for name in names if name in selected]
+    off = [name for name in names if name not in selected]
+    parts = []
+    if on:
+        parts.append(f"{', '.join(on)} {'is' if len(on) == 1 else 'are'} selected")
+    if off:
+        verb = "is not" if len(off) == 1 else "are not"
+        parts.append(f"{', '.join(off)} {verb}")
+    return ", ".join(parts)
+
+
+def _package(feature) -> str:
+    """The node's package attribute, "" for an abstract node."""
+    for attribute in feature.get_attributes() or []:
+        if attribute.name == "package":
+            return str(attribute.default_value or "").strip("'\"")
+    return ""
+
+
+def _group_problem(feature, relation, selected: set[str]) -> str | None:
+    children = [child.name for child in relation.children]
+    chosen = [name for name in children if name in selected]
+    listed = ", ".join(children)
+    if relation.is_mandatory():
+        if chosen:
+            return None
+        child = relation.children[0]
+        # An abstract child is selected by what it groups: name the group
+        # that has nothing selected rather than the node nobody declares.
+        for inner in child.get_relations() if not _package(child) else ():
+            problem = _group_problem(child, inner, selected)
+            if problem and not inner.is_mandatory():
+                return f"{problem} (it is mandatory under {feature.name})"
+        return f"{child.name} is mandatory under {feature.name} and is not selected"
+    if relation.is_optional():
+        return None
+    if relation.is_alternative():
+        if len(chosen) == 1:
+            return None
+        if not chosen:
+            return (
+                f"{feature.name} (alternative group: {listed}) has no selected "
+                "child, it takes exactly one"
+            )
+        return (
+            f"{feature.name} (alternative group: {listed}) has {len(chosen)} "
+            f"selected children ({', '.join(chosen)}), it takes exactly one"
+        )
+    if relation.is_or():
+        if chosen:
+            return None
+        return f"{feature.name} (or-group: {listed}) has no selected child"
+    low, high = relation.card_min, relation.card_max
+    if low <= len(chosen) <= high:
+        return None
+    return (
+        f"{feature.name} (group [{low}..{high}]: {listed}) has {len(chosen)} "
+        "selected children"
+    )
+
+
+def why_not(uvl_path: str, selected: set[str]) -> list[str]:
+    """What makes SELECTED, every node in it and none other, not a valid
+    configuration of the model at UVL_PATH: one sentence per broken rule."""
+    model = _discover_metamodels().use_transformation_t2m(uvl_path, "fm")
+    reasons: list[str] = []
+    for feature in model.get_features():
+        if feature.name not in selected:
+            continue
+        parent = feature.get_parent()
+        if parent is not None and parent.name not in selected:
+            reasons.append(
+                f"{feature.name} is selected and its parent {parent.name} is not"
+            )
+        for relation in feature.get_relations():
+            problem = _group_problem(feature, relation, selected)
+            if problem:
+                reasons.append(problem)
+    for constraint in model.get_constraints():
+        root = constraint.ast.root
+        if _value(root, selected) is False:
+            written = _text(root) or constraint.ast.pretty_str()
+            reasons.append(
+                f"the constraint {written} does not hold: "
+                f"{_state(_terms(root), selected)}"
+            )
+    return reasons

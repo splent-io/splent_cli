@@ -68,16 +68,19 @@ def _parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]
     return parameter_selection(workspace, data, tree, selected, env)
 
 
-def _run_sat_check(workspace, app_name, data, feature_list, print_config):
+def _run_sat_check(
+    workspace, app_name, data, feature_list, print_config, uvl_path=None
+):
     """Run UVL SAT check. Returns (ok, selected, universe, uvl_path).
 
     The selection is the product's features (or ``feature_list``), the
     nodes its parameters select (splent_cli.utils.uvl_params) and the
-    abstract parents of both.
+    abstract parents of both. ``uvl_path`` is a model to check against
+    instead of the product's (product:validate --model).
     """
     from splent_cli.commands.uvl.uvl_utils import read_model_tree
 
-    local_uvl = _resolve_uvl_path(workspace, app_name, data)
+    local_uvl = uvl_path or _resolve_uvl_path(workspace, app_name, data)
     universe, root_name = _list_all_features_from_uvl(local_uvl)
     env = os.getenv("SPLENT_ENV", "dev")
 
@@ -119,11 +122,27 @@ def _run_sat_check(workspace, app_name, data, feature_list, print_config):
     return ok, selected, universe, local_uvl
 
 
+def _unsat_reasons(uvl_path, selected) -> list[str]:
+    """Why the selection phase 1 checked is not a configuration of the
+    model, one line per broken rule (splent_cli.utils.uvl_diagnosis); empty
+    when the model cannot be read or none of its rules says."""
+    from splent_cli.utils.uvl_diagnosis import why_not
+
+    try:
+        return why_not(uvl_path, set(selected))
+    except Exception:  # noqa: BLE001 - the verdict stands without its reasons
+        return []
+
+
 # ── Phase 2: Contract compatibility ──────────────────────────────────
 
 
-def _run_compat_check(workspace, product_dir):
-    """Run contract compatibility check. Returns (findings, errors, warnings)."""
+def _run_compat_check(workspace, product_dir, pyproject_path=None):
+    """Run contract compatibility check. Returns (findings, errors, warnings).
+
+    ``pyproject_path`` is a candidate pyproject whose features are checked
+    instead of the product's (product:validate --pyproject).
+    """
     from splent_cli.commands.feature.feature_compat import (
         env_scope_findings,
         naming_findings,
@@ -131,10 +150,12 @@ def _run_compat_check(workspace, product_dir):
         run_all_product_check,
     )
 
-    findings = run_all_product_check(workspace, product_dir)
-    findings += env_scope_findings(workspace, product_dir)
-    findings += network_findings(workspace, product_dir)
-    findings += naming_findings(workspace, product_dir)
+    findings = run_all_product_check(
+        workspace, product_dir, pyproject_path=pyproject_path
+    )
+    findings += env_scope_findings(workspace, product_dir, pyproject_path)
+    findings += network_findings(workspace, product_dir, pyproject_path)
+    findings += naming_findings(workspace, product_dir, pyproject_path)
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warning"]
     return findings, errors, warnings
@@ -143,8 +164,42 @@ def _run_compat_check(workspace, product_dir):
 # ── Phase 3: Import dependencies ─────────────────────────────────────
 
 
-def _run_deps_check(workspace, product):
-    """Run import dependency check. Returns (violations, ok_count)."""
+def _declared_feature_paths(workspace, product_dir, data) -> dict[str, str]:
+    """``{package: path}`` of every feature DATA declares, in every list.
+
+    A pinned entry is that release (the product's link to it, or its cache
+    snapshot), an editable one the working copy: what a product with this
+    pyproject would load, whatever the product's features/ links hold now.
+    """
+    from splent_cli.commands.feature.feature_compat import (
+        _parse_pyproject_entry,
+        product_feature_dir,
+    )
+
+    splent = data.get("tool", {}).get("splent", {})
+    entries = []
+    for key in ("features", "features_dev", "features_prod"):
+        value = splent.get(key, [])
+        entries += (
+            [e for e in value if isinstance(e, str)] if isinstance(value, list) else []
+        )
+    paths = {}
+    for entry in entries:
+        ns, name, version = _parse_pyproject_entry(entry)
+        path = product_feature_dir(workspace, product_dir, ns, name, version)
+        if path is not None:
+            paths[name] = str(path)
+    return paths
+
+
+def _run_deps_check(workspace, product, data=None, uvl_path=None):
+    """Run import dependency check. Returns (violations, ok_count).
+
+    Without DATA it reads the product: its model and its features/ links.
+    With DATA, a candidate pyproject (product:validate --pyproject), the
+    model and the features are the ones that file names, and ``uvl_path``
+    a model to check against instead (--model).
+    """
     from splent_cli.commands.check.check_deps import (
         _parse_uvl_deps,
         _resolve_feature_paths,
@@ -156,19 +211,25 @@ def _run_deps_check(workspace, product):
 
     from splent_cli.services import spl_store
 
-    try:
-        reader = PyprojectReader.for_product(product_dir)
-        if reader.splent_config.get("spl"):
-            uvl_path = spl_store.product_uvl(workspace, product, allow_fetch=True)
-            if not uvl_path:
-                return [], 0
-        else:
-            uvl_file = reader.uvl_config.get("file")
-            if not uvl_file:
-                return [], 0
-            uvl_path = os.path.join(product_dir, "uvl", uvl_file)
-    except (FileNotFoundError, RuntimeError):
-        return [], 0
+    if uvl_path is None and data is not None:
+        try:
+            uvl_path = _resolve_uvl_path(workspace, product, data)
+        except click.ClickException:
+            return [], 0
+    if uvl_path is None:
+        try:
+            reader = PyprojectReader.for_product(product_dir)
+            if reader.splent_config.get("spl"):
+                uvl_path = spl_store.product_uvl(workspace, product, allow_fetch=True)
+                if not uvl_path:
+                    return [], 0
+            else:
+                uvl_file = reader.uvl_config.get("file")
+                if not uvl_file:
+                    return [], 0
+                uvl_path = os.path.join(product_dir, "uvl", uvl_file)
+        except (FileNotFoundError, RuntimeError):
+            return [], 0
 
     if not os.path.isfile(uvl_path):
         return [], 0
@@ -176,7 +237,10 @@ def _run_deps_check(workspace, product):
     package_map, allowed_deps = _parse_uvl_deps(uvl_path)
     all_packages = set(package_map.values())
     pkg_to_short = {v: k for k, v in package_map.items()}
-    feature_paths = _resolve_feature_paths(workspace, product, [])
+    if data is not None:
+        feature_paths = _declared_feature_paths(workspace, product_dir, data)
+    else:
+        feature_paths = _resolve_feature_paths(workspace, product, [])
 
     violations = []
     ok_count = 0
@@ -545,7 +609,20 @@ def _report_params(check) -> bool:
     default=None,
     help="Comma-separated feature list to validate (instead of pyproject).",
 )
-@click.option("--pyproject", default=None, help="Override pyproject.toml path")
+@click.option(
+    "--pyproject",
+    default=None,
+    help="Validate this pyproject.toml instead of the product's: every phase "
+    "reads its features, pins and settings.",
+)
+@click.option(
+    "--model",
+    "model",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Validate against this UVL model instead of the product's, such as a "
+    "candidate version of the line, without editing the working copy.",
+)
 @click.option("--print-config", is_flag=True, help="Print the generated 0/1 assignment")
 @click.option(
     "--only",
@@ -565,7 +642,7 @@ def _report_params(check) -> bool:
     "may register them has no local copy. A [tool.splent.layout.menu] the boot "
     "refuses fails even without it.",
 )
-def product_validate(feature_list, pyproject, print_config, only, strict):
+def product_validate(feature_list, pyproject, model, print_config, only, strict):
     """
     Validate the active product in six phases.
 
@@ -609,6 +686,13 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
       splent product:validate --only params
 
     \b
+    --pyproject validates another pyproject.toml, such as a candidate one,
+    as if it were the product's: its features, pins and settings in every
+    phase. --model validates against another UVL model, such as the next
+    version of the line, in phases 1, 3, 4 and 6, without touching the
+    model's working copy.
+
+    \b
     Other examples:
       splent product:validate
       splent product:validate --strict
@@ -622,6 +706,7 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
 
     pyproject_path = pyproject or os.path.join(product_dir, "pyproject.toml")
     data = _load_pyproject(pyproject_path)
+    model_uvl = os.path.abspath(model) if model else None
 
     run_config = only is None or only == "config"
     run_compat = only is None or only == "compat"
@@ -635,7 +720,10 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
     click.echo()
 
     failed = False
-    resolved_uvl = None  # the model phase 1 used, for phase 4
+    resolved_uvl = model_uvl  # the model phase 1 used, for phases 4 and 6
+    if model_uvl:
+        click.echo(f"  Model: {model_uvl}")
+        click.echo()
 
     # ── Phase 1: Configuration (UVL SAT) ─────────────────────────────
     if run_config:
@@ -649,7 +737,7 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
         selected = set()
         try:
             sat_ok, selected, universe, uvl_path = _run_sat_check(
-                workspace, app_name, data, feature_list, print_config
+                workspace, app_name, data, feature_list, print_config, model_uvl
             )
             if uvl_path and os.path.isfile(uvl_path):
                 resolved_uvl = uvl_path
@@ -679,6 +767,10 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
                 "     ❌ Configuration is NOT satisfiable under UVL constraints",
                 fg="red",
             )
+            # The solver only says no. Each rule of the model the selection
+            # breaks is named, so nobody has to search the model for it.
+            for reason in _unsat_reasons(uvl_path, selected):
+                click.secho(f"        {reason}", fg="red")
             failed = True
 
         if print_config and sat_ok:
@@ -698,7 +790,9 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
         )
 
         try:
-            findings, errors, warnings = _run_compat_check(workspace, product_dir)
+            findings, errors, warnings = _run_compat_check(
+                workspace, product_dir, pyproject
+            )
         except Exception as e:
             click.secho(f"     ❌ {e}", fg="red")
             errors = [{"message": str(e)}]
@@ -741,7 +835,14 @@ def product_validate(feature_list, pyproject, print_config, only, strict):
         )
 
         try:
-            violations, ok_count = _run_deps_check(workspace, app_name)
+            # The candidate's features and model when one is given, else
+            # the product's own (and its features/ links) as before.
+            violations, ok_count = _run_deps_check(
+                workspace,
+                app_name,
+                data=data if pyproject or model_uvl else None,
+                uvl_path=model_uvl or (resolved_uvl if pyproject else None),
+            )
         except Exception as e:
             click.secho(f"     ❌ {e}", fg="red")
             violations = [str(e)]
