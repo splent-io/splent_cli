@@ -18,14 +18,16 @@ with nothing in it but:
 - what it requires (``[tool.splent.contract.requires]`` features and
   features_manual, and the base it refines), at the newest release that
   meets the specifier, and what those require in turn;
-- the features its tests import (``from splent_io.splent_feature_auth...``,
+- the features its tests import (``from splent_io.splent_feature_notes...``,
   or by name with ``importlib.import_module("splent_io.splent_feature_x")``),
   which a feature does not require but its tests need to sign someone in,
   and the ones its ``[tool.splent.test] features`` names, which its tests
   reach in a way no scan can read (a module name built at run time);
 - the platform every product has, because the framework leaves to a
-  feature what it cannot do without (:data:`PLATFORM`): a session store,
-  auth, and the theme, each one unless a feature above already is it;
+  feature what it cannot do without (:data:`PLATFORM`): where the sessions
+  live, who is signed in, and the shells, each one unless a feature above
+  already is it, and found by what the framework asks of the feature,
+  never by its name;
 - ``--with`` working copies, in place of a release or in addition to them;
 - the default configuration: the framework's, and each feature's
   ``[tool.splent.config]``, as product:env --merge writes it for a new
@@ -51,6 +53,7 @@ import ast
 import os
 import tomllib
 import venv
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -110,35 +113,149 @@ DATABASE_KEYS = (
 #: Why the neutral app holds a feature only the tests import.
 TESTS_REASON = "imported by its tests"
 
-#: The features every product has, because the framework leaves to them what
-#: it cannot do without, as ``(namespace, name, reason, kept by)``. Where the
-#: sessions live: SessionManager stops the app without a session feature.
-#: Who is signed in: role_required and login_required ask auth's login
-#: manager, and the roles are a column of auth's User. What pages are drawn
-#: in: the theme ships public_base.html, the public shell (layout/shells.py),
-#: and the 404 and 500 pages a product created by product:create leaves to
-#: it. A feature of the app whose name starts with ``kept by`` already is
-#: the platform piece, as session_redis is a session store.
+
+def _package_dir(root: Path, name: str) -> Path | None:
+    """The package of the feature NAME checked out at ROOT, src/<ns>/<name>."""
+    packages = sorted(p for p in Path(root).glob(f"src/*/{name}") if p.is_dir())
+    return packages[0] if packages else None
+
+
+def _keeps_the_sessions(package: Path) -> bool:
+    """Whether the feature sets SESSION_TYPE, which SessionManager stops the
+    app without, in its config.py or its __init__.py."""
+    from splent_cli.commands.feature.feature_release import _config_keys_of
+
+    files = [f for f in (package / "config.py", package / "__init__.py") if f.is_file()]
+    return "SESSION_TYPE" in _config_keys_of(files)[1]
+
+
+def _signs_people_in(package: Path) -> bool:
+    """Whether the feature sets up Flask-Login's LoginManager, the one
+    login_required and role_required ask who is signed in. Its tests are
+    not the feature."""
+    for path in sorted(package.rglob("*.py")):
+        if "tests" in path.relative_to(package).parts:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "LoginManager" not in text:
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else getattr(func, "id", "")
+            )
+            if name == "LoginManager":
+                return True
+    return False
+
+
+def _draws_the_public_shell(package: Path) -> bool:
+    """Whether the feature ships the layout the public shell resolves to
+    when the product names none (splent_framework.layout.shells)."""
+    from splent_framework.layout.shells import SHELL_TEMPLATES
+
+    return (package / "templates" / SHELL_TEMPLATES["public"]).is_file()
+
+
+@dataclass(frozen=True)
+class Capability:
+    """What the framework leaves to a feature and cannot do without."""
+
+    name: str
+    reason: str  # what describe() says of the feature that is it
+    proof: str  # what the feature does that makes it one
+    provided_by: Callable[[Path], bool]  # asked of the feature's package
+
+
+#: What every product has, because the framework leaves it to a feature and
+#: cannot do without it. Where the sessions live: SessionManager stops the
+#: app without SESSION_TYPE. Who is signed in: role_required and
+#: login_required ask Flask-Login's login manager. What pages are drawn
+#: in: public_base.html, the public shell (layout/shells.py), and the 404
+#: and 500 pages a product created by product:create leaves to the feature
+#: that ships it. Each is found by what the framework asks of the feature,
+#: never by the feature's name, and a feature of the app that is one
+#: already is it.
 PLATFORM = (
-    (
-        "splent_io",
-        "splent_feature_session_filesystem",
+    Capability(
+        "sessions",
         "platform: where the sessions live",
-        "splent_feature_session_",
+        "sets SESSION_TYPE",
+        _keeps_the_sessions,
     ),
-    (
-        "splent_io",
-        "splent_feature_auth",
+    Capability(
+        "accounts",
         "platform: who is signed in",
-        "splent_feature_auth",
+        "sets up Flask-Login's LoginManager",
+        _signs_people_in,
     ),
-    (
-        "splent_io",
-        "splent_feature_theme",
+    Capability(
+        "shells",
         "platform: the shells and the error pages",
-        "splent_feature_theme",
+        "ships templates/public_base.html",
+        _draws_the_public_shell,
     ),
 )
+
+
+def provides(root: Path, name: str, capability: Capability) -> bool:
+    """Whether the feature NAME checked out at ROOT is CAPABILITY."""
+    package = _package_dir(root, name)
+    return package is not None and capability.provided_by(package)
+
+
+def platform_provider(
+    workspace: Path, capability: Capability
+) -> tuple[str, str] | None:
+    """The released feature that is CAPABILITY, as ``(namespace, name)``,
+    or None when no release in the cache is.
+
+    Each feature is asked at its newest release in the cache, where every
+    release a product of the workspace used is kept, and a refinement is
+    left out, since it is its base's. When several are it, the one that
+    requires the fewest other features wins, then the first by name: the
+    neutral app holds as little as it can, and the same every time.
+    """
+    root = Path(workspace) / ".splent_cache" / "features"
+    try:
+        namespaces = sorted(d for d in root.iterdir() if d.is_dir())
+    except OSError:
+        return None
+    found: list[tuple[int, str, str]] = []
+    for ns_dir in namespaces:
+        newest: dict[str, str] = {}
+        for leaf in sorted(d.name for d in ns_dir.iterdir() if d.is_dir()):
+            name, _, version = leaf.partition("@")
+            if not version or not name.startswith("splent_feature_"):
+                continue
+            if name not in newest or snapshot_order(version) > snapshot_order(
+                newest[name]
+            ):
+                newest[name] = version
+        for name, version in sorted(newest.items()):
+            release = ns_dir / f"{name}@{version}"
+            splent = _pyproject(release).get("tool", {}).get("splent", {})
+            if splent.get("refinement", {}).get("refines"):
+                continue
+            if not provides(release, name, capability):
+                continue
+            needs = {requirement_name(entry) for entry in requirements(release)}
+            found.append((len(needs), name, ns_dir.name))
+    if not found:
+        return None
+    _, name, namespace = min(found)
+    return namespace, name
 
 
 class NeutralAppError(Exception):
@@ -150,7 +267,7 @@ class Member:
     """A feature of the neutral app."""
 
     namespace: str  # filesystem spelling, splent_io
-    name: str  # splent_feature_auth
+    name: str  # splent_feature_notes
     version: str | None  # None: the working copy at the workspace root
     root: Path
     reason: str = ""
@@ -193,7 +310,7 @@ def requirements(root: Path) -> list[str]:
     """What the feature at ROOT requires, as its contract writes it.
 
     ``requires.features`` and ``requires.features_manual`` (each entry may
-    carry a specifier, ``auth>=1.20.0``), and the feature it refines.
+    carry a specifier, ``notes>=1.20.0``), and the feature it refines.
     ``features_optional`` is left out: the neutral app has only what the
     feature cannot do without.
     """
@@ -233,8 +350,9 @@ def imported_by_tests(tests_dir: Path, own: str) -> list[tuple[str, str]]:
 
     Read from the import statements, and from the imports by name whose
     module is spelled out, so nothing runs. A feature that does not require
-    auth may still sign someone in in its tests, and the app then needs
-    auth. OWN, the feature the tests belong to, is left out.
+    the one that signs people in may still sign someone in in its tests,
+    and the app then needs that one. OWN, the feature the tests belong to,
+    is left out.
     """
     found: dict[str, str] = {}
     for path in sorted(Path(tests_dir).rglob("*.py")):
@@ -263,9 +381,9 @@ def test_features(root: Path) -> list[str]:
     """What ``[tool.splent.test] features`` of the feature at ROOT names.
 
     The features its tests need that it neither requires nor imports in a
-    way :func:`imported_by_tests` reads, such as dataset's, which builds the
-    module name of uvl and hubfile at run time. Each entry is a short name
-    with an optional specifier, as in the contract (``"hubfile>=0.5.0"``).
+    way :func:`imported_by_tests` reads, such as a module name its tests
+    build at run time. Each entry is a short name with an optional
+    specifier, as in the contract (``"notes>=0.5.0"``).
     """
     test = _pyproject(root).get("tool", {}).get("splent", {}).get("test", {})
     value = test.get("features", []) if isinstance(test, dict) else []
@@ -368,8 +486,8 @@ def plan(
         """``(namespace or None, name, specifier, reason)`` of each need.
 
         For FEATURE, what its tests import comes first: those are the
-        features others build on (auth, to sign someone in), and a product
-        loads them early.
+        features others build on (the one that signs someone in), and a
+        product loads them early.
         """
         found = []
         if member is feature and tests_dir is not None:
@@ -441,16 +559,29 @@ def plan(
     # What the feature brings decides which platform pieces are missing,
     # and the platform then loads first, with what it requires before it.
     walk([feature])
-    for namespace, name, reason, kept_by in PLATFORM:
-        if not any(existing.startswith(kept_by) for existing in members):
-            members[name] = locate(namespace, name, "", reason)
-        elif name in members and members[name].reason == TESTS_REASON:
-            members[name] = replace(members[name], reason=reason)
-    platform = [
-        members[name]
-        for _, name, _, _ in PLATFORM
-        if name in members and name != feature.name
-    ]
+    platform: list[Member] = []
+    for capability in PLATFORM:
+        holder = next(
+            (m for m in members.values() if provides(m.root, m.name, capability)),
+            None,
+        )
+        if holder is None:
+            found = platform_provider(workspace, capability)
+            if found is None:
+                raise NeutralAppError(
+                    f"no release in .splent_cache provides {capability.name} (a "
+                    f"feature that {capability.proof}), and the app does not "
+                    "start without one. Name one in [tool.splent.test] "
+                    "features, or give a working copy with --with."
+                )
+            namespace, name = found
+            holder = members[name] = locate(namespace, name, "", capability.reason)
+        elif holder.reason == TESTS_REASON:
+            holder = members[holder.name] = replace(holder, reason=capability.reason)
+        if holder.name != feature.name and holder.name not in {
+            m.name for m in platform
+        }:
+            platform.append(holder)
     order = walk([*platform, feature])
 
     for name, wanted in sorted(specs.items()):

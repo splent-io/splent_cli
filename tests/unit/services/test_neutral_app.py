@@ -67,16 +67,43 @@ def forge(monkeypatch):
     return tags
 
 
+def _keeps_sessions(root: Path, name: str) -> Path:
+    package = root / "src" / "splent_io" / name
+    (package / "config.py").write_text(
+        'def inject_config(app):\n    app.config["SESSION_TYPE"] = "cachelib"\n'
+    )
+    return root
+
+
+def _signs_in(root: Path, name: str) -> Path:
+    package = root / "src" / "splent_io" / name
+    (package / "__init__.py").write_text(
+        "from flask_login import LoginManager\n\n\n"
+        "def init_feature(app):\n    LoginManager().init_app(app)\n"
+    )
+    return root
+
+
+def _draws_shells(root: Path, name: str) -> Path:
+    templates = root / "src" / "splent_io" / name / "templates"
+    templates.mkdir(parents=True, exist_ok=True)
+    (templates / "public_base.html").write_text("{% block content %}{% endblock %}")
+    return root
+
+
 @pytest.fixture
 def platform(tmp_path, forge):
-    """The platform every product has, released and cached."""
-    for name, version, requires in (
-        ("splent_feature_session_filesystem", "v1.2.0", ()),
-        ("splent_feature_auth", "v1.22.0", ()),
-        ("splent_feature_settings", "v0.5.0", ()),
-        ("splent_feature_theme", "v0.14.0", ("settings",)),
+    """The platform every product has, released and cached. Each piece is
+    known by what it does, so their names are no one's but the test's."""
+    for name, version, requires, does in (
+        ("splent_feature_sessions_on_disk", "v1.2.0", (), _keeps_sessions),
+        ("splent_feature_accounts", "v1.22.0", (), _signs_in),
+        ("splent_feature_preferences", "v0.5.0", (), None),
+        ("splent_feature_my_theme", "v0.14.0", ("preferences",), _draws_shells),
     ):
-        _release(tmp_path, name, version, requires=requires)
+        root = _release(tmp_path, name, version, requires=requires)
+        if does:
+            does(root, name)
         forge[name] = [version]
     return tmp_path
 
@@ -228,63 +255,118 @@ def test_the_platform_loads_first_and_each_feature_after_what_it_needs(platform,
     _release(platform, "splent_feature_captcha", "v0.1.0")
     forge["splent_feature_captcha"] = ["v0.1.0"]
     feature = _under_test(
-        platform, "splent_feature_recaptcha", requires=["captcha", "settings"]
+        platform, "splent_feature_recaptcha", requires=["captcha", "preferences"]
     )
     tests = _tests(
         feature.root,
         feature.name,
-        "from splent_io.splent_feature_auth.models import User\n",
+        "from splent_io.splent_feature_accounts.models import User\n",
     )
 
     members = neutral_app.plan(platform, feature, tests)
 
     assert _names(members) == [
-        ("session_filesystem", "v1.2.0"),
-        ("auth", "v1.22.0"),
-        ("settings", "v0.5.0"),
-        ("theme", "v0.14.0"),
+        ("sessions_on_disk", "v1.2.0"),
+        ("accounts", "v1.22.0"),
+        ("preferences", "v0.5.0"),
+        ("my_theme", "v0.14.0"),
         ("captcha", "v0.1.0"),
         ("recaptcha", None),
     ]
     assert members[-1] is feature
     by_name = {m.short: m.reason for m in members}
     assert by_name["captcha"] == "required by recaptcha"
-    assert by_name["session_filesystem"].startswith("platform")
-    assert by_name["theme"].startswith("platform")
+    assert by_name["sessions_on_disk"] == "platform: where the sessions live"
+    assert by_name["accounts"] == "platform: who is signed in"
+    assert by_name["my_theme"] == "platform: the shells and the error pages"
     assert (
-        members[0].root == platform / CACHE / "splent_feature_session_filesystem@v1.2.0"
+        members[0].root == platform / CACHE / "splent_feature_sessions_on_disk@v1.2.0"
     )
 
 
 def test_what_a_release_requires_comes_too(platform, forge):
-    _release(platform, "splent_feature_media", "v0.10.0", requires=["auth"])
+    _release(platform, "splent_feature_media", "v0.10.0", requires=["accounts"])
     forge["splent_feature_media"] = ["v0.10.0"]
     feature = _under_test(platform, "splent_feature_team", requires=["media"])
 
     members = neutral_app.plan(platform, feature, None)
 
     names = [m.short for m in members]
-    assert names.index("auth") < names.index("media") < names.index("team")
+    assert names.index("accounts") < names.index("media") < names.index("team")
 
 
 def test_a_session_feature_of_the_app_replaces_the_platform_store(platform, forge):
-    _release(platform, "splent_feature_session_redis", "v1.2.0")
-    forge["splent_feature_session_redis"] = ["v1.2.0"]
-    feature = _under_test(platform, "splent_feature_f", requires=["session_redis"])
-
-    names = [m.short for m in neutral_app.plan(platform, feature, None)]
-
-    assert "session_filesystem" not in names
-    assert "session_redis" in names
-
-
-def test_the_feature_under_test_is_its_own_platform_piece(platform):
-    feature = _under_test(platform, "splent_feature_theme", requires=["settings"])
+    root = _release(platform, "splent_feature_sessions_in_redis", "v1.2.0")
+    _keeps_sessions(root, "splent_feature_sessions_in_redis")
+    forge["splent_feature_sessions_in_redis"] = ["v1.2.0"]
+    feature = _under_test(platform, "splent_feature_f", requires=["sessions_in_redis"])
 
     members = neutral_app.plan(platform, feature, None)
 
-    assert [m.short for m in members].count("theme") == 1
+    names = [m.short for m in members]
+    assert "sessions_on_disk" not in names
+    assert names.index("sessions_in_redis") < names.index("accounts")
+    by_name = {m.short: m.reason for m in members}
+    assert by_name["sessions_in_redis"] == "required by f"
+
+
+def test_the_feature_under_test_is_its_own_platform_piece(platform):
+    feature = _under_test(platform, "splent_feature_my_theme", requires=["preferences"])
+    _draws_shells(feature.root, feature.name)
+
+    members = neutral_app.plan(platform, feature, None)
+
+    assert [m.short for m in members].count("my_theme") == 1
     assert members[-1] is feature
+
+
+def test_the_store_that_needs_the_least_is_chosen(platform, forge):
+    """Two stores in the cache: the neutral app takes the one that brings
+    nothing with it, whatever its name, and asks each at its newest
+    release."""
+    redis = _release(
+        platform, "splent_feature_aaa_sessions", "v2.0.0", requires=["queue"]
+    )
+    _keeps_sessions(redis, "splent_feature_aaa_sessions")
+    _release(platform, "splent_feature_aaa_sessions", "v1.0.0")
+    feature = _under_test(platform, "splent_feature_f")
+
+    members = neutral_app.plan(platform, feature, None)
+
+    assert "sessions_on_disk" in [m.short for m in members]
+    assert "aaa_sessions" not in [m.short for m in members]
+
+
+def test_a_refinement_is_never_the_platform_piece(platform, forge):
+    """It is its base's, and would bring the base along."""
+    root = _release(
+        platform,
+        "splent_feature_aaa_accounts_extra",
+        "v1.0.0",
+        refines="splent_feature_accounts",
+    )
+    _signs_in(root, "splent_feature_aaa_accounts_extra")
+
+    found = neutral_app.platform_provider(platform, neutral_app.PLATFORM[1])
+
+    assert found == ("splent_io", "splent_feature_accounts")
+
+
+def test_a_capability_no_release_provides_is_refused(tmp_path, forge):
+    feature = _under_test(tmp_path, "splent_feature_f")
+
+    with pytest.raises(NeutralAppError) as exc:
+        neutral_app.plan(tmp_path, feature, None)
+
+    assert "provides sessions (a feature that sets SESSION_TYPE)" in str(exc.value)
+    assert "[tool.splent.test] features" in str(exc.value)
+
+
+def test_the_cli_names_no_feature_of_the_platform():
+    """What every product needs is a capability, never a catalogue name."""
+    for capability in neutral_app.PLATFORM:
+        assert "splent_feature_" not in repr(capability)
+    assert [c.name for c in neutral_app.PLATFORM] == ["sessions", "accounts", "shells"]
 
 
 def test_a_working_copy_given_with_replaces_the_release(platform, forge):
@@ -308,12 +390,14 @@ def test_a_working_copy_given_with_replaces_the_release(platform, forge):
 
 
 def test_a_specifier_the_release_does_not_meet_is_refused(platform, forge):
-    _release(platform, "splent_feature_media", "v0.10.0", requires=["auth>=2.0"])
+    _release(platform, "splent_feature_media", "v0.10.0", requires=["accounts>=2.0"])
     forge["splent_feature_media"] = ["v0.10.0"]
-    # auth is found first, at its newest release, and media asks for more.
-    feature = _under_test(platform, "splent_feature_team", requires=["auth", "media"])
+    # accounts is found first, at its newest release, and media asks for more.
+    feature = _under_test(
+        platform, "splent_feature_team", requires=["accounts", "media"]
+    )
 
-    with pytest.raises(NeutralAppError, match="media requires auth>=2.0"):
+    with pytest.raises(NeutralAppError, match="media requires accounts>=2.0"):
         neutral_app.plan(platform, feature, None)
 
 
@@ -336,14 +420,14 @@ def test_a_release_missing_from_the_cache_is_fetched(platform, forge, monkeypatc
 def test_the_members_travel_as_entries(platform):
     _feature(platform / "splent_feature_recaptcha", "splent_feature_recaptcha")
     entries = [
-        "splent-io/splent_feature_auth@v1.22.0",
+        "splent-io/splent_feature_accounts@v1.22.0",
         "splent-io/splent_feature_recaptcha",
     ]
 
     members = neutral_app.parse_members(platform, entries)
 
     assert [m.entry for m in members] == entries
-    assert members[0].root == platform / CACHE / "splent_feature_auth@v1.22.0"
+    assert members[0].root == platform / CACHE / "splent_feature_accounts@v1.22.0"
     assert members[1].root == platform / "splent_feature_recaptcha"
 
 
