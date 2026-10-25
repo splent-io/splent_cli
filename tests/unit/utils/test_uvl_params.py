@@ -277,3 +277,63 @@ def test_what_a_node_asks_of_the_product(node, kind, said):
     param = SimpleNamespace(type=kind) if kind else None
 
     assert wanted(node, param) == said
+
+
+# -- a list without choices --------------------------------------------------------
+
+
+def _framework_takes_lists_without_choices() -> bool:
+    """Whether the framework accepts uvl = true on a list without choices
+    (splent_framework 1.27.0 and later)."""
+    declared = parse_schema("splent_feature_x", {"K": {"type": "list", "uvl": True}})
+    return not declared.errors
+
+
+lists_without_choices = pytest.mark.skipif(
+    not _framework_takes_lists_without_choices(),
+    reason="the installed splent_framework refuses uvl = true on a list without choices",
+)
+
+HUBFILE = {
+    "HUBFILE_FILE_EXTENSIONS": {"type": "list", "default": [".uvl"], "uvl": True}
+}
+
+
+def files_model():
+    """The next model's or-group of the kinds of file a hub takes: uvl, a
+    feature, and generic_files, which stands for hubfile's list."""
+    return tree(
+        ("app", None, {}),
+        ("hubfile", "app", package("hubfile")),
+        ("tipo_artefacto", "hubfile", {}),
+        ("uvl", "tipo_artefacto", package("uvl")),
+        ("generic_files", "tipo_artefacto", {"param": "HUBFILE_FILE_EXTENSIONS"}),
+    )
+
+
+@lists_without_choices
+def test_a_list_without_choices_selects_its_node_when_it_is_not_empty():
+    declared = feature("hubfile", HUBFILE).declared.params
+
+    chosen = selection(files_model(), declared, {"HUBFILE_FILE_EXTENSIONS": ["*"]})
+
+    assert chosen == {"generic_files": "HUBFILE_FILE_EXTENSIONS is not empty"}
+
+
+@lists_without_choices
+def test_an_empty_list_selects_nothing():
+    declared = feature("hubfile", HUBFILE).declared.params
+
+    assert selection(files_model(), declared, {"HUBFILE_FILE_EXTENSIONS": []}) == {}
+
+
+@lists_without_choices
+def test_the_model_agrees_with_a_list_without_choices():
+    assert warnings(files_model(), [feature("hubfile", HUBFILE)]) == []
+
+
+def test_what_the_node_of_a_list_without_choices_asks_of_the_product():
+    node = ParamNode("generic_files", "EXTENSIONS", None, "hubfile", "")
+    param = SimpleNamespace(type="list", choices=())
+
+    assert wanted(node, param) == "EXTENSIONS, not empty"

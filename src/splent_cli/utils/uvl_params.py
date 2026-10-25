@@ -3,7 +3,7 @@ The parameters a feature model selects (01 §5.2 P7).
 
 A feature marks a parameter whose value constrains other branches of the
 line with ``uvl = true`` in its [tool.splent.config_schema]: a bool, an enum
-or a list with choices. The SPL's model reflects it with nodes that have no
+or a list. The SPL's model reflects it with nodes that have no
 package and say, in two attributes, which parameter and which value they
 stand for:
 
@@ -23,14 +23,18 @@ author names them for the reader:
 
 - ``param 'KEY'`` ties a node to the parameter KEY. For a bool the node
   stands for true. For an enum or a list, a node with ``param`` and no
-  ``value`` holds the choices, and its children carry ``value``.
+  ``value`` holds the choices, and its children carry ``value``. A list
+  without choices has one such node, which stands for the list: it is
+  selected when the list is not empty (hubfile's generic_files, for
+  HUBFILE_FILE_EXTENSIONS).
 - ``value 'C'`` makes a node the choice C of the parameter its own
   ``param`` names, or else its parent's.
 
 Before the solver runs, the selection gets the nodes the product's values
 select (its [tool.splent.config], else the feature's default): a bool's
 node when the value is true, an enum's choice when it is the value, a
-list's choices when the list holds them. A node that holds the choices is
+list's choices when the list holds them, and the node of a list without
+choices when the list is not empty. A node that holds the choices is
 selected as the parent of the one selected, as every abstract parent is.
 A parameter no feature of the product declares selects nothing, and
 neither does a value the schema refuses, which phase 6 reports.
@@ -116,6 +120,9 @@ def selects(node: ParamNode, param, value) -> bool:
     if param.type == "bool":
         return node.value is None and value is True
     if node.value is None:
+        if param.type == "list" and not param.choices:
+            # A list without choices: its node stands for the list.
+            return bool(value)
         # It holds the choices: selected as the parent of the one selected.
         return False
     if param.type == "enum":
@@ -139,8 +146,13 @@ def selection(tree, params: dict, product_config: dict) -> dict[str, str]:
             continue
         value = product_value(param, product_config)
         if selects(node, param, value):
-            said = "true" if node.value is None else node.value
-            chosen[node.name] = f"{node.key} = {said}"
+            if node.value is not None:
+                said = f"= {node.value}"
+            elif param.type == "list":
+                said = "is not empty"
+            else:
+                said = "= true"
+            chosen[node.name] = f"{node.key} {said}"
     return chosen
 
 
@@ -172,6 +184,8 @@ def wanted(node: ParamNode, param=None) -> str:
         return f"{node.key} = {node.value}"
     if kind in (None, "bool"):
         return f"{node.key} = true"
+    if kind == "list" and not getattr(param, "choices", ()):
+        return f"{node.key}, not empty"
     return f"{node.key}, one of its choices"
 
 
@@ -250,7 +264,7 @@ def _node_problem(node: ParamNode, params: dict, with_schema: set) -> str:
                 "node has none: it stands for true"
             )
         return ""
-    if node.value is not None and node.value not in param.choices:
+    if node.value is not None and param.choices and node.value not in param.choices:
         return (
             f"{where} stands for {node.key} = {node.value}, which {param.short} "
             f"does not accept ({param.expected()})"
