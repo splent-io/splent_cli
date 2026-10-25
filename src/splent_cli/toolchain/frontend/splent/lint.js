@@ -101,7 +101,13 @@ class Lint {
       linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: "off" },
       rules: { "no-undef": "error" },
     };
-    const messages = this.linter.verify(text, config, { filename });
+    let messages = this.linter.verify(text, config, { filename });
+    if (!module && messages.some((message) => message.fatal)) {
+      // webpack reads a file with import.meta and no import or export as a
+      // script it can still bundle; eslint only parses it as a module.
+      config.languageOptions.sourceType = "module";
+      messages = this.linter.verify(text, config, { filename });
+    }
     const found = [...problems];
     for (const message of messages) {
       // A file the configuration did not reach is linted by nothing, which
