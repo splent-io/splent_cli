@@ -152,6 +152,34 @@ def _scan_feature_imports(
     return python_imports, template_deps
 
 
+def _optional_features(feature_path: str) -> set[str]:
+    """The packages a feature's contract names in requires.features_optional.
+
+    A feature reaches those only when the product has them (a tolerant
+    import, a has_endpoint guard), so its reference to one needs no UVL
+    constraint: the model leaves the other feature optional, and nothing
+    breaks without it. Version ranges ("hubfile>=0.5.0") are dropped.
+    """
+    import tomllib
+
+    try:
+        with open(os.path.join(feature_path, "pyproject.toml"), "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return set()
+    requires = (
+        data.get("tool", {}).get("splent", {}).get("contract", {}).get("requires", {})
+    )
+    names = set()
+    for entry in requires.get("features_optional") or []:
+        name = re.split(r"[<>=!~\s]", str(entry), maxsplit=1)[0]
+        if name:
+            names.add(
+                name if name.startswith("splent_feature_") else f"splent_feature_{name}"
+            )
+    return names
+
+
 # ---------------------------------------------------------------------------
 # Feature path resolver
 # ---------------------------------------------------------------------------
@@ -271,6 +299,7 @@ def check_deps():
 
         py_imports, tpl_deps = _scan_feature_imports(fpath, pkg_name, all_packages)
         allowed = allowed_deps.get(pkg_name, set())
+        optional = _optional_features(fpath)
         all_deps = py_imports | tpl_deps
 
         if not all_deps:
@@ -293,6 +322,17 @@ def check_deps():
                     + f" {source} {imp_short}"
                     + click.style(
                         f"  (allowed: {short} => {imp_short})", fg="bright_black"
+                    )
+                )
+                ok += 1
+            elif imp in optional:
+                click.echo(
+                    click.style("  [✔] ", fg="green")
+                    + click.style(f"{short}", bold=True)
+                    + f" {source} {imp_short}"
+                    + click.style(
+                        f"  (optional: {short}'s contract lists it in features_optional)",
+                        fg="bright_black",
                     )
                 )
                 ok += 1

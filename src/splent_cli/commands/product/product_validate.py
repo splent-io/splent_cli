@@ -207,6 +207,7 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
     a model to check against instead (--model).
     """
     from splent_cli.commands.check.check_deps import (
+        _optional_features,
         _parse_uvl_deps,
         _resolve_feature_paths,
         _scan_feature_imports,
@@ -259,6 +260,8 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
 
         py_imports, tpl_deps = _scan_feature_imports(fpath, pkg_name, all_packages)
         allowed = allowed_deps.get(pkg_name, set())
+        # What the feature reaches only when the product has it.
+        optional = _optional_features(fpath)
         all_deps = py_imports | tpl_deps
 
         if not all_deps:
@@ -267,7 +270,7 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
 
         for imp in sorted(all_deps):
             imp_short = pkg_to_short.get(imp, imp)
-            if imp in allowed:
+            if imp in allowed or imp in optional:
                 ok_count += 1
             else:
                 reverse_allowed = allowed_deps.get(imp, set())
