@@ -103,12 +103,12 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "1",
         (
             "Reverse proxies whose X-Forwarded headers reach the app. 1 behind",
-            "the usual TLS front, and 1 with the nginx feature too, at the edge",
-            "or behind that front, since nginx is the only hop the app talks to",
-            "and forwards one value of each header. One more only for a proxy",
-            "that adds its own value to them. 0 when nothing is in front. Unset",
-            "means 0, so behind a proxy every caller shares the proxy's address",
-            "and X-Forwarded-Proto is ignored.",
+            "the usual TLS front, and 1 behind a proxy feature of the product",
+            "that is the only hop the app talks to and forwards one value of",
+            "each header, at the edge or behind that front. One more only for a",
+            "proxy that adds its own value to them. 0 when nothing is in front.",
+            "Unset means 0, so behind a proxy every caller shares the proxy's",
+            "address and X-Forwarded-Proto is ignored.",
         ),
     ),
     (
@@ -139,7 +139,7 @@ OPTIONAL_DEPLOY_SETTINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "git.splent.io/<org>/<product>:stable",
         (
             "Image the web service runs instead of the one docker-compose.yml",
-            "names. The autodeploy feature follows it.",
+            "names. A feature that redeploys from a registry follows it too.",
         ),
     ),
     (
@@ -761,13 +761,13 @@ def merge_compose(
                     new_vols = []
                     for vol in svc_def["volumes"]:
                         if isinstance(vol, str) and "FEATURE_HOST_DIR" in vol:
-                            # ${NGINX_FEATURE_HOST_DIR}/docker/nginx/templates/x.conf
-                            # → ./features/splent_feature_nginx/nginx/templates/x.conf
+                            # ${PROXY_FEATURE_HOST_DIR}/docker/proxy/templates/x.conf
+                            # → ./features/splent_feature_proxy/proxy/templates/x.conf
                             parts = vol.split(":", 1)
                             host_path = parts[0]
                             rest = ":" + parts[1] if len(parts) > 1 else ""
                             # Strip the env var and /docker/ prefix
-                            # e.g. ${NGINX_FEATURE_HOST_DIR}/docker/nginx/... → nginx/...
+                            # e.g. ${PROXY_FEATURE_HOST_DIR}/docker/proxy/... → proxy/...
                             idx = host_path.find("/docker/")
                             if idx != -1:
                                 relative = host_path[idx + len("/docker/") :]
@@ -1633,8 +1633,9 @@ def write_deploy_artifacts(
     published_image = _published_image(product, product_path, publishes_image)
     image = published_image or f"{product}:{version}"
     if published_image:
-        # Live, not commented: the web service and the autodeploy agent both
-        # read it, and the agent has no default of its own.
+        # Live, not commented: the web service reads it, and so does a
+        # feature that redeploys the product from its registry, which may
+        # have no default of its own.
         env_result["SPLENT_IMAGE"] = published_image
         tunable_keys.add("SPLENT_IMAGE")
 

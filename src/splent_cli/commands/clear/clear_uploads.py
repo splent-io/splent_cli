@@ -289,8 +289,8 @@ def clear_uploads(env_dev, env_prod, yes):
 
     if not yes:
         click.confirm(
-            f"Delete every file in {uploads_dir}? The datasets and documents "
-            "the app serves from it cannot be recovered.",
+            f"Delete every file in {uploads_dir}? What the features stored "
+            "there, and the app serves from it, cannot be recovered.",
             abort=True,
         )
 

@@ -328,7 +328,7 @@ def wait_for_dev_start(container_id, sizes, timeout, poll=START_POLL):
 def wait_for_prod_start(container_id, timeout, poll=START_POLL):
     """Wait for a restarted production container to answer below 500.
 
-    The same bar as the image's healthcheck, which the autodeploy agent
+    The same bar as the image's healthcheck, which a deployment agent
     rolls back on. Returns ``(None, "")`` once it is met, otherwise why not
     and the end of the container's log.
     """

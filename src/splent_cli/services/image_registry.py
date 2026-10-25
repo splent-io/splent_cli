@@ -12,8 +12,8 @@ left out, and the release goes on.
 
 Every registry gets the version tag and the ``stable`` channel tag. The
 channel moves only when a release publishes, which is what a production host
-following ``<image>:stable`` (the autodeploy feature) relies on: nothing
-reaches production that nobody released. Docker Hub also gets ``latest``, the
+following ``<image>:stable`` (a feature that redeploys from the registry)
+relies on: nothing reaches production that nobody released. Docker Hub also gets ``latest``, the
 tag it has always had.
 """
 
