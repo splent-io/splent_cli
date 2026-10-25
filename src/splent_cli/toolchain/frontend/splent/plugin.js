@@ -52,6 +52,35 @@ function packageDir(file) {
   return parts.slice(0, at + length).join(path.sep);
 }
 
+// The license files a wheel carries in its .dist-info (licenses/, and the
+// LICENSE, COPYING and NOTICE files older wheels keep beside METADATA), by
+// their path inside it. A wheel is a zip: its central directory, at the
+// end, names each file and where its bytes start.
+function wheelLicenses(file) {
+  const zlib = require("node:zlib");
+  const data = fs.readFileSync(file);
+  const end = data.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) return {};
+  const found = {};
+  let at = data.readUInt32LE(end + 16);
+  for (let left = data.readUInt16LE(end + 10); left > 0; left--) {
+    if (data.readUInt32LE(at) !== 0x02014b50) break;
+    const method = data.readUInt16LE(at + 10);
+    const size = data.readUInt32LE(at + 20);
+    const nameLength = data.readUInt16LE(at + 28);
+    const local = data.readUInt32LE(at + 42);
+    const name = data.toString("utf8", at + 46, at + 46 + nameLength);
+    at += 46 + nameLength + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+    if (!/^[^/]+\.dist-info\/(licenses\/.+|(licen[cs]e|copying|notice)[^/]*)$/i.test(name)) {
+      continue;
+    }
+    const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
+    const bytes = data.subarray(start, start + size);
+    found[name] = (method === 8 ? zlib.inflateRawSync(bytes) : bytes).toString("utf8");
+  }
+  return found;
+}
+
 // Whether PROVIDES, a feature's splent.provides, names SINGLETON's
 // capability under the global the registry gives it: the feature is then
 // the one that sets it on the page.
@@ -294,6 +323,7 @@ class SplentPlugin {
       }
       return found;
     };
+    // {package: path, or [paths]}, for a package or a vendored file.
     const declared = (this.pkg.splent || {}).licenseTexts || {};
     const packages = bundled.map(({ name, version, license, origin, dir }) => {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
@@ -311,14 +341,21 @@ class SplentPlugin {
     });
     const vendored = ((this.pkg.splent || {}).vendored || []).map((entry) => ({
       ...entry,
-      texts: entry.path ? this.vendoredTexts(entry.path) : {},
+      texts: {
+        ...(entry.path ? this.vendoredTexts(entry.path) : {}),
+        ...this.declaredText(declared[entry.name]),
+      },
     }));
     return { schema: SCHEMA, feature: this.feature, packages, vendored };
   }
 
-  // A license file the feature keeps in frontend/ for a package published
-  // without one, by its name. Nothing outside frontend/ is read.
+  // The license files the feature keeps in frontend/ for a package
+  // published without them, by its name: one path or a list. Nothing
+  // outside frontend/ is read.
   declaredText(relative) {
+    if (Array.isArray(relative)) {
+      return Object.assign({}, ...relative.map((one) => this.declaredText(one)));
+    }
     if (typeof relative !== "string") return {};
     const file = path.resolve(this.frontend, relative);
     if (!file.startsWith(this.frontend + path.sep) || !fs.existsSync(file)) {
@@ -329,10 +366,12 @@ class SplentPlugin {
     return { [path.basename(file)]: fs.readFileSync(file, "utf8") };
   }
 
-  // The license files beside a vendored file, or inside a vendored folder.
+  // The license files of a vendored file: those a wheel carries in its
+  // .dist-info, or those beside a file, or inside a vendored folder.
   vendoredTexts(relative) {
     const target = path.resolve(this.assets, relative);
     if (!fs.existsSync(target)) return {};
+    if (target.endsWith(".whl")) return wheelLicenses(target);
     const dir = fs.statSync(target).isDirectory() ? target : path.dirname(target);
     const found = {};
     for (const name of fs.readdirSync(dir).sort()) {
@@ -345,4 +384,4 @@ class SplentPlugin {
   }
 }
 
-module.exports = { SplentPlugin, licenseOf, packageDir, providesSingleton };
+module.exports = { SplentPlugin, licenseOf, packageDir, providesSingleton, wheelLicenses };

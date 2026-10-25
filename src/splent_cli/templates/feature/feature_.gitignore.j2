@@ -26,6 +26,9 @@ app.log.*
 /dist/
 src/*/*/assets/dist/
 src/*/*/assets/meta/
+# The wheels splent.vendored names, which feature:compile and the release
+# fetch into frontend/vendored/ and check against their sha256.
+frontend/vendored/
 {% else %}# Build artifacts: the package build's, at the root, and the bundles and
 # source maps webpack writes to assets/dist. Only those: the dist/ of a
 # vendored npm package is its source here, webpack resolves the package

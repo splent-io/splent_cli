@@ -553,7 +553,7 @@ def _third_party(tmp_path, license_texts):
     if node is None:
         pytest.skip("node is not installed")
     frontend_dir = tmp_path / "frontend"
-    (frontend_dir / "licenses").mkdir(parents=True)
+    (frontend_dir / "licenses").mkdir(parents=True, exist_ok=True)
     (frontend_dir / "licenses" / "parser.LICENSE").write_text("LGPL-3.0 text\n")
     (frontend_dir / "package.json").write_text(
         json.dumps({"splent": {"licenseTexts": license_texts}})
@@ -697,3 +697,180 @@ def test_a_splent_global_line_adds_a_name_with_its_reason(tmp_path):
     assert found["problems"] == [
         {"line": 2, "message": "splent-global: Bare gives no reason"}
     ]
+
+
+# ── Vendored files ────────────────────────────────────────────────────
+
+_PURE = "parser-2.5.0-py3-none-any.whl"
+_PYODIDE = "solver-1.8-cp312-cp312-pyodide_2024_0_wasm32.whl"
+
+
+def _args(entry, filename, tmp_path):
+    return frontend._pip_download_args(entry, filename, tmp_path)
+
+
+def test_a_pure_wheel_is_fetched_from_pypi_for_any_platform(tmp_path):
+    args = _args(
+        {"name": "parser", "version": "2.5.0", "source": "pypi"}, _PURE, tmp_path
+    )
+    assert args[1:4] == ["-m", "pip", "download"]
+    assert "--no-deps" in args and args[args.index("--only-binary") + 1] == ":all:"
+    assert args[args.index("--platform") + 1] == "any"
+    assert "--python-version" not in args
+    assert args[-1] == "parser==2.5.0"
+
+
+def test_a_wheel_built_for_pyodide_is_fetched_for_its_platform(tmp_path):
+    url = f"https://example.org/full/{_PYODIDE}"
+    args = _args(
+        {"name": "solver", "version": "1.8", "source": url}, _PYODIDE, tmp_path
+    )
+    assert args[args.index("--platform") + 1] == "pyodide_2024_0_wasm32"
+    assert args[args.index("--implementation") + 1] == "cp"
+    assert args[args.index("--python-version") + 1] == "3.12"
+    assert args[args.index("--abi") + 1] == "cp312"
+    assert args[-1] == url
+
+
+@pytest.mark.parametrize(
+    "entry, filename, said",
+    [
+        ({"name": "lib", "source": "pypi"}, "lib.min.js", "no wheel"),
+        (
+            {"name": "lib", "source": "http://example.org/x.whl"},
+            _PURE,
+            "pypi or the https",
+        ),
+    ],
+)
+def test_what_pip_cannot_fetch_is_refused(tmp_path, entry, filename, said):
+    with pytest.raises(click.ClickException, match=said):
+        _args(entry, filename, tmp_path)
+
+
+def _vendoring(tmp_path, entries) -> Path:
+    pkg = frontend.new_package("splent_io", FEATURE, license_="GPL-3.0-or-later")
+    pkg["splent"]["vendored"] = entries
+    return _feature(tmp_path, package=pkg, lock=False)
+
+
+def _fake_pip(monkeypatch, content=b"wheel bytes"):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        dest = Path(args[args.index("--dest") + 1])
+        (dest / _PURE).write_bytes(content)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(frontend.subprocess, "run", run)
+    return calls
+
+
+def _entry(sha256, **extra):
+    return {
+        "name": "parser",
+        "version": "2.5.0",
+        "license": "GPL-3.0-only",
+        "source": "pypi",
+        "path": f"dist/runtime/{_PURE}",
+        "sha256": sha256,
+        **extra,
+    }
+
+
+def test_a_vendored_wheel_is_fetched_once_and_checked(tmp_path, monkeypatch):
+    sha = hashlib.sha256(b"wheel bytes").hexdigest()
+    feature = _vendoring(tmp_path, [_entry(sha)])
+    calls = _fake_pip(monkeypatch)
+    frontend.fetch_vendored(feature, echo=lambda text: None)
+    fetched = feature / "frontend" / "vendored" / _PURE
+    assert fetched.read_bytes() == b"wheel bytes"
+    frontend.fetch_vendored(feature, echo=lambda text: None)
+    assert len(calls) == 1
+    frontend.fetch_vendored(feature, force=True, echo=lambda text: None)
+    assert len(calls) == 2
+
+
+def test_a_fetched_wheel_with_another_sha256_stops_the_build(tmp_path, monkeypatch):
+    feature = _vendoring(tmp_path, [_entry("0" * 64)])
+    _fake_pip(monkeypatch)
+    with pytest.raises(click.ClickException, match="another sha256"):
+        frontend.fetch_vendored(feature, echo=lambda text: None)
+    assert not (feature / "frontend" / "vendored" / _PURE).exists()
+
+
+def test_a_wheel_the_feature_keeps_is_checked_not_fetched(tmp_path, monkeypatch):
+    feature = _vendoring(tmp_path, [])
+    kept = feature / "frontend" / "wheels" / _PURE
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"own build")
+    sha = hashlib.sha256(b"own build").hexdigest()
+    pkg = frontend.package(feature)
+    pkg["splent"]["vendored"] = [_entry(sha, **{"from": f"wheels/{_PURE}"})]
+    frontend.write_package(feature, pkg)
+    monkeypatch.setattr(
+        frontend.subprocess, "run", lambda *a, **k: pytest.fail("fetched")
+    )
+    frontend.fetch_vendored(feature, echo=lambda text: None)
+    kept.write_bytes(b"changed")
+    with pytest.raises(click.ClickException, match="not the file its sha256 names"):
+        frontend.fetch_vendored(feature, echo=lambda text: None)
+
+
+def test_a_vendored_file_outside_dist_is_left_to_the_repository(tmp_path, monkeypatch):
+    entry = _entry("0" * 64)
+    entry["path"] = "vendor/parser.js"
+    feature = _vendoring(tmp_path, [entry])
+    monkeypatch.setattr(
+        frontend.subprocess, "run", lambda *a, **k: pytest.fail("fetched")
+    )
+    frontend.fetch_vendored(feature, echo=lambda text: None)
+
+
+_WHEEL_LICENSES = r"""
+const { wheelLicenses } = require(process.argv[2]);
+process.stdout.write(JSON.stringify(wheelLicenses(process.argv[3])));
+"""
+
+
+def test_the_plugin_reads_the_licence_a_wheel_carries(tmp_path):
+    import shutil
+    import zipfile
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    wheel = tmp_path / _PURE
+    with zipfile.ZipFile(wheel, "w", zipfile.ZIP_DEFLATED) as whl:
+        whl.writestr("parser/__init__.py", "x = 1\n")
+        whl.writestr("parser-2.5.0.dist-info/METADATA", "Name: parser\n")
+        whl.writestr("parser-2.5.0.dist-info/licenses/LICENSE", "GPL text\n" * 50)
+        whl.writestr("parser-2.5.0.dist-info/COPYING", "stored\n")
+        whl.writestr("parser/vendored/LICENSE", "not the wheel's own\n")
+    harness = tmp_path / "wheel_harness.js"
+    harness.write_text(_WHEEL_LICENSES)
+    plugin = frontend.toolchain_context() / "frontend" / "splent" / "plugin.js"
+    result = subprocess.run(
+        [node, str(harness), str(plugin), str(wheel)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "parser-2.5.0.dist-info/licenses/LICENSE": "GPL text\n" * 50,
+        "parser-2.5.0.dist-info/COPYING": "stored\n",
+    }
+
+
+def test_a_package_takes_every_licence_file_the_feature_keeps_for_it(tmp_path):
+    (tmp_path / "frontend" / "licenses").mkdir(parents=True)
+    (tmp_path / "frontend" / "licenses" / "runtime.NOTICE").write_text("notice\n")
+    found = _third_party(
+        tmp_path, {"parser": ["licenses/parser.LICENSE", "licenses/runtime.NOTICE"]}
+    )
+    assert found["packages"][0]["texts"] == {
+        "parser.LICENSE": "LGPL-3.0 text\n",
+        "runtime.NOTICE": "notice\n",
+    }

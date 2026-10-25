@@ -34,9 +34,12 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
+import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -411,14 +414,20 @@ def npm(
 
 
 def install(feature_root, *, image=None, force=False, echo=click.echo) -> None:
-    """Install frontend/node_modules from the lock, unless it already is.
+    """Install what the build takes from the network: frontend/node_modules
+    from the lock, and the files splent.vendored fetches
+    (:func:`fetch_vendored`), each unless it already is. FORCE installs
+    anyway, as a release does."""
+    _install_node_modules(feature_root, image=image, force=force, echo=echo)
+    fetch_vendored(feature_root, force=force, echo=echo)
 
-    ``npm ci --omit=peer --ignore-scripts``: exactly the lock, no peer (the
+
+def _install_node_modules(feature_root, *, image, force, echo) -> None:
+    """``npm ci --omit=peer --ignore-scripts``: exactly the lock, no peer (the
     shell provides those, so a peer the bundle forgot to declare fails as
     "Module not found" instead of shipping a second copy) and no install
     script. The sha256 of the lock it installed is sealed into node_modules,
-    so the next build installs only when the lock changed. FORCE installs
-    anyway, as a release does.
+    so the next build installs only when the lock changed.
     """
     frontend = Path(feature_root) / FRONTEND_DIR
     lock = frontend / LOCK
@@ -453,6 +462,136 @@ def install(feature_root, *, image=None, force=False, echo=click.echo) -> None:
     seal.parent.mkdir(parents=True, exist_ok=True)
     seal.write_text(digest + "\n")
     _give_back(seal)
+
+
+# ── Vendored files ────────────────────────────────────────────────────
+
+# What a feature serves that is not npm's (the Python wheels an in-browser
+# runtime installs), as splent.vendored declares it: {name, version,
+# license, source, path, sha256}, ``path`` being where it is served, below
+# assets/. One served from assets/dist is copied there by the build, from
+# the feature's repository when it names ``from`` (a file of frontend/,
+# such as a wheel the feature builds itself), or else from what this step
+# fetched into frontend/vendored/, which no repository keeps.
+VENDORED_DIR = "vendored"
+
+# name-version(-build)?-python-abi-platform.whl
+_WHEEL = re.compile(
+    r"^(?P<name>[^-]+)-(?P<version>[^-]+)(?:-\d[^-]*)?"
+    r"-(?P<python>[^-]+)-(?P<abi>[^-]+)-(?P<platform>[^-]+)\.whl$"
+)
+
+
+def vendored(pkg: dict) -> list[dict]:
+    """splent.vendored of PKG, the entries it declares as dicts."""
+    entries = (pkg.get("splent") or {}).get("vendored") or []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _pip_download_args(entry: dict, filename: str, dest: Path) -> list[str]:
+    """``pip download`` of exactly FILENAME: a wheel, from PyPI when the
+    entry's source is ``pypi``, or from its https URL, for the platform its
+    tags name (``any`` for a pure one, ``pyodide_2024_0_wasm32`` for one
+    built for Pyodide)."""
+    name = entry.get("name") or "?"
+    tags = _WHEEL.match(filename)
+    if tags is None:
+        raise FrontendError(
+            f"splent.vendored {name}: {filename} is no wheel, and only wheels are "
+            "fetched. Keep the file in frontend/ and name it in from."
+        )
+    source = str(entry.get("source") or "pypi")
+    if source == "pypi":
+        requirement = f"{entry.get('name')}=={entry.get('version')}"
+    elif source.startswith("https://"):
+        requirement = source
+    else:
+        raise FrontendError(
+            f"splent.vendored {name}: source is pypi or the https URL of the "
+            f"wheel, not {source!r}; a file the feature keeps names it in from."
+        )
+    args = [
+        sys.executable,
+        "-m",
+        "pip",
+        "download",
+        "--no-deps",
+        "--quiet",
+        "--disable-pip-version-check",
+        "--only-binary",
+        ":all:",
+        "--dest",
+        str(dest),
+        "--platform",
+        tags["platform"],
+    ]
+    python = tags["python"].split(".")[0]
+    if python.startswith("cp") and python[2:].isdigit():
+        version = f"{python[2]}.{python[3:]}"
+        args += ["--implementation", "cp", "--python-version", version]
+        args += ["--abi", tags["abi"].split(".")[0]]
+    return [*args, requirement]
+
+
+def fetch_vendored(feature_root, *, force=False, echo=click.echo) -> None:
+    """Fetch the wheels splent.vendored serves from assets/dist into
+    frontend/vendored/, with ``pip download``, and check each against the
+    sha256 the entry declares; and check the files the feature keeps for
+    it (``from``). A file already there with its sha256 is not fetched
+    again, unless FORCE, as a release does."""
+    if not declares(feature_root):
+        return
+    entries = vendored(package(feature_root))
+    frontend = Path(feature_root) / FRONTEND_DIR
+    target = frontend / VENDORED_DIR
+    for entry in entries:
+        name = entry.get("name") or "?"
+        expected = entry.get("sha256")
+        if not str(entry.get("path") or "").startswith("dist/"):
+            continue
+        if not expected:
+            raise FrontendError(f"splent.vendored {name} needs a sha256")
+        if entry.get("from"):
+            kept = (frontend / str(entry["from"])).resolve()
+            if not kept.is_relative_to(frontend.resolve()) or not kept.is_file():
+                raise FrontendError(
+                    f"splent.vendored {name}: from names {entry['from']}, which is "
+                    "not a file in frontend/"
+                )
+            if _sha256(kept) != expected:
+                raise FrontendError(
+                    f"splent.vendored {name}: frontend/{entry['from']} is not the "
+                    "file its sha256 names"
+                )
+            continue
+        filename = Path(str(entry["path"])).name
+        path = target / filename
+        if not force and path.is_file() and _sha256(path) == expected:
+            continue
+        echo(f"  pip      fetching {filename} (splent.vendored)...")
+        target.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target) as scratch:
+            args = _pip_download_args(entry, filename, Path(scratch))
+            result = subprocess.run(
+                args, capture_output=True, text=True, timeout=INSTALL_TIMEOUT
+            )
+            got = Path(scratch) / filename
+            if result.returncode != 0 or not got.is_file():
+                said = _head(result.stderr or result.stdout, 4) or "     (no output)"
+                found = ", ".join(sorted(p.name for p in Path(scratch).iterdir()))
+                raise FrontendError(
+                    f"pip download did not fetch {filename}"
+                    + (f" (it fetched {found})" if found else "")
+                    + f":\n{said}"
+                )
+            if _sha256(got) != expected:
+                raise FrontendError(
+                    f"splent.vendored {name}: the {filename} pip fetched has another "
+                    "sha256 than the one the entry declares"
+                )
+            got.replace(path)
+        _give_back(target)
+        _give_back(path)
 
 
 def _give_back(path: Path) -> None:

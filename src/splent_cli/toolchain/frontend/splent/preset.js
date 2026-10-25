@@ -96,6 +96,39 @@ function externalsFor(peers) {
   };
 }
 
+// What splent.vendored serves from assets/dist, copied there as it is: a
+// file the feature keeps in frontend/ (its "from"), or the one the CLI
+// fetched into frontend/vendored/ and checked against its sha256. Terser
+// leaves them alone: a third party's file ships unmodified.
+function vendoredCopies(pkg, frontend) {
+  const patterns = [];
+  for (const entry of (pkg.splent || {}).vendored || []) {
+    if (!entry || typeof entry.path !== "string" || !entry.path.startsWith("dist/")) continue;
+    const name = entry.name || entry.path;
+    const from = entry.from
+      ? path.resolve(frontend, entry.from)
+      : path.join(frontend, "vendored", path.basename(entry.path));
+    if (!from.startsWith(frontend + path.sep)) {
+      throw new PresetError(`splent.vendored ${name}: from names ${entry.from}, outside frontend/`);
+    }
+    if (!fs.existsSync(from)) {
+      throw new PresetError(
+        `splent.vendored ${name}: ${path.relative(frontend, from)} is not in frontend/. ` +
+          (entry.from
+            ? "It is a file the feature keeps: add it."
+            : "splent feature:compile fetches it, and so does the release.")
+      );
+    }
+    patterns.push({
+      from,
+      to: entry.path.slice("dist/".length),
+      toType: "file",
+      info: { minimized: true },
+    });
+  }
+  return patterns;
+}
+
 function presetConfig({ frontend, assets, feature, mode }) {
   const pkg = readPackage(frontend);
   const short = feature.replace(/^splent_feature_/, "");
@@ -160,6 +193,7 @@ function presetConfig({ frontend, assets, feature, mode }) {
       ],
     },
     plugins: [
+      ...copies(vendoredCopies(pkg, frontend)),
       // A stylesheet is a file of its own: a <style> a script injects has no
       // nonce, so a Content-Security-Policy refuses it.
       new MiniCssExtractPlugin({
@@ -190,6 +224,12 @@ function presetConfig({ frontend, assets, feature, mode }) {
   };
 }
 
+function copies(patterns) {
+  if (!patterns.length) return [];
+  const CopyPlugin = require("copy-webpack-plugin");
+  return [new CopyPlugin({ patterns })];
+}
+
 // The preset with frontend/webpack.extra.js over it, when the feature has
 // one: an object, or a function of (preset, {mode, feature}) that returns
 // what to merge.
@@ -205,4 +245,4 @@ function configFor(options) {
   return merge(preset, own || {});
 }
 
-module.exports = { configFor, presetConfig, entriesOf, externalsFor, PresetError };
+module.exports = { configFor, presetConfig, entriesOf, externalsFor, vendoredCopies, PresetError };
