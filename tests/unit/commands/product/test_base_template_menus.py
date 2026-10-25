@@ -75,14 +75,39 @@ def test_the_registry_entries_are_drawn():
     assert '<span class="badge bg-primary ms-1">3</span>' in html
 
 
-def test_the_slots_still_draw_under_the_section_of_their_audience():
+def test_the_registry_or_the_slots_never_both():
+    """A feature in its first minor registers its entries and still fills
+    its slot: drawing both showed each of them twice."""
     html = _render(
         sections=[MAIN],
         hooks={"layout.authenticated_sidebar": ["<li>legacy entry</li>"]},
     )
 
-    assert html.count('<li class="sidebar-header">Menu</li>') == 1
-    assert html.index("Explore") < html.index("legacy entry")
+    assert "Explore" in html
+    assert "legacy entry" not in html
+
+
+def test_the_widget_slots_of_an_application_shell_are_open():
+    html = _render(
+        sections=[MAIN],
+        user_sections=[
+            {"key": "account", "label": "", "entries": [_entry("p", "Profile", "/p")]}
+        ],
+        hooks={
+            "layout.header.menu": ["<form>search</form>"],
+            "layout.navbar.items": ["<a>download all</a>"],
+            "layout.navbar.user": ["<div>who</div>"],
+        },
+    )
+
+    assert "<form>search</form>" in html
+    assert "<a>download all</a>" in html
+    assert html.index("<div>who</div>") < html.index('href="/p"')
+
+
+def test_the_title_names_the_page_then_the_site():
+    html = _render(sections=[MAIN])
+    assert "<title>Demo hub</title>" in html
 
 
 def test_without_the_registry_the_slots_get_their_headings():
@@ -119,3 +144,33 @@ def test_without_registry_entries_the_feature_draws_the_account_menu():
 @pytest.mark.parametrize("host", ["fonts.googleapis.com", "fonts.gstatic.com"])
 def test_no_font_comes_from_a_third_party(host):
     assert host not in TEMPLATE.read_text()
+
+
+def test_a_page_names_itself_before_the_site():
+    from jinja2 import DictLoader
+
+    app = Flask(__name__)
+    app.config["SITE_NAME"] = "Demo hub"
+    app.jinja_loader = DictLoader(
+        {
+            "base_template.html": TEMPLATE.read_text(),
+            "page.html": "{% extends 'base_template.html' %}"
+            "{% block title %}Datasets{% endblock %}",
+            "by_variable.html": "{% extends 'base_template.html' %}",
+        }
+    )
+    app.jinja_env.globals.update(
+        SPLENT_APP="demo_app",
+        get_template_hooks=lambda name: [],
+        current_user=SimpleNamespace(
+            is_authenticated=False, is_anonymous=True, email=""
+        ),
+    )
+    from flask import render_template
+
+    with app.test_request_context("/"):
+        named = render_template("page.html")
+        by_variable = render_template("by_variable.html", title="Files")
+
+    assert "<title>Datasets · Demo hub</title>" in named
+    assert "<title>Files · Demo hub</title>" in by_variable

@@ -1,35 +1,22 @@
 <!DOCTYPE html>
 <html lang="{{ html_lang | default('en') }}">
 
-<head>
-    <meta charset="utf-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <meta name="description" content="App generated with SPLENT (www.splent.io)">
+{#- The application shell, the template shell('app') names. It draws the
+    menus from the framework's menu registry, menu_sections() in the sidebar
+    and user_menu_sections() in the account menu, the entries features
+    register in their init_feature, and opens the widget slots every
+    application shell provides (layout.head.css, layout.header.menu,
+    layout.navbar.items, layout.navbar.user, layout.footer, layout.scripts).
+    A shell draws the registry or the menu slots, never both, or every entry
+    of a feature that still fills its slot shows twice: the slots features
+    filled before the registry are drawn only while the registry has nothing
+    for the account, the menu of a product whose features do not register
+    yet. -#}
+{%- macro slot(name) -%}
+{% for hook in get_template_hooks(name) %}{{ hook() | safe }}
+{% endfor %}
+{%- endmacro -%}
 
-    <title>{% block title %}{{ config.SITE_NAME or SPLENT_APP }}{% endblock %}</title>
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-
-    {# No web fonts from a third party: every visit told Google who came, and
-       the content security policy had to let it in. Inter is used where the
-       machine has it and the system's sans-serif elsewhere; a product that
-       wants it everywhere ships the font files with its static assets. #}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/own.css') }}">
-
-    {% block head %}{% endblock %}
-
-    {% for hook in get_template_hooks("layout.head.css") %}
-        {{ hook() | safe }}
-    {% endfor %}
-</head>
-
-{#- The menus come from the framework's menu registry (menu_sections(),
-    user_menu_sections()), which the features fill in their init_feature:
-    the entries the account sees, section by section. The slots the features
-    filled before the registry stay where they were, so a feature that still
-    draws its entries there shows them too. A framework without the registry
-    draws the slots alone. -#}
 {%- macro sidebar_section(section) -%}
 {% if section.label %}<li class="sidebar-header">{{ section.label }}</li>{% endif %}
 {% for entry in section.entries %}
@@ -43,16 +30,35 @@
 {% endfor %}
 {%- endmacro -%}
 
-{%- macro slot(name) -%}
-{% for hook in get_template_hooks(name) %}{{ hook() | safe }}
-{% endfor %}
-{%- endmacro -%}
-
 {%- set sections = menu_sections() if menu_sections is defined else [] -%}
-{%- set registered = sections | map(attribute='key') | list -%}
 {%- set user_sections = user_menu_sections() if user_menu_sections is defined else [] -%}
 {%- set signed_in = current_user is defined and current_user.is_authenticated -%}
-{%- set anonymous = current_user is defined and current_user.is_anonymous -%}
+
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <meta name="description" content="App generated with SPLENT (www.splent.io)">
+
+    {#- A page names itself in the title block, or sets the variable title,
+        and the site's name follows it. -#}
+    {% set page_title %}{% block title %}{{ title if title is defined else '' }}{% endblock %}{% endset %}
+    {% set page_title = page_title | trim %}
+    <title>{{ (page_title ~ ' · ' if page_title else '') ~ (config.SITE_NAME or SPLENT_APP) }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+
+    {# No web fonts from a third party: every visit told Google who came, and
+       the content security policy had to let it in. Inter is used where the
+       machine has it and the system's sans-serif elsewhere; a product that
+       wants it everywhere ships the font files with its static assets. #}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/own.css') }}">
+
+    {% block head_extra %}{% endblock %}
+    {% block head %}{% endblock %}
+
+    {{ slot("layout.head.css") }}
+</head>
 
 <body>
 <div class="wrapper">
@@ -68,29 +74,19 @@
             </a>
 
             <ul class="sidebar-nav">
-
-                {{ slot("layout.sidebar.top") }}
-
-                {# The slots' entries go under the registry's section of the
-                   same audience, or under a heading of their own without one. #}
-                {% set visitors = slot("layout.anonymous_sidebar") if anonymous else "" %}
-                {% set members = (slot("layout.authenticated_sidebar") ~ slot("layout.sidebar.authenticated.items")) if signed_in else "" %}
-
                 {% for section in sections %}
                     {{ sidebar_section(section) }}
-                    {% if section.key == "anonymous" %}{{ visitors }}{% endif %}
-                    {% if section.key == "main" %}{{ members }}{% endif %}
+                {% else %}
+                    {{ slot("layout.sidebar.top") }}
+                    {% if current_user is defined and current_user.is_anonymous %}
+                        <li class="sidebar-header">Get started</li>
+                        {{ slot("layout.anonymous_sidebar") }}
+                    {% elif signed_in %}
+                        <li class="sidebar-header">Menu</li>
+                        {{ slot("layout.authenticated_sidebar") }}
+                        {{ slot("layout.sidebar.authenticated.items") }}
+                    {% endif %}
                 {% endfor %}
-
-                {% if visitors | trim and "anonymous" not in registered %}
-                    <li class="sidebar-header">Get started</li>
-                    {{ visitors }}
-                {% endif %}
-                {% if members | trim and "main" not in registered %}
-                    <li class="sidebar-header">Menu</li>
-                    {{ members }}
-                {% endif %}
-
             </ul>
 
         </div>
@@ -111,8 +107,15 @@
                 <span>{{ config.SITE_NAME or SPLENT_APP }}</span>
             </a>
 
+            {{ slot("layout.header.menu") }}
+
             <div class="navbar-collapse collapse">
                 <ul class="navbar-nav navbar-align">
+
+                    {% set navbar_items = slot("layout.navbar.items") %}
+                    {% if navbar_items | trim %}
+                        <li class="nav-item">{{ navbar_items }}</li>
+                    {% endif %}
 
                     {% if site is defined and site.locales and site.locales | length > 1 %}
                         <li class="nav-item topbar-lang">
@@ -120,30 +123,30 @@
                         </li>
                     {% endif %}
 
+                    {% set who = slot("layout.navbar.user") if signed_in else "" %}
                     <li class="nav-item dropdown">
                         <a class="nav-link dropdown-toggle topbar-user" href="#" data-bs-toggle="dropdown">
                             <i class="align-middle" data-feather="user"></i>
-                            {% if current_user is defined and current_user.is_authenticated %}
+                            {% if signed_in %}
                                 <span class="topbar-user__name">{{ current_user.email }}</span>
                             {% endif %}
                         </a>
 
-                        {# The account's menu, from the registry when it has
-                           entries, else the menu a feature draws in its slot. #}
-                        {% if user_sections %}
-                            <div class="dropdown-menu dropdown-menu-end">
-                                {% if signed_in %}{{ slot("layout.navbar.user") }}{% endif %}
-                                {% for section in user_sections %}
-                                    {% if not loop.first %}<div class="dropdown-divider"></div>{% endif %}
-                                    {% for entry in section.entries %}
-                                        <a class="dropdown-item{{ ' active' if entry.active }}" href="{{ entry.url }}"{% if entry.aria_current %} aria-current="{{ entry.aria_current }}"{% endif %}{% if entry.external %} target="_blank" rel="noopener"{% endif %}>
-                                            {% if entry.icon %}<i class="align-middle me-1" data-feather="{{ entry.icon }}"></i>{% endif %}
-                                            {{ entry.label }}{% if entry.badge %} <span class="badge bg-primary ms-1">{{ entry.badge }}</span>{% endif %}
-                                        </a>
-                                    {% endfor %}
+                        {% if user_sections or who | trim %}
+                        <div class="dropdown-menu dropdown-menu-end">
+                            {% if who | trim %}{{ who }}{% if user_sections %}<div class="dropdown-divider"></div>{% endif %}{% endif %}
+                            {% for section in user_sections %}
+                                {% if not loop.first %}<div class="dropdown-divider"></div>{% endif %}
+                                {% if section.label %}<h6 class="dropdown-header">{{ section.label }}</h6>{% endif %}
+                                {% for entry in section.entries %}
+                                    <a class="dropdown-item{{ ' active' if entry.active }}" href="{{ entry.url }}"{% if entry.aria_current %} aria-current="{{ entry.aria_current }}"{% endif %}{% if entry.external %} target="_blank" rel="noopener"{% endif %}>
+                                        {% if entry.icon %}<i class="align-middle me-1" data-feather="{{ entry.icon }}"></i>{% endif %}
+                                        {{ entry.label }}{% if entry.badge %} <span class="badge bg-primary ms-1">{{ entry.badge }}</span>{% endif %}
+                                    </a>
                                 {% endfor %}
-                            </div>
-                        {% elif anonymous %}
+                            {% endfor %}
+                        </div>
+                        {% elif current_user is defined and current_user.is_anonymous %}
                             {{ slot("layout.navbar.anonymous") }}
                         {% elif signed_in %}
                             {{ slot("layout.navbar.authenticated") }}
@@ -176,9 +179,7 @@
                     </div>
                     <div class="col-6 text-end">
                         <ul class="list-inline">
-                            {% for hook in get_template_hooks("layout.footer") %}
-                                {{ hook() | safe }}
-                            {% endfor %}
+                            {{ slot("layout.footer") }}
                         </ul>
                     </div>
                 </div>
@@ -190,9 +191,7 @@
 
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 
-{% for hook in get_template_hooks("layout.scripts") %}
-    {{ hook() | safe }}
-{% endfor %}
+{{ slot("layout.scripts") }}
 
 {% block scripts %}{% endblock %}
 
