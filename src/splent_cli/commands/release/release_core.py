@@ -6,7 +6,7 @@ Thin wrappers around the shared release pipeline in services/release.py.
 
 import os
 import click
-from splent_cli.services import context, release
+from splent_cli.services import context, editable_refresh, release
 
 
 def _wizard_from_remote(package_path: str, channels, resume_target: str) -> str:
@@ -95,6 +95,9 @@ def release_cli(
         allow_unfinished=allow_unfinished,
         wait=wait,
     )
+    # The running containers that install this checkout record the new
+    # version, so pip does not replace it with a release from PyPI.
+    editable_refresh.refresh_editable_installs("splent_cli", version.lstrip("v"))
 
 
 @click.command(
@@ -142,3 +145,6 @@ def release_framework(
         allow_unfinished=allow_unfinished,
         wait=wait,
     )
+    # The running containers that install this checkout record the new
+    # version, so pip does not replace it with a release from PyPI.
+    editable_refresh.refresh_editable_installs("splent_framework", version.lstrip("v"))

@@ -303,15 +303,15 @@ class TestTextStates:
         result = runner.invoke(version)
         assert "test_app  (version unknown)" in result.output
 
-    def test_text_output_marks_major_mismatch(self, runner, workspace):
-        _write_pkg(workspace, "splent_cli", "2.0.0")
-        _write_pkg(workspace, "splent_framework", "1.5.0")
+    def test_text_output_marks_major_mismatch(self, runner, workspace, monkeypatch):
+        versions = {"splent_cli": "2.0.0", "splent_framework": "1.5.0"}
+        monkeypatch.setattr(version_mod, "_pkg_version", versions.get)
         result = runner.invoke(version)
         assert "\u2716 mismatch" in result.output
 
-    def test_text_output_marks_compatible(self, runner, workspace):
-        _write_pkg(workspace, "splent_cli", "1.30.0")
-        _write_pkg(workspace, "splent_framework", "1.5.0")
+    def test_text_output_marks_compatible(self, runner, workspace, monkeypatch):
+        versions = {"splent_cli": "1.30.0", "splent_framework": "1.5.0"}
+        monkeypatch.setattr(version_mod, "_pkg_version", versions.get)
         result = runner.invoke(version)
         assert "\u2714 compatible" in result.output
 
@@ -352,9 +352,22 @@ class TestTextStates:
 
 
 class TestWorkspacePkgVersion:
-    def test_prefers_pyproject_over_metadata(self, tmp_path, monkeypatch):
+    """What runs, as check:env says it: an editable install answers with its
+    checkout (running_version.installed_version), so the workspace's
+    checkout is read only when the package is not installed at all."""
+
+    def test_what_runs_wins_over_a_checkout_next_to_it(self, tmp_path, monkeypatch):
         _write_pkg(tmp_path, "splent_cli", "9.9.9")
         monkeypatch.setattr(version_mod, "_pkg_version", lambda name: "1.0.0")
+        assert version_mod._workspace_pkg_version(str(tmp_path), "splent_cli") == (
+            "1.0.0"
+        )
+
+    def test_the_checkout_answers_when_nothing_is_installed(
+        self, tmp_path, monkeypatch
+    ):
+        _write_pkg(tmp_path, "splent_cli", "9.9.9")
+        monkeypatch.setattr(version_mod, "_pkg_version", lambda name: None)
         assert version_mod._workspace_pkg_version(str(tmp_path), "splent_cli") == (
             "9.9.9"
         )

@@ -6,16 +6,18 @@ import os
 import sys
 
 import click
-import importlib.metadata
 
 from splent_cli.services import context
 from splent_cli.services.release_gate import pypi_credentials
 from splent_cli.utils import forge
+from splent_cli.utils.running_version import installed_version
 
 
 def _pkg_version(name: str) -> str | None:
+    # The checkout's version for an editable install, as `splent version`
+    # reports it: pip's metadata keeps the version it was installed at.
     try:
-        return importlib.metadata.version(name)
+        return installed_version(name)
     except Exception:
         return None
 

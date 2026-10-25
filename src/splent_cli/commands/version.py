@@ -3,19 +3,18 @@ import json
 import hashlib
 import tomllib
 import click
-import importlib.metadata
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import load_product_features, normalize_namespace
+from splent_cli.utils.running_version import installed_version
 
 
 def _pkg_version(name: str) -> str | None:
+    """The version this Python runs, the checkout's for an editable install."""
     if not name:
         return None
     try:
-        return importlib.metadata.version(name)
-    except importlib.metadata.PackageNotFoundError:
-        return None
+        return installed_version(name)
     except Exception:
         return None
 
@@ -33,12 +32,15 @@ def _pyproject_version(pyproject_path: str) -> str | None:
 
 
 def _workspace_pkg_version(workspace: str, pkg_name: str) -> str | None:
-    """
-    Read version from the package's pyproject.toml in the workspace (source of truth
-    for editable installs). Falls back to importlib.metadata if not found.
+    """The version of the package this Python runs, as check:env reports it.
+
+    An editable install answers with its checkout's pyproject.toml, so the
+    workspace's checkout counts when that is what runs. The checkout is read
+    directly only when the package is not installed at all: a CLI installed
+    from PyPI next to a newer checkout runs the release it installed.
     """
     pyproject_path = os.path.join(workspace, pkg_name, "pyproject.toml")
-    return _pyproject_version(pyproject_path) or _pkg_version(pkg_name)
+    return _pkg_version(pkg_name) or _pyproject_version(pyproject_path)
 
 
 def _product_version(app_path: str) -> str | None:

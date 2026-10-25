@@ -45,7 +45,6 @@ image's site-packages is never written to.
 from __future__ import annotations
 
 import ast
-import importlib.metadata
 import os
 import tomllib
 import venv
@@ -62,6 +61,7 @@ from splent_cli.utils.feature_requirements import (
     specifier_text,
 )
 from splent_cli.utils.feature_resolution import snapshot_order
+from splent_cli.utils.running_version import installed_version
 from splent_cli.utils.feature_utils import (
     editable_feature_dir,
     get_normalize_feature_name_in_splent_format,
@@ -480,9 +480,11 @@ def unmet_requirements(members: list[Member]) -> list[Unmet]:
                 continue
             if req.marker is not None and not req.marker.evaluate():
                 continue
-            try:
-                installed = importlib.metadata.version(req.name)
-            except importlib.metadata.PackageNotFoundError:
+            # The checkout's version for an editable install, which is the
+            # framework and the CLI in every container: pip's metadata keeps
+            # the version of the day they were installed.
+            installed = installed_version(req.name)
+            if installed is None:
                 unmet.append(Unmet(req, member.short, None))
                 continue
             if req.specifier and not req.specifier.contains(

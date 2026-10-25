@@ -145,7 +145,11 @@ def test_version_json_returns_parseable_json(runner, tmp_path, monkeypatch):
     assert "Traceback" not in result.stderr
 
     payload = json.loads(result.output)
-    assert payload["cli"] == "9.9.9"
+    # The CLI that runs, not a checkout in WORKING_DIR that may be another
+    # version (an editable install answers with its own checkout).
+    from splent_cli.utils.running_version import installed_version
+
+    assert payload["cli"] == installed_version("splent_cli")
     assert payload["product"] is None
     assert payload["features"] == []
     assert isinstance(payload["fingerprint"], str) and payload["fingerprint"]
