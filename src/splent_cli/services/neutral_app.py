@@ -18,8 +18,11 @@ with nothing in it but:
 - what it requires (``[tool.splent.contract.requires]`` features and
   features_manual, and the base it refines), at the newest release that
   meets the specifier, and what those require in turn;
-- the features its tests import (``from splent_io.splent_feature_auth...``),
-  which a feature does not require but its tests need to sign someone in;
+- the features its tests import (``from splent_io.splent_feature_auth...``,
+  or by name with ``importlib.import_module("splent_io.splent_feature_x")``),
+  which a feature does not require but its tests need to sign someone in,
+  and the ones its ``[tool.splent.test] features`` names, which its tests
+  reach in a way no scan can read (a module name built at run time);
 - the platform every product has, because the framework leaves to a
   feature what it cannot do without (:data:`PLATFORM`): a session store,
   auth, and the theme, each one unless a feature above already is it;
@@ -207,12 +210,31 @@ def requirements(root: Path) -> list[str]:
     return entries
 
 
+#: The calls that import a module by its name, as the tests spell them.
+_IMPORT_CALLS = {"import_module", "__import__"}
+
+
+def _imported_by_name(node) -> list[str]:
+    """The module ``importlib.import_module("...")`` or ``__import__("...")``
+    names, when the call spells it out. ``pytest.importorskip`` is not one:
+    a test that skips without the feature does not need it."""
+    if not isinstance(node, ast.Call) or not node.args:
+        return []
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    first = node.args[0]
+    if name in _IMPORT_CALLS and isinstance(first, ast.Constant):
+        return [first.value] if isinstance(first.value, str) else []
+    return []
+
+
 def imported_by_tests(tests_dir: Path, own: str) -> list[tuple[str, str]]:
     """The features the test files under TESTS_DIR import, as ``(namespace, name)``.
 
-    Read from the import statements, so nothing runs. A feature that does
-    not require auth may still sign someone in in its tests, and the app
-    then needs auth. OWN, the feature the tests belong to, is left out.
+    Read from the import statements, and from the imports by name whose
+    module is spelled out, so nothing runs. A feature that does not require
+    auth may still sign someone in in its tests, and the app then needs
+    auth. OWN, the feature the tests belong to, is left out.
     """
     found: dict[str, str] = {}
     for path in sorted(Path(tests_dir).rglob("*.py")):
@@ -225,6 +247,8 @@ def imported_by_tests(tests_dir: Path, own: str) -> list[tuple[str, str]]:
                 modules = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 modules = [node.module or ""]
+            elif isinstance(node, ast.Call):
+                modules = _imported_by_name(node)
             else:
                 continue
             for module in modules:
@@ -233,6 +257,23 @@ def imported_by_tests(tests_dir: Path, own: str) -> list[tuple[str, str]]:
                     if parts[1] != own:
                         found.setdefault(parts[1], parts[0])
     return [(namespace, name) for name, namespace in found.items()]
+
+
+def test_features(root: Path) -> list[str]:
+    """What ``[tool.splent.test] features`` of the feature at ROOT names.
+
+    The features its tests need that it neither requires nor imports in a
+    way :func:`imported_by_tests` reads, such as dataset's, which builds the
+    module name of uvl and hubfile at run time. Each entry is a short name
+    with an optional specifier, as in the contract (``"hubfile>=0.5.0"``).
+    """
+    test = _pyproject(root).get("tool", {}).get("splent", {}).get("test", {})
+    value = test.get("features", []) if isinstance(test, dict) else []
+    if not isinstance(value, list):
+        return []
+    return [
+        entry.strip() for entry in value if isinstance(entry, str) and entry.strip()
+    ]
 
 
 def cached_versions(workspace: Path, namespace: str, name: str) -> list[str]:
@@ -335,6 +376,19 @@ def plan(
             found += [
                 (namespace, name, "", TESTS_REASON)
                 for namespace, name in imported_by_tests(tests_dir, feature.name)
+            ]
+        if member is feature:
+            found += [
+                (
+                    None,
+                    get_normalize_feature_name_in_splent_format(
+                        requirement_name(entry)
+                    ),
+                    specifier_text(entry),
+                    TESTS_REASON,
+                )
+                for entry in test_features(member.root)
+                if requirement_name(entry)
             ]
         found += [
             (

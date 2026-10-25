@@ -128,6 +128,49 @@ def test_the_features_the_tests_import_are_found_without_running_them(tmp_path):
     ]
 
 
+def test_a_feature_its_tests_import_by_name_is_found(tmp_path):
+    """dataset's tests reach the features above it with import_module, and
+    the neutral app left them out."""
+    tests = _tests(
+        tmp_path,
+        "splent_feature_dataset",
+        "import importlib\n"
+        "import pytest\n"
+        'hubfile = importlib.import_module("splent_io.splent_feature_hubfile.models")\n'
+        'zenodo = __import__("splent_io.splent_feature_zenodo")\n'
+        "def test_x():\n"
+        '    signup = pytest.importorskip("splent_io.splent_feature_signup.forms")\n'
+        "    built = importlib.import_module(f'splent_io.splent_feature_{name}')\n",
+    )
+
+    found = neutral_app.imported_by_tests(tests, "splent_feature_dataset")
+
+    # importorskip skips without the feature, and a name built at run time
+    # cannot be read.
+    assert found == [
+        ("splent_io", "splent_feature_hubfile"),
+        ("splent_io", "splent_feature_zenodo"),
+    ]
+
+
+def test_the_features_tool_splent_test_names_come_with_the_tests(platform, forge):
+    """What no scan reads, the feature names in [tool.splent.test] features."""
+    _release(platform, "splent_feature_uvl", "v0.2.0")
+    forge["splent_feature_uvl"] = ["v0.1.0", "v0.2.0"]
+    feature = _under_test(platform, "splent_feature_dataset")
+    pyproject = feature.root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text() + '\n[tool.splent.test]\nfeatures = ["uvl>=0.2.0"]\n'
+    )
+
+    members = neutral_app.plan(platform, feature, None)
+
+    by_name = {m.short: m for m in members}
+    assert by_name["uvl"].version == "v0.2.0"
+    assert by_name["uvl"].reason == neutral_app.TESTS_REASON
+    assert neutral_app.test_features(feature.root) == ["uvl>=0.2.0"]
+
+
 def test_a_test_file_that_does_not_parse_is_skipped(tmp_path):
     tests = _tests(tmp_path, "splent_feature_f", "def broken(:\n")
 
