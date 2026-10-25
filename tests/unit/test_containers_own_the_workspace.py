@@ -1,0 +1,96 @@
+"""The containers reap their children and leave nothing of root's in the
+working copies.
+
+- The CLI's container and the product's web container had a PID 1 that
+  never reaps (runuser ... tail, tail), and after two days the CLI's held
+  18,000 zombies, its pids limit: docker exec failed with "procReady not
+  received" and every release stopped.
+- The product's dev server ran as root, so its bytecode, its uploads and
+  the session store under /tmp were root's: the next release could not
+  rewrite the files, and the tests, run as the workspace's owner, could not
+  write a session.
+- Flask's reloader restarted the app on any *.py, *.pyc or *.zip written
+  under a directory it watches, a zip the app itself wrote in the middle of
+  a request included.
+"""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from splent_cli.utils.template_drift import product_ctx, render_template
+
+CLI_ROOT = Path(__file__).resolve().parents[2]
+APP = "probe_app"
+
+
+@pytest.fixture(autouse=True)
+def _own_templates(tmp_path, monkeypatch):
+    """The templates of the CLI under test: with a WORKING_DIR holding a
+    splent_cli checkout, that checkout's are read instead."""
+    monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+
+
+def _render(name: str) -> str:
+    return render_template(f"product/{name}", product_ctx(APP))
+
+
+def test_the_cli_container_has_an_init():
+    compose = yaml.safe_load((CLI_ROOT / "docker" / "docker-compose.yml").read_text())
+    assert compose["services"]["cli"]["init"] is True
+
+
+def test_the_products_web_container_has_an_init_and_keeps_bytecode_out():
+    compose = yaml.safe_load(_render("product_docker-compose.dev.yml.j2"))
+    web = compose["services"][f"{APP}_web"]
+    assert web["init"] is True
+    assert web["environment"]["PYTHONPYCACHEPREFIX"] == "/tmp/splent-pycache"
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "product_00_core_requirements_dev.sh.j2",
+        "product_00_install_features.sh.j2",
+        "product_01_compile_assets.sh.j2",
+        "product_05_0_start_app_dev.sh.j2",
+    ],
+)
+def test_the_start_scripts_are_valid_bash(template, tmp_path):
+    script = tmp_path / "script.sh"
+    script.write_text(_render(template))
+    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+
+
+def test_the_app_runs_as_the_workspaces_owner():
+    script = _render("product_05_0_start_app_dev.sh.j2")
+    assert 'owner_uid="$(stat -c %u /workspace)"' in script
+    assert "setpriv --reuid=" in script
+    assert '"${as_owner[@]}" watchmedo auto-restart' in script
+    # What root left in the product and under /tmp goes back first.
+    assert f"for path in /workspace/{APP} /workspace/uploads; do" in script
+    assert "find /tmp -mindepth 1 -maxdepth 1 -user 0" in script
+
+
+def test_webpack_runs_as_the_workspaces_owner():
+    script = _render("product_01_compile_assets.sh.j2")
+    assert '"${as_owner[@]}" splent feature:compile --watch' in script
+
+
+def test_pip_output_goes_back_to_the_workspaces_owner():
+    assert 'for path in "${install_paths[@]}"; do' in _render(
+        "product_00_install_features.sh.j2"
+    )
+    assert "/workspace/splent_framework /workspace/splent_cli" in _render(
+        "product_00_core_requirements_dev.sh.j2"
+    )
+
+
+def test_the_reloader_ignores_what_the_app_writes():
+    script = _render("product_05_0_start_app_dev.sh.j2")
+    exclude = script.split('EXCLUDE="', 1)[1].split('"', 1)[0].split(":")
+    for pattern in ("*/instance/*", "*/uploads/*", "*.zip", "*.pyc"):
+        assert pattern in exclude
+    assert '--exclude-patterns "$EXCLUDE"' in script

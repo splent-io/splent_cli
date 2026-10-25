@@ -296,10 +296,13 @@ def run_report(
     container = web_container.name(product)
     if not _web_container_running(container):
         return report, None
+    # As the workspace's owner, as the tests run there: the build imports
+    # every feature, and as root its bytecode stayed root's in their copies.
     command = [
         "docker",
         "exec",
         "-i",
+        *web_container.workspace_user(container),
         "-e",
         f"SPLENT_APP={product}",
         "-e",

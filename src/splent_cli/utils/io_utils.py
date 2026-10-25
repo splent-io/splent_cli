@@ -248,6 +248,92 @@ def give_tree_to_its_owner(
                 pass
 
 
+def root_owned(root: str | os.PathLike) -> list[str]:
+    """Every path under ``root``, ``root`` included, that root owns."""
+    found = []
+    try:
+        if os.lstat(root).st_uid == 0:
+            found.append(str(root))
+    except OSError:
+        return found
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                if os.lstat(path).st_uid == 0:
+                    found.append(path)
+            except OSError:
+                pass
+    return found
+
+
+def give_back_what_root_left(root: str | os.PathLike) -> tuple[int, bool]:
+    """Hand what root owns under ``root`` to the owner of ``root``'s parent.
+
+    A container that runs as root (an exec without ``-u``, a development
+    server) leaves its bytecode, its .pytest_cache and pip's egg-info in the
+    working copies, and a release run as their owner then cannot rewrite
+    them: the build stops at "Cannot update time stamp of directory ...
+    egg-info". Root does it itself. Anyone else in the CLI's container asks
+    that container, which the Docker socket reaches by its hostname, to do
+    it as root.
+
+    Returns ``(how many root owned, whether they were given back)``. Nothing
+    is done when the owner is root itself, or the tree holds nothing of
+    root's.
+    """
+    root = os.path.abspath(root)
+    try:
+        owner = os.stat(os.path.dirname(root))
+    except OSError:
+        return 0, True
+    uid, gid = owner.st_uid, owner.st_gid
+    if uid == 0:
+        return 0, True
+    found = root_owned(root)
+    if not found:
+        return 0, True
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        for path in found:
+            try:
+                os.lchown(path, uid, gid)
+            except OSError:
+                return len(found), False
+        return len(found), True
+    if os.getenv("SPLENT_CONTAINER") != "cli":
+        return len(found), False
+    import socket
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-u",
+                "root",
+                socket.gethostname(),
+                "find",
+                "-H",
+                root,
+                "-user",
+                "0",
+                "-exec",
+                "chown",
+                "-h",
+                f"{uid}:{gid}",
+                "{}",
+                "+",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return len(found), False
+    return len(found), result.returncode == 0 and not root_owned(root)
+
+
 # Characters a shell sourcing a .env reads as syntax rather than as part of a
 # bare value. Double quotes make every one of them literal.
 _SHELL_SYNTAX = frozenset("<>|&;()")

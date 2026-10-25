@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from splent_cli.commands.feature import feature_test
+from splent_cli.services import web_container
 
 needs_bash = pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
 
@@ -23,7 +24,9 @@ needs_bash = pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
 def owned(monkeypatch):
     """A workspace uid 1000 owns, and the getent answers asked."""
     monkeypatch.setattr(feature_test.context, "require_app", lambda: "app")
-    monkeypatch.setattr(feature_test, "_workspace_owner", lambda: (1000, 1000))
+    # workspace_user lives in services/web_container.py, which the commands
+    # that delegate to the product's container share.
+    monkeypatch.setattr(web_container, "_workspace_owner", lambda: (1000, 1000))
     answers = {}
     asked = []
 
@@ -35,6 +38,7 @@ def owned(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="")
 
     monkeypatch.setattr(feature_test, "run", fake_run)
+    monkeypatch.setattr(web_container, "run", fake_run)
     return SimpleNamespace(answers=answers, asked=asked)
 
 
@@ -48,7 +52,7 @@ def test_an_account_of_the_image_is_used_with_its_home(owned):
 def test_a_uid_the_image_has_no_account_for_gets_a_name_and_a_home(owned, monkeypatch):
     """getpass.getuser(), which pymysql asks, fails on a uid without an
     account unless USER or LOGNAME names it."""
-    monkeypatch.setattr(feature_test, "_account_name", lambda uid: "splent")
+    monkeypatch.setattr(web_container, "_account_name", lambda uid: "splent")
 
     assert feature_test.workspace_user("app_web") == [
         "-u",
@@ -73,7 +77,7 @@ def test_a_container_that_cannot_answer_keeps_its_user(owned):
 
 
 def test_a_workspace_root_owns_runs_as_root(owned, monkeypatch):
-    monkeypatch.setattr(feature_test, "_workspace_owner", lambda: (0, 0))
+    monkeypatch.setattr(web_container, "_workspace_owner", lambda: (0, 0))
 
     assert feature_test.workspace_user("app_web") == []
     assert owned.asked == []

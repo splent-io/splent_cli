@@ -14,7 +14,11 @@ import tomllib
 import click
 
 from splent_cli.services import context, compose
-from splent_cli.utils.feature_utils import parse_feature_entry, read_features_from_data
+from splent_cli.utils.feature_utils import (
+    _give_back_to_workspace_owner,
+    parse_feature_entry,
+    read_features_from_data,
+)
 from splent_cli.commands.product.product_up import _get_feature_order
 from splent_cli.commands.product.product_shell import _running_container
 from splent_cli.utils.proc import require_docker, run
@@ -155,6 +159,9 @@ def _install_features(container_id, to_install, workspace, product):
             click.secho(f"    ✗ failed to install {short}", fg="red")
             if detail:
                 click.secho(f"      {detail}", fg="red")
+            continue
+        # pip runs as root and writes the egg-info into the feature's copy.
+        _give_back_to_workspace_owner(container_id, install_target)
 
     return failed
 

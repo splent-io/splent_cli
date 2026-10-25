@@ -393,6 +393,7 @@ class TestTheContainerName:
 
         class Done:
             returncode = 0
+            stdout = stderr = ""
 
         monkeypatch.setattr(
             web_container, "run", lambda cmd, **kw: seen.append(cmd) or Done()
@@ -403,9 +404,11 @@ class TestTheContainerName:
         )
         web_container.delegate("demo_app", ["clear:uploads"])
 
-        assert "demo_app_web_deploy" in seen[0]
-        assert "demo_app_web" in seen[1]
-        assert "demo_app_web_deploy" not in seen[1]
+        # The commands themselves, not the lookup of the workspace's owner.
+        execs = [cmd for cmd in seen if "-lc" in cmd]
+        assert "demo_app_web_deploy" in execs[0]
+        assert "demo_app_web" in execs[1]
+        assert "demo_app_web_deploy" not in execs[1]
 
 
 def test_helper_returns_errors_instead_of_exiting(product, monkeypatch):

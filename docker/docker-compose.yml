@@ -8,6 +8,12 @@ services:
 
   cli:
     container_name: splent_cli_container
+    # A real init as PID 1. The entrypoint ends in runuser ... tail, which
+    # never reaps a process, so every child a docker exec left behind (git,
+    # bash, sh) stayed a zombie: after two days of agents' work there were
+    # 18,000 of them, the container hit its pids limit, and even docker exec
+    # failed with "procReady not received".
+    init: true
     build:
       context: ../../
       dockerfile: splent_cli/docker/images/Dockerfile.cli

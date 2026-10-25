@@ -87,67 +87,12 @@ def _delegate_to_web_container(argv: list[str]) -> None:
     )
 
 
-def workspace_user(container: str) -> list[str]:
-    """The docker exec options that run a command in CONTAINER as the user
-    who owns the workspace.
-
-    An exec runs as the image's user, root in a development image, and a
-    test run writes into the working copies: bytecode, .pytest_cache, what
-    the tests leave. As root they stayed root's, and the next release of
-    the feature could not rewrite them. The owner is read from the
-    workspace's files, whoever this process runs as. A development image
-    has no account for that uid as a rule; Docker runs a bare uid all the
-    same, and the exec then names it in USER and LOGNAME, which
-    getpass.getuser() reads before the account it does not find (pymysql
-    asks it), with HOME a directory of its own under /tmp. A workspace root
-    owns stays root's, and so does a container where the account cannot be
-    looked up.
-    """
-    owner = _workspace_owner()
-    if owner is None or owner[0] == 0:
-        return []
-    uid, gid = owner
-    found = run(
-        ["docker", "exec", container, "getent", "passwd", str(uid)],
-        check=False,
-        capture=True,
-    )
-    if found.returncode not in (0, 2):
-        # 2 is getent's "no such entry"; anything else is a container that
-        # cannot answer, where the exec keeps the image's user.
-        return []
-    options = ["-u", f"{uid}:{gid}"]
-    fields = (found.stdout or "").strip().split(":")
-    if found.returncode != 0 or len(fields) < 6 or not fields[5]:
-        user = _account_name(uid)
-        options += [
-            "-e",
-            f"HOME=/tmp/splent-home-{uid}",
-            "-e",
-            f"USER={user}",
-            "-e",
-            f"LOGNAME={user}",
-        ]
-    return options
-
-
-def _account_name(uid: int) -> str:
-    """The name this machine gives UID, ``splent`` when it gives none."""
-    import pwd
-
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return "splent"
-
-
-def _workspace_owner() -> tuple[int, int] | None:
-    """``(uid, gid)`` of the workspace's root directory, or None."""
-    try:
-        owner = context.workspace().stat()
-    except OSError:
-        return None
-    return owner.st_uid, owner.st_gid
+# Moved to services/web_container.py, which every command that runs something
+# in the product's container shares; named here still for the callers and
+# tests that reach them through this module.
+workspace_user = web_container.workspace_user
+_account_name = web_container._account_name
+_workspace_owner = web_container._workspace_owner
 
 
 def run_tests_in_web_container(product: str, argv: list[str], env=()) -> int:

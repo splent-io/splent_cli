@@ -399,6 +399,11 @@ def _fix_pip(product_path, workspace, ns_safe, name, version, pip_env, fixed):
     if result.returncode != 0:
         click.secho("    ✖ pip install failed.", fg="red")
         return
+    if kind == "container":
+        # pip runs as root there and writes the egg-info into the source.
+        from splent_cli.utils.feature_utils import _give_back_to_workspace_owner
+
+        _give_back_to_workspace_owner(pip_env["id"], target)
     fixed.append("pip")
     click.secho(
         "    ✔ pip install fixed (restart the app or let the reloader pick it up).",

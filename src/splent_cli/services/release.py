@@ -1414,6 +1414,39 @@ def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> b
     return result.returncode == 0
 
 
+def give_back_root_files(path: str, *, quiet: bool = False) -> None:
+    """Hand what root owns in the package being released to its owner.
+
+    The release's safety net for a container that ran as root here (see
+    io_utils.give_back_what_root_left). Says how many it gave back, or what
+    to run when it could not.
+    """
+    from splent_cli.utils.io_utils import give_back_what_root_left
+
+    count, given = give_back_what_root_left(path)
+    if not count:
+        return
+    if given:
+        if not quiet:
+            click.echo(
+                f"  owner    gave {count} file(s) root left in "
+                f"{os.path.basename(path)} back to its owner"
+            )
+        return
+    try:
+        owner = os.stat(os.path.dirname(os.path.abspath(path)))
+        ids = f"{owner.st_uid}:{owner.st_gid}"
+    except OSError:
+        ids = "1000:1000"
+    click.secho(
+        f"  warning: {count} file(s) in {path} are root's, and the build may not "
+        "be able to rewrite them. Give them back with:\n"
+        f"           docker exec -u root splent_cli_container find {path} "
+        f"-user 0 -exec chown -h {ids} {{}} +",
+        fg="yellow",
+    )
+
+
 def run_pre_release_checks(
     kind: str, name: str, path: str, *, neutral: bool = False
 ) -> None:
@@ -1752,6 +1785,10 @@ def run_release_pipeline(
     # business (a log, a local note), not the release's.
     left_alone = untracked_files(path)
 
+    # What a container running as root left here stops the build halfway,
+    # with the version already bumped.
+    give_back_root_files(path)
+
     update_version(pyproject, normalized)
 
     if pre_commit_hook:
@@ -1876,6 +1913,11 @@ def run_release_pipeline(
         raise SystemExit(1)
 
     click.echo()
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        # A release run as root built as root: dist/, build/ and the
+        # egg-info would stay root's for the next one.
+        give_back_root_files(path, quiet=True)
 
     # The index the marketplace serves lives in another repository, so a
     # release here does not reach it on its own. Ask it to rebuild, as the

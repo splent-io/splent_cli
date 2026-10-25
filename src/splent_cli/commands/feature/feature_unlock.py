@@ -249,8 +249,20 @@ def _compile_assets(workspace: str, product_path: str, name: str):
     click.echo(click.style("    compiling assets...", dim=True))
     product_root = f"/workspace/{product}"
     cmd = f"cd {shlex.quote(product_root)} && npx webpack --config {shlex.quote(webpack_file)} --mode development"
+    from splent_cli.services.web_container import workspace_user
+
+    # webpack writes the bundle into the feature's copy, which stayed root's
+    # when the exec ran as the image's user.
     result = subprocess.run(
-        ["docker", "exec", container_id, "bash", "-c", cmd],
+        [
+            "docker",
+            "exec",
+            *workspace_user(container_id),
+            container_id,
+            "bash",
+            "-c",
+            cmd,
+        ],
         capture_output=True,
         text=True,
     )

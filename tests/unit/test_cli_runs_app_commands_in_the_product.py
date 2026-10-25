@@ -122,3 +122,34 @@ def test_inside_the_product_container_nothing_is_delegated(
 
     assert from_the_cli_container == []
     assert "authlib" in result.output
+
+
+class TestTheDelegatedCommandRunsAsTheWorkspacesOwner:
+    """db:seed, a feature's command or a product's own command ran as root in
+    the web container, and the bytecode and files it wrote in the working
+    copies stayed root's; the next release could not rewrite them."""
+
+    def _seen(self, monkeypatch, tmp_path, container=None):
+        from splent_cli.services import web_container as wc
+
+        monkeypatch.setenv("WORKING_DIR", str(tmp_path))
+        monkeypatch.setattr(wc, "_workspace_owner", lambda: (1000, 1000))
+        seen = []
+
+        class Done:
+            returncode = 0
+            stdout = "splent:x:1000:1000::/home/splent:/bin/bash\n"
+            stderr = ""
+
+        monkeypatch.setattr(wc, "run", lambda cmd, **kw: seen.append(cmd) or Done())
+        wc.delegate("demo_app", ["db:seed"], container=container)
+        return [cmd for cmd in seen if "-lc" in cmd][0]
+
+    def test_in_the_development_container(self, monkeypatch, tmp_path):
+        cmd = self._seen(monkeypatch, tmp_path)
+        assert cmd[cmd.index("-u") + 1] == "1000:1000"
+        assert cmd[cmd.index("-u") + 2 :][:2] == ["-e", "SPLENT_APP=demo_app"]
+
+    def test_a_container_the_caller_names_keeps_its_user(self, monkeypatch, tmp_path):
+        cmd = self._seen(monkeypatch, tmp_path, container="demo_app_web_deploy")
+        assert "-u" not in cmd

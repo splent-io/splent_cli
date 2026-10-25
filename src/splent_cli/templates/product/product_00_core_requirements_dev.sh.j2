@@ -80,3 +80,14 @@ if [ -d /workspace/splent_cli ]; then
 else
     echo "    splent_cli not found, skipping."
 fi
+
+# pip wrote the egg-info into the checkouts as root; it goes back to the
+# workspace's owner, as 00_install_features does for the features.
+owner="$(stat -c %u:%g /workspace)"
+if [ "$(id -u)" = 0 ] && [ "${owner%%:*}" != 0 ]; then
+    for path in /workspace/splent_framework /workspace/splent_cli; do
+        [ -d "$path" ] || continue
+        find -H "$path" -path "$path/.git" -prune -o -user 0 \
+            -exec chown -h "$owner" {} + 2>/dev/null || true
+    done
+fi
