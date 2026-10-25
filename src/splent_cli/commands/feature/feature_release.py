@@ -263,9 +263,12 @@ def _python_slot_helpers(source: str) -> set[str]:
             if not isinstance(call, ast.Call) or not call.args:
                 continue
             called = call.func
-            name = called.attr if isinstance(called, ast.Attribute) else (
-                called.id if isinstance(called, ast.Name) else None
-            )
+            if isinstance(called, ast.Attribute):
+                name = called.attr
+            elif isinstance(called, ast.Name):
+                name = called.id
+            else:
+                name = None
             first = call.args[0]
             if (
                 name in _SLOT_FUNCTIONS

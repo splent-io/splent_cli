@@ -19,8 +19,9 @@ product:validate checks a product in seven phases.
   7. Frontend (bundles). Does the shell provide, at a version in range,
      what each feature with frontend/ takes from the page? Does each bundle
      match its manifest, ship what its licence allows and no singleton
-     another one ships? What legacy features use, and what anything loads
-     from other origins, is said (splent_cli.utils.frontend_check).
+     another one ships, and load nothing from another origin? Does the
+     product approve what each one asks to add to the CSP? What legacy
+     features use and load is said (splent_cli.utils.frontend_check).
 """
 
 import os
@@ -610,7 +611,8 @@ def _run_frontend_check(workspace, product_dir, data, env=None):
     from splent_cli.utils.frontend_check import check_product
 
     entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
-    return check_product(workspace, product_dir, entries)
+    approvals = ((data.get("tool") or {}).get("splent") or {}).get("csp")
+    return check_product(workspace, product_dir, entries, csp_approvals=approvals)
 
 
 def _report_frontend(check) -> bool:
@@ -619,10 +621,12 @@ def _report_frontend(check) -> bool:
     What the shell provides comes first, and where it was read. A peer or
     capability nothing provides, or at a version out of its range, a
     singleton two bundles ship, a licence the feature cannot ship, a
-    release whose bundle is not the one it built and a global a template
-    takes without declaring it are errors. A legacy feature, a working copy
-    built before its sources changed and anything loaded from another
-    origin are warnings.
+    release whose bundle is not the one it built, a global a template
+    takes without declaring it, a feature with frontend/ that loads from
+    another origin and a CSP source the policy never takes are errors. A
+    legacy feature, a working copy built before its sources changed, what
+    a legacy feature or the product loads from another origin and a CSP
+    request the product does not approve are warnings.
     """
     from splent_cli.utils.frontend_check import FRONTEND
 

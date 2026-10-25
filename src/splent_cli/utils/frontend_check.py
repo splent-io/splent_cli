@@ -21,12 +21,18 @@ the features the product selects, without Node, network or wheel:
 * each bundle matches its manifest (F-DIST-MISSING; F-DIST-STALE, a warning,
   for a working copy);
 * a template uses no global of the page it does not declare
-  (F-GLOBAL-UNDECLARED), and nothing loads from another origin (F-CDN, a
-  warning).
+  (F-GLOBAL-UNDECLARED), and nothing loads from another origin (F-CDN): a
+  feature with frontend/ ships what it loads, or asks for the host in
+  ``splent.csp``;
+* what a feature asks to add to the Content-Security-Policy of its pages
+  (``splent.csp``) is what the product approves in ``[tool.splent.csp]``
+  (F-CSP-UNAPPROVED, a warning: it is not added), and neither asks for a
+  source the policy never takes (F-CSP-FORBIDDEN).
 
 A legacy feature, one that builds its ``webpack.config.js`` against the
 product's node_modules, declares nothing, so everything said about it is a
-warning (F-LEGACY, and the globals and origins its code uses).
+warning (F-LEGACY, and the globals and origins its code uses), and so is
+what the product's own templates load.
 
 The shell is the product's (the template's AdminKit build) until a feature
 provides it. The product declares it in ``splent.provides`` of its
@@ -502,9 +508,12 @@ def _range_holds(version, wanted) -> bool | None:
         return None
 
 
-def check_product(workspace: str, product_dir: str, entries) -> FrontendCheck:
+def check_product(
+    workspace: str, product_dir: str, entries, *, csp_approvals=None
+) -> FrontendCheck:
     """The frontend of the features ENTRIES names, in the product at
-    PRODUCT_DIR (see the module's docstring)."""
+    PRODUCT_DIR (see the module's docstring). CSP_APPROVALS is the
+    product's ``[tool.splent.csp]``, None when it has none."""
     shell = product_shell(product_dir)
     features = read_features(workspace, entries)
     check = FrontendCheck(shell, features)
@@ -519,11 +528,18 @@ def check_product(workspace: str, product_dir: str, entries) -> FrontendCheck:
         _check_dist(check, feature)
         _check_globals(check, feature, code=False)
     _check_singletons(check, built, registry)
+    _check_csp(check, built, csp_approvals)
 
     for feature in check.of_kind(LEGACY):
         _check_globals(check, feature, code=True)
     for feature in features:
-        _check_origins(check, feature.short, _sources(feature, code=True))
+        _check_origins(
+            check,
+            feature.short,
+            _sources(feature, code=True),
+            declared=feature.kind == FRONTEND,
+            allowed=_csp_hosts(feature),
+        )
     _check_origins(check, shell.product, _product_sources(product_dir))
 
     legacy = [f.short for f in check.of_kind(LEGACY)]
@@ -813,20 +829,138 @@ def _check_globals(check, feature, *, code: bool) -> None:
         )
 
 
-def _check_origins(check, who: str, sources) -> None:
-    loaded = origins_loaded(sources)
+def _csp_hosts(feature) -> list[str]:
+    """The hosts FEATURE asks for in splent.csp, whatever the directive."""
+    hosts = []
+    for sources in (feature.declaration.get("csp") or {}).values():
+        if isinstance(sources, str):
+            sources = sources.split()
+        for source in sources if isinstance(sources, list) else []:
+            if "://" in str(source):
+                hosts.append(str(source).rstrip("/"))
+    return hosts
+
+
+def _from_host(url: str, hosts) -> bool:
+    """Whether URL is on one of HOSTS, CSP host sources such as
+    ``https://models.example.org`` or ``https://*.example.org``."""
+    scheme, _, rest = url.partition("://")
+    host = rest.split("/", 1)[0].lower()
+    for source in hosts:
+        wanted_scheme, _, wanted = source.lower().partition("://")
+        wanted = wanted.split("/", 1)[0]
+        if wanted_scheme != scheme.lower():
+            continue
+        if host == wanted or (wanted.startswith("*.") and host.endswith(wanted[1:])):
+            return True
+    return False
+
+
+def _check_origins(check, who: str, sources, *, declared=False, allowed=()) -> None:
+    """F-CDN: what WHO loads from another origin. A feature with frontend/
+    (DECLARED) ships what it loads, or asks for the host in splent.csp
+    (ALLOWED), so anything else it loads is an error; for a legacy feature
+    and the product's templates it is said, as a warning."""
+    loaded = {
+        url: files
+        for url, files in origins_loaded(sources).items()
+        if not (declared and _from_host(url, allowed))
+    }
     if not loaded:
         return
     said = [
         f"{url} ({', '.join(files[:2])}{', ...' if len(files) > 2 else ''})"
         for url, files in sorted(loaded.items())
     ]
+    if declared:
+        check.add(
+            ERROR,
+            "F-CDN",
+            f"{who} loads from other origins, which the page then depends on: "
+            f"{'; '.join(said)}. A feature with frontend/ ships what it loads "
+            "(an npm dependency, or splent.vendored), or asks for the host in "
+            "splent.csp when it is a service it talks to.",
+        )
+        return
     check.add(
         WARNING,
         "F-CDN",
         f"{who} loads from other origins, which the page then depends on: "
         f"{'; '.join(said)}.",
     )
+
+
+def _check_csp(check, built, approvals) -> None:
+    """F-CSP-UNAPPROVED and F-CSP-FORBIDDEN: what each feature asks to add
+    to the Content-Security-Policy of the pages it draws on, against what
+    the product approves in [tool.splent.csp], under the framework's rules
+    (splent_framework.managers.csp)."""
+    try:
+        from splent_framework.managers import csp as rules
+    except ImportError:
+        if any(f.declaration.get("csp") for f in built) or approvals:
+            check.add(
+                INFO,
+                "F-CSP",
+                "The installed splent_framework composes no Content-Security-"
+                "Policy yet, so what the features ask for in splent.csp is not "
+                "checked.",
+            )
+        return
+    approved = {}
+    if approvals is not None:
+        try:
+            approved = rules.parse_approvals(approvals)
+        except ValueError as e:
+            check.add(ERROR, "F-CSP-FORBIDDEN", f"[tool.splent.csp]: {e}.")
+    asked_by = {}
+    for feature in built:
+        asked = rules.requested({"csp": feature.declaration.get("csp")})
+        asked_by[feature.short] = asked
+        granted = approved.get(feature.short) or {}
+        missing = []
+        for directive, sources in sorted(asked.items()):
+            for source in sources:
+                why = rules.forbidden(directive, source)
+                if why:
+                    check.add(
+                        ERROR,
+                        "F-CSP-FORBIDDEN",
+                        f"{feature.short} asks for {source} in {directive} "
+                        f"(splent.csp): {why}.",
+                    )
+                elif source not in (granted.get(directive) or []):
+                    missing.append(f"{directive} {source}")
+        if missing:
+            lines = ", ".join(f'"{line}"' for line in missing)
+            check.add(
+                WARNING,
+                "F-CSP-UNAPPROVED",
+                f"{feature.short} asks the pages it draws on for {lines}, which "
+                "the product does not approve, so they are not added. Approve "
+                f"them in [tool.splent.csp]: {feature.short} = [{lines}].",
+            )
+    for short, directives in sorted(approved.items()):
+        asked = asked_by.get(short)
+        unasked = [
+            f"{directive} {source}"
+            for directive, sources in sorted(directives.items())
+            for source in sources
+            if asked is None or source not in (asked.get(directive) or [])
+        ]
+        if not unasked:
+            continue
+        why = (
+            "which is not a feature with frontend/ of this product"
+            if asked is None
+            else "which does not ask for them"
+        )
+        check.add(
+            WARNING,
+            "F-CSP-UNAPPROVED",
+            f"[tool.splent.csp] approves {', '.join(unasked)} for {short}, {why}: "
+            "nothing is added for it.",
+        )
 
 
 # ── docker/frontend.lock.json ─────────────────────────────────────────

@@ -462,6 +462,101 @@ def test_a_cdn_named_in_a_script_is_a_load(ws):
     assert "unpkg" not in said
 
 
+def test_a_frontend_feature_that_loads_from_another_origin_fails(ws):
+    root = feature(ws, "label", package={})
+    (root / "src/splent_io/splent_feature_label/assets/js/scripts.js").write_text(
+        'import("https://esm.run/@scope/lib");\n'
+    )
+    result = check(ws, "splent_feature_label")
+    assert codes(result, ERROR) == ["F-CDN"]
+    assert "ships what it loads" in messages(result)
+
+
+def test_the_product_templates_loading_from_another_origin_only_warn(ws):
+    (ws / APP / "src" / APP / "templates" / "base.html").write_text(
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=X">'
+    )
+    result = check(ws)
+    assert result.ok and codes(result, WARNING) == ["F-CDN"]
+
+
+def _models(ws, csp):
+    root = feature(ws, "models", package={"splent": {"schema": 1, "csp": csp}})
+    (root / "src/splent_io/splent_feature_models/assets/js/scripts.js").write_text(
+        'fetch("https://weights.example.org/m/v1/a.bin");\n'
+    )
+    return root
+
+
+def test_a_host_the_feature_asks_for_in_splent_csp_is_no_cdn(ws):
+    _models(ws, {"connect-src": ["https://*.example.org"]})
+    result = check_product(
+        str(ws),
+        str(ws / APP),
+        ["splent_feature_models"],
+        csp_approvals={"models": ["connect-src https://*.example.org"]},
+    )
+    assert result.ok and not result.warnings, messages(result)
+
+
+def test_what_the_product_does_not_approve_is_said(ws):
+    _models(
+        ws,
+        {
+            "script-src": ["'wasm-unsafe-eval'"],
+            "connect-src": ["https://weights.example.org"],
+        },
+    )
+    result = check_product(
+        str(ws),
+        str(ws / APP),
+        ["splent_feature_models"],
+        csp_approvals={"models": ["script-src 'wasm-unsafe-eval'"]},
+    )
+    assert result.ok
+    assert codes(result, WARNING) == ["F-CSP-UNAPPROVED"]
+    assert 'models = ["connect-src https://weights.example.org"]' in messages(result)
+
+
+def test_a_product_without_the_table_approves_nothing(ws):
+    _models(ws, {"connect-src": ["https://weights.example.org"]})
+    result = check(ws, "splent_feature_models")
+    assert codes(result, WARNING) == ["F-CSP-UNAPPROVED"]
+
+
+def test_a_source_the_policy_never_takes_fails_whoever_asks(ws):
+    _models(
+        ws, {"script-src": ["'unsafe-eval'"], "connect-src": ["https://*.example.org"]}
+    )
+    result = check_product(
+        str(ws),
+        str(ws / APP),
+        ["splent_feature_models"],
+        csp_approvals={"models": ["connect-src https://*.example.org", "img-src *"]},
+    )
+    assert codes(result, ERROR) == ["F-CSP-FORBIDDEN", "F-CSP-FORBIDDEN"]
+    said = messages(result)
+    assert "models asks for 'unsafe-eval' in script-src" in said
+    assert '"img-src *"' in said
+
+
+def test_an_approval_nobody_asks_for_is_said(ws):
+    feature(ws, "plain", package={})
+    result = check_product(
+        str(ws),
+        str(ws / APP),
+        ["splent_feature_plain"],
+        csp_approvals={
+            "plain": ["img-src https://x.org"],
+            "absent": ["img-src https://y.org"],
+        },
+    )
+    assert codes(result, WARNING) == ["F-CSP-UNAPPROVED", "F-CSP-UNAPPROVED"]
+    said = messages(result)
+    assert "for absent, which is not a feature with frontend/" in said
+    assert "for plain, which does not ask for them" in said
+
+
 # ── docker/frontend.lock.json ─────────────────────────────────────────
 
 
