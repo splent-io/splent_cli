@@ -438,9 +438,15 @@ def install(feature_root, *, image=None, force=False, echo=click.echo) -> None:
         capture=True,
     )
     if result.returncode != 0:
-        raise FrontendError(
-            "npm ci failed:\n" + _tail(result.stderr or result.stdout, 12)
-        )
+        output = result.stderr or result.stdout
+        hint = ""
+        if "in sync" in (output or ""):
+            short = Path(feature_root).name.removeprefix("splent_feature_")
+            hint = (
+                "\n     frontend/package.json changed after the lock was written: "
+                f"splent feature:npm {short} install writes it again."
+            )
+        raise FrontendError("npm ci failed:\n" + _head(output, 8) + hint)
     seal.parent.mkdir(parents=True, exist_ok=True)
     seal.write_text(digest + "\n")
     _give_back(seal)
@@ -455,6 +461,17 @@ def _give_back(path: Path) -> None:
         os.chown(path, uid, gid)
     except OSError:
         pass
+
+
+def _head(text: str | None, lines: int) -> str:
+    """The first LINES of what npm said: it names the cause first, and its
+    usage of the command after."""
+    kept = [
+        line
+        for line in (text or "").splitlines()
+        if line.strip() and line.strip() not in ("npm error", "npm ERR!")
+    ][:lines]
+    return "\n".join(f"     {line}" for line in kept)
 
 
 def _tail(text: str | None, lines: int) -> str:
