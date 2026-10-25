@@ -21,10 +21,12 @@ from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
+    REVISION_ID_MAX,
     _interactive,
     infer_contract,
     merge_preserved,
     requirement_problems,
+    revision_id_problems,
     write_contract,
 )
 from splent_cli.utils.feature_resolution import package_identifier, resolve_feature_ref
@@ -445,6 +447,24 @@ def feature_contract(feature_ref, write, inject_config):
             click.secho(f"     {problem}", fg="red")
         click.echo(
             '     Write a short name with an optional PEP 440 specifier, such as "auth>=1.20.0".'
+        )
+        raise SystemExit(1)
+
+    # A migration no database can record: refused here, in the dry run too,
+    # as feature:release refuses it, before anyone releases it.
+    long_ids = revision_id_problems(str(cache_path), name)
+    if long_ids:
+        click.secho(
+            f"  ❌ These revision ids are longer than the {REVISION_ID_MAX} "
+            "characters alembic_version.version_num holds:",
+            fg="red",
+        )
+        for problem in long_ids:
+            click.secho(f"     {problem}", fg="red")
+        click.echo(
+            "     The upgrade would run the migration and then fail to record "
+            "it.\n     Shorten the revision id, and every down_revision that "
+            "names it."
         )
         raise SystemExit(1)
 

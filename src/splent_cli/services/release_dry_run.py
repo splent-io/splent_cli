@@ -394,6 +394,30 @@ def _check_params(r: Rehearsal, feature_path: str, feature_name: str, tag: str) 
         )
 
 
+def _check_revision_ids(r: Rehearsal, feature_path: str, feature_name: str) -> None:
+    """What feature:release refuses about the migrations: a revision id
+    longer than alembic_version.version_num holds."""
+    from splent_cli.commands.feature.feature_release import (
+        REVISION_ID_MAX,
+        revision_id_problems,
+    )
+
+    problems = revision_id_problems(feature_path, feature_name)
+    if not problems:
+        _line(
+            "revision",
+            f"every id fits in the {REVISION_ID_MAX} characters of version_num",
+            fg="green",
+        )
+        return
+    for problem in problems:
+        _line("revision", problem, fg="red")
+    r.block(
+        f"a revision id is longer than the {REVISION_ID_MAX} characters "
+        "alembic_version.version_num holds"
+    )
+
+
 def _set_version(pyproject_path: str, version: str) -> bool:
     """Write the version the way a real run would. False when it would refuse."""
     with open(pyproject_path, encoding="utf-8") as f:
@@ -693,6 +717,10 @@ def rehearse_feature_release(
         _check_lint_and_tests(
             r, f"{namespace}/{feature_name}", feature_path, neutral=neutral
         )
+
+    click.echo()
+    click.secho("  Migrations (alembic revision ids)", bold=True)
+    _check_revision_ids(r, feature_path, feature_name)
 
     click.echo()
     click.secho("  Parameters ([tool.splent.config_schema])", bold=True)

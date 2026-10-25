@@ -1878,6 +1878,34 @@ def requirement_problems(contract: dict) -> list[str]:
     return problems
 
 
+#: What alembic_version.version_num holds, varchar(32). The upgrade to a
+#: longer revision id runs the migration and then fails to record it, and
+#: MariaDB does not roll DDL back: the tables are there, the database says
+#: they are not, and every later upgrade stops on them.
+REVISION_ID_MAX = 32
+
+
+def revision_id_problems(feature_path: str, feature_name: str) -> list[str]:
+    """The migrations of the feature whose revision id is longer than
+    :data:`REVISION_ID_MAX`, one line each.
+
+    Read from the scripts under ``migrations/versions``, without importing
+    them. A checkout without the package has none to report: the steps
+    that build it say what is missing.
+    """
+    from splent_cli.utils.upgrade_plan import LookupFailed, migrations_in_dir
+
+    try:
+        migrations = migrations_in_dir(feature_path, feature_name)
+    except LookupFailed:
+        return []
+    return [
+        f"{m.filename}: {m.revision!r} is {len(m.revision)} characters"
+        for m in sorted(migrations.values(), key=lambda m: m.filename)
+        if len(m.revision) > REVISION_ID_MAX
+    ]
+
+
 def merge_preserved(contract: dict, existing: dict) -> dict:
     """The inferred contract with what a rewrite keeps from the written one.
 
@@ -2614,6 +2642,8 @@ def feature_release(
     # write_contract refuses it too, but only in the pre-commit hook, after
     # the version bump. The dry run reports it in its contract step.
     _refuse_invalid_requirements(feature_path, namespace, feature_name)
+    # A migration no database can record, refused the same way.
+    _refuse_long_revision_ids(feature_path, feature_name)
 
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
@@ -2839,6 +2869,31 @@ def _refuse_invalid_requirements(feature_path, namespace, feature_name) -> None:
     click.echo(
         "  Write a short name with an optional PEP 440 specifier, such as "
         '"auth>=1.20.0", in pyproject.toml.\n'
+        "  Nothing was changed. No version bump, no commit, no tag, no release."
+    )
+    raise SystemExit(1)
+
+
+def _refuse_long_revision_ids(feature_path, feature_name) -> None:
+    """Stop the release, before it changes anything, when a migration's
+    revision id is longer than alembic_version.version_num holds
+    (:func:`revision_id_problems`): no product could apply that release.
+    """
+    problems = revision_id_problems(feature_path, feature_name)
+    if not problems:
+        return
+    click.echo()
+    click.secho(
+        f"  error: these revision ids are longer than the {REVISION_ID_MAX} "
+        "characters alembic_version.version_num holds, so the release did not "
+        "start:",
+        fg="red",
+    )
+    for problem in problems:
+        click.secho(f"    {problem}", fg="red")
+    click.echo(
+        "  The upgrade would run the migration and then fail to record it.\n"
+        "  Shorten the revision id, and every down_revision that names it.\n"
         "  Nothing was changed. No version bump, no commit, no tag, no release."
     )
     raise SystemExit(1)
