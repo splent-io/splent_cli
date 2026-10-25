@@ -153,3 +153,98 @@ class TestTheDelegatedCommandRunsAsTheWorkspacesOwner:
     def test_a_container_the_caller_names_keeps_its_user(self, monkeypatch, tmp_path):
         cmd = self._seen(monkeypatch, tmp_path, container="demo_app_web_deploy")
         assert "-u" not in cmd
+
+
+# What building the app here logs before the command moves to the web
+# container is not shown: the web container builds it again and logs there.
+
+
+def _app_logs_then(monkeypatch, outcome):
+    """Building the app logs a warning and a failure, then OUTCOME()."""
+    import logging
+
+    def build():
+        log = logging.getLogger("splent_framework.app_factory")
+        log.warning("PUBLIC_LINK is deprecated")
+        log.error("Failed to initialise: features")
+        return outcome()
+
+    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", build)
+
+
+def _missing_package():
+    try:
+        raise ModuleNotFoundError("No module named 'authlib'", name="authlib")
+    except ModuleNotFoundError as e:
+        raise RuntimeError("Cannot import splent_io.splent_feature_x") from e
+
+
+def test_the_build_here_says_nothing_before_the_command_moves(
+    from_the_cli_container, monkeypatch, caplog
+):
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    _app_logs_then(monkeypatch, _missing_package)
+
+    result = CliRunner(mix_stderr=False).invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == [("hub_app", ["db:status"])]
+    for seen in (caplog.text, result.output, result.stderr):
+        assert "deprecated" not in seen
+        assert "Failed to initialise" not in seen
+
+
+def test_with_splent_debug_it_says_it_all_the_same(
+    from_the_cli_container, monkeypatch, caplog
+):
+    monkeypatch.setenv("SPLENT_DEBUG", "1")
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    _app_logs_then(monkeypatch, _missing_package)
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert "PUBLIC_LINK is deprecated" in caplog.text
+
+
+def test_a_build_that_fails_for_another_reason_keeps_its_logs(
+    from_the_cli_container, monkeypatch, caplog
+):
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+
+    def broken():
+        raise ValueError("config.py says no")
+
+    _app_logs_then(monkeypatch, broken)
+
+    result = CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == []
+    assert isinstance(result.exception, ValueError)
+    assert "PUBLIC_LINK is deprecated" in caplog.text
+    assert "Failed to initialise: features" in caplog.text
+
+
+def test_a_build_that_runs_here_keeps_its_logs(
+    from_the_cli_container, monkeypatch, caplog
+):
+    class _App:
+        def app_context(self):
+            raise SystemExit(0)
+
+    _app_logs_then(monkeypatch, _App)
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == []
+    assert "PUBLIC_LINK is deprecated" in caplog.text
+
+
+def test_the_loggers_are_left_as_they_were(from_the_cli_container, monkeypatch):
+    import logging
+
+    handle = logging.Logger.handle
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    _app_logs_then(monkeypatch, _missing_package)
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert logging.Logger.handle is handle

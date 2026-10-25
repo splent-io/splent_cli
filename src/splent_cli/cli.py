@@ -45,6 +45,41 @@ def _quiet_unless(debug: bool):
         logging.disable(logging.NOTSET)
 
 
+@contextlib.contextmanager
+def _held_logs(debug: bool):
+    """Hold what is logged while the app is built here, for a command that
+    may run in the product's web container instead.
+
+    A build that fails on a package the CLI's image lacks hands the command
+    to the web container, which builds the app again and says there all
+    the build has to say. What the attempt here logged first (the features'
+    warnings, the traceback of the import that failed) came before it, as
+    if the command had failed. Yields the records held, which
+    :func:`_replay` hands to their loggers when the command does not move
+    after all. SPLENT_DEBUG shows them as they happen.
+    """
+    held: list[tuple[logging.Logger, logging.LogRecord]] = []
+    if debug:
+        yield held
+        return
+    handle = logging.Logger.handle
+
+    def hold(logger, record):
+        held.append((logger, record))
+
+    logging.Logger.handle = hold
+    try:
+        yield held
+    finally:
+        logging.Logger.handle = handle
+
+
+def _replay(held) -> None:
+    """Log what :func:`_held_logs` held, as it would have been logged."""
+    for logger, record in held:
+        logger.handle(record)
+
+
 class SPLENTCLI(click.Group):
     """
     Main SPLENT CLI class.
@@ -211,14 +246,18 @@ class SPLENTCLI(click.Group):
             if context.is_override():
                 self._delegate_to_the_product(ctx)
 
+            debug = bool(os.getenv("SPLENT_DEBUG"))
             try:
-                app = get_app()
+                with _held_logs(debug) as held:
+                    app = get_app()
             except Exception as exc:
                 missing = _missing_module(exc)
                 if missing is None:
+                    _replay(held)
                     raise
                 # Only then: where the app builds here, the command runs here
                 # with the tools the CLI image has (ruff formats migrations).
+                # The web container builds it again and logs what it logs.
                 self._delegate_to_the_product(ctx)
                 product = context.active_app() or "The product"
                 raise click.ClickException(
@@ -227,6 +266,7 @@ class SPLENTCLI(click.Group):
                     "  Start the product (splent product:up --dev) and run the "
                     "command again: it then runs in the product's web container."
                 ) from exc
+            _replay(held)
             if getattr(command, "requires_db", False):
                 if not check_db_connection(app):
                     raise SystemExit(1)
