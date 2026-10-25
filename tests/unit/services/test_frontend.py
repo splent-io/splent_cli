@@ -626,3 +626,74 @@ def test_the_plugin_lets_only_the_shell_bundle_its_singletons(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == [True, False, False, True, False]
+
+
+_LINT = r"""
+const { pageGlobals, suppressions } = require(process.argv[2]);
+const registry = JSON.parse(require("fs").readFileSync(process.argv[3], "utf8"));
+const shell = Object.fromEntries(
+  Object.entries(registry).filter(([, s]) => s.provider === "shell")
+);
+const [pkg, text] = JSON.parse(process.argv[4]);
+process.stdout.write(
+  JSON.stringify({ page: pageGlobals(pkg, shell), suppressed: suppressions(text) })
+);
+"""
+
+
+def _lint(tmp_path, pkg, text=""):
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    harness = tmp_path / "lint_harness.js"
+    harness.write_text(_LINT)
+    splent = frontend.toolchain_context() / "frontend" / "splent"
+    result = subprocess.run(
+        [
+            node,
+            str(harness),
+            str(splent / "lint.js"),
+            str(splent / "singletons.json"),
+            json.dumps([pkg, text]),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_page_globals_a_feature_reads_are_the_ones_it_declares(tmp_path):
+    found = _lint(
+        tmp_path,
+        {
+            "peerDependencies": {"bootstrap": "^5.2.0"},
+            "splent": {
+                "shell": {"icons": "feather"},
+                "provides": {"Editor": {"kind": "lib", "global": "Editor"}},
+                "consumes": {"SPLENT.uploads.upload": {"feature": "uploads"}},
+            },
+        },
+    )["page"]
+    assert sorted(found) == ["Editor", "SPLENT", "bootstrap", "feather"]
+
+
+def test_nothing_declared_is_the_splent_runtime_alone(tmp_path):
+    assert list(_lint(tmp_path, {})["page"]) == ["SPLENT"]
+
+
+def test_another_icon_set_does_not_declare_feather(tmp_path):
+    found = _lint(tmp_path, {"splent": {"shell": {"icons": "bootstrap-icons"}}})
+    assert "feather" not in found["page"]
+
+
+def test_a_splent_global_line_adds_a_name_with_its_reason(tmp_path):
+    text = "// splent-global: Plotly drawn by the product's layout\n// splent-global: Bare\n"
+    found = _lint(tmp_path, {}, text)["suppressed"]
+    assert found["names"] == {"Plotly": "drawn by the product's layout"}
+    assert found["problems"] == [
+        {"line": 2, "message": "splent-global: Bare gives no reason"}
+    ]

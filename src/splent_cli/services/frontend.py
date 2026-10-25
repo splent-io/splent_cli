@@ -12,8 +12,11 @@ legacy: its ``assets/js/webpack.config.js`` builds against the product's
 node_modules in the product's web container, exactly as before, until CLI
 2.0.
 
-A build writes ``assets/dist`` and ``assets/meta/manifest.json``, the files
-it wrote and the packages it put in them. A production build adds
+A build lints the feature's own code first, with eslint's ``no-undef``
+against the globals of the page it declares (toolchain/frontend/splent/
+lint.js), and fails on a name it never declared. It writes ``assets/dist``
+and ``assets/meta/manifest.json``, the files it wrote, the packages it put
+in them and the page globals its code reads. A production build adds
 ``assets/meta/third_party.json``, their licence texts, and a release
 (:func:`release_build`) adds ``assets/meta/sbom.cdx.json`` and gates on
 the licences (utils/frontend_licenses.py) and on ``npm audit``.

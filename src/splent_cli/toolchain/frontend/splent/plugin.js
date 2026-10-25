@@ -1,5 +1,8 @@
 // The SPLENT plugin: what a build of a feature wrote, and what it shipped.
 //
+// Every build lints the feature's own modules first (lint.js): a global of
+// the page the code reads and never declared stops it.
+//
 // After every build, watch rebuilds included, it writes
 // assets/meta/manifest.json: the files of assets/dist with their hashes,
 // the entries, and the packages webpack put in them. That list comes from
@@ -77,6 +80,11 @@ class SplentPlugin {
       // feature that provides it, its capability under the global the
       // registry names, is the shell, and bundles the one copy.
       const provides = (this.pkg.splent || {}).provides || {};
+      // The feature's own code reads no global of the page it did not
+      // declare (lint.js), checked once every module is built.
+      compilation.hooks.finishModules.tap(NAME, (modules) => {
+        this.globals = this.lint(compilation, modules);
+      });
       compilation.hooks.afterSeal.tap(NAME, () => {
         for (const found of this.bundled(compilation)) {
           const singleton = this.singletons[found.name];
@@ -115,6 +123,42 @@ class SplentPlugin {
         );
       }
     });
+  }
+
+  // eslint's no-undef over the feature's own modules, each problem an
+  // error of the build. What the code read of the page, for the manifest.
+  lint(compilation, modules) {
+    const { WebpackError } = compilation.compiler.webpack;
+    const { Lint } = require("./lint");
+    const lint = new Lint(this.pkg, this.singletons);
+    const root = path.dirname(this.frontend);
+    for (const module of modules) {
+      const file = module.resource && module.resource.split("?")[0];
+      if (!file || !this.isOwnCode(file)) continue;
+      const esm =
+        module.type === "javascript/esm" ||
+        Boolean(module.buildMeta && module.buildMeta.exportsType === "namespace");
+      const text = fs.readFileSync(file, "utf8");
+      const relative = path.relative(root, file);
+      for (const problem of lint.check(text, relative, { module: esm })) {
+        const where = `${relative}:${problem.line}:${problem.column || 1}`;
+        compilation.errors.push(
+          new WebpackError(
+            `${where}: ${problem.message} A global of the page is declared where ` +
+              "it comes from (a peerDependency, splent.shell, splent.consumes), " +
+              "or with a line // splent-global: <name> <why>."
+          )
+        );
+      }
+    }
+    return lint.report();
+  }
+
+  // A JavaScript file of the feature's assets/, not of a package.
+  isOwnCode(file) {
+    if (!/\.[cm]?js$/.test(file)) return false;
+    if (file.split(path.sep).includes("node_modules")) return false;
+    return file.startsWith(this.assets + path.sep);
   }
 
   // Every package with a file in the build: the modules of the chunks
@@ -223,6 +267,7 @@ class SplentPlugin {
       provides: splent.provides || {},
       consumes: splent.consumes || {},
       csp: splent.csp || {},
+      globals: this.globals || {},
       toolchain: {
         image: process.env.SPLENT_TOOLCHAIN_IMAGE || null,
         context: process.env.SPLENT_TOOLCHAIN || null,

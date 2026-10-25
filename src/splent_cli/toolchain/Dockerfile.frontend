@@ -2,7 +2,9 @@
 #
 # A feature declares its JavaScript dependencies in frontend/package.json,
 # and this image brings everything else: Node, npm, webpack, the loaders and
-# plugins, the SPLENT preset and the registry of singletons. webpack is no
+# plugins, eslint (every build lints the feature's own code for globals of
+# the page it never declared), the SPLENT preset and the registry of
+# singletons. webpack is no
 # devDependency of any feature, so a feature's node_modules holds what its
 # bundle ships and nothing more, and every feature builds with the same
 # toolchain, the way a Python package builds in an isolated [build-system].
