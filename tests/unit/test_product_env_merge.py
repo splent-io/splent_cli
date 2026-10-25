@@ -58,6 +58,55 @@ class TestProductEnvMergeOrgNormalization:
         assert not (ws / ".splent_cache" / "features" / "splent-io").exists()
 
 
+class TestProductEnvMergeRefreshesTheProcess:
+    @pytest.fixture
+    def loaded(self, product_workspace, monkeypatch):
+        """A process that read the product's docker/.env on import, as the CLI does."""
+        from splent_cli.utils import dynamic_imports
+
+        monkeypatch.setattr(dynamic_imports, "_product_env_files", set())
+        monkeypatch.setattr(dynamic_imports, "_product_env_changes", {})
+        docker = product_workspace / "test_app" / "docker"
+        (docker / ".env").write_text(
+            "NGINX_FEATURE_HOST_DIR=/cache/splent_feature_nginx@v1.2.0\n"
+        )
+        dynamic_imports._load_product_env()
+        yield product_workspace
+        for key, (original, _) in dynamic_imports._product_env_changes.items():
+            if original is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = original
+
+    def test_a_moved_pin_reaches_the_process_environment(self, loaded, runner):
+        """derive starts the stacks from this process, and Compose lets it beat
+        --env-file: the old path mounted the old feature's files."""
+        ws = loaded
+        _declare(ws, "splent-io/splent_feature_nginx@v1.6.0")
+        (ws / "test_app" / "docker" / ".env.dev.example").write_text(
+            "APP_NAME=test_app\n"
+        )
+        cache_docker = (
+            ws
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / "splent_feature_nginx@v1.6.0"
+            / "docker"
+        )
+        cache_docker.mkdir(parents=True)
+        (cache_docker / ".env.example").write_text(
+            "NGINX_FEATURE_HOST_DIR=__FEATURE_HOST_DIR__\n"
+        )
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert os.environ["NGINX_FEATURE_HOST_DIR"].endswith(
+            "splent_feature_nginx@v1.6.0"
+        )
+
+
 class TestProductSyncRelativeSymlinks:
     def test_create_symlink_is_relative(self, tmp_path):
         cache = tmp_path / ".splent_cache" / "features" / "splent_io" / "feat@v1.0.0"

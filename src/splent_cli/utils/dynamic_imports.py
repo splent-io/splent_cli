@@ -33,6 +33,12 @@ _module_cache = None
 module_name = os.getenv("SPLENT_APP")
 dotenv_path = None
 
+# The product env files this process has read, and what reading them changed
+# in os.environ: for each key, the value it had before (None when unset) and
+# the value the files gave it. reload_product_env undoes exactly that.
+_product_env_files: set[str] = set()
+_product_env_changes: dict[str, tuple[str | None, str | None]] = {}
+
 
 def _kept_over_product_env() -> dict:
     """The values a product .env must not replace: what the shell exported
@@ -45,9 +51,11 @@ def _kept_over_product_env() -> dict:
 
 def _load_product_env() -> str:
     """Load the product's environment files and return the last one read."""
+    before = dict(os.environ)
     path = PathUtils.get_app_env_file()
     kept = _kept_over_product_env()
     if os.path.exists(path):
+        _product_env_files.add(os.path.realpath(path))
         # The product's .env beats the workspace .env, hence override=True.
         # But it must never beat the process environment: a product .env
         # carries container paths (WORKING_DIR=/workspace/), and blindly
@@ -72,10 +80,41 @@ def _load_product_env() -> str:
         and deploy_env
         and os.path.realpath(path) != os.path.realpath(deploy_env)
     ):
+        _product_env_files.add(os.path.realpath(deploy_env))
         load_dotenv(deploy_env, override=True)
         os.environ.update(kept)
         path = deploy_env
+
+    for key in before.keys() | os.environ.keys():
+        now = os.environ.get(key)
+        if now != before.get(key):
+            original = _product_env_changes.get(key, (before.get(key), None))[0]
+            _product_env_changes[key] = (original, now)
     return path
+
+
+def reload_product_env(written: str) -> None:
+    """Read the product's env files again when *written* is one of them.
+
+    The process reads them once, on import, and Compose lets the process
+    environment beat --env-file. product:derive merges a new docker/.env and
+    starts the stacks from that same process, so a pin moved from nginx 1.2.0
+    to 1.6.0 still mounted 1.2.0's template: NGINX_FEATURE_HOST_DIR came from
+    the copy taken on import, not from the file.
+    """
+    global dotenv_path
+    if os.path.realpath(written) not in _product_env_files:
+        return
+    for key, (original, loaded) in _product_env_changes.items():
+        if os.environ.get(key) != loaded:
+            continue  # set since by something else, not the files' to undo
+        if original is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = original
+    _product_env_files.clear()
+    _product_env_changes.clear()
+    dotenv_path = _load_product_env()
 
 
 def production_active() -> bool:

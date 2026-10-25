@@ -509,6 +509,12 @@ def product_env(generate, merge, env_name, process_all):
                 "".join(env_line(k, v) for k, v in merged.items()),
             )
 
+        # This process may hold the file's previous values, and what follows
+        # in it (product:derive starting the stacks) must see the new ones.
+        from splent_cli.utils.dynamic_imports import reload_product_env
+
+        reload_product_env(target_env)
+
         if product_replaced:
             click.echo(
                 click.style("  product  ", dim=True)
