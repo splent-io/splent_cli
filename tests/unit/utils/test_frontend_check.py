@@ -223,6 +223,23 @@ def test_an_api_one_feature_consumes_from_another_resolves_in_range(ws):
     )
 
 
+def test_an_api_from_a_legacy_feature_is_one_it_cannot_provide(ws):
+    feature(ws, "editor", legacy=True)
+    feature(
+        ws,
+        "syntax",
+        package={
+            "splent": {
+                "schema": 1,
+                "consumes": {"CodeMirror": {"feature": "editor", "range": "^5"}},
+            }
+        },
+    )
+    result = check(ws, "splent_feature_editor", "splent_feature_syntax")
+    assert codes(result, ERROR) == ["F-CONSUMES-RANGE"]
+    assert "it builds in legacy mode and declares nothing" in messages(result)
+
+
 def test_two_providers_of_one_thing_fail(ws):
     feature(
         ws,

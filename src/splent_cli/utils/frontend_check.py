@@ -624,6 +624,7 @@ def _check_needs(check, feature, registry, providers) -> None:
 
 def _check_consumes(check, feature, built) -> None:
     by_short = {f.short: f for f in built}
+    selected = {f.short: f for f in check.features}
     for api, wanted in (feature.declaration.get("consumes") or {}).items():
         wanted = wanted if isinstance(wanted, dict) else {}
         provider_name = str(wanted.get("feature") or "").removeprefix("splent_feature_")
@@ -634,16 +635,16 @@ def _check_consumes(check, feature, built) -> None:
         )
         what = f"{feature.short} consumes {api} {range_} from {provider_name or '?'}"
         if not isinstance(offered, dict):
-            check.add(
-                ERROR,
-                "F-CONSUMES-RANGE",
-                f"{what}, which "
-                + (
-                    "this product does not select."
-                    if provider is None
-                    else "it does not provide."
-                ),
-            )
+            other = selected.get(provider_name)
+            if provider is not None:
+                why = "it does not provide."
+            elif other is not None and other.kind == LEGACY:
+                why = "it does not provide: it builds in legacy mode and declares nothing."
+            elif other is not None:
+                why = "it does not provide: it has no frontend/."
+            else:
+                why = "this product does not select."
+            check.add(ERROR, "F-CONSUMES-RANGE", f"{what}, which {why}")
             continue
         holds = _range_holds(offered.get("version"), range_)
         if not holds:
