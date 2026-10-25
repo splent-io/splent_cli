@@ -3,6 +3,7 @@ import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
     drop_feature_entries,
+    entry_matches_feature,
     find_feature_entries,
     hot_reinstall,
     parse_feature_entry,
@@ -160,10 +161,35 @@ def feature_attach(feature_identifier, version, env_scope):
 
     attaching = sorted(declared) != sorted(wanted)
     if attaching:
-        drop_feature_entries(data, feature_name, namespace=namespace_fs)
+        # A list that declares the feature keeps it where it is, so a new pin
+        # does not move the entry away from its neighbours and its comment
+        # to the end of the list (uvlhub's, after each release --attach).
+        # Only a list it is new to gets it at the end, and the lists it
+        # leaves lose it.
+        keep_in_place: dict[str, int] = {}
+        for key, entry in declared:
+            if key in target_keys:
+                at = read_feature_list(data, key).index(entry)
+                keep_in_place[key] = min(at, keep_in_place.get(key, at))
+        drop_feature_entries(
+            data,
+            feature_name,
+            namespace=namespace_fs,
+            keys=tuple(key for key, _ in declared if key not in keep_in_place),
+        )
         for key in target_keys:
             features = read_feature_list(data, key)
-            features.append(full_name)
+            if key in keep_in_place:
+                features = [
+                    entry
+                    for entry in features
+                    if not entry_matches_feature(
+                        entry, feature_name, namespace=namespace_fs
+                    )
+                ]
+                features.insert(keep_in_place[key], full_name)
+            else:
+                features.append(full_name)
             write_features_to_data(data, features, key=key)
 
     # ── PyPI name, when it is not the feature's own ──────────────────

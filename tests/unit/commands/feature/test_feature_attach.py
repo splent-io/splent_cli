@@ -401,3 +401,47 @@ class TestNamespaceSpelling:
         lists = self._lists(pyproject)
         assert "drorganvidez/theme" in lists["features"]
         assert "splent_io/theme@v0.2.1" in lists["features"]
+
+
+class TestARepinKeepsTheEntryWhereItIs:
+    """release --attach moved each re-pinned entry to the end of uvlhub's
+    features list, away from its neighbours and the comment above them."""
+
+    PYPROJECT = (
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
+        "[tool.splent]\n"
+        "features = [\n"
+        "    # The platform.\n"
+        '    "splent-io/splent_feature_auth@v1.0.0",\n'
+        '    "splent-io/splent_feature_mail@v1.0.0",\n'
+        "    # The hub's own.\n"
+        '    "splent-io/splent_feature_dataset@v0.1.0",\n'
+        "]\n"
+    )
+
+    def test_a_new_version_takes_the_old_ones_place(self, runner, product_workspace):
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        pyproject.write_text(self.PYPROJECT)
+        cache = product_workspace / ".splent_cache" / "features" / "splent_io"
+        (cache / "splent_feature_auth@v1.1.0").mkdir(parents=True)
+
+        result = runner.invoke(
+            feature_attach, ["splent_io/splent_feature_auth", "v1.1.0"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert pyproject.read_text() == self.PYPROJECT.replace(
+            "splent_feature_auth@v1.0.0", "splent_feature_auth@v1.1.0"
+        )
+
+    def test_a_feature_new_to_the_list_goes_at_its_end(self, runner, product_workspace):
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        pyproject.write_text(self.PYPROJECT)
+        cache = product_workspace / ".splent_cache" / "features" / "splent_io"
+        (cache / "splent_feature_hubfile@v0.1.0").mkdir(parents=True)
+
+        runner.invoke(feature_attach, ["splent_io/splent_feature_hubfile", "v0.1.0"])
+
+        text = pyproject.read_text()
+        assert text.index("dataset@v0.1.0") < text.index("hubfile@v0.1.0")
+        assert "    # The hub's own.\n" in text
