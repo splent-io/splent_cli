@@ -12,18 +12,15 @@ class PathUtils(_BasePathUtils):
 
     @staticmethod
     def get_splent_cli_dir():
-        """Return the splent_cli package directory.
+        """Return the directory of the splent_cli package that is running.
 
-        In development (editable install), this is WORKING_DIR/splent_cli/src/splent_cli.
-        In production (pip install from PyPI), this is wherever the package lives
-        in site-packages.  We detect which case applies by checking if the
-        workspace path exists; if not, we fall back to the installed package location.
+        An editable install runs its checkout, src/splent_cli, and a CLI
+        installed from PyPI runs the package in site-packages, templates
+        included. A checkout of splent_cli under WORKING_DIR is neither one
+        unless the CLI was installed from it: it used to win whenever it was
+        there, and a CLI from PyPI then wrote products and features from the
+        checkout's templates, which belong to another version.
         """
-        working_dir = _BasePathUtils.get_working_dir()
-        dev_path = os.path.join(working_dir, "splent_cli", "src", "splent_cli")
-        if os.path.isdir(dev_path):
-            return dev_path
-        # Fallback: resolve from the installed package itself
         return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     @staticmethod

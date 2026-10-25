@@ -15,23 +15,27 @@ def set_working_dir(monkeypatch):
 
 
 class TestGetSplentCliDir:
-    def test_falls_back_to_installed_package_when_workspace_missing(
-        self, monkeypatch, tmp_path
-    ):
-        # No splent_cli checkout under WORKING_DIR: the resolver must fall back
-        # to the installed package location instead of a path that does not
-        # exist. tmp_path guarantees the dev tree is absent on any machine.
+    def test_is_the_package_that_runs(self, monkeypatch, tmp_path):
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
-        import splent_cli.utils.path_utils as module
+        import splent_cli
 
-        expected = os.path.dirname(os.path.dirname(os.path.abspath(module.__file__)))
+        expected = os.path.dirname(os.path.abspath(splent_cli.__file__))
         assert PathUtils.get_splent_cli_dir() == expected
 
-    def test_changes_with_working_dir(self, monkeypatch, tmp_path):
-        dev_path = tmp_path / "splent_cli" / "src" / "splent_cli"
-        dev_path.mkdir(parents=True)
+    def test_a_checkout_under_working_dir_is_not_the_running_cli(
+        self, monkeypatch, tmp_path
+    ):
+        """A CLI installed from PyPI renders its own templates, not those of
+        a checkout of another version that sits in the workspace."""
+        checkout = tmp_path / "splent_cli" / "src" / "splent_cli"
+        (checkout / "templates").mkdir(parents=True)
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
-        assert PathUtils.get_splent_cli_dir() == str(dev_path)
+        import splent_cli
+
+        assert PathUtils.get_splent_cli_dir() != str(checkout)
+        assert PathUtils.get_splent_cli_templates_dir() == os.path.join(
+            os.path.dirname(os.path.abspath(splent_cli.__file__)), "templates"
+        )
 
 
 class TestGetSplentCliTemplatesDir:
