@@ -91,6 +91,15 @@ def test_pip_output_goes_back_to_the_workspaces_owner():
 def test_the_reloader_ignores_what_the_app_writes():
     script = _render("product_05_0_start_app_dev.sh.j2")
     exclude = script.split('EXCLUDE="', 1)[1].split('"', 1)[0].split(":")
-    for pattern in ("*/instance/*", "*/uploads/*", "*.zip", "*.pyc"):
+    for pattern in ("*/instance/*", "*/uploads/*", "*/__pycache__/*"):
         assert pattern in exclude
     assert '--exclude-patterns "$EXCLUDE"' in script
+
+
+def test_the_reloader_excludes_no_pattern_it_watches():
+    # Werkzeug's reloader watches *.py, *.pyc and *.zip; watchdog 4 and later
+    # raise when one pattern is both watched and excluded, in the thread that
+    # reloads, which then dies at the first change.
+    script = _render("product_05_0_start_app_dev.sh.j2")
+    exclude = script.split('EXCLUDE="', 1)[1].split('"', 1)[0].split(":")
+    assert not {"*.py", "*.pyc", "*.zip"} & set(exclude)
