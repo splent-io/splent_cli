@@ -6,6 +6,7 @@ _compile_in_container(). Full integration (docker exec) is not testable
 in unit tests — those paths require a running container.
 """
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -96,6 +97,12 @@ class TestCompileInContainerDirect:
         cmd = mock_popen.call_args[0][0]
         shell_cmd = cmd[2]
         assert "--watch" in shell_cmd
+
+    def test_a_watcher_stops_the_one_before(self):
+        _, mock_popen = self._call(watch=True, production=False)
+        shell_cmd = mock_popen.call_args[0][0][2]
+        assert "setsid" in shell_cmd
+        assert 'kill -TERM -- "-$old"' in shell_cmd
 
     def test_webpack_watch_flag_not_added_in_production(self):
         _, mock_popen = self._call(watch=True, production=True)
@@ -389,3 +396,52 @@ class TestProductionImageCompile:
         assert "feature:compile --prod" not in dockerfile
         assert '"$(npm pkg get scripts.build)" != "{}"' in dockerfile
         assert "npm ci --ignore-scripts" in dockerfile
+
+
+# ---------------------------------------------------------------------------
+# One watcher per bundle, run for real
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc")
+def test_starting_a_watcher_again_ends_the_whole_group_before(tmp_path):
+    """Every product start compiled with --watch again and left the watcher
+    before running: npm, its shell and webpack's node, a generation each."""
+    import signal
+    import subprocess
+    import time
+
+    from splent_cli.commands.feature.feature_compile import _one_watcher
+
+    config = str(tmp_path / "webpack.config.js")
+    # A stand-in for npm exec webpack: a leader whose command line names
+    # webpack, with a child of its own, like npm and node.
+    line = _one_watcher(config, str(tmp_path), "sh -c 'sleep 300 & wait; : webpack'")
+
+    def group_alive(pgid):
+        try:
+            os.killpg(pgid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    def started():
+        process = subprocess.Popen(["bash", "-c", line])
+        for _ in range(50):
+            time.sleep(0.1)
+            folder = f"/tmp/splent-watch-{os.getuid()}"
+            files = [f for f in os.listdir(folder)] if os.path.isdir(folder) else []
+            pids = [int(open(os.path.join(folder, f)).read()) for f in files]
+            if process.pid in pids:
+                return process
+        raise AssertionError("the watcher never wrote its pidfile")
+
+    first = started()
+    second = started()
+    try:
+        first.wait(timeout=5)
+        assert not group_alive(first.pid)
+        assert group_alive(second.pid)
+    finally:
+        os.killpg(second.pid, signal.SIGTERM)
+        second.wait(timeout=5)

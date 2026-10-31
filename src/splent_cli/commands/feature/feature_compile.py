@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import logging
 import os
 import posixpath
@@ -553,6 +554,31 @@ def _find_webpack(workspace, product, org_safe, base_name, version):
     return None
 
 
+def _one_watcher(webpack_file: str, product_root: str, shell_cmd: str) -> str:
+    """The shell line that watches ``webpack_file`` and stops its watcher
+    before, where webpack runs.
+
+    Each start of a product in development (product:run --dev) compiles
+    with --watch again, and a watcher used to outlive the one that started
+    it: eight starts left eight generations of npm, sh and webpack, 2.4 GB
+    of a 7.8 GB Docker VM. The watcher now runs in a session of its own
+    (setsid), whose id it leaves in a file named after its bundle, and the
+    next start ends that whole group first, if it is still a webpack one.
+    """
+    folder = "/tmp/splent-watch-$(id -u)"
+    name = hashlib.sha1(webpack_file.encode()).hexdigest()[:16]
+    pidfile = f"{folder}/{name}.pid"
+    inner = f'echo $$ > "{pidfile}"; exec {shell_cmd}'
+    return (
+        f'mkdir -p "{folder}"; '
+        f'if [ -f "{pidfile}" ]; then '
+        f'old="$(cat "{pidfile}")"; '
+        f'if grep -qa webpack "/proc/$old/cmdline" 2>/dev/null; then '
+        f'kill -TERM -- "-$old" 2>/dev/null || true; fi; fi; '
+        f"cd {shlex.quote(product_root)} && exec setsid bash -c {shlex.quote(inner)}"
+    )
+
+
 def _compile_in_container(
     container_id,
     feature,
@@ -645,6 +671,8 @@ def _compile_in_container(
 
     shell_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
     cd_cmd = f"cd {shlex.quote(product_root)} && {shell_cmd}"
+    if watch and not production:
+        cd_cmd = _one_watcher(webpack_file, product_root, shell_cmd)
 
     # Inside a container: run webpack directly.
     # From the host: run via `docker exec` so webpack uses the container's
