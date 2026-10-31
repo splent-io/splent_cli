@@ -35,7 +35,9 @@ feature's ``templates/``:
 A value is not variable when it is a literal, a module-level constant, a
 pick from a constant mapping, or a local name every assignment of which is
 one of those. A reviewed exception says so on its line, ``# splent: allow
-<rule>`` in Python and ``{# splent: allow <rule> #}`` in a template.
+<rule>`` in Python and ``{# splent: allow <rule> #}`` in a template. In
+Python any line of the statement counts, so the comment holds wherever a
+formatter moves it.
 """
 
 from __future__ import annotations
@@ -408,6 +410,16 @@ class _PythonScan(ast.NodeVisitor):
         self.path = path
         self.allows = allows
         self.findings: list[Finding] = []
+        self.statements: list[ast.stmt] = []
+
+    def visit(self, node):
+        if not isinstance(node, ast.stmt):
+            return super().visit(node)
+        self.statements.append(node)
+        try:
+            return super().visit(node)
+        finally:
+            self.statements.pop()
 
     # Scopes, as the collector opened them
 
@@ -689,16 +701,26 @@ class _PythonScan(ast.NodeVisitor):
 
     # Findings
 
+    def _statement_lines(self) -> range:
+        """The lines of the statement being read: all of a simple one, the
+        header of a compound one (``if``, ``with``, ``def``)."""
+        if not self.statements:
+            return range(0)
+        statement = self.statements[-1]
+        end = statement.end_lineno or statement.lineno
+        body = getattr(statement, "body", None)
+        if isinstance(body, list) and body:
+            end = max(statement.lineno, body[0].lineno - 1)
+        return range(statement.lineno, end + 1)
+
     def _allowed(self, rule: str, *nodes) -> bool:
+        lines = set(self._statement_lines())
         for node in nodes:
             start = getattr(node, "lineno", None)
-            if start is None:
-                continue
-            end = getattr(node, "end_lineno", None) or start
-            for line in range(start, end + 1):
-                if rule in self.allows.get(line, ()):
-                    return True
-        return False
+            if start is not None:
+                end = getattr(node, "end_lineno", None) or start
+                lines.update(range(start, end + 1))
+        return any(rule in self.allows.get(line, ()) for line in lines)
 
     def _report(self, rule, call, arg, built, what, fix=None) -> None:
         how, where = built

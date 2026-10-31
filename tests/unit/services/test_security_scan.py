@@ -381,6 +381,33 @@ class TestPythonAllow:
         )
         assert found == []
 
+    def test_on_the_line_a_formatter_moves_it_to(self):
+        found = py(
+            """
+            from sqlalchemy import text
+
+            def run(conn, quote, name):
+                conn.execute(
+                    text(f"DROP TABLE {quote(name)}")
+                )  # splent: allow sql-from-string
+            """
+        )
+        assert found == []
+
+    def test_on_the_header_of_a_block_not_its_body(self):
+        found = py(
+            """
+            from sqlalchemy import text
+
+            def run(conn, table):
+                with conn.begin():  # splent: allow sql-from-string
+                    conn.execute(text(f"DROP TABLE {table}"))
+                if conn.execute(text(f"SELECT {table}")):  # splent: allow sql-from-string
+                    pass
+            """
+        )
+        assert rules(found) == [(6, SQL)]
+
     def test_where_the_string_is_built(self):
         found = py(
             """
