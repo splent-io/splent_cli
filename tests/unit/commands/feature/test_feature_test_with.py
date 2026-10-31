@@ -120,6 +120,8 @@ def test_the_option_is_repeatable(monkeypatch):
 
     monkeypatch.setattr(feature_test, "_is_product_container", lambda: False)
     monkeypatch.setattr(feature_test, "_delegate_to_web_container", delegate)
+    # Whatever product is active where the suite runs, this one declares it.
+    monkeypatch.setattr(feature_test, "declaring_product", lambda ref: "shop")
 
     result = CliRunner().invoke(
         feature_test.feature_test, ["profile", "--with", "auth", "--with", "mail"]
