@@ -664,3 +664,18 @@ def test_a_product_scan_reads_the_copy_it_loads(tmp_path, monkeypatch):
     assert result.unchecked == ["gone"]
     assert list(result.findings) == ["dirty"]
     assert result.count == 1 and not result.ok
+
+
+def test_a_finding_in_a_pinned_release_does_not_fail_the_scan(tmp_path):
+    cached = tmp_path / ".splent_cache" / "features" / "splent_io"
+    _, package = _feature(cached, "splent_feature_theme")
+    (package / "templates" / "notes" / "x.html").write_text("<script>x()</script>")
+    (cached / "splent_feature_theme").rename(cached / "splent_feature_theme@v0.16.0")
+
+    result = scan.scan_product(
+        str(tmp_path), ["splent-io/splent_feature_theme@v0.16.0"]
+    )
+
+    assert result.pinned == {"theme": "v0.16.0"}
+    assert list(result.findings) == ["theme"]
+    assert result.ok

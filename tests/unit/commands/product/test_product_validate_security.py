@@ -1,8 +1,9 @@
 """product:validate phase 8, the SQL and XSS sinks of the product's features.
 
-Each feature is read from the copy the product loads, and every finding is
-an error: the product is not valid until the sink is fixed or marked as a
-reviewed exception on its line.
+Each feature is read from the copy the product loads. A finding in a feature
+the product edits is an error: the product is not valid until the sink is
+fixed or marked as a reviewed exception on its line. One in a pinned release
+is a warning, since only a later release of the feature can fix it.
 """
 
 from click.testing import CliRunner
@@ -88,6 +89,54 @@ def test_a_finding_is_an_error_with_its_fix(ws):
     assert "bindparams(id=value)" in out
     assert "auth  templates/auth/a.html:1 [javascript-url]" in out
     assert "Product validation failed" in out
+
+
+def released(ws, name, version, files):
+    """A pinned copy of NAME in the cache, as product:derive leaves it."""
+    cached = ws / ".splent_cache" / "features" / "splent_io" / f"{name}@{version}"
+    package = cached / "src" / "splent_io" / name
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (cached / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    for relative, text in files.items():
+        path = package / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_a_finding_in_a_pinned_release_is_a_warning(ws):
+    feature(ws, "splent_feature_notes", {"routes.py": "x = 1\n"})
+    released(
+        ws,
+        "splent_feature_theme",
+        "v0.16.0",
+        {"templates/t.html": "<script>x()</script>"},
+    )
+    product(ws, "splent_feature_notes", "splent_feature_theme@v0.16.0")
+
+    result, out = validate()
+
+    assert result.exit_code == 0, out
+    assert "theme@v0.16.0  templates/t.html:1 [inline-script]" in out
+    assert "theme was pinned to a release" in out
+    assert "Product is valid" in out
+
+
+def test_an_editable_finding_still_fails_next_to_a_pinned_one(ws):
+    feature(ws, "splent_feature_notes", {"routes.py": SQL})
+    released(
+        ws,
+        "splent_feature_theme",
+        "v0.16.0",
+        {"templates/t.html": "<script>x()</script>"},
+    )
+    product(ws, "splent_feature_notes", "splent_feature_theme@v0.16.0")
+
+    result, out = validate()
+
+    assert result.exit_code == 2, out
+    assert "❌ notes  routes.py:4 [sql-from-string]" in out
+    assert "theme@v0.16.0  templates/t.html:1 [inline-script]" in out
 
 
 def test_an_allowed_line_passes(ws):

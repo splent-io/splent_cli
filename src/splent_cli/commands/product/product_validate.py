@@ -686,16 +686,30 @@ def _run_security_check(workspace, data, env=None):
 def _report_security(scan) -> bool:
     """Print phase 8. Returns True when it passed.
 
-    Every finding is an error, with its fix under it. A feature with no
-    local copy is said not to be checked, as in the other phases.
+    A finding in a feature the product edits is an error, with its fix
+    under it. One in a pinned release is a warning: the product cannot fix
+    it, a later release of the feature does, and feature:release refuses a
+    release that still has it. A feature with no local copy is said not to
+    be checked, as in the other phases.
     """
     from splent_cli.utils.refinement_facts import join_names
 
     for feature, findings in scan.findings.items():
+        version = scan.pinned.get(feature)
         for finding in findings:
-            click.secho(f"     ❌ {feature}  {finding}", fg="red")
+            if version:
+                click.secho(f"     ⚠️  {feature}@{version}  {finding}", fg="yellow")
+            else:
+                click.secho(f"     ❌ {feature}  {finding}", fg="red")
             click.secho(f"        {finding.fix}", fg="bright_black")
-    if scan.ok:
+    released = [feature for feature in scan.findings if feature in scan.pinned]
+    if released:
+        click.secho(
+            f"     ⚠️  {join_names(released)} {_were(released)[0]} pinned to a "
+            "release, a later release of the feature fixes what it reports",
+            fg="yellow",
+        )
+    if scan.ok and not released:
         if scan.checked:
             click.secho(
                 "     ✅ No SQL or XSS sink in the features' code and templates "

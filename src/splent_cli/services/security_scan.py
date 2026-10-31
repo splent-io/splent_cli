@@ -1038,15 +1038,24 @@ def scan_feature(root) -> list[Finding]:
 @dataclasses.dataclass
 class ProductScan:
     """What the features of a product hold: ``findings`` by feature (its
-    short name), ``unchecked`` the features with no local copy."""
+    short name), ``unchecked`` the features with no local copy, ``pinned``
+    the release each pinned feature was read from.
+
+    A finding in a pinned release cannot be fixed in the product, only by a
+    later release of the feature, so it does not fail the scan."""
 
     findings: dict[str, list[Finding]] = dataclasses.field(default_factory=dict)
     checked: list[str] = dataclasses.field(default_factory=list)
     unchecked: list[str] = dataclasses.field(default_factory=list)
+    pinned: dict[str, str] = dataclasses.field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
-        return not any(self.findings.values())
+        return not any(
+            found
+            for feature, found in self.findings.items()
+            if feature not in self.pinned
+        )
 
     @property
     def count(self) -> int:
@@ -1076,6 +1085,9 @@ def scan_product(workspace: str, entries) -> ProductScan:
             result.unchecked.append(short)
             continue
         result.checked.append(short)
+        version = ref.partition("@")[2]
+        if version:
+            result.pinned[short] = version
         found = scan_feature(root)
         if found:
             result.findings[short] = found
