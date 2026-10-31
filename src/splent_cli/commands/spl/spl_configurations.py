@@ -7,6 +7,25 @@ from splent_cli.commands.uvl.uvl_utils import (
 from splent_cli.services import context
 
 
+def _row(index: int, features: list, core, dead) -> str:
+    """One line of the table: its number, the features coloured by kind and
+    its size, padded by the width the reader sees, since colour codes take
+    no room on the screen."""
+    parts = []
+    for f in features:
+        if f in core:
+            parts.append(click.style(f, fg="green", bold=True))
+        elif f in dead:
+            parts.append(click.style(f, fg="red"))
+        else:
+            parts.append(click.style(f, fg="yellow"))
+    idx = click.style(f"{index:<4}", fg="bright_black")
+    padding = " " * max(1, 61 - len(", ".join(features)))
+    optional_count = len([f for f in features if f not in core])
+    size_label = f"+{optional_count}" if optional_count else "base"
+    return f"  {idx} {', '.join(parts)}{padding}{size_label}"
+
+
 @click.command(
     "spl:configurations",
     short_help="Enumerate all valid feature selections from the SPL variability model.",
@@ -120,19 +139,7 @@ def spl_configs(spl_name, count, with_sat):
     click.echo("  " + "\u2500" * 70)
 
     for i, features in enumerate(parsed, 1):
-        parts = []
-        for f in features:
-            if f in core:
-                parts.append(click.style(f, fg="green", bold=True))
-            elif f in dead:
-                parts.append(click.style(f, fg="red"))
-            else:
-                parts.append(click.style(f, fg="yellow"))
-        idx = click.style(f"{i:<4}", fg="bright_black")
-        feat_str = ", ".join(parts)
-        optional_count = len([f for f in features if f not in core])
-        size_label = f"+{optional_count}" if optional_count else "base"
-        click.echo(f"  {idx} {feat_str:<80} {size_label}")
+        click.echo(_row(i, features, core, dead))
 
     click.echo()
     click.echo(
