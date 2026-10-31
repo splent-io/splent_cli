@@ -528,7 +528,7 @@ def check_product(
         _check_dist(check, feature)
         _check_globals(check, feature, code=False)
     _check_singletons(check, built, registry)
-    _check_csp(check, built, csp_approvals)
+    _check_csp(check, built, csp_approvals, present={f.short for f in features})
 
     for feature in check.of_kind(LEGACY):
         _check_globals(check, feature, code=True)
@@ -890,11 +890,16 @@ def _check_origins(check, who: str, sources, *, declared=False, allowed=()) -> N
     )
 
 
-def _check_csp(check, built, approvals) -> None:
+def _check_csp(check, built, approvals, present=None) -> None:
     """F-CSP-UNAPPROVED and F-CSP-FORBIDDEN: what each feature asks to add
     to the Content-Security-Policy of the pages it draws on, against what
     the product approves in [tool.splent.csp], under the framework's rules
-    (splent_framework.managers.csp)."""
+    (splent_framework.managers.csp).
+
+    PRESENT names every feature of the product. A feature may also ask from
+    its code (csp.ask), which no file says: an approval for one of them that
+    splent.csp does not hold is said, not warned about, and the app's log
+    names what a page asks for and the product does not approve."""
     try:
         from splent_framework.managers import csp as rules
     except ImportError:
@@ -952,6 +957,15 @@ def _check_csp(check, built, approvals) -> None:
             if asked is None or source not in (asked.get(directive) or [])
         ]
         if not unasked:
+            continue
+        if present is not None and short in present:
+            check.add(
+                INFO,
+                "F-CSP-ASKED-IN-CODE",
+                f"[tool.splent.csp] approves {', '.join(unasked)} for {short}, "
+                "which splent.csp does not ask for: the page gets them only "
+                "when the feature asks from its code (csp.ask).",
+            )
             continue
         why = (
             "which is not a feature with frontend/ of this product"

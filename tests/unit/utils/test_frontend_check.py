@@ -15,7 +15,7 @@ import pytest
 
 from splent_cli.services import frontend
 from splent_cli.utils import frontend_check
-from splent_cli.utils.frontend_check import ERROR, WARNING, check_product, lock
+from splent_cli.utils.frontend_check import ERROR, INFO, WARNING, check_product, lock
 
 APP = "shop_app"
 ADMINKIT = (
@@ -562,10 +562,25 @@ def test_an_approval_nobody_asks_for_is_said(ws):
             "absent": ["img-src https://y.org"],
         },
     )
-    assert codes(result, WARNING) == ["F-CSP-UNAPPROVED", "F-CSP-UNAPPROVED"]
+    assert codes(result, WARNING) == ["F-CSP-UNAPPROVED"]
     said = messages(result)
     assert "for absent, which is not a feature with frontend/" in said
-    assert "for plain, which does not ask for them" in said
+
+
+def test_an_approval_for_a_feature_that_asks_from_its_code_is_said(ws):
+    """csp.ask is in the feature's code, which no file declares: the
+    approval may be what a page gets, so it is no warning."""
+    feature(ws, "plain", package={})
+    result = check_product(
+        str(ws),
+        str(ws / APP),
+        ["splent_feature_plain"],
+        csp_approvals={"plain": ["frame-src https://x.org"]},
+    )
+    assert result.ok and not result.warnings, messages(result)
+    assert codes(result, INFO) == ["F-CSP-ASKED-IN-CODE"]
+    assert "approves frame-src https://x.org for plain" in messages(result)
+    assert "(csp.ask)" in messages(result)
 
 
 # ── docker/frontend.lock.json ─────────────────────────────────────────
