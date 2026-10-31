@@ -41,6 +41,8 @@ version = "{{ spl_version | default('') }}"
 file = "{{ spl_file }}"
 {%- endif %}
 
+[tool.splent.csp]
+
 [tool.splent.runtime]
 splent_framework = "{{ runtime_framework }}"
 splent_cli = "{{ runtime_cli }}"
