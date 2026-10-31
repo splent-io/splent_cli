@@ -27,10 +27,11 @@ from splent_cli.utils.proc import require_docker, run
 # ── Feature change detection ─────────────────────────────────────────
 
 
-def _installed_features(container_id: str) -> dict[str, str]:
+def _installed_features(container_id: str) -> dict[str, dict]:
     """Read pip-installed splent_feature_* packages from the container.
 
-    Returns {package_name: version_or_path} dict.
+    Returns {package_name: {"version": ..., "location": ...}}, the location
+    being the directory an editable install points at ("" for any other).
     """
     result = subprocess.run(
         ["docker", "exec", container_id, "pip", "list", "--format=json"],
@@ -49,7 +50,12 @@ def _installed_features(container_id: str) -> dict[str, str]:
             if name.startswith("splent-feature-") or name.startswith("splent_feature_"):
                 # Normalize: pip uses hyphens, we use underscores
                 normalized = name.replace("-", "_")
-                installed[normalized] = pkg.get("version", "")
+                installed[normalized] = {
+                    "version": pkg.get("version", ""),
+                    "location": (pkg.get("editable_project_location") or "").rstrip(
+                        "/"
+                    ),
+                }
     except (json.JSONDecodeError, KeyError):
         pass
     return installed
@@ -77,6 +83,7 @@ def _declared_features(workspace: str, product: str, env: str) -> list[dict]:
         result.append(
             {
                 "entry": entry,
+                "namespace": ns,
                 "name": name,
                 "version": version,
                 "editable": editable,
@@ -85,25 +92,44 @@ def _declared_features(workspace: str, product: str, env: str) -> list[dict]:
     return result
 
 
+def _feature_link(product: str, feat: dict) -> str:
+    """Container path of the product's link to a feature: features/<ns>/<name>
+    for an editable one (the entrypoint installs it from there, this command
+    from the workspace's copy), and <name>@<version> for a pinned one."""
+    link = f"/workspace/{product}/features/{feat['namespace']}/{feat['name']}"
+    return f"{link}@{feat['version']}" if feat["version"] else link
+
+
 def _detect_changes(container_id, workspace, product, env):
-    """Compare declared features with installed ones. Returns lists of features to install."""
+    """The declared features the container does not have as declared:
+    missing, at another version, or installed from the other copy (the
+    workspace's for an editable feature, the product's pinned link for a
+    pinned one). Returns (name, path_or_entry, editable) for each."""
     installed = _installed_features(container_id)
     declared = _declared_features(workspace, product, env)
 
-    to_install = []  # (name, path_or_entry, editable)
+    to_install = []
 
     for feat in declared:
         name = feat["name"]
-        editable = feat["editable"]
+        found = installed.get(name)
 
-        if editable:
-            # Editable: check if it's installed as editable (pip shows local path)
+        if feat["editable"]:
             feature_path = os.path.join(workspace, name)
-            if name not in installed or not os.path.isdir(feature_path):
+            copies = (f"/workspace/{name}", _feature_link(product, feat))
+            if (
+                found is None
+                or found["location"] not in copies
+                or not os.path.isdir(feature_path)
+            ):
                 to_install.append((name, feature_path, True))
         else:
-            # Pinned: check if version matches
-            if name not in installed:
+            location = found["location"] if found else ""
+            if (
+                found is None
+                or found["version"] != feat["version"]
+                or (location and location != _feature_link(product, feat))
+            ):
                 to_install.append((name, feat["entry"], False))
 
     return to_install
@@ -395,9 +421,12 @@ def product_restart(env_dev, env_prod, full):
     """Restart Flask inside the container.
 
     \b
-    Detects feature changes before restarting:
-    - New features in pyproject.toml → pip install
-    - Features switched to editable → pip install -e
+    Detects feature changes before restarting, and installs each changed
+    feature with pip install -e from the copy pyproject.toml names:
+    - a feature added to pyproject.toml
+    - a pinned feature at another version
+    - a feature switched between editable (the workspace's copy) and
+      pinned (the product's features/ link)
     Then kills Flask/watchmedo and restarts.
 
     \b
