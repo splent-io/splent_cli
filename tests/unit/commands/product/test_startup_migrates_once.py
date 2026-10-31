@@ -124,9 +124,26 @@ def start(tmp_path):
             assert not refused, "the start went on"
         lines = log.read_text().splitlines() if log.exists() else []
         log.unlink(missing_ok=True)
+        # storage:migrate runs on every start that reaches it, whatever the
+        # database (test_the_storage_is_migrated_on_every_start); the cases
+        # here are about the database.
+        storage = [line for line in lines if line == "storage:migrate"]
+        lines = [line for line in lines if line != "storage:migrate"]
+        run.storage = storage
         return lines, marker
 
+    run.storage = []
     return run
+
+
+def test_the_storage_is_migrated_on_every_start(start):
+    """What the features kept in the shared folders of before moves into
+    their own folders of the storage: the start asks for it every time,
+    and on every start but the first it finds nothing."""
+    start(empty_db=False, seed=False)
+    assert start.storage == ["storage:migrate"]
+    start(empty_db=True, seed=True)
+    assert start.storage == ["storage:migrate"]
 
 
 def test_an_existing_database_is_migrated_once_and_not_seeded(start):

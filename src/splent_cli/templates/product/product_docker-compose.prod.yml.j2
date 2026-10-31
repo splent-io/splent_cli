@@ -18,13 +18,17 @@ services:
       # 127.0.0.1 is the right value when a proxy on the host terminates TLS
       # and forwards traffic to loopback.
       - "${SPLENT_WEB_BIND_HOST:-0.0.0.0}:${SPLENT_WEB_PORT:-{{ web_port }}}:5000"
-{% if uploads_volume or protected_uploads_dir or archive_dir %}    volumes:
+    volumes:
       # Uploaded and generated files live inside the container and are lost
-      # on every redeploy unless they are kept on named volumes.
+      # on every redeploy unless they are kept on named volumes. Each
+      # feature keeps its own under the storage (splent_framework.storage).
+      - {{ product_name }}_web_deploy_storage:${SPLENT_STORAGE_DIR:-/workspace/{{ product_name }}/storage}
+      # The shared folders of before, mounted while storage:migrate moves
+      # what they hold into the storage at start; a later release drops them.
 {% if uploads_volume %}      - {{ product_name }}_web_deploy_uploads:/workspace/{{ product_name }}/src/{{ product_name }}/static/uploads
 {% endif %}{% if protected_uploads_dir %}      - {{ product_name }}_web_deploy_protected_uploads:${PROTECTED_UPLOADS_DIR:-{{ protected_uploads_dir }}}
 {% endif %}{% if archive_dir %}      - {{ product_name }}_web_deploy_archive:${ARCHIVE_DIR:-{{ archive_dir }}}
-{% endif %}{% endif %}    depends_on:
+{% endif %}    depends_on:
       {{ product_name }}_db_deploy:
         condition: service_healthy
     networks:
@@ -69,6 +73,7 @@ services:
 
 volumes:
   {{ product_name }}_db_deploy_data:
+  {{ product_name }}_web_deploy_storage:
 {% if uploads_volume %}  {{ product_name }}_web_deploy_uploads:
 {% endif %}{% if protected_uploads_dir %}  {{ product_name }}_web_deploy_protected_uploads:
 {% endif %}{% if archive_dir %}  {{ product_name }}_web_deploy_archive:

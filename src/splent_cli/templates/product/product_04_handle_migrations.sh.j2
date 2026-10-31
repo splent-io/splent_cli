@@ -29,4 +29,8 @@ if [ -f "$FRESH_DB_MARKER" ]; then
     fi
 fi
 
+# What the features kept in the shared folders of before goes into their
+# own folders of the storage, once; on every other start it finds nothing.
+splent storage:migrate
+
 echo ""
