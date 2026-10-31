@@ -75,7 +75,7 @@ def product_routes(filter_feature, group):
         click.secho("No routes matched.", fg="yellow")
         return
 
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
 
     if group:
         # Group by feature

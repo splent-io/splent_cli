@@ -175,7 +175,7 @@ def _passthrough_args(
 
 def _is_prod(value) -> bool:
     """SPLENT_ENV read the way production_active() reads it."""
-    return (value or "").strip().lower() == "prod"
+    return context.normalize_env(value) == "prod"
 
 
 def _is_prod_active(product: str | None = None) -> bool:

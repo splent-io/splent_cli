@@ -135,7 +135,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
 
     data = load_toml(pyproject_path, what=f"{product} pyproject.toml")
 
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
     features = read_features_from_data(data, env)
 
     # Check for stale contracts

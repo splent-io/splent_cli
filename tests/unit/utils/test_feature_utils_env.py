@@ -128,3 +128,13 @@ class TestWriteFeaturesToData:
         write_features_to_data(data, ["new"], key="features")
         assert "features" not in data["project"]["optional-dependencies"]
         assert data["tool"]["splent"]["features"] == ["new"]
+
+
+@pytest.mark.parametrize("spelling", ["production", " PROD ", "Production"])
+def test_the_long_and_loose_spellings_read_the_same_list(pyproject_data, spelling):
+    """SPLENT_ENV=production is prod for the framework; check:infra and the
+    others that read the list read features_production, which is no list,
+    and left the production-only features out."""
+    assert read_features_from_data(pyproject_data, spelling) == read_features_from_data(
+        pyproject_data, "prod"
+    )

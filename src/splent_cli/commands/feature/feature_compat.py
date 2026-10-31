@@ -735,7 +735,7 @@ def run_all_product_check(
     if not labeled_paths:
         return []
     if env is None:
-        env = os.getenv("SPLENT_ENV") or "dev"
+        env = context.resolve_env()
     labeled_contracts = [(lbl, _read_contract(path)) for lbl, path in labeled_paths]
     findings = _analyse_all(labeled_contracts) + version_floor_findings(
         labeled_paths

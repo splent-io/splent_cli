@@ -235,7 +235,7 @@ def _compile_assets(workspace: str, product_path: str, name: str):
     from splent_cli.services import frontend
 
     product = os.path.basename(product_path)
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
 
     # Find webpack config
     editable_path = os.path.join(workspace, name)

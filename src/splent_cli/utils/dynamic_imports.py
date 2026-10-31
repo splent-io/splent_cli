@@ -119,7 +119,9 @@ def reload_product_env(written: str) -> None:
 
 def production_active() -> bool:
     """Whether the product the CLI builds is the production deployment."""
-    return os.getenv("SPLENT_ENV", "").strip().lower() == "prod"
+    from splent_cli.services.context import normalize_env
+
+    return normalize_env(os.getenv("SPLENT_ENV")) == "prod"
 
 
 if module_name:

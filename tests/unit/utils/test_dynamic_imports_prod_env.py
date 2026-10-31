@@ -171,3 +171,12 @@ class TestRefusesProduction:
         result = CliRunner().invoke(cmd, args)
         assert result.exit_code == 1
         assert "refuses to run against production" in result.output
+
+
+def test_production_spelled_long_is_production(monkeypatch):
+    from splent_cli.utils.dynamic_imports import production_active
+
+    monkeypatch.setenv("SPLENT_ENV", "production")
+    assert production_active()
+    monkeypatch.setenv("SPLENT_ENV", "development")
+    assert not production_active()

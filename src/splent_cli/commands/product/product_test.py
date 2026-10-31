@@ -104,7 +104,7 @@ def _run_product_tests(product, workspace, levels, verbose):
     product_path = os.path.join(workspace, product)
 
     try:
-        features = load_product_features(product_path, os.getenv("SPLENT_ENV", "dev"))
+        features = load_product_features(product_path, context.resolve_env())
     except FileNotFoundError:
         click.secho(f"❌ Product not found: {product}", fg="red")
         return 1

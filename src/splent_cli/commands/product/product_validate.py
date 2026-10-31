@@ -92,7 +92,7 @@ def _run_sat_check(
 
     local_uvl = uvl_path or _resolve_uvl_path(workspace, app_name, data)
     universe, root_name = _list_all_features_from_uvl(local_uvl)
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
 
     if feature_list:
         selected = set(f.strip() for f in feature_list.split(",") if f.strip())
@@ -320,7 +320,7 @@ def _run_refinement_check(workspace, product_dir, data=None, env=None, uvl_path=
         data = _load_pyproject(os.path.join(product_dir, "pyproject.toml"))
     if uvl_path is None:
         uvl_path = _refinement_uvl(workspace, os.path.basename(product_dir), data)
-    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    entries = read_features_from_data(data, env or context.resolve_env())
     return check_product(workspace, product_dir, entries, uvl_path=uvl_path)
 
 
@@ -331,7 +331,7 @@ def _run_spl_refinement_check(
     from splent_cli.utils.feature_utils import read_features_from_data
     from splent_cli.utils.refinement_facts import check_spl
 
-    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    entries = read_features_from_data(data, env or context.resolve_env())
     return check_spl(workspace, product_dir, entries, uvl_path, skip_unchecked=skip)
 
 
@@ -617,7 +617,7 @@ def _run_frontend_check(workspace, product_dir, data, env=None):
     from splent_cli.utils.feature_utils import read_features_from_data
     from splent_cli.utils.frontend_check import check_product
 
-    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    entries = read_features_from_data(data, env or context.resolve_env())
     approvals = ((data.get("tool") or {}).get("splent") or {}).get("csp")
     return check_product(workspace, product_dir, entries, csp_approvals=approvals)
 
@@ -679,7 +679,7 @@ def _run_security_check(workspace, data, env=None):
     from splent_cli.services.security_scan import scan_product
     from splent_cli.utils.feature_utils import read_features_from_data
 
-    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    entries = read_features_from_data(data, env or context.resolve_env())
     return scan_product(workspace, entries)
 
 

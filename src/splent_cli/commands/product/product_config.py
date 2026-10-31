@@ -190,7 +190,7 @@ def product_config(show_all, filter_feature, filter_key, show_secrets):
     col_src = max(col_src, 6)
 
     # Header
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
     feature_sources = set()
     for v in trace.values():
         src = v.get("source", "")

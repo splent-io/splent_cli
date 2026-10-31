@@ -230,7 +230,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
     """
     product = context.require_app()
     workspace = str(context.workspace())
-    env_name = os.getenv("SPLENT_ENV", "dev")
+    env_name = context.resolve_env()
 
     # ── Parse identifier ──────────────────────────────────────────────
     namespace, namespace_github, namespace_fs, feature_name = (

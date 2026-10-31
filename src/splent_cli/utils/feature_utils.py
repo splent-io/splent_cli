@@ -21,10 +21,10 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
         Feature package name (for logging).
     """
     import click
-    from splent_cli.services import compose
+    from splent_cli.services import compose, context
 
     product = os.path.basename(product_path)
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
     docker_dir = os.path.join(product_path, "docker")
 
     compose_file = compose.resolve_file(product_path, env)
@@ -158,10 +158,10 @@ def hot_uninstall(product_path: str, name: str):
         Feature package name (e.g. splent_feature_auth).
     """
     import click
-    from splent_cli.services import compose
+    from splent_cli.services import compose, context
 
     product = os.path.basename(product_path)
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
     docker_dir = os.path.join(product_path, "docker")
 
     compose_file = compose.resolve_file(product_path, env)
@@ -547,12 +547,17 @@ def read_features_from_data(data: dict, env: str | None = None) -> list[str]:
 
     Args:
         data: Parsed pyproject.toml dict.
-        env: ``"dev"``, ``"prod"``, or ``None`` (base features only).
+        env: ``"dev"``, ``"prod"``, ``"test"``, one of their long spellings
+            (``production`` is ``prod``, as the framework reads SPLENT_ENV),
+            or ``None`` (base features only).
 
     Returns:
         Deduplicated list of feature entries preserving declaration order.
     """
+    from splent_cli.services.context import normalize_env
+
     base = _read_list(data, "features")
+    env = normalize_env(env)
 
     if env:
         env_key = f"features_{env}"

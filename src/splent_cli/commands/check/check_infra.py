@@ -366,7 +366,7 @@ def check_infra():
 
     data = load_toml(pyproject_path, what="pyproject.toml")
 
-    env = os.getenv("SPLENT_ENV", "dev")
+    env = context.resolve_env()
     features = read_features_from_data(data, env)
 
     # Every compose file is read through the product's merged .env, the same one
