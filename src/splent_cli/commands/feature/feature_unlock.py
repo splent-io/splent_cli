@@ -203,6 +203,11 @@ def replace_pyproject_reference(pyproject_path: str, name: str, version: str):
 
     if not changed:
         return
+    # Back to the editable checkout, which is never installed from PyPI, so
+    # the PyPI name the pinned release had is forgotten, as detach does.
+    from splent_cli.utils.feature_utils import set_feature_distribution
+
+    set_feature_distribution(data, name, None)
 
     write_toml(pyproject_path, data)
 
@@ -457,7 +462,12 @@ def _edit_one(
     is_flag=True,
     help="Convert all versioned features to editable.",
 )
-@click.option("--force", is_flag=True, help="Bypass lifecycle state checks.")
+@click.option(
+    "--force",
+    is_flag=True,
+    hidden=True,
+    help="Accepted for scripts that pass it; there is no check to bypass.",
+)
 @keeps_ci_workflows
 def feature_edit(feature_name, edit_all, force):
     workspace = str(context.workspace())
