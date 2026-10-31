@@ -65,7 +65,7 @@ def test_a_clean_product_is_valid(ws):
 
     assert result.exit_code == 0, out
     assert "8. Security" in out
-    assert "No SQL or markup built from a variable string" in out
+    assert "No SQL or XSS sink in the features' code and templates" in out
     assert "(2 features)" in out
     assert "Product is valid" in out
 

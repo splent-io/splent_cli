@@ -698,8 +698,7 @@ def _report_security(scan) -> bool:
     if scan.ok:
         if scan.checked:
             click.secho(
-                "     ✅ No SQL or markup built from a variable string, and no "
-                "template that escapes nothing or runs inline code "
+                "     ✅ No SQL or XSS sink in the features' code and templates "
                 f"({_plural(len(scan.checked), 'feature')})",
                 fg="green",
             )
