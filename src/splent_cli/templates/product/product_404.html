@@ -6,7 +6,6 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="description" content="{{ _('This page could not be shown.') }}">
-    <link rel="preconnect" href="https://fonts.gstatic.com">
     {# favicon.svg is the icon product:create ships, the same one base_template.html links. #}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     {# No canonical, and no indexing. An error page is not a page:
@@ -18,7 +17,6 @@
 	<title>{{ _('Page not found') }} · {{ config.SITE_NAME or SPLENT_APP }}</title>
 
 	<link rel="stylesheet" href="{{ url_for("static", filename="css/app.css") }}">
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
 </head>
 
 <body>
