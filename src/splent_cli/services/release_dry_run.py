@@ -418,6 +418,23 @@ def _check_revision_ids(r: Rehearsal, feature_path: str, feature_name: str) -> N
     )
 
 
+def _check_security(r: Rehearsal, feature_path: str, feature_name: str) -> None:
+    """What feature:release refuses about the sources: SQL or markup built
+    from a variable string, and templates that run inline code."""
+    from splent_cli.services import security_scan
+
+    findings = security_scan.scan_feature(feature_path)
+    if not findings:
+        _line("security", "no SQL or XSS sink built from a variable string", fg="green")
+        return
+    for finding in findings:
+        _line("security", str(finding), fg="red")
+        _hint(finding.fix)
+    r.block(
+        f"{feature_name} has {len(findings)} SQL or XSS sink(s) the toolchain refuses"
+    )
+
+
 def _set_version(pyproject_path: str, version: str) -> bool:
     """Write the version the way a real run would. False when it would refuse."""
     with open(pyproject_path, encoding="utf-8") as f:
@@ -725,6 +742,10 @@ def rehearse_feature_release(
     click.echo()
     click.secho("  Parameters ([tool.splent.config_schema])", bold=True)
     _check_params(r, feature_path, feature_name, tag)
+
+    click.echo()
+    click.secho("  Security (SQL and XSS sinks)", bold=True)
+    _check_security(r, feature_path, feature_name)
 
     click.echo()
     click.secho("  Contract and package (in a temporary copy)", bold=True)

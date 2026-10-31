@@ -2957,6 +2957,9 @@ def feature_release(
     _refuse_invalid_requirements(feature_path, namespace, feature_name)
     # A migration no database can record, refused the same way.
     _refuse_long_revision_ids(feature_path, feature_name)
+    # SQL or markup built from a variable string, and a template that runs
+    # inline code, refused the same way.
+    _refuse_security_findings(feature_path, feature_name)
 
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
@@ -3207,6 +3210,31 @@ def _refuse_long_revision_ids(feature_path, feature_name) -> None:
     click.echo(
         "  The upgrade would run the migration and then fail to record it.\n"
         "  Shorten the revision id, and every down_revision that names it.\n"
+        "  Nothing was changed. No version bump, no commit, no tag, no release."
+    )
+    raise SystemExit(1)
+
+
+def _refuse_security_findings(feature_path, feature_name) -> None:
+    """Stop the release, before it changes anything, when the feature's
+    sources build SQL or markup from a variable string, render a template
+    from one, or have a template that escapes nothing or runs inline code
+    (splent_cli.services.security_scan). --skip-checks does not skip it.
+    """
+    from splent_cli.services import security_scan
+
+    findings = security_scan.scan_feature(feature_path)
+    if not findings:
+        return
+    click.echo()
+    click.secho(
+        f"  error: {feature_name} has {len(findings)} SQL or XSS sink(s) the "
+        "toolchain refuses, so the release did not start.",
+        fg="red",
+    )
+    security_scan.echo_findings(findings)
+    click.echo(
+        f"  {security_scan.ALLOW_HINT}\n"
         "  Nothing was changed. No version bump, no commit, no tag, no release."
     )
     raise SystemExit(1)
