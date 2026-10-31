@@ -122,6 +122,32 @@ class TestTheContract:
         assert contract["config_keys"] == ["DEMO_LANDING"]
         assert contract["env_vars"] == ["DEMO_TIMEOUT"]
 
+    def test_a_declared_parameter_is_an_env_var(self, tmp_path):
+        """The framework reads it from the environment for the feature, so
+        no os.getenv is left to find, and a release that refreshed the
+        contract dropped it from env_vars."""
+        root, _ = _feature(
+            tmp_path,
+            files={
+                "routes.py": """
+                    def page():
+                        return current_app.config["DEMO_LIMIT"]
+                """
+            },
+        )
+        pyproject = root / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text()
+            + '[tool.splent.config_schema]\nDEMO_LIMIT = { type = "int" }\n'
+        )
+
+        contract = infer_contract(
+            str(root), "splent_io", root.name, service_map={}, config_map={}
+        )
+
+        assert contract["env_vars"] == ["DEMO_LIMIT"]
+        assert contract["config_keys"] == []
+
     def test_what_the_feature_sets_itself_comes_from_os_getenv(self, tmp_path):
         root, _ = _feature(
             tmp_path,

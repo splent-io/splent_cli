@@ -1900,6 +1900,11 @@ def infer_contract(
     docker = _extract_docker(feature_root)
     docker_contract = _extract_docker_contract(feature_root)
     req_features, env_vars = _scan_dependencies(src_dir, feature_name)
+    # A key declared in [tool.splent.config_schema] is read from the
+    # environment by the framework on the feature's behalf, with no
+    # os.getenv left in its code to find: it is as much an environment
+    # variable of the feature as one it reads itself.
+    env_vars = sorted(set(env_vars) | declared_param_keys(feature_root))
     # And the settings it reads from app.config, which are as much its
     # parameters as what it reads from the environment, but are not
     # environment variables: check:product requires every env_var, and a
