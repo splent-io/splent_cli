@@ -1,5 +1,5 @@
 """
-product:validate checks a product in seven phases.
+product:validate checks a product in eight phases.
 
   1. Configuration (UVL). Is the feature selection satisfiable? The
      selection is the product's features, the nodes without a package its
@@ -22,6 +22,10 @@ product:validate checks a product in seven phases.
      another one ships, and load nothing from another origin? Does the
      product approve what each one asks to add to the CSP? What legacy
      features use and load is said (splent_cli.utils.frontend_check).
+  8. Security (SQL and XSS sinks). Does any feature build SQL or Markup
+     from a variable string, render a template from one, or have a
+     template that turns escaping off or runs inline code the CSP refuses
+     (splent_cli.services.security_scan)?
 """
 
 import os
@@ -666,13 +670,58 @@ def _report_frontend(check) -> bool:
     return check.ok
 
 
+# ── Phase 8: Security ────────────────────────────────────────────────
+
+
+def _run_security_check(workspace, data, env=None):
+    """Phase 8, for the features DATA declares in ``env`` (SPLENT_ENV, else
+    dev). Returns a security_scan.ProductScan."""
+    from splent_cli.services.security_scan import scan_product
+    from splent_cli.utils.feature_utils import read_features_from_data
+
+    entries = read_features_from_data(data, env or os.getenv("SPLENT_ENV", "dev"))
+    return scan_product(workspace, entries)
+
+
+def _report_security(scan) -> bool:
+    """Print phase 8. Returns True when it passed.
+
+    Every finding is an error, with its fix under it. A feature with no
+    local copy is said not to be checked, as in the other phases.
+    """
+    from splent_cli.utils.refinement_facts import join_names
+
+    for feature, findings in scan.findings.items():
+        for finding in findings:
+            click.secho(f"     ❌ {feature}  {finding}", fg="red")
+            click.secho(f"        {finding.fix}", fg="bright_black")
+    if scan.ok:
+        if scan.checked:
+            click.secho(
+                "     ✅ No SQL or markup built from a variable string, and no "
+                "template that escapes nothing or runs inline code "
+                f"({_plural(len(scan.checked), 'feature')})",
+                fg="green",
+            )
+        else:
+            click.secho("     ✅ No feature to check", fg="green")
+    if scan.unchecked:
+        was, it = _were(scan.unchecked)
+        click.secho(
+            f"     ⚠️  {join_names(scan.unchecked)} {was} not checked, there is no "
+            f"local copy of {it}",
+            fg="yellow",
+        )
+    return scan.ok
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
 @click.command(
     "product:validate",
     short_help="Validate the product's UVL selection, contracts, imports, refiners, "
-    "parameters and frontend.",
+    "parameters, frontend and security.",
 )
 @click.option(
     "--features",
@@ -698,13 +747,22 @@ def _report_frontend(check) -> bool:
 @click.option(
     "--only",
     type=click.Choice(
-        ["config", "compat", "deps", "refinement", "menus", "params", "frontend"],
+        [
+            "config",
+            "compat",
+            "deps",
+            "refinement",
+            "menus",
+            "params",
+            "frontend",
+            "security",
+        ],
         case_sensitive=False,
     ),
     default=None,
     help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports), "
-    "refinement (refiners), menus (layout keys), params ([tool.splent.config]) or "
-    "frontend (bundles).",
+    "refinement (refiners), menus (layout keys), params ([tool.splent.config]), "
+    "frontend (bundles) or security (SQL and XSS sinks).",
 )
 @click.option(
     "--strict",
@@ -716,7 +774,7 @@ def _report_frontend(check) -> bool:
 )
 def product_validate(feature_list, pyproject, model, print_config, only, strict):
     """
-    Validate the active product in seven phases.
+    Validate the active product in eight phases.
 
     \b
     1. Configuration (UVL). Is the feature selection satisfiable? A
@@ -751,9 +809,16 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
        feature, the globals it uses, a working copy whose bundle is older
        than its sources and anything loaded from another origin are
        warnings.
+    8. Security (SQL and XSS sinks). No feature may build the SQL of
+       text(), execute() or a filter, or a Markup, from a variable string
+       (an f-string, %, + or format()), render a template that is not a
+       literal, or have a template with autoescape false, an inline event
+       handler, an inline script without a nonce or a javascript: URL. A
+       reviewed exception says so on its line, # splent: allow <rule> in
+       Python and {# splent: allow <rule> #} in a template.
 
     \b
-    Phases 1 to 4, 6 and 7 must pass for the product to be valid. Phase 5
+    Phases 1 to 4 and 6 to 8 must pass for the product to be valid. Phase 5
     warns, and with --strict it must pass too. A [tool.splent.layout.menu]
     the boot refuses fails phase 5 even without --strict, since the product
     would not start.
@@ -767,6 +832,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
       splent product:validate --only menus
       splent product:validate --only params
       splent product:validate --only frontend
+      splent product:validate --only security
 
     \b
     --pyproject validates another pyproject.toml, such as a candidate one,
@@ -798,6 +864,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
     run_menus = only is None or only == "menus"
     run_params = only is None or only == "params"
     run_frontend = only is None or only == "frontend"
+    run_security = only is None or only == "security"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
@@ -1070,6 +1137,27 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             failed = True
         else:
             if not _report_frontend(frontend_check):
+                failed = True
+
+        click.echo()
+
+    # ── Phase 8: Security (SQL and XSS sinks) ────────────────────────
+    if run_security:
+        click.echo(
+            click.style("  8. Security", bold=True)
+            + click.style(
+                "  (SQL and XSS sinks, splent product:validate --only security)  ",
+                dim=True,
+            )
+        )
+
+        try:
+            security = _run_security_check(workspace, data)
+        except Exception as e:
+            click.secho(f"     ❌ The security check crashed: {e}", fg="red")
+            failed = True
+        else:
+            if not _report_security(security):
                 failed = True
 
         click.echo()
