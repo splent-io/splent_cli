@@ -1505,8 +1505,14 @@ def _local_strings(function, names: dict[str, str]) -> dict[str, str]:
     return found
 
 
+#: The framework's lookups of a module whose feature the product may not have
+#: (splent_framework.optional): what they name is always an optional feature.
+_OPTIONAL_LOOKUPS = ("optional_module", "optional_attr")
+
+
 def _import_module_calls(tree, constants: dict[str, str]):
     """``(call, names)`` for every ``importlib.import_module`` call of TREE,
+    and every call of the framework's ``optional_module``/``optional_attr``,
     NAMES being what its module may be spelled through: the module's string
     constants, and the names the function around the call binds."""
 
@@ -1515,9 +1521,9 @@ def _import_module_calls(tree, constants: dict[str, str]):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 yield from visit(child, {**names, **_local_strings(child, names)})
                 continue
-            if isinstance(child, ast.Call) and _call_name(child) in (
-                "import_module",
-                "importlib.import_module",
+            if isinstance(child, ast.Call) and (
+                _call_name(child) in ("import_module", "importlib.import_module")
+                or _call_name(child).rsplit(".", 1)[-1] in _OPTIONAL_LOOKUPS
             ):
                 yield child, names
             yield from visit(child, names)
@@ -1583,8 +1589,9 @@ def _presence_guards(
 def _extract_dynamic_imports(
     src_dir: Path, own_feature_name: str
 ) -> tuple[set[str], set[str]]:
-    """Other features imported by name with ``importlib.import_module``,
-    split into ``(hard, soft)`` short names.
+    """Other features imported by name with ``importlib.import_module``, or
+    looked up with the framework's ``optional_module``/``optional_attr``
+    (always soft), split into ``(hard, soft)`` short names.
 
     A feature that wants another one only when the product has it imports
     it by name inside a ``try`` whose handler catches ``ImportError`` (or
@@ -1610,9 +1617,12 @@ def _extract_dynamic_imports(
             module = _spelled_module(node.args[0], names) if node.args else None
             if not module:
                 continue
+            looked_up = _call_name(node).rsplit(".", 1)[-1] in _OPTIONAL_LOOKUPS
             for short in _named_features(module, own_feature_name):
-                optional = _in_ranges(node.lineno, ranges) or _in_ranges(
-                    node.lineno, present.get(short, ())
+                optional = (
+                    looked_up
+                    or _in_ranges(node.lineno, ranges)
+                    or _in_ranges(node.lineno, present.get(short, ()))
                 )
                 (soft if optional else hard).add(short)
     return hard, soft - hard

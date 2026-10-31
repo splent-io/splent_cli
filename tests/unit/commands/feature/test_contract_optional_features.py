@@ -221,6 +221,17 @@ class TestImportedByName:
         )
         assert _requires(_infer(tmp_path)) == ([], ["mail"])
 
+    def test_the_frameworks_optional_lookups_are_optional(self, tmp_path):
+        src = _src(tmp_path)
+        (src / "__init__.py").write_text(
+            "from splent_framework.optional import optional_attr, optional_module\n"
+            'LEGAL = "splent_io.splent_feature_legal.registry"\n'
+            "def f():\n"
+            "    registry = optional_module(LEGAL)\n"
+            '    gate = optional_attr("splent_io.splent_feature_profile.gates", "open")\n'
+        )
+        assert _requires(_infer(tmp_path)) == ([], ["legal", "profile"])
+
     def test_outside_a_try_it_is_required(self, tmp_path):
         src = _src(tmp_path)
         (src / "services.py").write_text(
