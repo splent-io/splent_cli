@@ -31,6 +31,12 @@ case "$*" in *splent_feature_broken*) exit 1 ;; esac
 exit 0
 """
 
+# GNU stat's -c, which the containers have and macOS's stat lacks.
+STUB_STAT = """#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g" ]; then echo "$(id -u):$(id -g)"; exit 0; fi
+exec /usr/bin/stat "$@"
+"""
+
 
 @pytest.fixture
 def run_script(tmp_path):
@@ -64,6 +70,9 @@ def run_script(tmp_path):
         pip = bin_dir / "pip"
         pip.write_text(STUB_PIP)
         pip.chmod(0o755)
+        stat = bin_dir / "stat"
+        stat.write_text(STUB_STAT)
+        stat.chmod(0o755)
         # python3 parses the pyproject; the manifest update it also runs is
         # best effort and may fail here without affecting the result.
         (bin_dir / "python3").symlink_to(sys.executable)
