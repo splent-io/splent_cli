@@ -13,7 +13,7 @@ import pytest
 import splent_cli
 from splent_cli.utils import dynamic_imports
 
-KEYS = ("NGINX_FEATURE_HOST_DIR", "REDIS_PORT", "MARIADB_HOSTNAME")
+KEYS = ("NGINX_FEATURE_HOST_DIR", "REDIS_PORT", "MARIADB_HOSTNAME", "REDIS_PASSWORD")
 
 
 @pytest.fixture
@@ -28,8 +28,9 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setattr(splent_cli, "SHELL_ENV", dict(os.environ))
     monkeypatch.setattr(dynamic_imports, "_product_env_files", set())
     monkeypatch.setattr(dynamic_imports, "_product_env_changes", {})
+    monkeypatch.setattr(dynamic_imports, "_chosen_env", None)
     yield docker / ".env"
-    for key in KEYS:
+    for key in (*KEYS, "SPLENT_ENV"):
         os.environ.pop(key, None)
 
 
@@ -90,3 +91,35 @@ def test_a_file_the_process_never_read_changes_nothing(product, tmp_path):
     dynamic_imports.reload_product_env(str(other))
 
     assert os.environ["REDIS_PORT"] == "6392"
+
+
+def _deployed(product):
+    """A product product:deploy left: docker/.env says prod, deploy/.env
+    holds the production secrets."""
+    product.write_text("SPLENT_ENV=prod\nREDIS_PORT=6392\n")
+    deploy = product.parent.parent / "deploy"
+    deploy.mkdir()
+    (deploy / ".env").write_text("REDIS_PASSWORD=from-deploy\n")
+
+
+def test_back_to_development_the_deployment_secrets_go(product):
+    """product:up --dev started a feature's development Redis with the
+    password of deploy/.env, which the development app did not have."""
+    _deployed(product)
+    dynamic_imports._load_product_env()
+    assert os.environ["REDIS_PASSWORD"] == "from-deploy"
+
+    dynamic_imports.use_product_env("dev")
+
+    assert "REDIS_PASSWORD" not in os.environ
+    assert os.environ["SPLENT_ENV"] == "dev"
+    assert os.environ["REDIS_PORT"] == "6392"
+
+
+def test_production_keeps_the_deployment_settings(product):
+    _deployed(product)
+    dynamic_imports._load_product_env()
+
+    dynamic_imports.use_product_env("prod")
+
+    assert os.environ["REDIS_PASSWORD"] == "from-deploy"

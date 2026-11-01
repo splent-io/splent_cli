@@ -38,6 +38,8 @@ dotenv_path = None
 # the value the files gave it. reload_product_env undoes exactly that.
 _product_env_files: set[str] = set()
 _product_env_changes: dict[str, tuple[str | None, str | None]] = {}
+# The environment use_product_env asked for, over what docker/.env says.
+_chosen_env: str | None = None
 
 
 def _kept_over_product_env() -> dict:
@@ -63,6 +65,8 @@ def _load_product_env() -> str:
         # WORKING_DIR the operator exported was clobbered on import.
         load_dotenv(path, override=True)
         os.environ.update(kept)
+        if _chosen_env:
+            os.environ["SPLENT_ENV"] = _chosen_env
 
     # product:deploy marks the product's docker/.env with SPLENT_ENV=prod.
     # The file to read was chosen above, BEFORE that line was read, so the
@@ -102,9 +106,32 @@ def reload_product_env(written: str) -> None:
     to 1.6.0 still mounted 1.2.0's template: NGINX_FEATURE_HOST_DIR came from
     the copy taken on import, not from the file.
     """
-    global dotenv_path
     if os.path.realpath(written) not in _product_env_files:
         return
+    _read_product_env_again()
+
+
+def use_product_env(env: str) -> None:
+    """Read the product's env files for a run in ENV other than production,
+    whatever docker/.env says.
+
+    A deployed product's docker/.env says SPLENT_ENV=prod, so the process
+    read deploy/.env on import, over the development values. product:up
+    --dev writes SPLENT_ENV=dev back only once the feature stacks are up,
+    and Compose lets the process environment beat --env-file, so a feature's
+    development service started with the production secrets: Redis asked
+    for deploy/.env's password and the development app had none.
+    """
+    global _chosen_env
+    if env == "prod" or not production_active():
+        return
+    _chosen_env = env
+    _read_product_env_again()
+
+
+def _read_product_env_again() -> None:
+    """Undo what reading the product's env files changed, and read them again."""
+    global dotenv_path
     for key, (original, loaded) in _product_env_changes.items():
         if os.environ.get(key) != loaded:
             continue  # set since by something else, not the files' to undo

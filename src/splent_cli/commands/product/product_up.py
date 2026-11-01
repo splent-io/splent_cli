@@ -273,6 +273,12 @@ def product_up(dev, prod):
 
     _check_docker_running()
 
+    # Back to development from a deployment, the process still holds what it
+    # read from deploy/.env, and every stack below would start with it.
+    from splent_cli.utils import dynamic_imports
+
+    dynamic_imports.use_product_env(env)
+
     product = context.require_app()
     workspace = str(context.workspace())
     product_path = compose.product_path(product, workspace)
