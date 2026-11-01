@@ -1,0 +1,180 @@
+"""Releasing what HEAD holds while the checkout is in development mode.
+
+A product under development lists its features without a version in
+pyproject.toml, uncommitted, so the app mounts their working copies. HEAD keeps
+them pinned. Such a checkout cannot release as it is, and it should not have to
+change either: a release is what is committed.
+
+So product:release and release:resume run from a temporary workspace of their
+own, a worktree of HEAD next to the cache and the product line's model, and the
+checkout moves forward afterwards with its pyproject.toml as it was, bar what
+the release changed in it.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+import click
+
+from splent_cli.utils.feature_utils import (
+    FEATURE_LIST_KEYS,
+    load_product_pyproject,
+    read_feature_list,
+)
+
+PYPROJECT = "pyproject.toml"
+
+
+def editable_features(data: dict) -> list[tuple[str, str]]:
+    """``(list, entry)`` of every feature of a pyproject with no version pinned.
+
+    Every list counts. A release runs whatever features, features_dev and
+    features_prod declare.
+    """
+    return [
+        (key, entry)
+        for key in FEATURE_LIST_KEYS
+        for entry in read_feature_list(data, key)
+        if "@" not in entry
+    ]
+
+
+def _git(path: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=path, capture_output=True, text=True)
+
+
+def in_development_mode(product_path: str) -> bool:
+    """Whether the checkout has editable features and HEAD has none."""
+    if not editable_features(load_product_pyproject(product_path)):
+        return False
+    head = _git(product_path, "show", f"HEAD:{PYPROJECT}")
+    if head.returncode != 0:
+        return False
+    try:
+        return not editable_features(tomllib.loads(head.stdout))
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def _splent(args: list[str], env: dict) -> int:
+    """Run the CLI in the temporary workspace, in this terminal."""
+    return subprocess.run(
+        [sys.executable, "-m", "splent_cli", *args], env=env
+    ).returncode
+
+
+def _merged_pyproject(path: str, ours: str, base: str, theirs: str) -> str | None:
+    """Three-way merge of the checkout's pyproject.toml, None on a conflict."""
+    with tempfile.TemporaryDirectory(prefix="splent_pyproject_") as tmp:
+        names = []
+        for name, content in (("ours", ours), ("base", base), ("theirs", theirs)):
+            names.append(os.path.join(tmp, name))
+            with open(names[-1], "w", encoding="utf-8") as f:
+                f.write(content)
+        merged = _git(path, "merge-file", "-p", *names)
+    return merged.stdout if merged.returncode == 0 else None
+
+
+def _bring_checkout_forward(product_path: str, start: str, end: str) -> None:
+    """Move the checkout to *end*, its development pyproject.toml kept.
+
+    Says so when it cannot, and leaves the checkout exactly as it found it.
+    """
+    hint = f"Your checkout stays where it was. When it can, run git merge --ff-only {end[:12]}."
+    if _git(product_path, "rev-parse", "HEAD").stdout.strip() != start:
+        click.secho(f"  checkout HEAD moved during the release. {hint}", fg="yellow")
+        return
+    pyproject = os.path.join(product_path, PYPROJECT)
+    with open(pyproject, encoding="utf-8") as f:
+        ours = f.read()
+    merged = _merged_pyproject(
+        product_path,
+        ours,
+        _git(product_path, "show", f"{start}:{PYPROJECT}").stdout,
+        _git(product_path, "show", f"{end}:{PYPROJECT}").stdout,
+    )
+    if merged is None:
+        click.secho(
+            f"  checkout your {PYPROJECT} and the release's do not merge. {hint}",
+            fg="yellow",
+        )
+        return
+
+    result = merged
+    moved = False
+    try:
+        _git(product_path, "checkout", "--", PYPROJECT)
+        forward = _git(product_path, "merge", "--ff-only", "--quiet", end)
+        moved = forward.returncode == 0
+        if not moved:
+            result = ours
+            click.secho(
+                f"  checkout {forward.stderr.strip()}\n  checkout {hint}", fg="yellow"
+            )
+    except OSError as e:
+        result = ours
+        click.secho(f"  checkout {e}. {hint}", fg="yellow")
+    finally:
+        with open(pyproject, "w", encoding="utf-8") as f:
+            f.write(result)
+    if moved:
+        click.echo(f"  checkout now at {end[:12]}, your {PYPROJECT} is kept")
+
+
+def run_from_head(
+    product: str, product_path: str, workspace: str, argv: list[str]
+) -> int:
+    """Run this command in a temporary workspace holding HEAD. Its exit code.
+
+    The checkout ends where a release run in it would have, commit included
+    when the command stopped halfway, so release:resume can go on from it.
+    """
+    start = _git(product_path, "rev-parse", "HEAD").stdout.strip()
+    click.secho(
+        f"  checkout {product} has editable features, so this works from what HEAD "
+        f"holds ({start[:12]}).",
+        fg="cyan",
+    )
+    status = _git(product_path, "status", "--porcelain").stdout.splitlines()
+    left_out = [line[3:] for line in status if line[3:] != PYPROJECT]
+    if left_out:
+        click.secho(
+            "  checkout uncommitted, so left out: "
+            + ", ".join(left_out[:5])
+            + (" ..." if len(left_out) > 5 else ""),
+            fg="yellow",
+        )
+
+    temporary = tempfile.mkdtemp(prefix="splent_release_")
+    worktree = os.path.join(temporary, product)
+    try:
+        cache = os.path.join(workspace, ".splent_cache")
+        for path in [cache, *glob.glob(os.path.join(workspace, "splent_spl_*"))]:
+            if os.path.exists(path):
+                os.symlink(path, os.path.join(temporary, os.path.basename(path)))
+        added = _git(product_path, "worktree", "add", "--detach", worktree, start)
+        if added.returncode != 0:
+            click.secho(f"  error: {added.stderr.strip()}", fg="red")
+            return 1
+
+        env = {**os.environ, "WORKING_DIR": temporary, "SPLENT_APP": product}
+        code = _splent(["product:resolve", "--prod", "--strict"], env)
+        if code != 0:
+            return code
+        code = _splent(argv, env)
+
+        end = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+        if end and end != start:
+            _bring_checkout_forward(product_path, start, end)
+        return code
+    finally:
+        _git(product_path, "worktree", "remove", "--force", worktree)
+        _git(product_path, "worktree", "prune")
+        shutil.rmtree(temporary, ignore_errors=True)

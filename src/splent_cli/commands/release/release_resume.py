@@ -33,11 +33,18 @@ import contextlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import click
 
-from splent_cli.services import context, release, release_gate, source_mirror
+from splent_cli.services import (
+    context,
+    release,
+    release_gate,
+    release_workspace,
+    source_mirror,
+)
 from splent_cli.utils import forge
 from splent_cli.utils.git_url import _non_interactive_env
 
@@ -322,6 +329,13 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
     no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
     path, label, kind = resolve_target(target, workspace)
+    if kind == "product" and release_workspace.in_development_mode(path):
+        raise SystemExit(
+            release_workspace.run_from_head(
+                os.path.basename(path), path, workspace, sys.argv[1:]
+            )
+        )
+
     # What the hints this run prints tell the operator to run next. A withheld
     # image stays withheld.
     hint_target = f"{target} --no-docker" if no_docker else target

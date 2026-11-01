@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 
 import click
@@ -28,6 +29,7 @@ from splent_cli.services import (
     image_registry,
     release,
     release_gate,
+    release_workspace,
     source_mirror,
 )
 from splent_cli.utils.proc import run, require_docker
@@ -40,19 +42,9 @@ def _guard_all_features_pinned(product_path: str):
     features_prod declare, so an editable entry in any of them makes the
     release irreproducible, not only one in the base list.
     """
-    from splent_cli.utils.feature_utils import (
-        FEATURE_LIST_KEYS,
-        load_product_pyproject,
-        read_feature_list,
-    )
+    from splent_cli.utils.feature_utils import load_product_pyproject
 
-    data = load_product_pyproject(product_path)
-    editable = [
-        (key, entry)
-        for key in FEATURE_LIST_KEYS
-        for entry in read_feature_list(data, key)
-        if "@" not in entry
-    ]
+    editable = release_workspace.editable_features(load_product_pyproject(product_path))
     if not editable:
         return
 
@@ -426,6 +418,13 @@ def product_release(
     if not os.path.isfile(os.path.join(product_path, "pyproject.toml")):
         click.secho(f"  error: pyproject.toml not found in {product}", fg="red")
         raise SystemExit(1)
+
+    if release_workspace.in_development_mode(product_path):
+        raise SystemExit(
+            release_workspace.run_from_head(
+                product, product_path, str(context.workspace()), sys.argv[1:]
+            )
+        )
 
     _guard_all_features_pinned(product_path)
     _guard_deployable(str(context.workspace()), product, product_path)
