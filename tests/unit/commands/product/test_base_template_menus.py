@@ -35,10 +35,16 @@ def _entry(key, label, url, **extra):
     }
 
 
-def _render(*, signed_in=True, sections=(), user_sections=(), hooks=None):
+def _render(
+    *, signed_in=True, sections=(), user_sections=(), hooks=None, menu_slots=None
+):
     hooks = hooks or {}
     app = Flask(__name__)
     app.config["SITE_NAME"] = "Demo hub"
+    if menu_slots is not None:
+        app.jinja_env.globals["menu_slot"] = lambda name: [
+            (lambda html=html: html) for html in menu_slots.get(name, [])
+        ]
     app.jinja_env.globals.update(
         SPLENT_APP="demo_app",
         get_template_hooks=lambda name: [
@@ -85,6 +91,31 @@ def test_the_registry_or_the_slots_never_both():
 
     assert "Explore" in html
     assert "legacy entry" not in html
+
+
+def test_next_to_the_registry_the_menu_slots_draw_the_features_without_entries():
+    """menu_slot answers the callbacks of the features that register no
+    entry: a link a feature adds through the slot shows after the registry."""
+    html = _render(
+        sections=[MAIN],
+        menu_slots={"layout.sidebar.authenticated.items": ["<li>Notes</li>"]},
+    )
+
+    assert html.index("Explore") < html.index("<li>Notes</li>")
+
+
+def test_a_visitor_gets_the_anonymous_menu_slot_next_to_the_registry():
+    html = _render(
+        signed_in=False,
+        sections=[MAIN],
+        menu_slots={
+            "layout.anonymous_sidebar": ["<li>Sign up</li>"],
+            "layout.sidebar.authenticated.items": ["<li>Notes</li>"],
+        },
+    )
+
+    assert "<li>Sign up</li>" in html
+    assert "<li>Notes</li>" not in html
 
 
 def test_the_widget_slots_of_an_application_shell_are_open():

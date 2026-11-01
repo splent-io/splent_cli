@@ -7,14 +7,19 @@
     register in their init_feature, and opens the widget slots every
     application shell provides (layout.head.css, layout.header.menu,
     layout.navbar.items, layout.navbar.user, layout.footer, layout.scripts).
-    A shell draws the registry or the menu slots, never both, or every entry
-    of a feature that still fills its slot shows twice: the slots features
-    filled before the registry are drawn only while the registry has nothing
-    for the account, the menu of a product whose features do not register
-    yet. -#}
+    Next to the registry, a menu slot draws only the features that register
+    no entry (menu_slot), so a link a feature adds through the slot shows
+    and the entries of a feature that does both do not show twice. While
+    the registry has nothing for the account, the menu slots are the whole
+    menu. -#}
 {%- macro slot(name) -%}
 {% for hook in get_template_hooks(name) %}{{ hook() | safe }}
 {% endfor %}
+{%- endmacro -%}
+
+{%- macro menu_slots(names) -%}
+{% if menu_slot is defined %}{% for name in names %}{% for hook in menu_slot(name) %}{{ hook() | safe }}
+{% endfor %}{% endfor %}{% endif %}
 {%- endmacro -%}
 
 {%- macro sidebar_section(section) -%}
@@ -76,6 +81,13 @@
             <ul class="sidebar-nav">
                 {% for section in sections %}
                     {{ sidebar_section(section) }}
+                    {% if loop.last %}
+                        {% if current_user is defined and current_user.is_anonymous %}
+                            {{ menu_slots(["layout.anonymous_sidebar"]) }}
+                        {% elif signed_in %}
+                            {{ menu_slots(["layout.authenticated_sidebar", "layout.sidebar.authenticated.items"]) }}
+                        {% endif %}
+                    {% endif %}
                 {% else %}
                     {{ slot("layout.sidebar.top") }}
                     {% if current_user is defined and current_user.is_anonymous %}
