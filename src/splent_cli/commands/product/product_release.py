@@ -28,6 +28,7 @@ from splent_cli.services import (
     image_registry,
     release,
     release_gate,
+    source_mirror,
 )
 from splent_cli.utils.proc import run, require_docker
 
@@ -386,6 +387,12 @@ def _left_out_flags(channels) -> list[str]:
     help="Do not build or push the Docker image for this version.",
 )
 @click.option(
+    "--no-mirror",
+    is_flag=True,
+    help="Do not publish to [tool.splent.release.source_mirror] now, for when it "
+    "is down. splent release:resume does it later.",
+)
+@click.option(
     "--allow-unfinished",
     is_flag=True,
     help="Release even though the previous version never finished publishing.",
@@ -403,6 +410,7 @@ def product_release(
     no_forge,
     no_github,
     no_docker,
+    no_mirror,
     allow_unfinished,
     wait,
 ):
@@ -421,6 +429,7 @@ def product_release(
 
     _guard_all_features_pinned(product_path)
     _guard_deployable(str(context.workspace()), product, product_path)
+    mirror = None if no_mirror else _declared_source_mirror(product_path)
 
     # Determine org/repo for the semver wizard
     repo = release.get_repo_from_path(product_path)
@@ -502,7 +511,16 @@ def product_release(
         ),
         post_pypi_hook=_docker_hook,
         wait=wait,
+        source_mirror=mirror,
     )
+
+
+def _declared_source_mirror(product_path: str):
+    try:
+        return source_mirror.declared(os.path.join(product_path, "pyproject.toml"))
+    except source_mirror.MirrorDeclarationError as e:
+        click.secho(f"  error: {e}", fg="red")
+        raise SystemExit(1)
 
 
 cli_command = product_release

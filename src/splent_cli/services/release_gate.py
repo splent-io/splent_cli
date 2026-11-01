@@ -195,7 +195,7 @@ def canonical_channel(name) -> str:
     return CHANNEL_ALIASES.get(key, key)
 
 
-_RELEASE_KEYS = {"channels", "registries", "mirrors"}
+_RELEASE_KEYS = {"channels", "registries", "mirrors", "source_mirror"}
 
 
 def declared_channels(pyproject_path: str) -> tuple[str, ...]:
@@ -234,7 +234,7 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
         raise ChannelDeclarationError(
             "[tool.splent.release] has unknown key(s) "
             + ", ".join(unknown)
-            + ". The keys are 'channels', 'registries' and 'mirrors', so this was "
+            + ". The keys are 'channels', 'registries', 'mirrors' and 'source_mirror', so this was "
             "ignored silently before."
         )
 

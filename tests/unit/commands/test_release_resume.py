@@ -493,3 +493,77 @@ class TestProductDockerChannel:
         assert release_gate.DOCKER in gate.call_args.kwargs["channels"]
         docker.assert_called_once()
         assert "Docker image" in result.output
+
+
+class TestOfficialRepository:
+    """[tool.splent.release.source_mirror], the product's home besides the forge."""
+
+    @pytest.fixture
+    def product(self, feature_ws, monkeypatch):
+        monkeypatch.setenv("SPLENT_APP", "my_app")
+        product = feature_ws / "my_app"
+        product.mkdir()
+        (product / "pyproject.toml").write_text(
+            '[project]\nname = "my_app"\nversion = "1.0.0"\n'
+            "[tool.splent.release]\n"
+            'channels = ["forge"]\n'
+            "[tool.splent.release.source_mirror]\n"
+            'url = "https://github.com/org/my_app"\n'
+        )
+        return product
+
+    def _run(self, *, missing, publish_returns=None):
+        report = release_gate.GateReport(
+            statuses=[
+                release_gate.ChannelStatus(
+                    release_gate.GITHUB,
+                    ok=True,
+                    tag_exists=True,
+                    already_published=True,
+                ),
+            ]
+        )
+        with (
+            patch.object(mod.source_mirror, "missing", **missing) as asked,
+            patch.object(
+                mod.source_mirror, "publish", return_value=publish_returns
+            ) as publish,
+            patch.object(release, "get_repo_from_path", return_value="org/my_app"),
+            patch.object(release, "local_tag_exists", return_value=True),
+            patch.object(release, "git_is_clean", return_value=True),
+            patch.object(release, "head_is_at_tag", return_value=True),
+            patch.object(release_gate, "run_gate", return_value=report),
+            patch("splent_cli.services.index_refresh.request_rebuild"),
+        ):
+            result = CliRunner(mix_stderr=False).invoke(
+                release_resume, ["product", "--no-docker", "--yes"]
+            )
+        return result, asked, publish
+
+    def test_it_finishes_what_the_mirror_lacks(self, product):
+        result, _, publish = self._run(
+            missing={"return_value": ["create the release on the mirror"]}
+        )
+        assert result.exit_code == 0, result.stderr
+        assert "create the release on the mirror" in result.output
+        publish.assert_called_once()
+
+    def test_a_complete_mirror_is_left_alone(self, product):
+        result, _, publish = self._run(missing={"return_value": []})
+        assert result.exit_code == 0, result.stderr
+        publish.assert_not_called()
+
+    def test_a_failure_is_reported_and_can_be_run_again(self, product):
+        result, _, _ = self._run(
+            missing={"return_value": ["move main"]}, publish_returns="refused"
+        )
+        assert result.exit_code == 1
+        assert "refused" in result.output + result.stderr
+
+    def test_a_mirror_that_does_not_answer_does_not_read_as_complete(self, product):
+        result, _, publish = self._run(
+            missing={"side_effect": mod.source_mirror.MirrorUnreachable("down")}
+        )
+        assert result.exit_code == 1
+        assert "down" in result.output + result.stderr
+        publish.assert_not_called()

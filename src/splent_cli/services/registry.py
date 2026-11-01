@@ -402,27 +402,33 @@ def github_create_release(
     draft: bool = False,
     prerelease: bool = False,
     timeout: int = 30,
+    api_base: str | None = None,
+    generate_notes: bool = False,
 ) -> ReleaseResult:
-    """Create a release for *tag* on the configured forge.
+    """Create a release for *tag* on the configured forge, or at *api_base*.
 
     Returns the outcome instead of raising for HTTP failures, so the caller can
     tell "already there" (idempotent rerun) from "refused" (a divergence, since
     the tag exists by the time this runs). Raises :class:`RegistryError` only
     when the forge cannot be reached at all.
+
+    ``generate_notes`` asks GitHub to append what changed since the last release
+    to *body*. Only GitHub knows it.
     """
-    payload = json.dumps(
-        {
-            "tag_name": tag,
-            "name": name,
-            "body": body,
-            "draft": draft,
-            "prerelease": prerelease,
-        }
-    ).encode()
+    fields = {
+        "tag_name": tag,
+        "name": name,
+        "body": body,
+        "draft": draft,
+        "prerelease": prerelease,
+    }
+    if generate_notes:
+        fields["generate_release_notes"] = True
+    payload = json.dumps(fields).encode()
     headers = _github_headers(token)
     headers["Content-Type"] = "application/json"
     req = _forge_request(
-        f"{forge.api_base()}/repos/{org}/{repo}/releases",
+        f"{api_base or forge.api_base()}/repos/{org}/{repo}/releases",
         data=payload,
         headers=headers,
         method="POST",

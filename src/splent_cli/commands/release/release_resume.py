@@ -37,7 +37,7 @@ import tempfile
 
 import click
 
-from splent_cli.services import context, release, release_gate
+from splent_cli.services import context, release, release_gate, source_mirror
 from splent_cli.utils import forge
 from splent_cli.utils.git_url import _non_interactive_env
 
@@ -539,6 +539,27 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
     if make_snapshot:
         steps.append(f"create the local snapshot for {tag}")
 
+    # The product's official repository, once the forge has what it copies.
+    mirror = None
+    if kind == "product" and release_gate.FORGE in channels:
+        try:
+            mirror = source_mirror.declared(pyproject)
+            if mirror:
+                mirror_steps = source_mirror.missing(mirror, path, tag)
+                steps.extend(mirror_steps)
+                mirror = mirror if mirror_steps else None
+        except source_mirror.MirrorDeclarationError as e:
+            click.secho(f"  error: {e}", fg="red")
+            raise SystemExit(1)
+        except source_mirror.MirrorUnreachable as e:
+            stuck.append(
+                release_gate.ChannelStatus(
+                    source_mirror.CHANNEL,
+                    summary=f"could not ask {mirror.web_url} what it has ({e})",
+                )
+            )
+            mirror = None
+
     click.echo()
     if not steps:
         if stuck:
@@ -674,6 +695,11 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         )
         if failure:
             failures.append(f"the release for {tag} on the forge ({failure})")
+
+    if mirror:
+        failure = source_mirror.publish(mirror, path, tag)
+        if failure:
+            failures.append(f"{tag} on {mirror.web_url} ({failure})")
 
     if push_image:
         from splent_cli.commands.product.product_release import release_docker_image

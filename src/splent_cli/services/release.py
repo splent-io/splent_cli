@@ -16,6 +16,7 @@ import tomllib
 import click
 
 from splent_cli.services import release_gate
+from splent_cli.services import source_mirror as source_mirror_service
 from splent_cli.utils import forge
 from splent_cli.utils.git_url import _non_interactive_env
 from splent_cli.utils.io_utils import atomic_write
@@ -1619,6 +1620,7 @@ def run_release_pipeline(
     post_pypi_hook=None,
     wait: bool = False,
     neutral: bool = False,
+    source_mirror=None,
 ):
     """Run the standard release pipeline.
 
@@ -1634,7 +1636,8 @@ def run_release_pipeline(
      7. Commit                                         (local, revertible)
      8. Build and upload to PyPI
      9. Push the branch, the tag, and create the release on the git host
-    10. (optional) post_pypi_hook, e.g. the snapshot or the Docker image
+    10. (optional) the same on source_mirror, the product's official repository
+    11. (optional) post_pypi_hook, e.g. the snapshot or the Docker image
 
     The order of 8 and 9 is the point. A PyPI version can never be replaced or
     removed; a tag that was never pushed costs nothing. Uploading first means a
@@ -1714,6 +1717,10 @@ def run_release_pipeline(
             deep=deep,
             allow_unfinished=allow_unfinished,
         )
+        if source_mirror and to_forge:
+            report.statuses.append(
+                source_mirror_service.check(source_mirror, path, tag)
+            )
         release_gate.render(report, header=header)
         if not report.ok:
             release_gate.refuse(report, resume_target=target)
@@ -1852,6 +1859,14 @@ def run_release_pipeline(
             )
             if failure:
                 failures.append(f"the release for {tag} on the git host ({failure})")
+            # Before the image: the version the image reaches production with
+            # must already have its page where the app links to it.
+            if source_mirror:
+                failure = source_mirror_service.publish(source_mirror, path, tag)
+                if failure:
+                    failures.append(f"{tag} on {source_mirror.web_url} ({failure})")
+                else:
+                    accepted.append(source_mirror.web_url)
         else:
             create_and_push_tag(path, tag, push=False)
             click.secho(
