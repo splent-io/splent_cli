@@ -18,6 +18,9 @@ from splent_cli.commands.feature import feature_test
 from splent_cli.services import web_container
 
 needs_bash = pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+needs_flock = pytest.mark.skipif(
+    not shutil.which("flock"), reason="needs flock, which the containers have"
+)
 
 
 @pytest.fixture
@@ -136,6 +139,7 @@ def test_a_lock_another_user_created_is_still_shared(tmp_path):
 
 
 @needs_bash
+@needs_flock
 def test_the_lock_is_created_when_missing(tmp_path):
     lock = tmp_path / "lock"
     marker = tmp_path / "ran"
