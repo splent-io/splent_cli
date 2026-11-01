@@ -26,6 +26,12 @@ TEMPLATES = (
 # db:upgrade finds the database empty when the test says so, and leaves the
 # marker it is given, as the real one does under its lock.
 STUB_SPLENT = """#!/bin/bash
+# --help says whether the CLI has the command; a CLI older than the storage
+# has no storage:migrate.
+if [ "$2" = "--help" ]; then
+    [ "$1" = "storage:migrate" ] && [ -n "$OLD_CLI" ] && exit 2
+    exit 0
+fi
 echo "$*" >> "$SPLENT_LOG"
 if [ "$1" = "db:upgrade" ] && [ "$2" = "--fresh-marker" ] && [ -n "$EMPTY_DB" ]; then
     : > "$3"
@@ -144,6 +150,12 @@ def test_the_storage_is_migrated_on_every_start(start):
     assert start.storage == ["storage:migrate"]
     start(empty_db=True, seed=True)
     assert start.storage == ["storage:migrate"]
+
+
+def test_a_cli_before_the_storage_is_not_asked_to_migrate_it(start):
+    """An image pinned to a CLI without storage:migrate starts all the same."""
+    start(empty_db=False, seed=False, old_cli=True)
+    assert start.storage == []
 
 
 def test_an_existing_database_is_migrated_once_and_not_seeded(start):
