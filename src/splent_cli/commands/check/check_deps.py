@@ -83,6 +83,48 @@ def _parse_uvl_deps(uvl_path: str) -> tuple[dict[str, str], dict[str, set[str]]]
 # ---------------------------------------------------------------------------
 
 
+def _bare_imports(source: str) -> set[str]:
+    """The features an import statement of SOURCE names outside a guard.
+
+    An import under a try whose handler tolerates ImportError, or under an
+    if that asks whether the product has the feature, is how a feature
+    reaches an optional one (feature:release reads it so for the contract),
+    and the product does without it. A source that does not parse is read
+    as text, every import counting.
+    """
+    import ast
+
+    from splent_cli.commands.feature.feature_release import (
+        _IMPORT_TOLERANT_HANDLERS,
+        _guarded_ranges,
+        _imported_names,
+        _in_ranges,
+        _module_string_constants,
+        _presence_guards,
+    )
+
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set(
+            re.findall(r"(?:from|import)\s+splent_io\.(splent_feature_\w+)", source)
+        )
+    guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
+    present = _presence_guards(tree, _module_string_constants(tree))
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        for item in _imported_names(node):
+            for short in re.findall(r"^splent_io\.splent_feature_(\w+?)(?:\.|$)", item):
+                if _in_ranges(node.lineno, guarded) or _in_ranges(
+                    node.lineno, present.get(short, ())
+                ):
+                    continue
+                found.add(f"splent_feature_{short}")
+    return found
+
+
 def _scan_feature_imports(
     feature_path: str, feature_name: str, all_packages: set[str]
 ) -> tuple[set[str], set[str]]:
@@ -130,9 +172,7 @@ def _scan_feature_imports(
                 except (OSError, PermissionError):
                     continue
 
-                for match in re.findall(
-                    r"(?:from|import)\s+splent_io\.(splent_feature_\w+)", content
-                ):
+                for match in _bare_imports(content):
                     if match != feature_name and match in all_packages:
                         python_imports.add(match)
 
