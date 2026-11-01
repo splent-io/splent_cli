@@ -740,6 +740,10 @@ def verify_assets(assets, *, lock=None, production: bool = False) -> list[str]:
     if dist.is_dir():
         for path in sorted(dist.rglob("*")):
             name = path.relative_to(dist).as_posix()
+            # pip compiles the .py a bundle ships to the browser (a pyodide
+            # wrapper) where it installs it: that bytecode is no file of it.
+            if "__pycache__" in path.parts:
+                continue
             if path.is_file() and name not in listed:
                 problems.append(f"assets/dist/{name} is not in the manifest")
     if lock is not None and Path(lock).is_file():

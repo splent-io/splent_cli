@@ -371,6 +371,18 @@ def test_verify_finds_a_changed_file_an_extra_file_and_a_new_lock(tmp_path):
     assert any("package-lock.json changed" in p for p in problems)
 
 
+def test_the_bytecode_pip_writes_into_a_bundle_is_no_file_of_it(tmp_path):
+    """pip compiles the .py a bundle ships to the browser (generator's pyodide
+    wrapper) where it installs it, and the image's verify refused it."""
+    feature = _feature(tmp_path)
+    _write_build(feature)
+    cache = feature / ASSETS / "dist" / "pyodide" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "wrapper.cpython-313.pyc").write_bytes(b"\x00")
+
+    assert frontend.verify(feature, "splent_io", FEATURE, production=True) == []
+
+
 def test_a_release_needs_a_production_build(tmp_path):
     feature = _feature(tmp_path)
     _write_build(feature, mode="development")
