@@ -112,8 +112,23 @@ def test_the_app_says_where_when_there_is_one(product, tmp_path, monkeypatch):
     assert resolve_uploads_dir(app) == os.path.realpath(tmp_path / "configured")
 
 
-@pytest.mark.parametrize("value", ["/", "/etc", "/home", "/var"])
+def _nothing_may_be_deleted(monkeypatch):
+    """A refusal that did not happen must not empty the real directory: the
+    suite also runs as root in the CLI's container."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"tried to delete {args[0]}")
+
+    monkeypatch.setattr(mod.os, "remove", refuse)
+    monkeypatch.setattr(mod.shutil, "rmtree", refuse)
+    monkeypatch.setattr(mod.os, "listdir", refuse)
+
+
+@pytest.mark.parametrize(
+    "value", ["/", "/etc", "/home", "/var", "/tmp", "/private", "/Users"]
+)
 def test_a_system_directory_is_refused(runner, product, monkeypatch, value):
+    _nothing_may_be_deleted(monkeypatch)
     monkeypatch.setenv("PROTECTED_UPLOADS_DIR", value)
 
     result = runner.invoke(clear_uploads, ["--yes"])

@@ -32,6 +32,13 @@ _SYSTEM_DIRS = {
     "/tmp",
     "/usr",
     "/var",
+    # macOS: its own top level, and /private, where /etc, /tmp and /var lead.
+    "/Applications",
+    "/Library",
+    "/System",
+    "/Users",
+    "/Volumes",
+    "/private",
 }
 
 # What a directory of code has at its top and a directory of uploads never
@@ -75,6 +82,12 @@ def _configured_dir(app) -> str:
         if configured:
             return str(configured)
     return os.getenv("PROTECTED_UPLOADS_DIR", "").strip()
+
+
+def _system_dirs() -> set:
+    """The system directories, and where each leads: on macOS /etc is a link
+    to /private/etc, which the realpath of a configured /etc gives."""
+    return _SYSTEM_DIRS | {os.path.realpath(path) for path in _SYSTEM_DIRS}
 
 
 def _refuse(path: str, real: str, why: str):
@@ -124,7 +137,7 @@ def resolve_uploads_dir(app=None) -> str:
         )
 
     real = os.path.realpath(uploads_dir)
-    if real == os.sep or real in _SYSTEM_DIRS:
+    if real == os.sep or real in _system_dirs():
         _refuse(uploads_dir, real, "is a system directory")
     if real == os.path.realpath(os.path.expanduser("~")):
         _refuse(uploads_dir, real, "is the home directory")
