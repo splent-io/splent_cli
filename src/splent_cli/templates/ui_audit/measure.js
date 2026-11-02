@@ -5,6 +5,7 @@
 const options = arguments[0] || {};
 const VIEWPORT = document.documentElement.clientWidth;
 const MEDIA = new Set(['IMG', 'SVG', 'CANVAS', 'VIDEO', 'IFRAME', 'PICTURE']);
+const FIELDS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const OFFSTAGE = [
   '.visually-hidden', '.visually-hidden-focusable', '.sr-only', '.d-none',
   '.dropdown-menu:not(.show)', '.offcanvas:not(.show)', '.modal:not(.show)',
@@ -14,7 +15,15 @@ const OFFSTAGE = [
 ].join(', ');
 
 const css = (el) => getComputedStyle(el);
-const offstage = (el) => el.closest(OFFSTAGE) !== null;
+// The usual way of hiding from the eye and not from a screen reader.
+const clippedOut = [...document.querySelectorAll('body *')].filter((el) => {
+  const style = css(el);
+  const box = el.getBoundingClientRect();
+  return (style.clip !== 'auto' && style.position === 'absolute')
+    || (style.clipPath === 'inset(50%)')
+    || (box.width <= 1 && box.height <= 1 && style.overflow === 'hidden');
+});
+const offstage = (el) => el.closest(OFFSTAGE) !== null || clippedOut.some((root) => root.contains(el));
 const visible = (el) => {
   const box = el.getBoundingClientRect();
   return box.width > 0 && box.height > 0
@@ -90,7 +99,7 @@ const opacityOf = (el) => {
   for (let up = el; up; up = up.parentElement) opacity *= parseFloat(css(up).opacity);
   return opacity;
 };
-const LOW_ON_PURPOSE = ':disabled, .disabled, [aria-disabled="true"], option';
+const LOW_ON_PURPOSE = ':disabled, .disabled, [aria-disabled="true"], [aria-hidden="true"], option';
 
 const found = {
   beyond: [], clipped: [], crushed: [], spill: [], covered: [], contrast: [], unthemed: [], image: [],
@@ -111,7 +120,7 @@ for (const el of everything) {
   }
   // Its container cuts it off, without saying so with an ellipsis.
   if (['hidden', 'clip'].includes(style.overflowX) && el.scrollWidth > el.clientWidth + 1
-      && style.textOverflow !== 'ellipsis' && !MEDIA.has(el.tagName)) {
+      && style.textOverflow !== 'ellipsis' && !MEDIA.has(el.tagName) && !FIELDS.has(el.tagName)) {
     add('clipped', selector(el), `${el.scrollWidth - el.clientWidth}px cut, "${words(el)}"`);
   }
   const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join('');

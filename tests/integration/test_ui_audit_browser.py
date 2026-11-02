@@ -210,3 +210,22 @@ def test_a_logo_on_a_light_plate_of_its_own_does_not(browser):
 def test_what_the_product_ignores_is_not_measured(browser):
     body = "<p class='skip-me' style='color:#ddd;background:#fff'>Faint on purpose</p>"
     assert not keys(measure(browser, body, ignore=[".skip-me"]), "contrast")
+
+
+def test_what_is_clipped_for_screen_readers_is_not_measured(browser):
+    page = measure(
+        browser,
+        "<table><thead style='position:absolute;width:1px;height:1px;overflow:hidden;"
+        "clip:rect(0 0 0 0)'><tr><th style='color:#ddd;background:#fff'>Hidden head</th></tr>"
+        "</thead></table>",
+    )
+    assert not keys(page, "clipped")
+    assert not keys(page, "contrast")
+
+
+def test_a_long_value_in_a_field_is_not_cut_off(browser):
+    page = measure(
+        browser,
+        "<input style='width:60px' value='A value much longer than the field that holds it'>",
+    )
+    assert not keys(page, "clipped")
