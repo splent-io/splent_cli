@@ -11,6 +11,7 @@ app. It declares them now as a feature does, and runs them as
 import sys
 import textwrap
 
+import click
 import pytest
 from click.testing import CliRunner
 from flask import Flask
@@ -106,6 +107,19 @@ def test_the_help_lists_them_apart(product):
     section = result.output.split("Product Commands", 1)[1]
     assert "product:hello" in section
     assert "Say hello from the product." in section
+
+
+def test_a_name_with_a_colon_of_its_own_is_left_out(monkeypatch):
+    monkeypatch.setattr(
+        own_commands,
+        "declared",
+        lambda _: [click.Command("report:export"), click.Command("report-export")],
+    )
+
+    found = own_commands.collect("p", set())
+
+    assert list(found.commands) == ["product:report-export"]
+    assert found.refused == ["product:report:export"]
 
 
 def test_a_product_without_commands_has_none(product):

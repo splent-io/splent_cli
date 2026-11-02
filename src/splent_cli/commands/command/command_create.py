@@ -10,7 +10,7 @@ from splent_cli.utils.path_utils import PathUtils
 # Segments separated by ':', each starting with a letter. Dashes are allowed
 # in the Click name (feature:inject-config) and become '_' in the file name
 # and the Python identifier.
-_NAME_RE = re.compile(r"[a-z][a-z0-9_-]*(:[a-z][a-z0-9_-]*)*")
+_NAME_RE = re.compile(r"[a-z][a-z0-9_-]*(:[a-z][a-z0-9_-]*)?")
 
 # Names the generated module already uses; a command function with one of
 # these names would shadow the import it relies on.
@@ -33,7 +33,7 @@ def _validate_name(name: str) -> tuple[str, str]:
     ):
         raise click.ClickException(
             f"Invalid command name '{name}'. Use lowercase letters, digits, "
-            "'_' and '-', starting with a letter, with ':' between segments "
+            "'_' and '-', starting with a letter, and at most one ':' "
             "(for example db:dump-all). Python keywords and the names click, "
             "current_app and requires_app are not allowed."
         )

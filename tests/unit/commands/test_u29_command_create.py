@@ -37,6 +37,7 @@ def _all_files(root):
         "feature:",
         ":x",
         "a::b",
+        "a:b:c",
         "db:1x",
         "foo\n",
         "a:b\n",

@@ -138,7 +138,7 @@ def feature_hooks(feature_ref, as_json):
     click.echo()
     click.echo(
         click.style("  Manage hooks with:", fg="bright_black")
-        + f"  splent feature:hook:add {name} <slot> <function>"
+        + f"  splent feature:hook-add {name} <slot> <function>"
     )
     click.echo()
 

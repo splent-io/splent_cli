@@ -1,5 +1,5 @@
 """
-splent feature:hook:remove
+splent feature:hook-remove
 
 Remove a template hook registration from a feature's hooks.py.
 Optionally also removes the callback function definition.
@@ -17,6 +17,7 @@ from splent_cli.commands.feature.feature_hook_add import (
     rewrite_provides_hooks,
 )
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.command_loader import old_name
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -90,7 +91,7 @@ def _remove_trailing_blank_lines(text: str) -> str:
 
 
 @click.command(
-    "feature:hook:remove",
+    "feature:hook-remove",
     short_help="Remove a template hook from a feature's hooks.py.",
 )
 @click.argument("feature_ref")
@@ -116,12 +117,12 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
 
     \b
     Example:
-      splent feature:hook:remove splent_feature_notes layout.sidebar
-      splent feature:hook:remove splent_feature_notes layout.sidebar --with-function -y
+      splent feature:hook-remove splent_feature_notes layout.sidebar
+      splent feature:hook-remove splent_feature_notes layout.sidebar --with-function -y
     """
     workspace = str(context.workspace())
     feature_path, ns, name = resolve_editable(
-        feature_ref, workspace, "feature:hook:remove"
+        feature_ref, workspace, "feature:hook-remove"
     )
 
     hooks_path = feature_path / "src" / ns / name / "hooks.py"
@@ -185,4 +186,7 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
     click.echo()
 
 
-cli_command = feature_hook_remove
+cli_commands = [
+    feature_hook_remove,
+    old_name("feature:hook:remove", feature_hook_remove),
+]

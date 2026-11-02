@@ -68,7 +68,7 @@ def feature_npm(feature_ref, npm_args):
     if not frontend.declares(root):
         raise click.ClickException(
             f"{name} has no frontend/package.json. Create it with "
-            f"splent feature:frontend:init {name}."
+            f"splent feature:frontend-init {name}."
         )
     args = [*npm_args, "--ignore-scripts"]
     if npm_args[0] in _SAVING:

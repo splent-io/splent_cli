@@ -549,7 +549,7 @@ def check_product(
             "F-LEGACY",
             f"{_count(len(legacy), 'feature')} build in legacy mode, against the "
             f"product's node_modules, and declare nothing of what they take from "
-            f"the page: {', '.join(legacy)}. splent feature:frontend:init moves "
+            f"the page: {', '.join(legacy)}. splent feature:frontend-init moves "
             "one to frontend/.",
         )
     return check

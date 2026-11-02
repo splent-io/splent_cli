@@ -1,5 +1,5 @@
 """
-product:frontend:audit — what the product's bundles ship, audited as one set.
+product:frontend-audit — what the product's bundles ship, audited as one set.
 
 Each feature with frontend/ audits its own lock when it is released (npm
 audit, services/frontend.py), but a bundle is immutable: an advisory
@@ -28,6 +28,7 @@ import click
 from splent_cli.services import compose, context, frontend
 from splent_cli.utils.frontend_check import LOCK_FILE, read_lock
 from splent_cli.utils.npm_semver import satisfies
+from splent_cli.utils.command_loader import old_name
 
 DEFAULT_REGISTRY = "https://registry.npmjs.org"
 ADVISORIES = "/-/npm/v1/security/advisories/bulk"
@@ -206,7 +207,7 @@ def _vendored(workspace: str, feature: dict, name: str) -> list[dict]:
 
 
 @click.command(
-    "product:frontend:audit",
+    "product:frontend-audit",
     short_help="Audit what the product's bundles ship against npm's advisories.",
 )
 @click.option(
@@ -234,8 +235,8 @@ def product_frontend_audit(sbom_path):
 
     \b
     Examples:
-      splent product:frontend:audit
-      splent product:frontend:audit --sbom frontend.sbom.cdx.json
+      splent product:frontend-audit
+      splent product:frontend-audit --sbom frontend.sbom.cdx.json
     """
     product = context.require_app()
     workspace = str(context.workspace())
@@ -320,4 +321,7 @@ def _product_version(product_dir: str) -> str:
     return str(data.get("project", {}).get("version") or "unknown")
 
 
-cli_command = product_frontend_audit
+cli_commands = [
+    product_frontend_audit,
+    old_name("product:frontend:audit", product_frontend_audit),
+]

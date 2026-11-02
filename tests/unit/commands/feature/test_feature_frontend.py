@@ -314,10 +314,10 @@ def test_npm_refuses_a_pinned_version_and_a_feature_without_frontend(
     _feature(workspace, with_frontend=False)
     assert CliRunner().invoke(fn.feature_npm, ["charts@v1.0.0", "ls"]).exit_code == 2
     result = CliRunner().invoke(fn.feature_npm, ["charts", "ls"])
-    assert result.exit_code == 1 and "feature:frontend:init" in result.output
+    assert result.exit_code == 1 and "feature:frontend-init" in result.output
 
 
-# ── feature:frontend:init ─────────────────────────────────────────────
+# ── feature:frontend-init ─────────────────────────────────────────────
 
 
 def test_init_takes_the_entry_and_bundle_name_of_the_legacy_config(workspace):

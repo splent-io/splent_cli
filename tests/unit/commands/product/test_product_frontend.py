@@ -275,7 +275,7 @@ def test_the_prod_dockerfile_verifies_after_pip_installs_the_features():
     assert "npm install --no-audit" not in text
 
 
-# ── product:frontend:audit ────────────────────────────────────────────
+# ── product:frontend-audit ────────────────────────────────────────────
 
 
 class _Answer:
@@ -388,5 +388,5 @@ def test_the_ci_checks_the_lock_and_audits_the_bundles():
         "product/product_ci_validate.yml.j2", {**product_ctx("shop"), "ci_tests": False}
     )
     assert "docker/frontend.lock.json" in text
-    assert "splent product:frontend:audit --sbom frontend.sbom.cdx.json" in text
-    assert text.index("product:frontend:audit") > text.index("product:build --no-image")
+    assert "splent product:frontend-audit --sbom frontend.sbom.cdx.json" in text
+    assert text.index("product:frontend-audit") > text.index("product:build --no-image")

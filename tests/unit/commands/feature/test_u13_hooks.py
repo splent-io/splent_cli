@@ -1,11 +1,11 @@
-"""feature:hook:add and feature:hook:remove on the features people edit.
+"""feature:hook-add and feature:hook-remove on the features people edit.
 
 Both commands used to look only in .splent_cache/features/<ns>/<name>, so
 they failed for every feature at the workspace root (where feature:create
-puts it) and hook:add suggested feature:clone, which makes a pinned copy.
-hook:remove rewrote every ``hooks =`` line in pyproject.toml, which wiped
+puts it) and hook-add suggested feature:clone, which makes a pinned copy.
+hook-remove rewrote every ``hooks =`` line in pyproject.toml, which wiped
 [tool.splent.contract.extensible].hooks and broke multi-line arrays;
-hook:add re-serialised the whole file, dropping every comment, and wrote
+hook-add re-serialised the whole file, dropping every comment, and wrote
 whatever slot and function name it was given into hooks.py.
 """
 

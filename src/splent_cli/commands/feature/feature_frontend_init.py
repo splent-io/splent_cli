@@ -1,5 +1,5 @@
 """
-splent feature:frontend:init
+splent feature:frontend-init
 
 Move a feature to frontend/ (SD-01): its bundle is then built by the SPLENT
 toolchain from frontend/package.json, against the feature's own
@@ -17,6 +17,7 @@ from splent_cli.services import frontend
 from splent_cli.commands.feature.feature_npm import editable_frontend_root
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.template_drift import feature_ctx, render_template
+from splent_cli.utils.command_loader import old_name
 
 # The SPLENT-owned files of a feature with frontend/, written as
 # feature:sync-template would write them.
@@ -176,7 +177,7 @@ def _leftovers(
 
 
 @click.command(
-    "feature:frontend:init",
+    "feature:frontend-init",
     short_help="Give a feature a frontend/ of its own, built by the SPLENT toolchain.",
 )
 @click.argument("feature_ref")
@@ -208,8 +209,8 @@ def feature_frontend_init(feature_ref, adopt_vendor):
 
     \b
     Examples:
-      splent feature:frontend:init charts
-      splent feature:frontend:init charts --adopt-vendor
+      splent feature:frontend-init charts
+      splent feature:frontend-init charts --adopt-vendor
     """
     root, name = editable_frontend_root(feature_ref)
     if frontend.declares(root):
@@ -247,7 +248,7 @@ def feature_frontend_init(feature_ref, adopt_vendor):
     if fallback:
         (root / "frontend" / "webpack.extra.js").write_text(
             "// What the feature's webpack.config.js set beyond the SPLENT preset,\n"
-            "// merged over it (feature:frontend:init carried it over).\n"
+            "// merged over it (feature:frontend-init carried it over).\n"
             "module.exports = {\n"
             f"  resolve: {{ fallback: {json.dumps(fallback)} }},\n"
             "};\n",
@@ -308,4 +309,7 @@ def feature_frontend_init(feature_ref, adopt_vendor):
     click.echo()
 
 
-cli_command = feature_frontend_init
+cli_commands = [
+    feature_frontend_init,
+    old_name("feature:frontend:init", feature_frontend_init),
+]

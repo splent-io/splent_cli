@@ -9,7 +9,9 @@ context.
 
 The CLI's own ``product:*`` commands win. A product command named like one
 of them cannot be reached, and product:commands says so: a CLI that ships a
-new built-in never takes a product's command away unnoticed.
+new built-in never takes a product's command away unnoticed. A name with a
+colon of its own would make two, which no command has, so it is left out and
+product:commands says so too.
 """
 
 from __future__ import annotations
@@ -25,12 +27,14 @@ MODULE = "commands"
 
 class OwnCommands(NamedTuple):
     """What a product contributes: ``commands`` by the name they are run
-    with, ``shadowed`` the names a built-in took, and ``error`` why its
-    commands module could not be imported, None when it could."""
+    with, ``shadowed`` the names a built-in took, ``error`` why its commands
+    module could not be imported, None when it could, and ``refused`` the
+    names with a colon of their own."""
 
     commands: dict[str, click.Command]
     shadowed: list[str]
     error: str | None
+    refused: list[str] = []
 
 
 NONE = OwnCommands({}, [], None)
@@ -62,15 +66,18 @@ def collect(product: str | None, builtin) -> OwnCommands:
         commands = declared(product)
     except Exception as e:
         return OwnCommands({}, [], f"{product}.{MODULE}: {e}")
-    found, shadowed = {}, []
+    found, shadowed, refused = {}, [], []
     for command in commands:
         if not command.name:
             continue
         name = PREFIX + command.name
+        if ":" in command.name:
+            refused.append(name)
+            continue
         if name in builtin:
             shadowed.append(name)
             continue
         # Run in the app's context, as a feature's (cli.py).
         command.requires_app = True  # type: ignore[attr-defined]
         found[name] = command
-    return OwnCommands(found, shadowed, None)
+    return OwnCommands(found, shadowed, None, refused)

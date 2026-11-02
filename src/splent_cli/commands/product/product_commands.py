@@ -80,7 +80,7 @@ def product_commands():
     own = _own_commands()
     product = context.active_app() or "product"
 
-    if not registry and not own.commands and not own.shadowed and not own.error:
+    if not (registry or own.commands or own.shadowed or own.refused or own.error):
         click.echo()
         click.secho("  No feature or product commands registered.", fg="yellow")
         click.echo()
@@ -108,6 +108,12 @@ def product_commands():
         _table("Product Commands", "Product", own_rows)
         click.echo()
         click.secho(f"  {len(own_rows)} command(s) of {product}'s own.", dim=True)
+    for name in own.refused:
+        click.secho(
+            f"  ⚠ {product} has a command {name}, which cannot be reached: a "
+            "command's name has one colon. Use a hyphen.",
+            fg="yellow",
+        )
     for name in own.shadowed:
         click.secho(
             f"  ⚠ {product} has a command {name}, which is the CLI's own and "

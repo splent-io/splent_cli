@@ -1,5 +1,5 @@
 """
-splent feature:hook:add
+splent feature:hook-add
 
 Add a new template hook registration to a feature's hooks.py.
 Also updates [tool.splent.contract.provides].hooks in pyproject.toml.
@@ -17,13 +17,14 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.command_loader import old_name
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Helpers (shared with feature:hook:remove)
+# Helpers (shared with feature:hook-remove)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -317,7 +318,7 @@ def _check_function_name(function_name: str) -> None:
 
 
 @click.command(
-    "feature:hook:add",
+    "feature:hook-add",
     short_help="Add a new template hook to a feature's hooks.py.",
 )
 @click.argument("feature_ref")
@@ -342,14 +343,14 @@ def feature_hook_add(feature_ref, slot, function_name):
 
     \b
     Example:
-      splent feature:hook:add splent_feature_notes layout.sidebar render_notes_sidebar
+      splent feature:hook-add splent_feature_notes layout.sidebar render_notes_sidebar
     """
     _check_slot(slot)
     _check_function_name(function_name)
 
     workspace = str(context.workspace())
     feature_path, ns, name = resolve_editable(
-        feature_ref, workspace, "feature:hook:add"
+        feature_ref, workspace, "feature:hook-add"
     )
 
     package_dir = feature_path / "src" / ns / name
@@ -403,4 +404,4 @@ def feature_hook_add(feature_ref, slot, function_name):
     click.echo()
 
 
-cli_command = feature_hook_add
+cli_commands = [feature_hook_add, old_name("feature:hook:add", feature_hook_add)]

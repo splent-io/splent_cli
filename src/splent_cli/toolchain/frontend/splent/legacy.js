@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // splent-legacy-config <webpack.config.js>: what a legacy config says, as JSON.
 //
-// feature:frontend:init reads it to move a feature to frontend/: its entry
+// feature:frontend-init reads it to move a feature to frontend/: its entry
 // and output become splent.entries, and its aliases and resolve.modules
 // into assets/vendor become npm dependencies. A config is code, so it is
 // evaluated here, in the toolchain, and only the parts that move are
