@@ -63,6 +63,38 @@ def in_development_mode(product_path: str) -> bool:
         return False
 
 
+def _only_in_checkout(work: dict, head: dict, path: str = "") -> list[str]:
+    """What the checkout's pyproject.toml says that HEAD does not, pins aside."""
+    found = []
+    for key, value in work.items():
+        where = f"{path}.{key}" if path else key
+        if path == "tool.splent" and key in FEATURE_LIST_KEYS:
+            continue
+        if key not in head:
+            found.append(where)
+        elif isinstance(value, dict) and isinstance(head[key], dict):
+            found.extend(_only_in_checkout(value, head[key], where))
+        elif value != head[key]:
+            found.append(where)
+    return found
+
+
+def settings_left_out(product_path: str) -> list[str]:
+    """The settings of the checkout's pyproject.toml this release will not carry.
+
+    The feature lists are what development mode changes on purpose. Anything
+    else there holds in development and not in production, without a word:
+    that is how a product kept serving a page its pyproject.toml turned off.
+    """
+    head = _git(product_path, "show", f"HEAD:{PYPROJECT}")
+    try:
+        return _only_in_checkout(
+            load_product_pyproject(product_path), tomllib.loads(head.stdout)
+        )
+    except tomllib.TOMLDecodeError:
+        return []
+
+
 def _splent(args: list[str], env: dict) -> int:
     """Run the CLI in the temporary workspace, in this terminal."""
     return subprocess.run(
@@ -151,6 +183,17 @@ def run_from_head(
             + (" ..." if len(left_out) > 5 else ""),
             fg="yellow",
         )
+
+    settings = settings_left_out(product_path)
+    if settings:
+        click.secho(
+            f"  WARNING  your {PYPROJECT} has settings HEAD does not, so this version "
+            "goes without them. Commit them if production needs them:",
+            fg="yellow",
+            bold=True,
+        )
+        for setting in settings:
+            click.secho(f"           {setting}", fg="yellow")
 
     temporary = tempfile.mkdtemp(prefix="splent_release_")
     worktree = os.path.join(temporary, product)

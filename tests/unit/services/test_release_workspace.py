@@ -200,6 +200,50 @@ class TestFromHead:
         assert len(_git(workspace / "app", "worktree", "list").splitlines()) == 1
 
 
+class TestSettingsLeftOut:
+    def test_the_pins_do_not_count(self, workspace):
+        assert release_workspace.settings_left_out(str(workspace / "app")) == []
+
+    def test_a_setting_only_the_checkout_has_is_named(self, workspace):
+        product = workspace / "app"
+        (product / "pyproject.toml").write_text(
+            EDITABLE + '\n[tool.splent.config]\nSEARCH_PAGE = "false"\n'
+        )
+        assert release_workspace.settings_left_out(str(product)) == [
+            "tool.splent.config"
+        ]
+
+    def test_a_key_added_to_a_table_head_has_is_named_by_itself(self, workspace):
+        product = workspace / "app"
+        table = '\n[tool.splent.config]\nSITE_NAME = "x"\n'
+        (product / "pyproject.toml").write_text(PINNED + table)
+        _git(product, "add", "pyproject.toml")
+        _git(product, "commit", "-q", "-m", "a setting")
+        (product / "pyproject.toml").write_text(
+            EDITABLE + table + 'SEARCH_PAGE = "false"\n'
+        )
+        assert release_workspace.settings_left_out(str(product)) == [
+            "tool.splent.config.SEARCH_PAGE"
+        ]
+
+    def test_a_changed_value_is_named(self, workspace):
+        product = workspace / "app"
+        (product / "pyproject.toml").write_text(
+            EDITABLE.replace('version = "1.0.0"', 'version = "9.9.9"')
+        )
+        assert release_workspace.settings_left_out(str(product)) == ["project.version"]
+
+    def test_the_release_says_so_and_goes_on(self, workspace, capsys):
+        product = workspace / "app"
+        (product / "pyproject.toml").write_text(
+            EDITABLE + '\n[tool.splent.config]\nSEARCH_PAGE = "false"\n'
+        )
+        with _releasing():
+            assert _run(workspace) == 0
+        out = capsys.readouterr().out
+        assert "WARNING" in out and "tool.splent.config" in out
+
+
 class TestCommands:
     def test_product_release_runs_from_head_in_development_mode(self, workspace):
         with (
