@@ -1,0 +1,483 @@
+"""Auditing a running product's pages in a real browser.
+
+Tests check what a feature does. None of them looks at the page: a table one
+pixel too wide for a phone, a column squeezed to one word per line or grey text
+on a dark card all pass every test. This crawls the product from its first page
+through the Selenium grid its stack already runs and measures, in Chrome, at
+every width and in both themes, what leaves the viewport, what is cut off or
+covered, what is unreadable and which pictures are lost. What it measures is
+templates/ui_audit/measure.js, which runs in the page.
+
+It talks to the grid over WebDriver's plain HTTP, because the only place the
+grid can be reached from is the product's web container, and that image does
+not carry the selenium package.
+"""
+
+import base64
+import json
+import re
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CONFIG_TABLE = "ui_audit"
+LOGIN_PATH = "/login"
+WIDTHS = ((1440, 900), (1024, 768), (768, 1024), (390, 844), (320, 640))
+# Layout does not depend on the theme, so dark only needs a wide page and a phone.
+DARK_WIDTHS = (1440, 390)
+PHONE_BELOW = 1024
+MIN_CONTRAST = 4.5  # WCAG AA for normal text
+MIN_IMAGE_CONTRAST = 1.6
+MAX_PAGES = 70
+# Pages of one shape (one route) look alike: one speaks for the rest.
+PER_SHAPE = 1
+# Never opened: what a GET changes, downloads, and what is not a page.
+SKIP = re.compile(
+    r"/(files|static|api|hubfiles|media/file|lang|logout|flasgger_static|splent/ui)(/|$)"
+    r"|/download|/delete|/withdraw|/orcid/|/github/"
+    r"|\.(zip|csv|json|xml|uvl|png|svg|pdf|jpg|jpeg|gif|webp)($|\?)"
+)
+USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+)
+MEASURE = Path(__file__).parent.parent / "templates" / "ui_audit" / "measure.js"
+# After the page loads, for what its scripts fetch and draw: until it stops
+# fetching, within this many looks.
+SETTLE_SECONDS = 0.4
+SETTLE_LOOKS = 8
+# A development server restarts when its code changes, so a refused connection
+# is worth another try.
+GO_ATTEMPTS = 3
+GO_RETRY_SECONDS = 4
+
+KINDS = {
+    "broken": "Pages that answer with an error",
+    "overflow": "Pages wider than the screen",
+    "beyond": "Leaves the screen",
+    "clipped": "Cut off by its container",
+    "spill": "Overflows the box that holds it",
+    "crushed": "Squeezed to one word per line",
+    "covered": "A control under something else",
+    "contrast": "Text too faint to read",
+    "unthemed": "A light box on a dark page",
+    "image": "Pictures that fail or fade away",
+}
+
+
+class AuditError(Exception):
+    """The audit could not run, which says nothing about the pages."""
+
+
+class GridError(OSError):
+    """What the browser answered when it could not do what it was asked."""
+
+
+class NothingAnswers(AuditError):
+    """The app is not up, or not at that address."""
+
+
+@dataclass
+class AuditConfig:
+    """``[tool.splent.ui_audit]`` of the product's pyproject.toml."""
+
+    start: list[str] = field(default_factory=lambda: ["/"])
+    # "email:password" of accounts its seeders create, to see the pages behind
+    # a login. Only ever used on the product's own development app.
+    logins: list[str] = field(default_factory=list)
+    # The localStorage key the product keeps its theme under. Without it the
+    # dark theme is data-bs-theme set on a page already drawn.
+    theme_key: str | None = None
+    # CSS selectors nobody needs to measure.
+    ignore: list[str] = field(default_factory=list)
+    # Regular expressions of more addresses not to open.
+    skip: list[str] = field(default_factory=list)
+    min_contrast: float = MIN_CONTRAST
+
+
+def declared(product_path) -> bool:
+    """Whether the product's pyproject.toml has a ``[tool.splent.ui_audit]``."""
+    return CONFIG_TABLE in _splent_table(product_path)
+
+
+def _splent_table(product_path) -> dict:
+    try:
+        with open(Path(product_path) / "pyproject.toml", "rb") as f:
+            return tomllib.load(f).get("tool", {}).get("splent", {})
+    except FileNotFoundError:
+        return {}
+
+
+def read_config(product_path) -> AuditConfig:
+    """The product's audit settings. Raises AuditError for what makes no sense,
+    so a typo is not a page quietly left out."""
+    table = _splent_table(product_path).get(CONFIG_TABLE, {})
+    known = AuditConfig.__dataclass_fields__
+    unknown = sorted(set(table) - set(known))
+    if unknown:
+        raise AuditError(
+            f"[tool.splent.{CONFIG_TABLE}] has {', '.join(unknown)}, which it does "
+            f"not know. It knows {', '.join(known)}."
+        )
+    config = AuditConfig(**table)
+    for login in config.logins:
+        if ":" not in login:
+            raise AuditError(
+                f'[tool.splent.{CONFIG_TABLE}] logins names "{login}", which is not '
+                '"email:password"'
+            )
+    for pattern in config.skip:
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise AuditError(
+                f'[tool.splent.{CONFIG_TABLE}] skip has "{pattern}": {error}'
+            ) from error
+    return config
+
+
+def shape(url: str) -> str:
+    """The route behind URL: pages that share one look alike."""
+    path = urllib.parse.urlsplit(url).path
+    path = re.sub(r"/doi/.*", "/doi/*", path)
+    return re.sub(r"/\d+", "/*", path)
+
+
+def skipped(url: str, extra=()) -> bool:
+    """Whether URL is one the audit never opens."""
+    parts = urllib.parse.urlsplit(url)
+    address = parts.path + (f"?{parts.query}" if parts.query else "")
+    return bool(SKIP.search(address)) or any(re.search(p, address) for p in extra)
+
+
+def plan(widths=None, themes=("light", "dark")) -> list[tuple[int, int, str]]:
+    """Every (width, height, theme) to measure.
+
+    With WIDTHS asked for by the caller both themes use those. By default
+    light takes them all and dark the ones DARK_WIDTHS names.
+    """
+    chosen = [w for w in WIDTHS if not widths or w[0] in widths]
+    chosen += [(w, 900) for w in widths or () if w not in {c[0] for c in chosen}]
+    runs = []
+    for theme in themes:
+        for width, height in chosen:
+            if theme == "dark" and not widths and width not in DARK_WIDTHS:
+                continue
+            runs.append((width, height, theme))
+    return runs
+
+
+def _webdriver_message(error: urllib.error.HTTPError) -> str:
+    """The first line of what WebDriver says went wrong, in place of "HTTP 500"."""
+    try:
+        message = json.loads(error.read())["value"]["message"]
+    except (ValueError, KeyError, TypeError, OSError):
+        return str(error)
+    return message.splitlines()[0][:160]
+
+
+class Grid:
+    """One browser at a time on the Selenium grid, over WebDriver's HTTP."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip("/")
+
+    def _call(self, method, path, body=None, timeout=120):
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(
+            self.url + path,
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read() or b"{}").get("value")
+        except urllib.error.HTTPError as error:
+            raise GridError(_webdriver_message(error)) from error
+
+    def ready(self) -> bool:
+        try:
+            return bool(self._call("GET", "/status", timeout=10).get("ready"))
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def open(self, width: int, height: int) -> str:
+        args = [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--hide-scrollbars",
+            f"--window-size={width},{height}",
+        ]
+        chrome = {"args": args}
+        if width < PHONE_BELOW:
+            chrome["mobileEmulation"] = {
+                "deviceMetrics": {
+                    "width": width,
+                    "height": height,
+                    "pixelRatio": 1,
+                    "touch": True,
+                    "mobile": True,
+                },
+                "userAgent": USER_AGENT,
+            }
+        capabilities = {"browserName": "chrome", "goog:chromeOptions": chrome}
+        session = self._call(
+            "POST", "/session", {"capabilities": {"alwaysMatch": capabilities}}, 180
+        )["sessionId"]
+        self._call(
+            "POST",
+            f"/session/{session}/timeouts",
+            {"pageLoad": 60000, "script": 30000},
+        )
+        return session
+
+    def close(self, session: str) -> None:
+        self._call("DELETE", f"/session/{session}", timeout=60)
+
+    def go(self, session: str, url: str) -> None:
+        for attempt in range(GO_ATTEMPTS):
+            try:
+                self._call("POST", f"/session/{session}/url", {"url": url}, 90)
+                return
+            except OSError:
+                if attempt == GO_ATTEMPTS - 1:
+                    raise
+                time.sleep(GO_RETRY_SECONDS)
+
+    def run(self, session: str, script: str, *args):
+        return self._call(
+            "POST",
+            f"/session/{session}/execute/sync",
+            {"script": script, "args": list(args)},
+            60,
+        )
+
+    def screenshot(self, session: str, path: Path) -> None:
+        png = self._call("GET", f"/session/{session}/screenshot", timeout=60)
+        path.write_bytes(base64.b64decode(png))
+
+
+class Audit:
+    """One audit of one site, as one visitor after another."""
+
+    def __init__(self, grid, base, config, *, out, max_pages=MAX_PAGES, log=None):
+        self.grid = grid
+        self.base = base.rstrip("/")
+        self.config = config
+        self.out = Path(out)
+        self.max_pages = max_pages
+        self.log = log or (lambda _: None)
+        self.measure = MEASURE.read_text()
+        self.results: list[dict] = []
+        self.every_screenshot = False
+
+    def _options(self, theme: str) -> dict:
+        return {
+            "dark": theme == "dark",
+            "ignore": self.config.ignore,
+            "minContrast": self.config.min_contrast,
+            "minImageContrast": MIN_IMAGE_CONTRAST,
+        }
+
+    def _log_in(self, session: str, login: str) -> None:
+        email, password = login.split(":", 1)
+        self.grid.go(session, self.base + LOGIN_PATH)
+        self.grid.run(
+            session,
+            # The form's own submit: a field named "submit" hides form.submit.
+            """const box = document.querySelector('form input[type=password]');
+            const form = box.form;
+            form.querySelector('input[type=email], input[name=email], input[type=text]').value = arguments[0];
+            box.value = arguments[1];
+            HTMLFormElement.prototype.submit.call(form);""",
+            email,
+            password,
+        )
+        time.sleep(2)
+        at = self.grid.run(session, "return location.pathname")
+        if at.rstrip("/") == LOGIN_PATH:
+            raise AuditError(f"Could not log in as {email}. Is the database seeded?")
+
+    def _use_theme(self, session: str, theme: str) -> None:
+        if not self.config.theme_key:
+            return
+        self.grid.go(session, self.base + self.config.start[0])
+        self.grid.run(
+            session,
+            "localStorage.setItem(arguments[0], arguments[1])",
+            self.config.theme_key,
+            theme,
+        )
+
+    def _settle(self, session: str) -> None:
+        fetched = -1
+        for _ in range(SETTLE_LOOKS):
+            time.sleep(SETTLE_SECONDS)
+            now = self.grid.run(
+                session, "return performance.getEntriesByType('resource').length"
+            )
+            if now == fetched:
+                return
+            fetched = now
+
+    def _visit(self, session: str, url: str, theme: str) -> dict:
+        self.grid.go(session, url)
+        self._settle(session)
+        if theme == "dark" and not self.config.theme_key:
+            self.grid.run(
+                session,
+                "document.documentElement.setAttribute('data-bs-theme', 'dark')",
+            )
+        return self.grid.run(session, self.measure, self._options(theme))
+
+    def discover(self, session: str) -> list[str]:
+        """The pages to measure, one per route, walking the links from the start."""
+        queue = [self.base + start for start in self.config.start]
+        seen: set[str] = set()
+        shapes: dict[str, int] = {}
+        pages: list[str] = []
+        while queue and len(pages) < self.max_pages:
+            url = queue.pop(0)
+            if url in seen:
+                continue
+            seen.add(url)
+            if shapes.get(shape(url), 0) >= PER_SHAPE:
+                continue
+            try:
+                page = self._visit(session, url, "light")
+            except (OSError, ValueError) as error:
+                self.log(f"     could not open {url}: {error}")
+                continue
+            if "html" not in (page.get("type") or ""):
+                continue
+            # Where it redirects to may be a route already counted.
+            landed = shape(self.base + page["path"])
+            if landed != shape(url) and shapes.get(landed, 0) >= PER_SHAPE:
+                continue
+            shapes[shape(url)] = shapes.get(shape(url), 0) + 1
+            pages.append(url)
+            for link in page["links"]:
+                link = link.split("#")[0]
+                if link not in seen and not skipped(link, self.config.skip):
+                    queue.append(link)
+        return pages
+
+    def _screenshot(self, session, who, theme, width, url) -> None:
+        slug = re.sub(r"[^a-z0-9]+", "_", url[len(self.base) :].lower()).strip("_")
+        name = f"{who}_{theme}_{width}_{slug[:50] or 'home'}.png"
+        try:
+            self.grid.screenshot(session, self.out / name)
+        except (OSError, ValueError) as error:
+            self.log(f"     no screenshot of {url}: {error}")
+
+    def measure_as(self, who: str, login: str | None, runs) -> None:
+        """Discover what WHO sees, then measure it in every one of RUNS."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        session = self.grid.open(*runs[0][:2])
+        try:
+            if login:
+                self._log_in(session, login)
+            self._use_theme(session, "light")
+            pages = self.discover(session)
+        except OSError as error:
+            raise AuditError(f"The browser failed as {who}: {error}") from error
+        finally:
+            self._close(session)
+        if not pages:
+            raise NothingAnswers(
+                f"Nothing answers at {self.base}. Start the app with "
+                "splent product:run --dev"
+            )
+        self.log(f"     {who}: {len(pages)} pages")
+        for width, height, theme in runs:
+            session = self.grid.open(width, height)
+            try:
+                if login:
+                    self._log_in(session, login)
+                self._use_theme(session, theme)
+                for url in pages:
+                    self._measure_page(session, who, theme, width, url)
+            except OSError as error:
+                # One view lost is reported, and the others still get measured.
+                self.results.append(
+                    {
+                        "who": who,
+                        "theme": theme,
+                        "width": width,
+                        "url": f"{self.base} ({theme} at {width})",
+                        "error": str(error),
+                    }
+                )
+            finally:
+                self._close(session)
+            self.log(f"     {who}: {theme} at {width} done")
+
+    def _close(self, session: str) -> None:
+        try:
+            self.grid.close(session)
+        except OSError as error:
+            self.log(f"     could not close the browser: {error}")
+
+    def _measure_page(self, session, who, theme, width, url) -> None:
+        record = {"who": who, "theme": theme, "width": width, "url": url}
+        try:
+            page = self._visit(session, url, theme)
+        except (OSError, ValueError) as error:
+            record["error"] = str(error)[:160]
+            self.results.append(record)
+            return
+        found = page["found"]
+        # 401 and 403 are a start page this visitor may not see, not a fault.
+        if page["status"] == 404 or page["status"] >= 500:
+            found["broken"] = [{"key": f"answers {page['status']}", "detail": ""}]
+        if page["overflow"] > 1:
+            found["overflow"] = [
+                {"key": "the page", "detail": f"{page['overflow']}px too wide"}
+            ]
+        record.update(path=url[len(self.base) :], title=page["title"], found=found)
+        self.results.append(record)
+        if any(found.values()) or self.every_screenshot:
+            self._screenshot(session, who, theme, width, url)
+
+    def write_report(self) -> Path:
+        self.out.mkdir(parents=True, exist_ok=True)
+        path = self.out / "report.json"
+        path.write_text(json.dumps(self.results, indent=1))
+        return path
+
+
+def summarize(results: list[dict]) -> dict:
+    """``{kind: {key: {"where": {(theme, width)}, "paths": [...], "detail": str}}}``
+    of RESULTS: a problem counts once, however many pages share it."""
+    summary: dict = {}
+    for record in results:
+        for kind, items in record.get("found", {}).items():
+            for item in items:
+                entry = summary.setdefault(kind, {}).setdefault(
+                    item["key"], {"where": set(), "paths": [], "detail": item["detail"]}
+                )
+                entry["where"].add((record["theme"], record["width"]))
+                if record["path"] not in entry["paths"]:
+                    entry["paths"].append(record["path"])
+    return summary
+
+
+def errors_of(results: list[dict]) -> list[dict]:
+    """The visits that never reached a measurement."""
+    return [record for record in results if "error" in record]
+
+
+def where_label(where) -> str:
+    """``light 1440,390 dark 390`` for a set of (theme, width)."""
+    parts = []
+    for theme in ("light", "dark"):
+        widths = sorted((w for t, w in where if t == theme), reverse=True)
+        if widths:
+            parts.append(f"{theme} {','.join(str(w) for w in widths)}")
+    return " ".join(parts)

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import click
 
-from splent_cli.services import context, web_container
+from splent_cli.services import context, ui_audit, web_container
 from splent_cli.utils.feature_utils import (
     load_product_features,
     load_product_pyproject,
@@ -131,30 +131,34 @@ def _run_product_tests(product, workspace, levels, verbose):
 
         rc = run(cmd, check=False, env=env_vars).returncode
 
-    if not own:
-        return rc
-
     if levels:
         # A level flag asks for a quick, partial run. The product's tests
         # build its whole app and are not split by level, so they wait for
         # a full run, which is the one the release checks and the CI make.
-        click.secho(
-            f"\n  {product}'s own tests ({OWN_TESTS_DIR}/) run only without a "
-            "level flag.",
-            dim=True,
-        )
+        if own:
+            click.secho(
+                f"\n  {product}'s own tests ({OWN_TESTS_DIR}/) run only without a "
+                "level flag.",
+                dim=True,
+            )
         return rc
 
-    click.secho(
-        f"\n  ▶  {product}  its own tests ({len(own)} file(s) in {OWN_TESTS_DIR}/)",
-        fg="cyan",
-        bold=True,
-    )
-    cmd = [sys.executable, "-m", "splent_cli", "product:test", "--own-tests"]
-    if verbose:
-        cmd.append("-v")
-    own_rc = run(cmd, check=False, env=env_vars).returncode
-    return rc or own_rc
+    if own:
+        click.secho(
+            f"\n  ▶  {product}  its own tests ({len(own)} file(s) in {OWN_TESTS_DIR}/)",
+            fg="cyan",
+            bold=True,
+        )
+        cmd = [sys.executable, "-m", "splent_cli", "product:test", "--own-tests"]
+        if verbose:
+            cmd.append("-v")
+        rc = run(cmd, check=False, env=env_vars).returncode or rc
+
+    # The look of its pages, when the product asks for it and its stack is up.
+    if ui_audit.declared(product_path):
+        cmd = [sys.executable, "-m", "splent_cli", "product:ui-audit", "--if-up"]
+        rc = run(cmd, check=False, env=env_vars).returncode or rc
+    return rc
 
 
 def _run_own_tests(product, verbose) -> None:

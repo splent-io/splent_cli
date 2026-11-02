@@ -1,0 +1,499 @@
+"""What product:ui-audit decides without a browser. What it measures in one is
+tests/integration/test_ui_audit_browser.py."""
+
+import pytest
+from click.testing import CliRunner
+
+from splent_cli.commands.product import product_ui_audit as command
+from splent_cli.services import ui_audit
+
+
+def _product(tmp_path, table=""):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nname = "p"\n{table}\n')
+    return tmp_path
+
+
+def _page(path, links=(), *, status=200, overflow=0, found=None, type_="text/html"):
+    return {
+        "title": path,
+        "type": type_,
+        "path": path,
+        "status": status,
+        "overflow": overflow,
+        "links": [f"http://app{link}" for link in links],
+        "found": found or {},
+    }
+
+
+class FakeGrid:
+    """The site as a dict of pages. Remembers what happened in the browser."""
+
+    def __init__(self, site, *, logged_in=True):
+        self.site = site
+        self.logged_in = logged_in
+        self.open_sessions = []
+        self.visited = []
+        self.storage = {}
+        self.at = {}
+        self.shots = []
+
+    def open(self, width, height):
+        session = f"s{len(self.visited)}-{width}-{len(self.open_sessions)}"
+        self.open_sessions.append(session)
+        return session
+
+    def close(self, session):
+        self.open_sessions.remove(session)
+
+    def go(self, session, url):
+        self.visited.append(url)
+        self.at[session] = url
+
+    def run(self, session, script, *args):
+        if script.startswith("return performance.getEntriesByType"):
+            return 3
+        if script == "return location.pathname":
+            return "/home" if self.logged_in else "/login"
+        if "localStorage" in script:
+            self.storage[args[0]] = args[1]
+            return None
+        if "HTMLFormElement" in script:
+            self.credentials = args
+            return None
+        if "data-bs-theme" in script:
+            return None
+        path = self.at[session].removeprefix("http://app")
+        page = self.site.get(path)
+        if page is None:
+            raise OSError(f"no such page {path}")
+        return page
+
+    def screenshot(self, session, path):
+        self.shots.append(path.name)
+        path.write_bytes(b"png")
+
+
+def _audit(tmp_path, site, config=None, **kwargs):
+    grid = FakeGrid(site)
+    audit = ui_audit.Audit(
+        grid,
+        "http://app",
+        config or ui_audit.AuditConfig(),
+        out=tmp_path / "out",
+        **kwargs,
+    )
+    return audit, grid
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    monkeypatch.setattr(ui_audit.time, "sleep", lambda _: None)
+
+
+class TestConfig:
+    def test_a_product_without_the_table_has_the_defaults(self, tmp_path):
+        product = _product(tmp_path)
+        assert not ui_audit.declared(product)
+        config = ui_audit.read_config(product)
+        assert config.start == ["/"]
+        assert config.logins == []
+
+    def test_the_table_is_read(self, tmp_path):
+        product = _product(
+            tmp_path,
+            '[tool.splent.ui_audit]\nstart = ["/a"]\ntheme_key = "t"\nmin_contrast = 3.0',
+        )
+        assert ui_audit.declared(product)
+        config = ui_audit.read_config(product)
+        assert (config.start, config.theme_key, config.min_contrast) == (
+            ["/a"],
+            "t",
+            3.0,
+        )
+
+    def test_a_key_it_does_not_know_is_refused(self, tmp_path):
+        product = _product(tmp_path, '[tool.splent.ui_audit]\nstarts = ["/a"]')
+        with pytest.raises(ui_audit.AuditError, match="starts"):
+            ui_audit.read_config(product)
+
+    def test_a_login_without_a_password_is_refused(self, tmp_path):
+        product = _product(tmp_path, '[tool.splent.ui_audit]\nlogins = ["a@b.c"]')
+        with pytest.raises(ui_audit.AuditError, match="email:password"):
+            ui_audit.read_config(product)
+
+    def test_a_skip_that_is_not_a_regular_expression_is_refused(self, tmp_path):
+        product = _product(tmp_path, '[tool.splent.ui_audit]\nskip = ["("]')
+        with pytest.raises(ui_audit.AuditError, match="skip"):
+            ui_audit.read_config(product)
+
+
+class TestWhatToOpen:
+    @pytest.mark.parametrize(
+        ("url", "route"),
+        [
+            ("http://app/datasets/12/edit", "/datasets/*/edit"),
+            ("http://app/doi/10.5281/zenodo.1/", "/doi/*"),
+            ("http://app/team?page=2", "/team"),
+        ],
+    )
+    def test_the_route_of_an_address(self, url, route):
+        assert ui_audit.shape(url) == route
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://app/logout",
+            "http://app/lang/es",
+            "http://app/datasets/1/download",
+            "http://app/account/delete",
+            "http://app/file.zip",
+            "http://app/static/a.css",
+        ],
+    )
+    def test_never_opened(self, url):
+        assert ui_audit.skipped(url)
+
+    def test_a_page_is_opened(self):
+        assert not ui_audit.skipped("http://app/team")
+
+    def test_the_product_can_add_to_what_is_not_opened(self):
+        assert ui_audit.skipped("http://app/flamapy/check", ["/flamapy"])
+
+
+class TestPlan:
+    def test_light_takes_every_width_and_dark_two(self):
+        runs = ui_audit.plan()
+        assert [w for w, _, t in runs if t == "light"] == [1440, 1024, 768, 390, 320]
+        assert [w for w, _, t in runs if t == "dark"] == [1440, 390]
+
+    def test_a_width_asked_for_goes_to_both_themes(self):
+        assert [(w, t) for w, _, t in ui_audit.plan([390])] == [
+            (390, "light"),
+            (390, "dark"),
+        ]
+
+    def test_a_width_it_does_not_know_is_still_measured(self):
+        assert [w for w, _, _ in ui_audit.plan([500], ("light",))] == [500]
+
+    def test_one_theme(self):
+        assert {t for _, _, t in ui_audit.plan(themes=("dark",))} == {"dark"}
+
+
+class TestDiscover:
+    def test_it_walks_the_links_and_takes_one_page_per_route(self, tmp_path):
+        site = {
+            "/": _page("/", ["/a", "/items/1", "/items/2", "/logout"]),
+            "/a": _page("/a", ["/"]),
+            "/items/1": _page("/items/1"),
+            "/items/2": _page("/items/2"),
+        }
+        audit, grid = _audit(tmp_path, site)
+        pages = audit.discover("s")
+        assert pages == ["http://app/", "http://app/a", "http://app/items/1"]
+        assert "http://app/logout" not in grid.visited
+
+    def test_it_stops_at_the_limit(self, tmp_path):
+        site = {"/": _page("/", ["/a", "/b"]), "/a": _page("/a"), "/b": _page("/b")}
+        audit, _ = _audit(tmp_path, site, max_pages=2)
+        assert len(audit.discover("s")) == 2
+
+    def test_what_is_not_html_is_not_a_page(self, tmp_path):
+        site = {"/": _page("/", ["/feed"]), "/feed": _page("/feed", type_="text/plain")}
+        audit, _ = _audit(tmp_path, site)
+        assert audit.discover("s") == ["http://app/"]
+
+    def test_an_address_that_redirects_to_a_page_already_taken_is_left_out(
+        self, tmp_path
+    ):
+        site = {"/": _page("/", ["/old"]), "/old": _page("/")}
+        audit, _ = _audit(tmp_path, site)
+        assert audit.discover("s") == ["http://app/"]
+
+    def test_a_page_that_cannot_be_opened_does_not_stop_it(self, tmp_path):
+        site = {"/": _page("/", ["/gone", "/a"]), "/a": _page("/a")}
+        audit, _ = _audit(tmp_path, site)
+        assert audit.discover("s") == ["http://app/", "http://app/a"]
+
+
+class TestMeasure:
+    RUNS = [(1440, 900, "light")]
+
+    def test_a_clean_page_finds_nothing_and_keeps_no_screenshot(self, tmp_path):
+        audit, grid = _audit(tmp_path, {"/": _page("/")})
+        audit.measure_as("public", None, self.RUNS)
+        assert ui_audit.summarize(audit.results) == {}
+        assert grid.shots == []
+
+    def test_a_problem_keeps_its_screenshot(self, tmp_path):
+        found = {"contrast": [{"key": "a #777 on #666", "detail": '"x"'}]}
+        audit, grid = _audit(tmp_path, {"/": _page("/", found=found)})
+        audit.measure_as("public", None, self.RUNS)
+        assert list(ui_audit.summarize(audit.results)) == ["contrast"]
+        assert grid.shots == ["public_light_1440_home.png"]
+
+    def test_every_screenshot_when_asked(self, tmp_path):
+        audit, grid = _audit(tmp_path, {"/": _page("/")})
+        audit.every_screenshot = True
+        audit.measure_as("public", None, self.RUNS)
+        assert grid.shots == ["public_light_1440_home.png"]
+
+    @pytest.mark.parametrize("status", [404, 500, 502])
+    def test_a_page_in_error_is_a_problem(self, tmp_path, status):
+        audit, _ = _audit(tmp_path, {"/": _page("/", status=status)})
+        audit.measure_as("public", None, self.RUNS)
+        assert f"answers {status}" in ui_audit.summarize(audit.results)["broken"]
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_page_this_visitor_may_not_see_is_not(self, tmp_path, status):
+        audit, _ = _audit(tmp_path, {"/": _page("/", status=status)})
+        audit.measure_as("public", None, self.RUNS)
+        assert "broken" not in ui_audit.summarize(audit.results)
+
+    def test_a_page_wider_than_the_screen_is_a_problem(self, tmp_path):
+        audit, _ = _audit(tmp_path, {"/": _page("/", overflow=40)})
+        audit.measure_as("public", None, self.RUNS)
+        assert "overflow" in ui_audit.summarize(audit.results)
+
+    def test_the_browser_is_closed_even_when_the_audit_fails(self, tmp_path):
+        audit, grid = _audit(tmp_path, {"/": _page("/")})
+        grid.logged_in = False
+        with pytest.raises(ui_audit.AuditError, match="a@b.c"):
+            audit.measure_as("a", "a@b.c:pw", self.RUNS)
+        assert grid.open_sessions == []
+
+    def test_the_theme_goes_where_the_product_keeps_it(self, tmp_path):
+        config = ui_audit.AuditConfig(theme_key="hub-theme")
+        audit, grid = _audit(tmp_path, {"/": _page("/")}, config)
+        audit.measure_as("public", None, [(390, 844, "dark")])
+        assert grid.storage == {"hub-theme": "dark"}
+
+    def test_a_page_that_stops_answering_is_reported(self, tmp_path):
+        site = {"/": _page("/")}
+        audit, grid = _audit(tmp_path, site)
+        pages = audit.discover("s")
+        del site["/"]
+        audit._measure_page("s", "public", "light", 1440, pages[0])
+        assert ui_audit.errors_of(audit.results)
+
+
+class TestWhenTheBrowserFails:
+    RUNS = [(1440, 900, "light"), (390, 844, "light")]
+
+    def test_a_lost_view_is_reported_and_the_others_are_measured(self, tmp_path):
+        config = ui_audit.AuditConfig(theme_key="k")
+        audit, grid = _audit(tmp_path, {"/": _page("/")}, config)
+        real = grid.run
+
+        def fail_once_at_390(session, script, *args):
+            if "localStorage" in script and "-390-" in session:
+                raise ui_audit.GridError("session deleted")
+            return real(session, script, *args)
+
+        grid.run = fail_once_at_390
+        audit.measure_as("public", None, self.RUNS)
+
+        assert [r["width"] for r in audit.results if "error" not in r] == [1440]
+        assert [r["error"] for r in ui_audit.errors_of(audit.results)] == [
+            "session deleted"
+        ]
+        assert grid.open_sessions == []
+
+    def test_a_browser_that_will_not_close_does_not_stop_the_audit(self, tmp_path):
+        audit, grid = _audit(tmp_path, {"/": _page("/")})
+        real = grid.close
+
+        def close_and_complain(session):
+            real(session)
+            raise ui_audit.GridError("gone")
+
+        grid.close = close_and_complain
+        audit.measure_as("public", None, self.RUNS)
+
+        assert len(audit.results) == 2
+
+    def test_failing_to_discover_is_an_audit_error(self, tmp_path):
+        config = ui_audit.AuditConfig(theme_key="k")
+        audit, grid = _audit(tmp_path, {"/": _page("/")}, config)
+
+        def fail(session, url):
+            raise ui_audit.GridError("no browser")
+
+        grid.go = fail
+        with pytest.raises(ui_audit.AuditError, match="no browser"):
+            audit.measure_as("public", None, self.RUNS)
+
+    def test_a_refused_connection_is_tried_again(self, monkeypatch):
+        grid = ui_audit.Grid("http://grid")
+        calls = []
+
+        def call(method, path, body=None, timeout=120):
+            calls.append(path)
+            if len(calls) < ui_audit.GO_ATTEMPTS:
+                raise ui_audit.GridError("net::ERR_CONNECTION_REFUSED")
+
+        monkeypatch.setattr(grid, "_call", call)
+        grid.go("s", "http://app/")
+        assert len(calls) == ui_audit.GO_ATTEMPTS
+
+    def test_it_gives_up_in_the_end(self, monkeypatch):
+        grid = ui_audit.Grid("http://grid")
+
+        def call(method, path, body=None, timeout=120):
+            raise ui_audit.GridError("net::ERR_CONNECTION_REFUSED")
+
+        monkeypatch.setattr(grid, "_call", call)
+        with pytest.raises(ui_audit.GridError):
+            grid.go("s", "http://app/")
+
+
+class TestSummary:
+    def test_a_problem_counts_once_with_every_page_and_view_it_is_on(self):
+        item = {"key": "a #777 on #666", "detail": '"x"'}
+        results = [
+            {
+                "who": "p",
+                "theme": t,
+                "width": w,
+                "url": f"u{p}",
+                "path": p,
+                "found": {"contrast": [item]},
+            }
+            for t, w, p in [
+                ("light", 1440, "/a"),
+                ("dark", 390, "/a"),
+                ("dark", 390, "/b"),
+            ]
+        ]
+        entry = ui_audit.summarize(results)["contrast"][item["key"]]
+        assert entry["paths"] == ["/a", "/b"]
+        assert ui_audit.where_label(entry["where"]) == "light 1440 dark 390"
+
+    def test_a_visit_that_failed_is_not_a_finding(self):
+        results = [
+            {"who": "p", "theme": "light", "width": 1440, "url": "u", "error": "x"}
+        ]
+        assert ui_audit.summarize(results) == {}
+        assert ui_audit.errors_of(results) == results
+
+
+class TestCommand:
+    def _run(self, monkeypatch, tmp_path, *args, grid=None, container=True):
+        (tmp_path / "p").mkdir(exist_ok=True)
+        _product(tmp_path / "p", '[tool.splent.ui_audit]\nlogins = ["a@b.c:pw"]')
+        monkeypatch.setattr(command.context, "require_app", lambda: "p")
+        monkeypatch.setattr(command.context, "workspace", lambda: tmp_path)
+        monkeypatch.setattr(
+            command.web_container, "is_product_container", lambda: container
+        )
+        monkeypatch.setenv("SELENIUM_GRID_URL", "http://grid")
+        monkeypatch.setenv("SELENIUM_TARGET_URL", "http://app")
+        if grid is not None:
+            grid.ready = lambda: True
+            monkeypatch.setattr(command.ui_audit, "Grid", lambda url: grid)
+        return CliRunner().invoke(command.product_ui_audit, list(args))
+
+    def test_from_the_cli_it_runs_in_the_web_container(self, monkeypatch, tmp_path):
+        calls = []
+        monkeypatch.setattr(command.web_container, "running", lambda c: True)
+        monkeypatch.setattr(
+            command.web_container,
+            "delegate",
+            lambda p, argv: calls.append((p, argv)) or 3,
+        )
+        result = self._run(
+            monkeypatch, tmp_path, "--width", "390", "--theme", "dark", container=False
+        )
+        assert calls == [
+            ("p", ["product:ui-audit", "--width", "390", "--theme", "dark"])
+        ]
+        assert result.exit_code == 3
+
+    def test_a_stopped_product_is_said_so(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(command.web_container, "running", lambda c: False)
+        result = self._run(monkeypatch, tmp_path, container=False)
+        assert result.exit_code == 1
+        assert "not running" in result.output
+
+    def test_without_a_grid_it_says_where_to_get_one(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(ui_audit.Grid, "ready", lambda self: False)
+        result = self._run(monkeypatch, tmp_path)
+        assert result.exit_code == 1
+        assert "product:up" in result.output
+
+    def test_nothing_wrong_passes(self, monkeypatch, tmp_path):
+        grid = FakeGrid({"/": _page("/")})
+        result = self._run(monkeypatch, tmp_path, "--width", "390", grid=grid)
+        assert result.exit_code == 0, result.output
+        assert "Nothing wrong" in result.output
+
+    def test_a_problem_fails(self, monkeypatch, tmp_path):
+        found = {"clipped": [{"key": "div.a", "detail": "9px cut"}]}
+        grid = FakeGrid({"/": _page("/", found=found)})
+        result = self._run(monkeypatch, tmp_path, "--width", "390", grid=grid)
+        assert result.exit_code == 1
+        assert "div.a" in result.output
+
+    def test_it_logs_in_on_the_development_app(self, monkeypatch, tmp_path):
+        grid = FakeGrid({"/": _page("/")})
+        self._run(monkeypatch, tmp_path, "--width", "390", grid=grid)
+        assert grid.credentials == ("a@b.c", "pw")
+
+    def test_it_never_logs_in_somewhere_else(self, monkeypatch, tmp_path):
+        grid = FakeGrid({})
+        grid.go = lambda session, url: grid.at.__setitem__(session, url)
+        grid.run = lambda session, script, *args: (
+            pytest.fail("logged in") if "HTMLFormElement" in script else _page("/")
+        )
+        result = self._run(
+            monkeypatch,
+            tmp_path,
+            "--url",
+            "https://prod.example",
+            "--width",
+            "390",
+            grid=grid,
+        )
+        assert result.exit_code == 0, result.output
+
+    def test_public_only_skips_the_logins(self, monkeypatch, tmp_path):
+        grid = FakeGrid({"/": _page("/")})
+        self._run(monkeypatch, tmp_path, "--public-only", "--width", "390", grid=grid)
+        assert not hasattr(grid, "credentials")
+
+
+class TestIfUp:
+    """product:test passes --if-up: its own tests need neither a grid nor the app."""
+
+    def test_no_grid_is_said_and_passes(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(ui_audit.Grid, "ready", lambda self: False)
+        result = TestCommand()._run(monkeypatch, tmp_path, "--if-up")
+        assert result.exit_code == 0
+        assert "did not run" in result.output
+
+    def test_a_stopped_product_is_said_and_passes(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(command.web_container, "running", lambda c: False)
+        result = TestCommand()._run(monkeypatch, tmp_path, "--if-up", container=False)
+        assert result.exit_code == 0
+        assert "did not run" in result.output
+
+    def test_an_app_that_is_down_is_said_and_passes(self, monkeypatch, tmp_path):
+        result = TestCommand()._run(
+            monkeypatch, tmp_path, "--if-up", "--width", "390", grid=FakeGrid({})
+        )
+        assert result.exit_code == 0, result.output
+        assert "Nothing answers" in result.output
+
+    def test_without_it_an_app_that_is_down_fails(self, monkeypatch, tmp_path):
+        result = TestCommand()._run(
+            monkeypatch, tmp_path, "--width", "390", grid=FakeGrid({})
+        )
+        assert result.exit_code == 1
+        assert "Nothing answers" in result.output
+
+    def test_a_problem_still_fails(self, monkeypatch, tmp_path):
+        found = {"clipped": [{"key": "div.a", "detail": "9px cut"}]}
+        grid = FakeGrid({"/": _page("/", found=found)})
+        result = TestCommand()._run(
+            monkeypatch, tmp_path, "--if-up", "--width", "390", grid=grid
+        )
+        assert result.exit_code == 1

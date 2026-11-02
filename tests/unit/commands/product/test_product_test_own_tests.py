@@ -171,6 +171,48 @@ class TestTheRun:
         ]
 
 
+AUDITED = '\n[tool.splent.ui_audit]\nstart = ["/"]\n'
+
+
+class TestTheUiAudit:
+    def _commands(self, launches):
+        return [cmd for _, cmd, _ in launches.calls]
+
+    def test_a_product_that_asks_for_it_gets_it_last(self, runner, ws, launches):
+        _product(ws, "app_a", tests=("test_a.py",), extra=AUDITED)
+
+        result = runner.invoke(product_test.product_test, ["--product", "app_a"])
+
+        assert result.exit_code == 0, result.output
+        assert self._commands(launches) == [
+            ["feature:test"],
+            ["product:test", "--own-tests"],
+            ["product:ui-audit", "--if-up"],
+        ]
+
+    def test_a_problem_it_finds_fails_the_product(self, runner, ws, launches):
+        _product(ws, "app_a", extra=AUDITED)
+        launches.rcs["product:ui-audit"] = 1
+
+        result = runner.invoke(product_test.product_test, ["--product", "app_a"])
+
+        assert result.exit_code == 1
+
+    def test_a_product_that_does_not_ask_goes_without(self, runner, ws, launches):
+        _product(ws, "app_a")
+
+        runner.invoke(product_test.product_test, ["--product", "app_a"])
+
+        assert self._commands(launches) == [["feature:test"]]
+
+    def test_a_level_flag_leaves_it_out(self, runner, ws, launches):
+        _product(ws, "app_a", extra=AUDITED)
+
+        runner.invoke(product_test.product_test, ["--product", "app_a", "--unit"])
+
+        assert self._commands(launches) == [["feature:test", "--unit"]]
+
+
 def test_the_test_files_are_the_ones_pytest_collects(workspace):
     root = _product(
         workspace,
