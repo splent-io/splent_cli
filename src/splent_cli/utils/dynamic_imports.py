@@ -24,6 +24,7 @@ _HOST_KEYS = ("WORKING_DIR", "SPLENT_APP", "SPLENT_HOST_PROJECT_DIR")
 load_dotenv()
 
 _app_instance = None
+_app_failure: BaseException | None = None
 _module_cache = None
 
 # The product of context.active_app, read where the framework reads it: the
@@ -192,10 +193,24 @@ def get_create_app_in_testing_mode():
 
 
 def get_app():
-    global _app_instance
+    """The product's app, built once per process. An app that could not be
+    built is not built again: what failed is raised again, at once, as the
+    second attempt took as long to fail the same way (the help asks for it
+    for the features' commands and then for the product's)."""
+    global _app_instance, _app_failure
     if _app_instance is not None:
         return _app_instance
+    if _app_failure is not None:
+        raise _app_failure
+    try:
+        _app_instance = _build_app()
+    except Exception as e:
+        _app_failure = e
+        raise
+    return _app_instance
 
+
+def _build_app():
     # Anything that builds the product's app is about to reach the product's
     # services by name: its database, and the servers its features run. Each
     # product now has a network of its own, so the CLI's container has to be
@@ -206,12 +221,11 @@ def get_app():
 
     create_app = get_create_app()
     try:
-        _app_instance = create_app()
+        return create_app()
     except RuntimeError as e:
         if "SECRET_KEY" not in str(e):
             raise
         raise click.ClickException(_production_without_deploy_env())
-    return _app_instance
 
 
 def _production_without_deploy_env() -> str:

@@ -87,12 +87,30 @@ def test_missing_secret_key_is_a_clean_message(monkeypatch):
         raise RuntimeError("SECRET_KEY environment variable must be set in production.")
 
     monkeypatch.setattr(dynamic_imports, "_app_instance", None)
+    monkeypatch.setattr(dynamic_imports, "_app_failure", None)
     monkeypatch.setattr(dynamic_imports, "get_create_app", lambda: create_app)
     monkeypatch.setattr(dynamic_imports, "join_the_products_network", lambda: None)
     with pytest.raises(click.ClickException) as e:
         dynamic_imports.get_app()
     assert "deploy/.env" in e.value.message
     assert "product:up --dev" in e.value.message
+
+
+def test_an_app_that_could_not_be_built_is_not_built_again(monkeypatch):
+    built = []
+
+    def create_app():
+        built.append(1)
+        raise RuntimeError("Cannot import splent_io.splent_feature_x")
+
+    monkeypatch.setattr(dynamic_imports, "_app_instance", None)
+    monkeypatch.setattr(dynamic_imports, "_app_failure", None)
+    monkeypatch.setattr(dynamic_imports, "get_create_app", lambda: create_app)
+    monkeypatch.setattr(dynamic_imports, "join_the_products_network", lambda: None)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="splent_feature_x"):
+            dynamic_imports.get_app()
+    assert built == [1]
 
 
 class TestRefusesProduction:
