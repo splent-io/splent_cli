@@ -44,15 +44,10 @@ from __future__ import annotations
 
 import ast
 import bisect
-import contextlib
 import dataclasses
-import functools
-import hashlib
 import io
-import json
 import os
 import re
-import sys
 import tokenize
 from pathlib import Path
 
@@ -993,79 +988,34 @@ def _source_files(directory: Path):
             yield Path(current) / name
 
 
-# What each file held is kept between runs, by its bytes and the scanner's
-# own, so an unchanged file is not parsed again: a pinned feature's
-# snapshot never changes, and a working copy changes a file at a time.
-_KEPT: dict | None = None
-_KEPT_MOST = 20000
+# What each file held is kept between runs (utils/content_cache), so an
+# unchanged file is not parsed again.
+_KEPT = "security-findings"
 
 
-@functools.cache
-def _scanner_stamp() -> str:
-    """This scanner: its source and the Python whose ast it reads with."""
-    with open(__file__, "rb") as f:
-        own = f.read()
-    return hashlib.sha256(own + repr(sys.version_info[:2]).encode()).hexdigest()[:16]
-
-
-@contextlib.contextmanager
 def _keeping_findings():
-    """Read and write what each file held, around a scan that may be one of
-    several in this one (a product's features)."""
-    global _KEPT
-    if _KEPT is not None:
-        yield
-        return
-    from splent_cli.utils.user_cache import user_cache_path, write_atomically
+    from splent_cli.utils import content_cache
 
-    folder = user_cache_path("security-findings")
-    path = os.path.join(folder, f"{_scanner_stamp()}.json")
-    try:
-        with open(path, "rb") as f:
-            kept = json.load(f)
-        if not isinstance(kept, dict):
-            kept = {}
-    except (OSError, ValueError):
-        kept = {}
-    known = len(kept)
-    used: set[str] = set()
-    _KEPT = {"rows": kept, "used": used}
-    try:
-        yield
-    finally:
-        _KEPT = None
-        if len(kept) != known:
-            if len(kept) > _KEPT_MOST:
-                kept = {key: kept[key] for key in used}
-            if write_atomically(path, json.dumps(kept).encode()):
-                for name in os.listdir(folder):  # another scanner's
-                    if name.endswith(".json") and name != os.path.basename(path):
-                        with contextlib.suppress(OSError):
-                            os.remove(os.path.join(folder, name))
+    return content_cache.keeping(_KEPT, __file__)
 
 
 def _scan_file(scan, data: bytes, relative: str) -> list[Finding]:
-    def fresh() -> list[Finding]:
+    from splent_cli.utils import content_cache
+
+    def fresh() -> list[list]:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             return []
         # As read_text() reads it, with universal newlines.
-        return scan(text.replace("\r\n", "\n").replace("\r", "\n"), relative)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        return [[f.line, f.rule, f.message, f.fix] for f in scan(text, relative)]
 
-    if _KEPT is None:
-        return fresh()
-    key = hashlib.sha256(scan.__name__.encode() + b"\0" + data).hexdigest()
-    _KEPT["used"].add(key)
-    rows = _KEPT["rows"].get(key)
-    if isinstance(rows, list):
-        try:
-            return [Finding(relative, *row) for row in rows]
-        except TypeError:
-            pass
-    found = fresh()
-    _KEPT["rows"][key] = [[f.line, f.rule, f.message, f.fix] for f in found]
-    return found
+    rows = content_cache.remembered(_KEPT, scan.__name__.encode() + b"\0" + data, fresh)
+    try:
+        return [Finding(relative, *row) for row in rows]
+    except TypeError:  # kept by hand or damaged
+        return [Finding(relative, *row) for row in fresh()]
 
 
 def scan_directory(directory, *, templates: bool = True) -> list[Finding]:
