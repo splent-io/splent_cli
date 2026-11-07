@@ -125,6 +125,34 @@ def _bare_imports(source: str) -> set[str]:
     return found
 
 
+# The imports each source names are kept between runs (utils/content_cache),
+# from this file's code and the guards feature_release reads.
+_IMPORTS_FROM = (
+    __file__,
+    os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "feature", "feature_release.py"
+    ),
+)
+
+
+def keeping_imports():
+    """Keep what each source imports, around scans of several features."""
+    from splent_cli.utils import content_cache
+
+    return content_cache.keeping("feature-imports", *_IMPORTS_FROM)
+
+
+def _source_imports(data: bytes) -> set[str]:
+    """_bare_imports() of the Python file whose bytes are DATA."""
+    from splent_cli.utils import content_cache
+
+    def fresh() -> list[str]:
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        return sorted(_bare_imports(text))
+
+    return set(content_cache.remembered("feature-imports", data, fresh))
+
+
 def _scan_feature_imports(
     feature_path: str, feature_name: str, all_packages: set[str]
 ) -> tuple[set[str], set[str]]:
@@ -132,6 +160,13 @@ def _scan_feature_imports(
 
     Returns (python_imports, template_deps) — both sets of package names.
     """
+    with keeping_imports():
+        return _scan_feature_imports_kept(feature_path, feature_name, all_packages)
+
+
+def _scan_feature_imports_kept(
+    feature_path: str, feature_name: str, all_packages: set[str]
+) -> tuple[set[str], set[str]]:
     python_imports: set[str] = set()
     template_deps: set[str] = set()
 
@@ -167,12 +202,12 @@ def _scan_feature_imports(
 
             if f.endswith(".py"):
                 try:
-                    with open(filepath, "r", encoding="utf-8") as fh:
-                        content = fh.read()
+                    with open(filepath, "rb") as fh:
+                        data = fh.read()
                 except (OSError, PermissionError):
                     continue
 
-                for match in _bare_imports(content):
+                for match in _source_imports(data):
                     if match != feature_name and match in all_packages:
                         python_imports.add(match)
 

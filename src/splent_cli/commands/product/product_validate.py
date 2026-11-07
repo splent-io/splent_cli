@@ -1023,12 +1023,15 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
         try:
             # The candidate's features and model when one is given, else
             # the product's own (and its features/ links) as before.
-            violations, ok_count = _run_deps_check(
-                workspace,
-                app_name,
-                data=data if pyproject or model_uvl else None,
-                uvl_path=model_uvl or (resolved_uvl if pyproject else None),
-            )
+            from splent_cli.commands.check.check_deps import keeping_imports
+
+            with keeping_imports():
+                violations, ok_count = _run_deps_check(
+                    workspace,
+                    app_name,
+                    data=data if pyproject or model_uvl else None,
+                    uvl_path=model_uvl or (resolved_uvl if pyproject else None),
+                )
         except Exception as e:
             click.secho(f"     ❌ {e}", fg="red")
             violations = [str(e)]
