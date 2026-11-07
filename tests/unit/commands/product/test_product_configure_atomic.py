@@ -119,13 +119,9 @@ def _patch_flow(monkeypatch, model, *, selected, pip_run):
         return p
 
     monkeypatch.setattr(uvl_utils, "write_csvconf_full", _fake_csvconf)
-    # FLAMAFeatureModel is imported by the command directly from flamapy's
-    # module, so patch it at the source.
-    import flamapy.interfaces.python.flamapy_feature_model as ffm
-
     fake_fma = MagicMock()
     fake_fma.satisfiable_configuration.return_value = True
-    monkeypatch.setattr(ffm, "FLAMAFeatureModel", lambda path: fake_fma)
+    monkeypatch.setattr(uvl_utils, "flama_model", lambda path: fake_fma)
 
     # The pip index versions shell-out, imported locally from proc.
     monkeypatch.setattr("splent_cli.utils.proc.run", pip_run)

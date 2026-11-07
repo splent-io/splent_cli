@@ -303,16 +303,13 @@ def _load_spl_model(uvl_path: str, spl_name: str) -> SPLModel:
     Takes a path rather than a directory to look in: where a model lives is
     :mod:`splent_cli.services.spl_store`'s decision, not this module's.
     """
-    from splent_cli.commands.uvl.uvl_utils import _require_flamapy
+    from splent_cli.commands.uvl.uvl_utils import _require_flamapy, read_feature_model
 
     _require_flamapy()
-    from flamapy.core.discover import DiscoverMetamodels
-
     if not os.path.isfile(uvl_path):
         raise click.ClickException(f"UVL not found for '{spl_name}': {uvl_path}")
 
-    dm = DiscoverMetamodels()
-    fm = dm.use_transformation_t2m(uvl_path, "fm")
+    fm = read_feature_model(uvl_path)
 
     model = SPLModel(root_name=fm.root.name, uvl_path=uvl_path)
 
@@ -1095,11 +1092,8 @@ def product_configure():
 
     # ── Validate with Flamapy ──────────────────────────────
     click.echo("  Validating configuration... ", nl=False)
-    from splent_cli.commands.uvl.uvl_utils import _require_flamapy
-
-    _require_flamapy()
-    from flamapy.interfaces.python.flamapy_feature_model import FLAMAFeatureModel
     from splent_cli.commands.uvl.uvl_utils import (
+        flama_model,
         list_all_features_from_uvl,
         write_csvconf_full,
     )
@@ -1108,7 +1102,7 @@ def product_configure():
     conf_path = write_csvconf_full(universe, all_selected)
 
     try:
-        fma = FLAMAFeatureModel(model.uvl_path)
+        fma = flama_model(model.uvl_path)
         ok = fma.satisfiable_configuration(conf_path, full_configuration=False)
     finally:
         try:

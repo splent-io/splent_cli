@@ -1620,14 +1620,9 @@ class _PairSolver:
         self.error = ""
         self._model = None
         try:
-            from splent_cli.commands.uvl.uvl_utils import _require_flamapy
+            from splent_cli.commands.uvl.uvl_utils import flama_model
 
-            _require_flamapy()
-            from flamapy.interfaces.python.flamapy_feature_model import (
-                FLAMAFeatureModel,
-            )
-
-            self._model = FLAMAFeatureModel(uvl_path)
+            self._model = flama_model(uvl_path)
         except Exception as e:  # noqa: BLE001 - flamapy missing or the model unreadable
             self.error = getattr(e, "message", "") or str(e)
 

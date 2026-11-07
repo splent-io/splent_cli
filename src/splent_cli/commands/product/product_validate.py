@@ -116,12 +116,9 @@ def _run_sat_check(
     conf_path = _write_csvconf_full(universe, selected)
 
     try:
-        from splent_cli.commands.uvl.uvl_utils import _require_flamapy
+        from splent_cli.commands.uvl.uvl_utils import flama_model
 
-        _require_flamapy()
-        from flamapy.interfaces.python.flamapy_feature_model import FLAMAFeatureModel
-
-        fm = FLAMAFeatureModel(local_uvl)
+        fm = flama_model(local_uvl)
         ok = fm.satisfiable_configuration(conf_path, full_configuration=False)
     finally:
         try:

@@ -3,8 +3,13 @@ Shared helpers for UVL commands.
 Centralises the logic that was previously copied verbatim across every uvl_*.py file.
 """
 
+import functools
+import hashlib
+import importlib.metadata
 import os
+import pickle
 import re
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +42,111 @@ def _discover_metamodels():
     from flamapy.core.discover import DiscoverMetamodels
 
     return DiscoverMetamodels()
+
+
+# What flamapy read from each model, pickled, by _model_key.
+_MODELS: dict[str, bytes] = {}
+# Models kept in the user's cache; the oldest go past it.
+_MODELS_KEPT = 64
+
+
+@functools.cache
+def _parser_stamp() -> str:
+    """The parser's versions: a model read by another is read again."""
+    found = [f"{sys.version_info[0]}.{sys.version_info[1]}"]
+    for dist in ("flamapy-fw", "flamapy-fm", "uvlparser", "antlr4-python3-runtime"):
+        try:
+            found.append(importlib.metadata.version(dist))
+        except importlib.metadata.PackageNotFoundError:
+            found.append("-")
+    return " ".join(found)
+
+
+def _model_key(uvl_path: str) -> str:
+    digest = hashlib.sha256(f"{_parser_stamp()} {Path(uvl_path).suffix}".encode())
+    digest.update(Path(uvl_path).read_bytes())
+    return digest.hexdigest()
+
+
+def _model_file(key: str) -> str:
+    from splent_cli.utils.user_cache import user_cache_path
+
+    return user_cache_path("feature-models", f"{key}.pickle")
+
+
+def _keep_model(key: str, blob: bytes) -> None:
+    from splent_cli.utils.user_cache import write_atomically
+
+    _MODELS[key] = blob
+    path = _model_file(key)
+    if not write_atomically(path, blob):
+        return
+    folder = os.path.dirname(path)
+    try:
+        kept = sorted(
+            (e.stat().st_mtime, e.path)
+            for e in os.scandir(folder)
+            if e.name.endswith(".pickle")
+        )
+        for _, old in kept[:-_MODELS_KEPT]:
+            os.remove(old)
+    except OSError:
+        pass
+
+
+def read_feature_model(uvl_path: str):
+    """The feature model at UVL_PATH as flamapy reads it, a copy of its own.
+
+    flamapy's parser takes most of a second for a model of a hundred
+    features, and one command read the same model up to five times. What it
+    read is kept pickled, in memory and in the user's cache, by the file's
+    bytes and the parser's version, so each model is parsed once.
+    """
+    try:
+        key = _model_key(uvl_path)
+    except OSError:
+        key = None
+    if key:
+        blob = _MODELS.get(key)
+        if blob is None:
+            try:
+                blob = Path(_model_file(key)).read_bytes()
+            except OSError:
+                blob = None
+        if blob is not None:
+            try:
+                model = pickle.loads(blob)
+            except Exception:  # noqa: BLE001 - a damaged cache entry is read again
+                model = None
+            if model is not None:
+                _MODELS[key] = blob
+                return model
+    model = _discover_metamodels().use_transformation_t2m(uvl_path, "fm")
+    if key and type(model).__module__.startswith("flamapy."):
+        try:
+            blob = pickle.dumps(model, protocol=pickle.HIGHEST_PROTOCOL)
+        except (pickle.PicklingError, RecursionError, TypeError, AttributeError):
+            return model
+        _keep_model(key, blob)
+    return model
+
+
+def flama_model(uvl_path: str):
+    """flamapy's FLAMAFeatureModel for the model at UVL_PATH, its model read
+    by read_feature_model."""
+    return _flama_class()(uvl_path)
+
+
+@functools.cache
+def _flama_class():
+    _require_flamapy()
+    from flamapy.interfaces.python.flamapy_feature_model import FLAMAFeatureModel
+
+    class _ReadOnce(FLAMAFeatureModel):
+        def _read(self, model_path):
+            return read_feature_model(model_path)
+
+    return _ReadOnce
 
 
 def read_splent_app(workspace: str) -> str:
@@ -188,8 +298,7 @@ class ModelTree:
 
 def read_model_tree(uvl_path: str) -> ModelTree:
     """The tree of the model at ``uvl_path``, read with flamapy."""
-    dm = _discover_metamodels()
-    fm = dm.use_transformation_t2m(uvl_path, "fm")
+    fm = read_feature_model(uvl_path)
     root = get_root_feature(fm)
     tree = ModelTree(root=getattr(root, "name", ""))
     stack = [root]
@@ -242,9 +351,8 @@ def list_all_features_from_uvl(uvl_path: str) -> tuple[list[str], str]:
     """
     Parse a UVL file and return (sorted_feature_names, root_name).
     """
-    dm = _discover_metamodels()
     try:
-        fm = dm.use_transformation_t2m(uvl_path, "fm")
+        fm = read_feature_model(uvl_path)
     except click.ClickException:
         raise
     except Exception as exc:

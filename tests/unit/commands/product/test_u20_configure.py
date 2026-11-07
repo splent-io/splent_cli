@@ -224,11 +224,9 @@ def _patch_flow(monkeypatch, model, *, selected, satisfiable=True):
         return p
 
     monkeypatch.setattr(uvl_utils, "write_csvconf_full", _fake_csvconf)
-    import flamapy.interfaces.python.flamapy_feature_model as ffm
-
     fake_fma = MagicMock()
     fake_fma.satisfiable_configuration.return_value = satisfiable
-    monkeypatch.setattr(ffm, "FLAMAFeatureModel", lambda path: fake_fma)
+    monkeypatch.setattr(uvl_utils, "flama_model", lambda path: fake_fma)
     pip_run = MagicMock()
     monkeypatch.setattr("splent_cli.utils.proc.run", pip_run)
     return pip_run

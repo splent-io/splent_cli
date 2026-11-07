@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from splent_cli.commands.uvl.uvl_utils import _discover_metamodels
+from splent_cli.commands.uvl.uvl_utils import read_feature_model
 
 # flamapy's ASTOperation, by member name: flamapy comes with the CLI's uvl
 # extra, so nothing of it is imported before a model is read.
@@ -165,7 +165,7 @@ def _group_problem(feature, relation, selected: set[str]) -> str | None:
 def why_not(uvl_path: str, selected: set[str]) -> list[str]:
     """What makes SELECTED, every node in it and none other, not a valid
     configuration of the model at UVL_PATH: one sentence per broken rule."""
-    model = _discover_metamodels().use_transformation_t2m(uvl_path, "fm")
+    model = read_feature_model(uvl_path)
     reasons: list[str] = []
     for feature in model.get_features():
         if feature.name not in selected:

@@ -144,11 +144,10 @@ def _fingerprint(commands_path: str) -> str:
 
 def index_path(commands_path: str) -> str:
     """Where the index of the commands under COMMANDS_PATH is kept."""
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(
-        os.path.expanduser("~"), ".cache"
-    )
+    from splent_cli.utils.user_cache import user_cache_path
+
     tag = hashlib.sha256(os.path.realpath(commands_path).encode()).hexdigest()[:12]
-    return os.path.join(base, "splent", f"commands-{tag}.json")
+    return user_cache_path(f"commands-{tag}.json")
 
 
 def _read_index(path: str, key: str) -> dict[str, str] | None:
@@ -166,14 +165,9 @@ def _read_index(path: str, key: str) -> dict[str, str] | None:
 def _write_index(path: str, key: str, index: dict[str, str]) -> None:
     """Keep the index for the next run. A cache that cannot be written (a
     read-only home, no home at all) only means the next run loads it all."""
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"key": key, "commands": index}, f)
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    from splent_cli.utils.user_cache import write_atomically
+
+    write_atomically(path, json.dumps({"key": key, "commands": index}).encode())
 
 
 def forget_index() -> None:
