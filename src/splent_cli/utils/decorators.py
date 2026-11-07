@@ -6,6 +6,14 @@ def requires_app(command):
     return command
 
 
+def reaches_product_services(command):
+    """Mark a command that talks to the product's services by host name (its
+    database) without building the app, so the CLI's container joins the
+    product's network first, as building the app does."""
+    command.reaches_product_services = True
+    return command
+
+
 def requires_db(command):
     """Mark a command as needing both Flask app context and an active DB connection.
 

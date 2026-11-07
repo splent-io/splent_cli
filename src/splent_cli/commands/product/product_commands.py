@@ -64,7 +64,7 @@ def _own_commands():
     """The product's own commands, against the CLI's built-in names."""
     from splent_cli.cli import cli
 
-    return own_commands.collect(context.active_app(), set(cli.commands))
+    return own_commands.collect(context.active_app(), cli.builtin_names())
 
 
 @requires_app

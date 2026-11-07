@@ -88,7 +88,7 @@ def test_missing_secret_key_is_a_clean_message(monkeypatch):
 
     monkeypatch.setattr(dynamic_imports, "_app_instance", None)
     monkeypatch.setattr(dynamic_imports, "get_create_app", lambda: create_app)
-    monkeypatch.setattr(dynamic_imports, "_join_the_products_network", lambda: None)
+    monkeypatch.setattr(dynamic_imports, "join_the_products_network", lambda: None)
     with pytest.raises(click.ClickException) as e:
         dynamic_imports.get_app()
     assert "deploy/.env" in e.value.message

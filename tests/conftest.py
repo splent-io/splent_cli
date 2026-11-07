@@ -34,6 +34,8 @@ def no_real_workspace(monkeypatch, tmp_path_factory):
     """
     missing = tmp_path_factory.getbasetemp() / "no-workspace"
     monkeypatch.setenv("WORKING_DIR", str(missing))
+    # The command index lives in the user's cache; tests keep their own.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / "cache"))
 
 
 @pytest.fixture

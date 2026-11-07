@@ -1,4 +1,5 @@
 import contextlib
+import importlib
 import logging
 import os
 
@@ -6,7 +7,7 @@ import click
 from dotenv import load_dotenv
 
 from splent_cli.services import context
-from splent_cli.utils.command_loader import load_commands
+from splent_cli.utils import command_loader
 
 # From here on os.environ holds the workspace .env as well. What the shell
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
@@ -91,6 +92,51 @@ class SPLENTCLI(click.Group):
     - Displays commands grouped by category for a cleaner, more readable help output.
     """
 
+    # The module of each built-in command not imported yet (see
+    # command_loader.install_commands). self.commands holds the imported ones.
+    lazy_commands: dict[str, str] = {}
+
+    def builtin_names(self) -> set[str]:
+        """The names of the CLI's own commands, imported or not."""
+        return set(self.commands) | set(self.lazy_commands)
+
+    def _builtin(self, name: str | None) -> click.Command | None:
+        """The CLI's own command NAME, importing its module the first time."""
+        command = self.commands.get(name) if name else None
+        if command is not None or name not in self.lazy_commands:
+            return command
+        try:
+            module = importlib.import_module(self.lazy_commands[name])
+            for found in command_loader.commands_of(module):
+                self.add_command(found)
+                self.lazy_commands.pop(found.name, None)
+        except Exception:
+            pass
+        if name not in self.commands:
+            # A module that no longer imports, or no longer has the command.
+            # The full load reports it the way it always did, and with the
+            # index gone the next runs load everything until it is fixed.
+            self.lazy_commands = {}
+            command_loader.forget_index()
+            command_loader.load_commands(self)
+        return self.commands.get(name)
+
+    def _may_belong_to_a_feature(self, name: str | None) -> bool:
+        """Whether only the product's app can say what command NAME is.
+
+        Feature commands are found by building the app, which takes a second
+        or more, so it is built only for a ``feature:`` name the CLI has no
+        command of its own for, or for one of the CLI's whose short name is a
+        feature the product declares (get_command says why that one goes to
+        the feature).
+        """
+        if not name or not name.startswith("feature:"):
+            return False
+        if name not in self.builtin_names():
+            return True
+        declared = _declared_feature_names()
+        return declared is None or name[len("feature:") :] in declared
+
     # ── Feature-contributed commands ──────────────────────────────
 
     def _load_feature_commands(self) -> dict[str, click.BaseCommand]:
@@ -160,7 +206,7 @@ class SPLENTCLI(click.Group):
                 app = get_app()
                 with app.app_context():
                     self._own_cmds_cache = own_commands.collect(
-                        context.active_app(), set(self.commands)
+                        context.active_app(), self.builtin_names()
                     )
         except Exception as e:
             if debug:
@@ -179,10 +225,11 @@ class SPLENTCLI(click.Group):
         # its own, with nothing said. The feature's name is not something the
         # CLI gets to reserve, and the built-in has an unambiguous name of its
         # own (marketplace:search) for the case where it loses.
-        feat_cmds = self._load_feature_commands()
-        if cmd_name in feat_cmds:
-            return feat_cmds[cmd_name]
-        command = super().get_command(ctx, cmd_name)
+        if self._may_belong_to_a_feature(cmd_name):
+            feat_cmds = self._load_feature_commands()
+            if cmd_name in feat_cmds:
+                return feat_cmds[cmd_name]
+        command = self._builtin(cmd_name)
         # "product:<name>" is the product's only where the CLI has no
         # command of that name, so asking for a built-in never imports it.
         if command is None and cmd_name and cmd_name.startswith("product:"):
@@ -190,7 +237,7 @@ class SPLENTCLI(click.Group):
         return command
 
     def list_commands(self, ctx):
-        builtin = super().list_commands(ctx)
+        builtin = sorted(self.builtin_names())
         feat = sorted(self._load_feature_commands().keys())
         own = sorted(self.load_own_commands().commands)
         # A name a feature claimed is listed once, as the feature's.
@@ -217,6 +264,10 @@ class SPLENTCLI(click.Group):
         raise SystemExit(web_container.delegate(product, argv))
 
     def invoke(self, ctx):
+        # Importing it reads the product's env files into os.environ, which
+        # every command reads its settings from.
+        from splent_cli.utils import dynamic_imports
+
         cmd_name = ctx.protected_args[0] if ctx.protected_args else None
         command = self.get_command(ctx, cmd_name)
 
@@ -272,6 +323,9 @@ class SPLENTCLI(click.Group):
                     raise SystemExit(1)
             with app.app_context():
                 return super().invoke(ctx)
+
+        if command and getattr(command, "reaches_product_services", False):
+            dynamic_imports.join_the_products_network()
 
         return super().invoke(ctx)
 
@@ -341,14 +395,38 @@ class SPLENTCLI(click.Group):
         formatter.write(f"\n  {total} commands available.\n")
 
 
+def _declared_feature_names() -> set[str] | None:
+    """The short names of the features the active product declares, in any
+    environment, or None when they cannot be read."""
+    product = context.active_app()
+    if not product:
+        return set()
+    try:
+        from splent_cli.utils.feature_utils import (
+            load_product_pyproject,
+            parse_feature_entry,
+            read_all_feature_entries,
+        )
+        from splent_cli.utils.path_utils import PathUtils
+
+        data = load_product_pyproject(
+            os.path.join(PathUtils.get_working_dir(), product)
+        )
+        return {
+            parse_feature_entry(entry)[1].removeprefix("splent_feature_")
+            for entry in read_all_feature_entries(data)
+        }
+    except Exception:
+        return None
+
+
 @click.group(cls=SPLENTCLI)
 def cli():
     """Command-line interface for managing SPLENT products, features, environments, and development workflows."""
     pass
 
 
-# Automatically load all command modules
-load_commands(cli)
+command_loader.install_commands(cli)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from datetime import datetime
 
 from splent_cli.services import context
 from splent_cli.utils import db_client
+from splent_cli.utils.decorators import reaches_product_services
 from splent_cli.utils.proc import run, require_tool
 
 # A dump below this size cannot be a real database export (even an empty
@@ -55,6 +56,7 @@ def _prune_old_dumps(directory, kept_basename, retention):
         click.echo(click.style(f"Pruned old dump {os.path.basename(stale)}", dim=True))
 
 
+@reaches_product_services
 @click.command(
     "db:dump",
     short_help="Create a SQL dump of the MariaDB database.",

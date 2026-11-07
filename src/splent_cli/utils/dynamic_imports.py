@@ -202,7 +202,7 @@ def get_app():
     # on it. Silent and idempotent; when it cannot be done the command below
     # fails with its own message about the service it could not reach, which
     # is more use than one about networks.
-    _join_the_products_network()
+    join_the_products_network()
 
     create_app = get_create_app()
     try:
@@ -225,7 +225,7 @@ def _production_without_deploy_env() -> str:
     )
 
 
-def _join_the_products_network() -> None:
+def join_the_products_network() -> None:
     try:
         from splent_cli.services import compose
 

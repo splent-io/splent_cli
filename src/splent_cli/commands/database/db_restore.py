@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from splent_cli.services import context
 from splent_cli.utils import db_client
+from splent_cli.utils.decorators import reaches_product_services
 from splent_cli.utils.proc import run
 
 # Same-second collisions get _1, _2, ... ; this many tries means something
@@ -50,6 +51,7 @@ def _open_backup_file(database, restore_input):
     )
 
 
+@reaches_product_services
 @click.command(
     "db:restore",
     short_help="Restore a MariaDB database from a SQL dump file.",

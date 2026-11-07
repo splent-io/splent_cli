@@ -4,9 +4,11 @@ import os
 
 from splent_cli.services import context
 from splent_cli.utils import db_client
+from splent_cli.utils.decorators import reaches_product_services
 from splent_cli.utils.proc import run, require_tool
 
 
+@reaches_product_services
 @click.command(
     "db:console", short_help="Open a MariaDB console with credentials from .env."
 )
