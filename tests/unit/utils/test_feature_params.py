@@ -350,3 +350,20 @@ class TestReleaseCompatibility:
         compat = feature_params.release_compatibility(str(root), "splent_feature_media")
         assert compat.changes == []
         assert compat.allows("v1.0.1")
+
+
+def test_the_product_code_is_its_package_not_what_the_app_wrote(tmp_path):
+    from splent_cli.utils.feature_params import _product_mentions
+
+    package = tmp_path / "src" / "shop"
+    (package / "templates").mkdir(parents=True)
+    (package / "config.py").write_text('SHOP_TITLE = os.getenv("SHOP_TITLE")\n')
+    (package / "templates" / "base.html").write_text("{{ config.SHOP_LOGO }}")
+    uploaded = tmp_path / "src" / "instance" / "uploads"
+    uploaded.mkdir(parents=True)
+    (uploaded / "page.html").write_text("SHOP_FOOTER")
+
+    mentions = _product_mentions(str(tmp_path))
+
+    assert mentions("SHOP_TITLE") and mentions("SHOP_LOGO")
+    assert not mentions("SHOP_FOOTER")

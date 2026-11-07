@@ -236,14 +236,22 @@ def _env_reads(path: str) -> set[str]:
     return {n for n in names if isinstance(n, str) and _SETTING.fullmatch(n)}
 
 
+# What the app writes under src (the instance folder, uploads) and what
+# builds leave there: never the product's code, and an instance folder holds
+# every file users uploaded.
+_NOT_PRODUCT_CODE = frozenset({"instance", "uploads", "node_modules", "__pycache__"})
+
+
 def _product_mentions(product_dir: str):
     """A test for whether the product's own code or templates name a key."""
     texts = []
-    for pattern in ("**/*.py", "**/*.html", "**/*.j2"):
-        for path in glob.glob(
-            os.path.join(product_dir, "src", pattern), recursive=True
-        ):
+    for dirpath, dirnames, filenames in os.walk(os.path.join(product_dir, "src")):
+        dirnames[:] = [d for d in dirnames if d not in _NOT_PRODUCT_CODE]
+        for filename in filenames:
+            if not filename.endswith((".py", ".html", ".j2")):
+                continue
             try:
+                path = os.path.join(dirpath, filename)
                 with open(path, encoding="utf-8", errors="replace") as handle:
                     texts.append(handle.read())
             except OSError:
