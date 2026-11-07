@@ -311,13 +311,19 @@ class TestNothingFromOutsideTheProduct:
             for ln in self._instructions()
             if ln.startswith("COPY ") and "--from=" not in ln
         ]
-        assert copies == ["COPY . probe_app/"]
+        # The lock and pyproject.toml are copied ahead of the rest, each to
+        # its own layer, so a commit that changes neither reinstalls nothing.
+        assert copies == [
+            "COPY docker/requirements.loc[k] /tmp/lock/",
+            "COPY pyproject.toml /tmp/pyproject.toml",
+            "COPY . probe_app/",
+        ]
 
     def test_the_framework_and_the_cli_come_from_the_pyproject_pins(self):
         joined = "\n".join(self._instructions())
-        assert "tomllib.load(open('probe_app/pyproject.toml', 'rb'))" in joined
+        assert "tomllib.load(open('/tmp/pyproject.toml', 'rb'))" in joined
         assert ".get('runtime')" in joined
-        assert "pip install --no-cache-dir -r /tmp/runtime.txt" in joined
+        assert "pip install --user -r /tmp/runtime.txt" in joined
         assert "splent_framework/" not in joined
         assert "--upgrade splent_cli" not in joined
 
@@ -332,7 +338,12 @@ class TestALeanReproducibleImage:
         froms = [
             ln.split()[1] for ln in self._text().splitlines() if ln.startswith("FROM ")
         ]
-        assert froms == ["python:3.13-trixie", "python:3.13-slim-trixie"]
+        assert froms == [
+            "python:3.13-trixie",
+            "python:3.13-trixie",
+            "deps",
+            "python:3.13-slim-trixie",
+        ]
 
     def test_node_comes_from_the_official_image_not_a_fetched_script(self):
         text = self._text()

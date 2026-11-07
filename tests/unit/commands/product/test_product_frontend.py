@@ -270,7 +270,7 @@ def test_the_image_refuses_a_locked_feature_that_is_not_installed(ws, monkeypatc
 def test_the_prod_dockerfile_verifies_after_pip_installs_the_features():
     text = render_template("product/product_Dockerfile.prod.j2", product_ctx("shop"))
     assert text.index("RUN splent feature:compile --verify") > text.index(
-        "RUN splent feature:pip-install"
+        "PIP_USER=1 splent feature:pip-install"
     )
     assert "npm install --no-audit" not in text
 

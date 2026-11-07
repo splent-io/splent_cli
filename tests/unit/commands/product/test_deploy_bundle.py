@@ -700,10 +700,14 @@ class TestTheLock:
         text = render_template("product/product_Dockerfile.prod.j2", product_ctx(APP))
         constraint = "ENV PIP_CONSTRAINT=/tmp/constraints.txt"
         assert constraint in text
-        assert text.index(constraint) < text.index(
-            "pip install --no-cache-dir -r /tmp/runtime.txt"
-        )
-        assert text.index(constraint) < text.index("RUN splent feature:pip-install")
+        lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+        installs = [
+            n
+            for n, ln in enumerate(lines)
+            if "pip install" in ln or "feature:pip-install" in ln
+        ]
+        assert len(installs) == 4
+        assert all(lines.index(constraint) < n for n in installs)
 
     def test_a_fresh_resolution_builds_the_build_stage_without_it(self, monkeypatch):
         calls = []
