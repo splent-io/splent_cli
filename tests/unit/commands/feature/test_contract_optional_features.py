@@ -427,9 +427,9 @@ class TestTheMapsAreBuiltOncePerWorkspace:
         for name in ("build_signal_map", "build_slot_map"):
             real = getattr(fr, name)
 
-            def counting(workspace, real=real, name=name):
+            def counting(workspace, facts=None, real=real, name=name):
                 built.append((name, workspace))
-                return real(workspace)
+                return real(workspace, facts)
 
             monkeypatch.setattr(fr, name, counting)
         return built

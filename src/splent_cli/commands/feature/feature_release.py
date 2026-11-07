@@ -4,14 +4,19 @@ feature:release — Release a feature: bump version, tag, publish to the git for
 
 import ast
 import functools
+import hashlib
 import json
+import multiprocessing
 import os
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import threading
 import tomllib
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import click
 from pathlib import Path
@@ -147,13 +152,13 @@ def _extract_hooks(hooks_path: Path) -> list[str]:
     import ast
 
     try:
-        tree = ast.parse(text)
+        tree = _parse(text)
     except SyntaxError:
         return sorted(
             set(re.findall(r"""register_template_hook\s*\(\s*['"]([^'"]+)['"]""", text))
         )
     found = set()
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if not isinstance(node, ast.Call) or not node.args:
             continue
         func = node.func
@@ -212,7 +217,7 @@ def _extract_registered_providers(init_path: Path) -> list[str]:
     except (SyntaxError, OSError, UnicodeDecodeError):
         return []
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if not isinstance(node, ast.Call) or len(node.args) < 2:
             continue
         name = _call_name(node).rsplit(".", 1)[-1]
@@ -262,11 +267,11 @@ def _python_slot_helpers_of(source: str) -> frozenset[str]:
     their modules word for word.
     """
     try:
-        tree = ast.parse(source)
+        tree = _parse(source)
     except SyntaxError:
         return frozenset()
     helpers = set()
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         params = [arg.arg for arg in node.args.posonlyargs + node.args.args]
@@ -668,7 +673,7 @@ def _extract_command_help(commands_path: Path) -> dict:
     except SyntaxError:
         return {}
     found = {}
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         name, help_text, usage, has_options = None, "", [], False
@@ -714,6 +719,17 @@ def _parse(source: str) -> ast.Module:
     return ast.parse(source)
 
 
+@functools.lru_cache(maxsize=512)
+def _nodes(tree: ast.AST) -> tuple[ast.AST, ...]:
+    """Every node of TREE, in the order ``ast.walk`` gives them.
+
+    The trees are shared (:func:`_parse`) and never changed, and the scans
+    of one contract walked each module a dozen times, most of a contract's
+    time on a large feature.
+    """
+    return tuple(ast.walk(tree))
+
+
 def _feature_sources(src_dir: Path):
     """The feature's own Python files, without its tests.
 
@@ -721,9 +737,22 @@ def _feature_sources(src_dir: Path):
     owns an SPL) is not something the feature needs to run, and counting it
     made auth's released contract require spl_registry.
     """
-    for py_file in sorted(src_dir.rglob("*.py")):
-        if "tests" not in py_file.relative_to(src_dir).parts[:-1]:
-            yield py_file
+    yield from _files_under(src_dir, ".py")
+
+
+#: Folders of a feature that hold none of its code: its tests, bytecode and
+#: npm packages. Walking into them was three quarters of a scan on a Docker
+#: Desktop bind mount, where each directory listed costs.
+_NOT_SOURCES = frozenset({"tests", "__pycache__", "node_modules"})
+
+
+def _files_under(root: Path, suffix: str) -> list[Path]:
+    """The files under ROOT ending in SUFFIX, sorted, outside _NOT_SOURCES."""
+    found = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in _NOT_SOURCES]
+        found += [Path(folder, f) for f in files if f.endswith(suffix)]
+    return sorted(found)
 
 
 # What a setting is called: the names os.getenv is searched for, and the
@@ -776,7 +805,7 @@ def _config_keys(tree) -> tuple[set[str], set[str]]:
     constants = _module_string_constants(tree)
     read: set[str] = set()
     written: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if _is_param_call(node):
             key = _spelled_string(node.args[1], constants)
             if key:
@@ -817,7 +846,7 @@ def _scopes(tree):
     each function, where a local name means one thing."""
     defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     yield [node for node in tree.body if not isinstance(node, defs)]
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield node.body
 
@@ -996,7 +1025,7 @@ def _framework_config_keys() -> frozenset[str]:
     except (ImportError, OSError, SyntaxError):
         tree = None
     if tree is not None:
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             targets = []
             if isinstance(node, ast.Assign):
                 targets = node.targets
@@ -1077,9 +1106,7 @@ _TEMPLATE_PARAM = re.compile(
 def _template_param_reads(src_dir: Path) -> set[str]:
     """The parameters the feature's templates read with param()."""
     keys: set[str] = set()
-    for path in sorted(src_dir.rglob("*.html")):
-        if "tests" in path.relative_to(src_dir).parts[:-1]:
-            continue
+    for path in _files_under(src_dir, ".html"):
         try:
             text = path.read_text(errors="replace")
         except OSError:
@@ -1124,23 +1151,19 @@ def default_config_map() -> dict[str, frozenset[str]]:
     return _default_map(build_config_map)
 
 
-def build_config_map(workspace: str) -> dict[str, frozenset[str]]:
+def build_config_map(
+    workspace: str, facts: list[dict] | None = None
+) -> dict[str, frozenset[str]]:
     """Map app.config key → the feature shorts that set it.
 
     Read from each feature's config.py and __init__.py, where a feature
-    configures the app (inject_config, init_feature). Walking every source
-    of every feature in reach took half a second, once per contract.
+    configures the app (inject_config, init_feature), and from the
+    parameters it declares, which the framework sets on its behalf.
     """
     owners: dict[str, set[str]] = {}
-    for short, package, feature_dir, _ in _feature_dirs_in_reach(workspace):
-        # A parameter the feature declares is set by the framework for it.
-        for key in declared_param_keys(feature_dir):
-            owners.setdefault(key, set()).add(short)
-        if package is None:
-            continue
-        files = (package / "config.py", package / "__init__.py")
-        for key in _config_keys_of(f for f in files if f.is_file())[1]:
-            owners.setdefault(key, set()).add(short)
+    for feature in _facts_or_scan(workspace, facts):
+        for key in [*feature["params"], *feature["config"]]:
+            owners.setdefault(key, set()).add(feature["short"])
     return {key: frozenset(shorts) for key, shorts in owners.items()}
 
 
@@ -1168,7 +1191,7 @@ def _scan_dependencies(
             guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
             present = _presence_guards(tree, _module_string_constants(tree))
             imported: list[str] = []
-            for node in ast.walk(tree):
+            for node in _nodes(tree):
                 if not isinstance(node, (ast.Import, ast.ImportFrom)):
                     continue
                 if _in_ranges(node.lineno, guarded):
@@ -1229,7 +1252,7 @@ def _extract_guarded_imports(src_dir: Path, own_feature_name: str) -> set[str]:
     for _, tree in _parsed_sources(src_dir):
         guarded = _guarded_ranges(tree, _IMPORT_TOLERANT_HANDLERS)
         present = _presence_guards(tree, _module_string_constants(tree))
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             for item in _imported_names(node):
@@ -1289,7 +1312,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
         # `svc is None` and `svc is not None` compare identities and never
         # resolve the proxy, so the name there is not a use of the service.
         none_checks: set[int] = set()
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             if isinstance(node, ast.Compare) and all(
                 isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops
             ):
@@ -1319,7 +1342,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
         # where the NAME is used, not where it is assigned.
         assigned: dict[str, str] = {}  # var name -> service name
         assigned_calls: set[ast.Call] = set()
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             if (
                 isinstance(node, ast.Assign)
                 and len(node.targets) == 1
@@ -1329,7 +1352,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
                 assigned[node.targets[0].id] = node.value.args[0].value
                 assigned_calls.add(node.value)
 
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             if _is_proxy_call(node) and node not in assigned_calls:
                 target = names if not _guarded(node.lineno) else soft
                 target.add(node.args[0].value)
@@ -1426,7 +1449,7 @@ def _guarded_ranges(tree, caught_names: frozenset) -> list[tuple[int, int]]:
     """Line ranges of every ``try`` body one of whose handlers tolerates
     ``caught_names``."""
     ranges: list[tuple[int, int]] = []
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if isinstance(node, _TRY_NODES) and any(
             _handler_tolerates(h, caught_names) for h in node.handlers
         ):
@@ -1627,7 +1650,7 @@ def _presence_guards(
     loads.
     """
     ranges: dict[str, list[tuple[int, int]]] = {}
-    for node in ast.walk(tree):
+    for node in _nodes(tree):
         if not isinstance(node, ast.If):
             continue
         when_true, when_false = _present_when(node.test, constants)
@@ -1687,7 +1710,7 @@ def _extract_calls_named(src_dir: Path, function: str) -> set[str]:
     last dotted name) in the feature's sources, decorators included."""
     found: set[str] = set()
     for _, tree in _parsed_sources(src_dir):
-        for node in ast.walk(tree):
+        for node in _nodes(tree):
             if (
                 isinstance(node, ast.Call)
                 and _call_name(node).rsplit(".", 1)[-1] == function
@@ -1703,83 +1726,215 @@ def _extract_calls_named(src_dir: Path, function: str) -> set[str]:
 _PRODUCT_SLOT_PREFIX = "layout."
 
 
-def build_service_map(workspace: str) -> dict[str, str]:
-    """Map service class name → feature short, from every contract in reach.
+def build_service_map(
+    workspace: str, facts: list[dict] | None = None
+) -> dict[str, str]:
+    """Map service class name → feature short, from every feature in reach.
 
-    Scans editable features at the workspace root and versioned snapshots in
-    ``.splent_cache``. Ambiguous names (provided by two different features)
-    are dropped — inference must never guess.
+    The classes each feature registers in its __init__.py (what
+    service_proxy can actually resolve), and the contract's
+    provides.services for features without sources. Ambiguous names
+    (provided by two different features) are dropped, inference must never
+    guess.
     """
     mapping: dict[str, str] = {}
     ambiguous: set[str] = set()
-
-    def _add(svc: str, short: str) -> None:
-        if svc in mapping and mapping[svc] != short:
-            ambiguous.add(svc)
-        else:
-            mapping[svc] = short
-
-    ws = Path(workspace)
-    pyprojects = list(ws.glob("splent_feature_*/pyproject.toml")) + list(
-        ws.glob(".splent_cache/features/*/*/pyproject.toml")
-    )
-    for py_path in pyprojects:
-        feature_dir = py_path.parent
-        dir_name = feature_dir.name.split("@", 1)[0]
-        if not dir_name.startswith("splent_feature_"):
-            continue
-        short = dir_name.removeprefix("splent_feature_")
-
-        # Primary signal: register_service calls in the feature's __init__.py
-        # (what service_proxy can actually resolve). The contract's
-        # provides.services complements it for features without sources.
-        for init_path in feature_dir.glob(f"src/*/{dir_name}/__init__.py"):
-            for svc in _extract_registered_services(init_path):
-                _add(svc, short)
-            for svc in _extract_registered_providers(init_path):
-                _add(svc, short)
-
-        data = _pyproject_data(py_path)
-        services = (
-            data.get("tool", {})
-            .get("splent", {})
-            .get("contract", {})
-            .get("provides", {})
-            .get("services", [])
-        )
-        for svc in services:
-            _add(svc, short)
-
+    for feature in _facts_or_scan(workspace, facts):
+        for svc in feature["services"]:
+            if svc in mapping and mapping[svc] != feature["short"]:
+                ambiguous.add(svc)
+            else:
+                mapping[svc] = feature["short"]
     return {k: v for k, v in mapping.items() if k not in ambiguous}
 
 
-def _feature_dirs_in_reach(workspace: str):
-    """``(short, package dir, feature dir, contract)`` for every feature in
-    reach: the editable copies at the workspace root and the snapshots in
-    ``.splent_cache``, the same reach as :func:`build_service_map`."""
+def _feature_dirs_in_reach(workspace: str) -> list[Path]:
+    """Every feature in reach: the editable copies at the workspace root
+    and the release snapshots in ``.splent_cache``."""
     ws = Path(workspace)
-    pyprojects = list(ws.glob("splent_feature_*/pyproject.toml")) + list(
-        ws.glob(".splent_cache/features/*/*/pyproject.toml")
-    )
-    for py_path in pyprojects:
-        feature_dir = py_path.parent
-        dir_name = feature_dir.name.split("@", 1)[0]
-        if not dir_name.startswith("splent_feature_"):
-            continue
-        data = _pyproject_data(py_path)
-        contract = data.get("tool", {}).get("splent", {}).get("contract", {})
-        packages = sorted(
-            p for p in feature_dir.glob(f"src/*/{dir_name}") if p.is_dir()
-        )
-        yield (
-            dir_name.removeprefix("splent_feature_"),
-            packages[0] if packages else None,
-            feature_dir,
-            contract if isinstance(contract, dict) else {},
-        )
+    dirs = [*ws.glob("splent_feature_*"), *ws.glob(".splent_cache/features/*/*")]
+    return [
+        d
+        for d in dirs
+        if d.name.split("@", 1)[0].startswith("splent_feature_") and d.is_dir()
+    ]
 
 
-def build_signal_map(workspace: str) -> dict[str, str]:
+def _feature_facts(feature_dir: Path) -> dict:
+    """What the workspace maps read from one feature, as plain lists: the
+    slots its templates and code open, the config keys it sets and the
+    parameters it declares, the services it registers, the signals it
+    defines and the tables its models declare."""
+    dir_name = feature_dir.name.split("@", 1)[0]
+    short = dir_name.removeprefix("splent_feature_")
+    data = _pyproject_data(feature_dir / "pyproject.toml")
+    contract = data.get("tool", {}).get("splent", {}).get("contract", {})
+    provides = contract.get("provides", {}) if isinstance(contract, dict) else {}
+    if not isinstance(provides, dict):
+        provides = {}
+    packages = sorted(p for p in feature_dir.glob(f"src/*/{dir_name}") if p.is_dir())
+    package = packages[0] if packages else None
+
+    services = []
+    for package_dir in packages:
+        init_path = package_dir / "__init__.py"
+        services += _extract_registered_services(init_path)
+        services += _extract_registered_providers(init_path)
+    services += provides.get("services", None) or []
+
+    signals = list(provides.get("signals", None) or [])
+    slots: list[str] = []
+    config: list[str] = []
+    if package is not None:
+        signals += _extract_signals(package / "signals.py")[0]
+        slots = [
+            slot
+            for slot in _extract_template_hook_slots(package)
+            if not slot.startswith(_PRODUCT_SLOT_PREFIX)
+        ]
+        files = (package / "config.py", package / "__init__.py")
+        config = sorted(_config_keys_of(f for f in files if f.is_file())[1])
+
+    tables = []
+    for models_path in sorted(feature_dir.glob("src/*/*/models.py")):
+        name = models_path.parent.name
+        if name.startswith("splent_feature_"):
+            owner = name.removeprefix("splent_feature_")
+            tables += [[owner, table] for table in sorted(_model_tables(models_path))]
+
+    return {
+        "short": short,
+        "services": [s for s in services if isinstance(s, str)],
+        "signals": [s for s in signals if isinstance(s, str)],
+        "slots": slots,
+        "config": config,
+        "params": sorted(declared_param_keys(feature_dir)),
+        "tables": tables,
+    }
+
+
+def _is_snapshot(feature_dir: Path) -> bool:
+    """Whether FEATURE_DIR is a release snapshot, ``name@version`` under
+    ``.splent_cache/features``: a tag checked out, never edited."""
+    return "@" in feature_dir.name and feature_dir.parent.parent.name == "features"
+
+
+#: Where the facts of the release snapshots are kept between runs, under
+#: the workspace's .splent_cache.
+_SNAPSHOT_FACTS_FILE = "contract_scans.json"
+
+
+@functools.cache
+def _scanner_stamp() -> str:
+    """A digest of this module: facts kept by another scanner are read again."""
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+
+
+def _snapshot_facts(workspace: str, snapshots: list[Path]) -> dict[Path, dict]:
+    """:func:`_feature_facts` of the release snapshots, read from disk.
+
+    Scanning the hundreds of snapshots a workspace gathers was most of a
+    contract, and a snapshot is a release that does not change. So what was
+    found in each is kept in ``.splent_cache`` with the size and time of its
+    pyproject.toml, and only a snapshot that is new, or was checked out
+    again, is scanned. The file is rewritten in one go, and a workspace it
+    cannot be written to scans every time.
+    """
+    path = Path(workspace) / ".splent_cache" / _SNAPSHOT_FACTS_FILE
+    kept: dict = {}
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, dict) and data.get("scanner") == _scanner_stamp():
+            kept = data.get("snapshots") or {}
+    except (OSError, ValueError):
+        pass
+
+    stamps: dict[Path, list[int] | None] = {}
+    for feature_dir in snapshots:
+        try:
+            st = (feature_dir / "pyproject.toml").stat()
+            stamps[feature_dir] = [st.st_mtime_ns, st.st_size]
+        except OSError:
+            stamps[feature_dir] = None
+
+    def is_kept(feature_dir: Path) -> bool:
+        entry = kept.get(str(feature_dir.relative_to(workspace)))
+        stamp = stamps[feature_dir]
+        return (
+            isinstance(entry, dict)
+            and stamp is not None
+            and entry.get("pyproject") == stamp
+        )
+
+    scanned = _scan_all([d for d in snapshots if not is_kept(d)])
+    found: dict[Path, dict] = {}
+    entries: dict[str, dict] = {}
+    for feature_dir in snapshots:
+        key = str(feature_dir.relative_to(workspace))
+        if feature_dir in scanned:
+            found[feature_dir] = scanned[feature_dir]
+            if stamps[feature_dir] is not None:
+                entries[key] = {
+                    "pyproject": stamps[feature_dir],
+                    "facts": scanned[feature_dir],
+                }
+        else:
+            entries[key] = kept[key]
+            found[feature_dir] = kept[key]["facts"]
+
+    if entries != kept:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(
+                json.dumps({"scanner": _scanner_stamp(), "snapshots": entries})
+            )
+            os.replace(tmp, path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+    return found
+
+
+def _facts_or_scan(workspace: str, facts: list[dict] | None) -> list[dict]:
+    return facts if facts is not None else _workspace_facts(workspace)
+
+
+#: Below this many features to scan, starting processes costs more than it saves.
+_SCAN_IN_PROCESSES_FROM = 32
+
+
+def _scan_all(feature_dirs: list[Path]) -> dict[Path, dict]:
+    """:func:`_feature_facts` of each of FEATURE_DIRS.
+
+    Many at once, a workspace's snapshots the first time or after a new
+    scanner, are scanned in as many processes as there are processors:
+    fifteen seconds in one. Only from a process with one thread, which a
+    fork copies safely.
+    """
+    if (
+        len(feature_dirs) < _SCAN_IN_PROCESSES_FROM
+        or threading.active_count() > 1
+        or "fork" not in multiprocessing.get_all_start_methods()
+    ):
+        return {d: _feature_facts(d) for d in feature_dirs}
+    context = multiprocessing.get_context("fork")
+    try:
+        with ProcessPoolExecutor(mp_context=context) as pool:
+            return dict(
+                zip(feature_dirs, pool.map(_feature_facts, feature_dirs, chunksize=8))
+            )
+    except (OSError, BrokenProcessPool):
+        return {d: _feature_facts(d) for d in feature_dirs}
+
+
+def _workspace_facts(workspace: str) -> list[dict]:
+    """:func:`_feature_facts` of every feature in reach, the editable copies
+    scanned now and the snapshots read from :func:`_snapshot_facts`."""
+    dirs = _feature_dirs_in_reach(workspace)
+    kept = _snapshot_facts(workspace, [d for d in dirs if _is_snapshot(d)])
+    return [kept[d] if d in kept else _feature_facts(d) for d in dirs]
+
+
+def build_signal_map(workspace: str, facts: list[dict] | None = None) -> dict[str, str]:
     """Map signal name → the feature short that defines it.
 
     Read from ``define_signal`` calls in each feature's ``signals.py`` and
@@ -1787,17 +1942,13 @@ def build_signal_map(workspace: str) -> dict[str, str]:
     is dropped rather than guessed.
     """
     owners: dict[str, set[str]] = {}
-    for short, package, _, contract in _feature_dirs_in_reach(workspace):
-        names = set(contract.get("provides", {}).get("signals", []) or [])
-        if package is not None:
-            names |= set(_extract_signals(package / "signals.py")[0])
-        for name in names:
-            if isinstance(name, str):
-                owners.setdefault(name, set()).add(short)
+    for feature in _facts_or_scan(workspace, facts):
+        for name in feature["signals"]:
+            owners.setdefault(name, set()).add(feature["short"])
     return {name: next(iter(s)) for name, s in owners.items() if len(s) == 1}
 
 
-def build_slot_map(workspace: str) -> dict[str, str]:
+def build_slot_map(workspace: str, facts: list[dict] | None = None) -> dict[str, str]:
     """Map template hook slot → the feature short whose templates open it.
 
     A slot several features open belongs to the one its first segment names
@@ -1806,12 +1957,9 @@ def build_slot_map(workspace: str) -> dict[str, str]:
     out: its base template opens them.
     """
     owners: dict[str, set[str]] = {}
-    for short, package, _, _ in _feature_dirs_in_reach(workspace):
-        if package is None:
-            continue
-        for slot in _extract_template_hook_slots(package):
-            if not slot.startswith(_PRODUCT_SLOT_PREFIX):
-                owners.setdefault(slot, set()).add(short)
+    for feature in _facts_or_scan(workspace, facts):
+        for slot in feature["slots"]:
+            owners.setdefault(slot, set()).add(feature["short"])
     mapping: dict[str, str] = {}
     for slot, shorts in owners.items():
         if len(shorts) == 1:
@@ -1821,14 +1969,16 @@ def build_slot_map(workspace: str) -> dict[str, str]:
     return mapping
 
 
-def build_blueprint_map(workspace: str) -> dict[str, str]:
+def build_blueprint_map(
+    workspace: str, facts: list[dict] | None = None
+) -> dict[str, str]:
     """Map blueprint name → the feature short that registers it.
 
     create_blueprint names a feature's blueprint after the feature, so the
     endpoint ``x.y`` is feature x's when x is in reach. Any other
     blueprint (the product's, Flask's static) names no feature.
     """
-    return {short: short for short, _, _, _ in _feature_dirs_in_reach(workspace)}
+    return {f["short"]: f["short"] for f in _facts_or_scan(workspace, facts)}
 
 
 def _model_tables(models_path: Path) -> set[str]:
@@ -1843,24 +1993,15 @@ def _model_tables(models_path: Path) -> set[str]:
     }
 
 
-def build_table_map(workspace: str) -> dict[str, str]:
+def build_table_map(workspace: str, facts: list[dict] | None = None) -> dict[str, str]:
     """Map table name → feature short, for every feature in reach.
 
-    Same reach as :func:`build_service_map`; a table two features claim is
-    dropped rather than guessed.
+    A table two features claim is dropped rather than guessed.
     """
     mapping: dict[str, str] = {}
     ambiguous: set[str] = set()
-    ws = Path(workspace)
-    models = list(ws.glob("splent_feature_*/src/*/*/models.py")) + list(
-        ws.glob(".splent_cache/features/*/*/src/*/*/models.py")
-    )
-    for models_path in models:
-        name = models_path.parent.name
-        if not name.startswith("splent_feature_"):
-            continue
-        short = name.removeprefix("splent_feature_")
-        for table in _model_tables(models_path):
+    for feature in _facts_or_scan(workspace, facts):
+        for short, table in feature["tables"]:
             if table in mapping and mapping[table] != short:
                 ambiguous.add(table)
             mapping[table] = short
@@ -1881,23 +2022,22 @@ def _workspace_in_reach() -> str | None:
 
 
 def _default_table_map() -> dict[str, str]:
-    workspace = _workspace_in_reach()
-    return build_table_map(workspace) if workspace else {}
+    return _default_map(build_table_map)
 
 
 def _default_service_map() -> dict[str, str]:
     # Without a workspace, inference degrades to imports only.
-    workspace = _workspace_in_reach()
-    return build_service_map(workspace) if workspace else {}
+    return _default_map(build_service_map)
 
 
-#: The signal, slot and config maps already built in this process, by
-#: builder and workspace. Each one reads the sources and templates of every feature in
-#: reach, and a command that infers many contracts would build it once per
-#: feature: the stale-contract refresh of feature:xray, export:puml and
-#: check:product updates every stale editable feature, and feature:refine
-#: the features it touches.
-_MAPS: dict[tuple[object, str], dict] = {}
+#: The workspace maps already built in this process, by builder and
+#: workspace, and the facts of the features in reach they are built from.
+#: Each one reads the sources and templates of every feature in reach, and a
+#: command that infers many contracts would build it once per feature: the
+#: stale-contract refresh of feature:xray, export:puml and check:product
+#: updates every stale editable feature, and feature:refine the features it
+#: touches.
+_MAPS: dict[tuple[object, str], object] = {}
 
 
 def _default_map(builder) -> dict:
@@ -1908,7 +2048,10 @@ def _default_map(builder) -> dict:
         return {}
     key = (builder, workspace)
     if key not in _MAPS:
-        _MAPS[key] = builder(workspace)
+        facts_key = (_workspace_facts, workspace)
+        if facts_key not in _MAPS:
+            _MAPS[facts_key] = _workspace_facts(workspace)
+        _MAPS[key] = builder(workspace, _MAPS[facts_key])
     return _MAPS[key]
 
 
