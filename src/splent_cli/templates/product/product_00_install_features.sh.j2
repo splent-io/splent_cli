@@ -43,6 +43,30 @@ if [ -z "$features" ]; then
     exit 0
 fi
 
+# What is installed, read once. A pip show per feature started a Python each.
+declare -A have_version have_location
+while IFS=$'\t' read -r dist version location; do
+    [ -n "${have_version[$dist]+set}" ] && continue
+    have_version[$dist]=$version
+    have_location[$dist]=$location
+done < <(python3 - <<'PY'
+import importlib.metadata as md
+import json
+import re
+from urllib.parse import unquote, urlparse
+
+for dist in md.distributions():
+    name = re.sub(r"[-_.]+", "_", dist.metadata["Name"] or "").lower()
+    try:
+        info = json.loads(dist.read_text("direct_url.json") or "{}")
+    except ValueError:
+        info = {}
+    editable = info.get("dir_info", {}).get("editable")
+    location = unquote(urlparse(info.get("url", "")).path) if editable else ""
+    print(f"{name}\t{dist.version}\t{location}")
+PY
+)
+
 installed=0
 skipped=0
 to_install=()
@@ -63,7 +87,10 @@ for feature in $features; do
     [ "$declared_version" = "$name_ver" ] && declared_version=""
 
     # Check if already installed
-    current_version=$(pip show "$pkg_name" 2>/dev/null | grep "^Version:" | awk '{print $2}')
+    key=${pkg_name,,}
+    key=${key//-/_}
+    key=${key//./_}
+    current_version=${have_version[$key]:-}
 
     if [ -n "$declared_version" ]; then
         # Pinned feature: check version match
@@ -89,7 +116,7 @@ for feature in $features; do
             continue
         fi
 
-        editable_loc=$(pip show "$pkg_name" 2>/dev/null | grep "Editable project location" | cut -d' ' -f4-)
+        editable_loc=${have_location[$key]:-}
         if [ -n "$editable_loc" ]; then
             real_path=$(cd "$found_path" 2>/dev/null && pwd -P) || real_path=""
             current_real=$(cd "$editable_loc" 2>/dev/null && pwd -P) || current_real=""
