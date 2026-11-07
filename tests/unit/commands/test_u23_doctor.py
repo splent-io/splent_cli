@@ -2,6 +2,8 @@
 
 import contextlib
 import os
+import sys
+import threading
 
 import click
 import pytest
@@ -201,6 +203,62 @@ class TestMechanics:
         _use(monkeypatch, ("a:ok", _stub("a:ok", _ok), False, False))
         result = CliRunner().invoke(doctor)
         assert "Workspace not fully configured" not in result.output
+
+
+class TestNetworkChecksRunAhead:
+    def test_a_network_check_waits_while_the_others_run(self, configured, monkeypatch):
+        started = threading.Event()
+
+        def network():
+            started.set()
+            click.echo("forge answered")
+
+        def local():
+            if not started.wait(5):
+                raise SystemExit(1)
+            click.echo("local ran")
+
+        _use(
+            monkeypatch,
+            ("a:local", _stub("a:local", local), False, False),
+            ("net:x", _stub("net:x", network), False, True),
+        )
+        result = CliRunner().invoke(doctor)
+        assert result.exit_code == 0, result.output
+        out = result.output
+        assert (
+            out.index("a:local")
+            < out.index("local ran")
+            < out.index("net:x")
+            < out.index("forge answered")
+        )
+
+    def test_its_failure_is_printed_and_counted_at_its_turn(
+        self, configured, monkeypatch
+    ):
+        def network():
+            click.echo("token rejected")
+            raise SystemExit(1)
+
+        _use(
+            monkeypatch,
+            ("a:ok", _stub("a:ok", _ok), False, False),
+            ("net:x", _stub("net:x", network), False, True),
+            ("net:y", _stub("net:y", _blank_error), False, True),
+        )
+        result = CliRunner().invoke(doctor)
+        assert result.exit_code == 1
+        out = result.output
+        assert out.index("net:x") < out.index("token rejected") < out.index("net:y")
+        assert out.index("net:y") < out.index("Unexpected error: RuntimeError")
+        assert "Passed: 1" in out
+        assert "Failed: 2" in out
+
+    def test_output_is_given_back_afterwards(self, configured, monkeypatch):
+        _use(monkeypatch, ("net:x", _stub("net:x", _exit1), False, True))
+        stdout, stderr = sys.stdout, sys.stderr
+        CliRunner().invoke(doctor)
+        assert (sys.stdout, sys.stderr) == (stdout, stderr)
 
 
 # ---------------------------------------------------------------------------

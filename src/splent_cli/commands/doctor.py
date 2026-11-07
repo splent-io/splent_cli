@@ -4,7 +4,10 @@ splent doctor — Run all diagnostic checks on the workspace.
 Organized in sections: environment, product, services, and credentials.
 """
 
+import io
 import os
+import sys
+import threading
 
 import click
 
@@ -98,9 +101,121 @@ def _check_workspace_precondition():
     click.echo()
 
 
-@click.command(
-    "doctor", short_help="Run all diagnostic checks sequentially and report a summary."
-)
+def _run(cmd, name, requires_db, parent) -> bool:
+    """Run one check and say whether it passed. What goes wrong is printed
+    under the check's name, as the check would print it."""
+    try:
+        ctx = click.Context(cmd, info_name=name, parent=parent)
+        if requires_db:
+            from splent_cli.utils.dynamic_imports import get_app
+
+            app = get_app()
+            with app.app_context():
+                ctx.invoke(cmd)
+        else:
+            ctx.invoke(cmd)
+        return True
+    except SystemExit as e:
+        return not (e.code and e.code != 0)
+    except click.ClickException as e:
+        # A deliberate, user-facing failure (bad TOML, missing tool):
+        # the check already says what is wrong.
+        click.secho(f"  {e.format_message()}", fg="red")
+        return False
+    except click.Abort:
+        # A prompt with nobody to answer it (no TTY, stdin at EOF).
+        click.secho("  aborted (no input)", fg="red")
+        return False
+    except Exception as e:
+        click.secho(f"  Unexpected error: {str(e) or type(e).__name__}", fg="red")
+        return False
+
+
+class _PerThreadStream:
+    """Stands in for sys.stdout or sys.stderr while doctor runs. A thread
+    running a check ahead of its turn writes to its own buffer, and every
+    other thread to the stream this one replaced."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._buffers: dict[int, io.StringIO] = {}
+
+    def claim(self) -> io.StringIO:
+        buffer = self._buffers[threading.get_ident()] = io.StringIO()
+        return buffer
+
+    def _target(self):
+        return self._buffers.get(threading.get_ident(), self._stream)
+
+    def write(self, text):
+        return self._target().write(text)
+
+    def flush(self):
+        return self._target().flush()
+
+    def isatty(self):
+        return self._stream.isatty()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+class _Output:
+    """Where checks run ahead write, for as long as doctor runs."""
+
+    def __init__(self):
+        self._replaced = None
+
+    def install(self) -> None:
+        if self._replaced is None:
+            self._replaced = (sys.stdout, sys.stderr)
+            sys.stdout = _PerThreadStream(sys.stdout)
+            sys.stderr = _PerThreadStream(sys.stderr)
+
+    def claim(self) -> tuple[io.StringIO, io.StringIO]:
+        return sys.stdout.claim(), sys.stderr.claim()
+
+    def release(self) -> None:
+        if self._replaced is not None:
+            sys.stdout, sys.stderr = self._replaced
+            self._replaced = None
+
+
+_OUTPUT = _Output()
+
+
+def _start_network_checks() -> dict:
+    """Start the checks that only wait on the network, so they wait while
+    the others run. Each prints nothing until its turn comes."""
+    from splent_cli.utils import background
+
+    checks = [
+        (name, cmd)
+        for _, section in SECTIONS
+        for name, cmd, requires_db, network_only in section
+        if network_only and not requires_db
+    ]
+    if not checks:
+        return {}
+    _OUTPUT.install()
+    parent = click.get_current_context()
+
+    def ahead(cmd, name):
+        out, err = _OUTPUT.claim()
+        return _run(cmd, name, False, parent), out, err
+
+    return {name: background.start(ahead, cmd, name) for name, cmd in checks}
+
+
+def _take(future) -> bool:
+    """Print what a check run ahead printed, and say whether it passed."""
+    ok, out, err = future.result()
+    sys.stdout.write(out.getvalue())
+    sys.stderr.write(err.getvalue())
+    return ok
+
+
+@click.command("doctor", short_help="Run all diagnostic checks and report a summary.")
 @click.option("--fast", is_flag=True, help="Skip slow checks (network, database).")
 def doctor(fast):
     """
@@ -132,56 +247,34 @@ def doctor(fast):
     failed = 0
     skipped = 0
 
-    for section_name, checks in SECTIONS:
-        click.echo(click.style(f"  ── {section_name} ──", fg="cyan", bold=True))
-        click.echo()
-
-        for name, cmd, requires_db, network_only in checks:
-            if fast and (network_only or requires_db):
-                click.echo(
-                    click.style(f"  {name}", fg="bright_black")
-                    + click.style("  (skipped)", fg="bright_black")
-                )
-                skipped += 1
-                click.echo()
-                continue
-
-            click.echo(click.style(f"  {name}", bold=True))
-
-            try:
-                ctx = click.Context(
-                    cmd, info_name=name, parent=click.get_current_context()
-                )
-                if requires_db:
-                    from splent_cli.utils.dynamic_imports import get_app
-
-                    app = get_app()
-                    with app.app_context():
-                        ctx.invoke(cmd)
-                else:
-                    ctx.invoke(cmd)
-                passed += 1
-            except SystemExit as e:
-                if e.code and e.code != 0:
-                    failed += 1
-                else:
-                    passed += 1
-            except click.ClickException as e:
-                # A deliberate, user-facing failure (bad TOML, missing tool):
-                # the check already says what is wrong.
-                click.secho(f"  {e.format_message()}", fg="red")
-                failed += 1
-            except click.Abort:
-                # A prompt with nobody to answer it (no TTY, stdin at EOF).
-                click.secho("  aborted (no input)", fg="red")
-                failed += 1
-            except Exception as e:
-                click.secho(
-                    f"  Unexpected error: {str(e) or type(e).__name__}", fg="red"
-                )
-                failed += 1
-
+    try:
+        ahead = {} if fast else _start_network_checks()
+        for section_name, checks in SECTIONS:
+            click.echo(click.style(f"  ── {section_name} ──", fg="cyan", bold=True))
             click.echo()
+
+            for name, cmd, requires_db, network_only in checks:
+                if fast and (network_only or requires_db):
+                    click.echo(
+                        click.style(f"  {name}", fg="bright_black")
+                        + click.style("  (skipped)", fg="bright_black")
+                    )
+                    skipped += 1
+                    click.echo()
+                    continue
+
+                click.echo(click.style(f"  {name}", bold=True))
+                if name in ahead:
+                    ok = _take(ahead[name])
+                else:
+                    ok = _run(cmd, name, requires_db, click.get_current_context())
+                if ok:
+                    passed += 1
+                else:
+                    failed += 1
+                click.echo()
+    finally:
+        _OUTPUT.release()
 
     # Summary
     click.echo(click.style("  ── Summary ──", fg="cyan", bold=True))
