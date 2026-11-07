@@ -37,6 +37,12 @@ def no_workspace_credentials(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def one_at_a_time(monkeypatch):
+    """The one-at-a-time install, whose pip runs go through ``run``."""
+    monkeypatch.setattr(module, "_install_together", lambda *a, **k: None)
+
+
 @pytest.fixture
 def product(tmp_path, monkeypatch):
     name = "wiki"

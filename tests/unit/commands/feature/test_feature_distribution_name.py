@@ -121,6 +121,7 @@ class TestProductionInstallsIt:
         )
         monkeypatch.setattr(pip_module.context, "require_app", lambda: "app")
         monkeypatch.setattr(pip_module.context, "workspace", lambda: tmp_path)
+        monkeypatch.setattr(pip_module, "_install_together", lambda *a, **k: None)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         return tmp_path
 

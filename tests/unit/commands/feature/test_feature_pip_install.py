@@ -19,6 +19,17 @@ from splent_cli.commands.feature.feature_pip_install import (
 )
 
 
+INSTALL_TOGETHER = module._install_together
+
+
+@pytest.fixture(autouse=True)
+def one_at_a_time(monkeypatch):
+    """Most tests here are about the one-at-a-time install, which is what
+    runs when installing every feature together cannot. TestTogether puts
+    the real thing back."""
+    monkeypatch.setattr(module, "_install_together", lambda *a, **k: None)
+
+
 PYPI_MISSING = (
     "ERROR: Could not find a version that satisfies the requirement "
     "splent_feature_theme==0.2.1 (from versions: none)\n"
@@ -234,3 +245,160 @@ class TestTokenIsNeverEchoed:
 
         assert "ghp_supersecret" not in result.output
         assert "***" in result.output
+
+
+class TestTogether:
+    """Every feature in one pip run, each from the channel asked in advance."""
+
+    @pytest.fixture
+    def together(self, monkeypatch):
+        monkeypatch.setattr(module, "_install_together", INSTALL_TOGETHER)
+        monkeypatch.delenv("PIP_INDEX_URL", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        state = type(
+            "Together",
+            (),
+            {"runs": [], "served": {}, "tags": {}, "ok": True, "serial": []},
+        )()
+
+        def pip_many(specs):
+            state.runs.append(list(specs))
+            return state.ok, "" if state.ok else "ERROR: boom"
+
+        def serial(spec):
+            state.serial.append(spec)
+            return True, ""
+
+        monkeypatch.setattr(module, "_pip_install_many", pip_many)
+        monkeypatch.setattr(module, "_pip_install", serial)
+        monkeypatch.setattr(
+            module, "_pypi_serves", lambda dist, v: state.served.get(dist, True)
+        )
+        monkeypatch.setattr(
+            module, "_tag_commit", lambda ns, name, ref: state.tags.get(name)
+        )
+        return state
+
+    def test_one_pip_run_installs_them_all(self, product, together):
+        result = _run()
+        assert result.exit_code == 0, result.output
+        assert together.runs == [
+            ["splent_feature_theme==0.2.1", "splent_feature_auth==1.7.0"]
+        ]
+        assert together.serial == []
+        assert "installed from PyPI." in result.output
+
+    def test_a_tag_is_installed_by_its_commit_so_pip_caches_the_wheel(
+        self, product, together
+    ):
+        commit = "a" * 40
+        together.served["splent_feature_theme"] = False
+        together.tags["splent_feature_theme"] = (
+            "https://git.example/splent-io/splent_feature_theme.git",
+            "https://git.example/splent-io/splent_feature_theme.git",
+            commit,
+        )
+
+        result = _run()
+
+        assert result.exit_code == 0, result.output
+        assert together.runs == [
+            [
+                "splent_feature_theme @ git+https://git.example/splent-io/"
+                f"splent_feature_theme.git@{commit}",
+                "splent_feature_auth==1.7.0",
+            ]
+        ]
+        assert "splent_feature_theme v0.2.1" in result.output
+        assert "PyPI and git tags" in result.output
+
+    def test_a_tag_that_cannot_be_found_leaves_it_to_one_at_a_time(
+        self, product, together
+    ):
+        together.served["splent_feature_theme"] = False
+
+        result = _run()
+
+        assert together.runs == []
+        assert together.serial[0] == "splent_feature_theme==0.2.1"
+        assert result.exit_code == 0, result.output
+
+    def test_pypi_that_cannot_be_asked_leaves_it_to_one_at_a_time(
+        self, product, together
+    ):
+        together.served["splent_feature_auth"] = None
+
+        _run()
+
+        assert together.runs == []
+        assert len(together.serial) == 2
+
+    def test_another_index_is_not_second_guessed_with_pypi(
+        self, product, together, monkeypatch
+    ):
+        monkeypatch.setenv("PIP_INDEX_URL", "https://mirror.example/simple")
+
+        _run()
+
+        assert together.runs == []
+        assert len(together.serial) == 2
+
+    def test_a_failed_run_says_which_feature_one_at_a_time(self, product, together):
+        together.ok = False
+
+        result = _run()
+
+        assert len(together.runs) == 1
+        assert together.serial == [
+            "splent_feature_theme==0.2.1",
+            "splent_feature_auth==1.7.0",
+        ]
+        assert "one at a time" in result.output
+
+    def test_pypi_only_asks_nobody_and_never_names_a_tag(self, product, together):
+        together.served["splent_feature_theme"] = False
+
+        result = _run(["--pypi-only"])
+
+        assert result.exit_code == 0, result.output
+        assert together.runs == [
+            ["splent_feature_theme==0.2.1", "splent_feature_auth==1.7.0"]
+        ]
+
+
+class TestTagCommit:
+    def _ls_remote(self, monkeypatch, outputs):
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd[2])
+            out, code = outputs.get(cmd[2], ("", 2))
+            return type("R", (), {"stdout": out, "returncode": code})()
+
+        monkeypatch.setattr(module.subprocess, "run", fake_run)
+        return calls
+
+    def test_an_annotated_tag_is_named_by_its_commit(self, monkeypatch):
+        real, _ = module.https_url("splent-io", "splent_feature_theme")
+        self._ls_remote(
+            monkeypatch,
+            {
+                real: (
+                    "1111\trefs/tags/v0.2.1\n2222\trefs/tags/v0.2.1^{}\n",
+                    0,
+                )
+            },
+        )
+        found = module._tag_commit("splent-io", "splent_feature_theme", "v0.2.1")
+        assert found is not None and found[2] == "2222"
+
+    def test_the_hosting_spelling_is_tried_after_the_python_one(self, monkeypatch):
+        real, _ = module.https_url("splent-io", "splent_feature_theme")
+        calls = self._ls_remote(monkeypatch, {real: ("3333\trefs/tags/v0.2.1\n", 0)})
+        found = module._tag_commit("splent_io", "splent_feature_theme", "v0.2.1")
+        assert found is not None and found[2] == "3333"
+        assert len(calls) == 2
+
+    def test_a_missing_tag_is_none(self, monkeypatch):
+        self._ls_remote(monkeypatch, {})
+        assert module._tag_commit("splent-io", "x", "v1.0.0") is None

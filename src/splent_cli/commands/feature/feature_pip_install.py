@@ -15,6 +15,13 @@ and because a private feature may deliberately never be published there.
 Without the fallback, one unpublished feature makes the whole product
 unbuildable even though its code is tagged and reachable.
 
+Everything is installed by one pip run. Which channel serves each feature is
+settled first, asking PyPI and the forge for all of them at once, and a tag is
+named by the commit it points at: pip keeps the wheel it builds from a commit
+in its cache, and the next build takes it from there instead of cloning and
+building the feature again. Only when that run fails are the features
+installed one at a time, which says which one failed and why.
+
 Three things about this are worth stating plainly rather than discovering:
 
   * only [tool.splent].features is read. features_dev and features_prod are
@@ -39,7 +46,9 @@ Example:
 """
 
 import os
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import click
 import tomllib
@@ -154,6 +163,180 @@ def _last_line(output: str) -> str:
     return _redacted(lines[-1]) if lines else "no output"
 
 
+# How many PyPI and forge questions are asked at once.
+PROBE_WORKERS = 16
+
+# Seconds one question to PyPI or one ``git ls-remote`` may take.
+PROBE_TIMEOUT = 20
+
+# What a failed pip run is summed up with, counted from its end.
+TAIL_LINES = 15
+
+
+def _asks_pypi() -> bool:
+    """Whether pip installs from PyPI, so PyPI is the one to ask.
+
+    A PIP_INDEX_URL that points elsewhere (a mirror, a private index) serves
+    what PyPI does not say, so nothing is asked and the features are
+    installed one at a time, each trying its index first.
+    """
+    index = os.getenv("PIP_INDEX_URL", "").strip()
+    return not index or index.rstrip("/") in (
+        "https://pypi.org/simple",
+        "https://pypi.python.org/simple",
+    )
+
+
+def _pypi_serves(dist: str, version: str) -> bool | None:
+    """Whether PyPI serves ``dist==version``, None when it could not be asked."""
+    import requests
+
+    url = f"https://pypi.org/pypi/{dist}/{version}/json"
+    for _attempt in range(2):
+        try:
+            response = requests.get(url, timeout=PROBE_TIMEOUT)
+        except requests.RequestException:
+            continue
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+    return None
+
+
+def _tag_commit(namespace: str, name: str, ref: str) -> tuple[str, str, str] | None:
+    """(real_url, display_url, commit) of the tag, from the first spelling of
+    the namespace that has it, or None.
+
+    Asked with ``git ls-remote``, so nothing is cloned. An annotated tag is
+    named by the commit it points at, not by the tag object.
+    """
+    env = {
+        **os.environ,
+        **forge.git_auth_env(),
+        "GIT_TERMINAL_PROMPT": "0",
+        "LC_ALL": "C",
+    }
+    for spelling in namespace_spellings(namespace):
+        real, display = https_url(spelling, name)
+        try:
+            result = subprocess.run(
+                ["git", "ls-remote", real, f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"],
+                capture_output=True,
+                text=True,
+                timeout=PROBE_TIMEOUT,
+                env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode != 0:
+            continue
+        refs = dict(
+            reversed(line.split("\t", 1))
+            for line in result.stdout.splitlines()
+            if "\t" in line
+        )
+        commit = refs.get(f"refs/tags/{ref}^{{}}") or refs.get(f"refs/tags/{ref}")
+        if commit:
+            return real, display, commit
+    return None
+
+
+def _pip_install_many(specs: list[str]) -> tuple[bool, str]:
+    """One pip run for every requirement in ``specs``.
+
+    What pip says is shown as it says it, redacted line by line, so a long
+    build is never silent. Returns whether it succeeded and its last lines.
+    """
+    auth = forge.git_auth_env()
+    cmd = [sys.executable, "-m", "pip", "install", "--progress-bar", "off", *specs]
+    tail: list[str] = []
+    try:
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env={**os.environ, **auth} if auth else None,
+        )
+    except OSError as exc:
+        return False, str(exc)
+    assert process.stdout is not None
+    for line in process.stdout:
+        line = _redacted(line.rstrip("\n"))
+        click.echo(f"    {line}")
+        tail = [*tail, line][-TAIL_LINES:]
+    return process.wait() == 0, "\n".join(tail)
+
+
+def _requirement(entry, data, pypi_only, asks_pypi):
+    """What one pip run installs for ``entry``.
+
+    Returns (spec, display, from_git), or None when it cannot be settled
+    without trying (PyPI could not be asked, or its tag could not be found),
+    which leaves the entry to the one-at-a-time install.
+    """
+    namespace, name, version, ref = _parse_feature_entry(entry)
+    dist = feature_distribution(data, name)
+    if not version:
+        return dist, dist, None
+    spec = f"{dist}=={version}"
+    if pypi_only:
+        return spec, spec, None
+    if not (ref and namespace):
+        return spec, spec, None
+    if not asks_pypi:
+        return None
+    served = _pypi_serves(dist, version)
+    if served is None:
+        return None
+    if served:
+        return spec, spec, None
+    found = _tag_commit(namespace, name, ref)
+    if found is None:
+        return None
+    real, display, commit = found
+    return (
+        f"{dist} @ git+{real}@{commit}",
+        f"git+{display}@{ref} ({commit[:12]})",
+        f"{name} {ref}",
+    )
+
+
+def _install_together(features, data, pypi_only) -> list[str] | None:
+    """Install every feature in one pip run.
+
+    Returns what came from a git tag, or None when the features have to be
+    installed one at a time: one of them could not be settled in advance, or
+    the run failed and the one-at-a-time install says which feature broke it.
+    """
+    asks_pypi = _asks_pypi()
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
+        plan = list(
+            pool.map(
+                lambda entry: _requirement(entry, data, pypi_only, asks_pypi),
+                features,
+            )
+        )
+    if any(item is None for item in plan):
+        return None
+
+    for _spec, display, from_git in plan:
+        click.echo(f"  {'git ' if from_git else 'pypi'}  {display}")
+    click.echo()
+    ok, tail = _pip_install_many([spec for spec, _display, _git in plan])
+    click.echo()
+    if not ok:
+        click.secho(
+            "  Installing them together failed. Installing them one at a time, "
+            "to say which one:",
+            fg="yellow",
+        )
+        click.echo()
+        return None
+    return [from_git for _spec, _display, from_git in plan if from_git]
+
+
 @click.command(
     "feature:pip-install",
     short_help="Install the declared features from PyPI, or from their git tag.",
@@ -204,15 +387,22 @@ def feature_pip_install(pypi_only):
 
     click.echo(f"  Installing {len(features)} feature(s)...\n")
 
+    unpinned = [
+        _parse_feature_entry(entry)[1]
+        for entry in features
+        if not _parse_feature_entry(entry)[2]
+    ]
+    together = _install_together(features, data, pypi_only)
+    if together is not None:
+        _summary(features, unpinned, together, [])
+        return
+
     failed = []
-    unpinned = []
     from_git = []
     for entry in features:
         namespace, name, version, ref = _parse_feature_entry(entry)
         dist = feature_distribution(data, name)
         spec = f"{dist}=={version}" if version else dist
-        if not version:
-            unpinned.append(name)
 
         click.echo(f"  installing {spec}")
 
@@ -250,6 +440,11 @@ def feature_pip_install(pypi_only):
             )
             failed.append(spec)
 
+    _summary(features, unpinned, from_git, failed)
+
+
+def _summary(features, unpinned, from_git, failed) -> None:
+    """What was installed from where, and what failed (which exits 1)."""
     click.echo()
     if unpinned:
         click.secho(
