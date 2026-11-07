@@ -263,6 +263,22 @@ class SPLENTCLI(click.Group):
         argv = [*ctx.protected_args, *ctx.args]
         raise SystemExit(web_container.delegate(product, argv))
 
+    @staticmethod
+    def _asks_for_help(ctx, command) -> bool:
+        """Whether click answers this call with the command's help.
+
+        The help needs no app, and building one took a second, and as long
+        again to find out the database was down. Scripts ask for it to find
+        out whether a command exists.
+        """
+        names = set(command.get_help_option_names(ctx))
+        for arg in [*ctx.protected_args[1:], *ctx.args]:
+            if arg == "--":
+                return False
+            if arg in names:
+                return True
+        return False
+
     def invoke(self, ctx):
         # Importing it reads the product's env files into os.environ, which
         # every command reads its settings from.
@@ -281,7 +297,11 @@ class SPLENTCLI(click.Group):
         ):
             self._delegate_to_the_product(ctx)
 
-        if command and getattr(command, "requires_app", False):
+        if (
+            command
+            and getattr(command, "requires_app", False)
+            and not self._asks_for_help(ctx, command)
+        ):
             from splent_cli.utils.dynamic_imports import get_app
             from splent_cli.utils.db_utils import check_db_connection
 

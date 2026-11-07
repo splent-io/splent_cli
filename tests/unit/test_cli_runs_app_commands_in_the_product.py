@@ -248,3 +248,43 @@ def test_the_loggers_are_left_as_they_were(from_the_cli_container, monkeypatch):
     CliRunner().invoke(cli_module.cli, ["db:status"])
 
     assert logging.Logger.handle is handle
+
+
+@pytest.mark.parametrize(
+    "argv", [["db:status", "--help"], ["storage:migrate", "--dry-run", "--help"]]
+)
+def test_the_help_of_an_app_command_builds_no_app(
+    from_the_cli_container, monkeypatch, argv
+):
+    """Scripts ask for a command's help to find out whether it exists, and
+    building the app for it took a second."""
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    built = []
+    monkeypatch.setattr(
+        "splent_cli.utils.dynamic_imports.get_app", lambda: built.append(True)
+    )
+
+    result = CliRunner().invoke(cli_module.cli, argv)
+
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.output
+    assert built == []
+    assert from_the_cli_container == []
+
+
+def test_help_after_the_end_of_options_is_an_argument(
+    from_the_cli_container, monkeypatch
+):
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    built = []
+
+    class _App:
+        def app_context(self):
+            built.append(True)
+            raise SystemExit(0)
+
+    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", lambda: _App())
+
+    CliRunner().invoke(cli_module.cli, ["db:status", "--", "--help"])
+
+    assert built == [True]
