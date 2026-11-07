@@ -1,6 +1,8 @@
 import os
 import tomllib
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+
 import click
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_clone import feature_clone
@@ -19,6 +21,28 @@ def _splent_list(data: dict, key: str) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [x.strip() for x in raw if isinstance(x, str) and x.strip()]
+
+
+# Clones run at once, no more: each is an SSH session against the forge,
+# which turns away a burst of them.
+MAX_PARALLEL_CLONES = 4
+
+
+def _clone_missing(ctx, missing: list[tuple[str, str]]) -> dict[str, int]:
+    """Clone each ``(cache_dir, full_name)`` and return the exit code per cache
+    directory. A clone is mostly waiting on the network, so they overlap."""
+
+    def clone(full_name: str) -> int:
+        try:
+            ctx.invoke(feature_clone, full_name=full_name)
+        except SystemExit as exc:
+            return exc.code if isinstance(exc.code, int) else 1
+        return 0
+
+    workers = min(MAX_PARALLEL_CLONES, len(missing)) or 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        codes = pool.map(clone, [full_name for _, full_name in missing])
+        return {cache_dir: code for (cache_dir, _), code in zip(missing, codes)}
 
 
 def _short_name(name: str) -> str:
@@ -170,31 +194,39 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
             names_r.append((_short_name(repo), entry, ns_safe, ns_raw, repo, version))
         max_w_r = max(len(n[0]) for n in names_r)
 
-        for short, entry, ns_safe, ns_raw, repo, version in names_r:
-            cache_dir = os.path.join(
+        def cache_dir_of(ns_safe, repo, version):
+            return os.path.join(
                 workspace, ".splent_cache", "features", ns_safe, f"{repo}@{version}"
             )
+
+        # Force reclone
+        if force:
+            for _, _, ns_safe, _, repo, version in names_r:
+                cache_dir = cache_dir_of(ns_safe, repo, version)
+                if os.path.exists(cache_dir):
+                    _force_remove_cache_dir(workspace, cache_dir, yes)
+
+        # Clone what is missing, several at once
+        missing = [
+            (cache_dir_of(ns_safe, repo, version), f"{ns_raw}/{repo}@{version}")
+            for _, _, ns_safe, ns_raw, repo, version in names_r
+            if not os.path.exists(cache_dir_of(ns_safe, repo, version))
+        ]
+        clone_codes = _clone_missing(ctx, missing) if missing else {}
+
+        for short, entry, ns_safe, ns_raw, repo, version in names_r:
+            cache_dir = cache_dir_of(ns_safe, repo, version)
             product_features_dir = os.path.join(workspace, product, "features", ns_safe)
             link_path = os.path.join(product_features_dir, f"{repo}@{version}")
 
-            # Force reclone
-            if os.path.exists(cache_dir) and force:
-                _force_remove_cache_dir(workspace, cache_dir, yes)
-
-            # Clone if missing
-            cloned = False
-            if not os.path.exists(cache_dir):
-                try:
-                    ctx.invoke(feature_clone, full_name=f"{ns_raw}/{repo}@{version}")
-                    cloned = True
-                except SystemExit as e:
-                    if e.code != 0:
-                        marker = click.style("  ✗", fg="red")
-                        label = click.style(f"  {short:<{max_w_r}}", fg="red")
-                        ver = click.style(f"  {version}", fg="red", dim=True)
-                        click.echo(f"  {marker}{label}{ver}  clone failed")
-                        failed += 1
-                        continue
+            cloned = cache_dir in clone_codes
+            if clone_codes.get(cache_dir, 0) != 0:
+                marker = click.style("  ✗", fg="red")
+                label = click.style(f"  {short:<{max_w_r}}", fg="red")
+                ver = click.style(f"  {version}", fg="red", dim=True)
+                click.echo(f"  {marker}{label}{ver}  clone failed")
+                failed += 1
+                continue
 
             restored = [] if cloned else restore_snapshot(cache_dir)
             _create_symlink(cache_dir, product_features_dir, link_path)
