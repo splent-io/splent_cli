@@ -2,6 +2,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import click
@@ -15,7 +16,7 @@ from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     parse_feature_entry,
 )
-from splent_cli.services import context, neutral_app, web_container
+from splent_cli.services import context, neutral_app, test_runs, web_container
 
 
 # Test levels in execution order (default = first three)
@@ -28,7 +29,11 @@ _is_product_container = web_container.is_product_container
 _container_running = web_container.running
 
 
-_PASSTHROUGH_ENV = ("PYTEST_ADDOPTS", "PYTHONDONTWRITEBYTECODE")
+_PASSTHROUGH_ENV = (
+    "PYTEST_ADDOPTS",
+    "PYTHONDONTWRITEBYTECODE",
+    test_runs.JOBS_VARIABLE,
+)
 
 # One test run at a time in a product's container: the runs share its test
 # database, and two at once fail each other's tests.
@@ -159,7 +164,7 @@ def run_tests_in_web_container(product: str, argv: list[str], env=()) -> int:
 
 
 def _passthrough_args(
-    feature_ref, keyword, verbose, levels_flags, with_features=()
+    feature_ref, keyword, verbose, levels_flags, with_features=(), jobs=None
 ) -> list[str]:
     """This invocation's arguments, as the container should receive them."""
     argv = [feature_ref] if feature_ref else []
@@ -167,6 +172,8 @@ def _passthrough_args(
         argv += ["-k", keyword]
     if verbose:
         argv.append("-v")
+    if jobs:
+        argv += ["-j", str(jobs)]
     argv += [f"--{flag}" for flag, on in levels_flags if on]
     for ref in with_features:
         argv += ["--with", ref]
@@ -687,7 +694,7 @@ def neutral_plan(feature_ref: str, with_refs=()) -> list[neutral_app.Member]:
 
 
 def _run_neutral(
-    feature_ref, member_entries, with_refs, levels, keyword, verbose
+    feature_ref, member_entries, with_refs, levels, keyword, verbose, jobs=1
 ) -> None:
     """Run FEATURE_REF's tests in the neutral app, in this container."""
     if "e2e" in levels:
@@ -759,7 +766,13 @@ def _run_neutral(
         env = neutral_app.environment(Path(tmp), members, venv_dir=venv_dir)
         python = str(venv_dir / "bin" / "python") if venv_dir else None
         _run_pytest(
-            test_paths, levels, keyword, verbose, environment=env, python=python
+            test_paths,
+            levels,
+            keyword,
+            verbose,
+            environment=env,
+            python=python,
+            jobs=jobs,
         )
 
 
@@ -779,27 +792,31 @@ def _resolve_levels(unit, integration, functional, e2e, load) -> tuple[str, ...]
     return tuple(explicit) if explicit else DEFAULT_LEVELS
 
 
-def _run_pytest(
-    test_paths: list[tuple[str, Path, Path]],
-    levels: tuple[str, ...],
-    keyword: str | None,
-    verbose: bool,
-    extra_sources: list[tuple[str, Path]] = (),
-    environment: dict | None = None,
-    python: str | None = None,
-):
-    """Run each feature's tests, level by level, and exit 1 if any failed.
+_LEVEL_COLOR = {
+    "unit": "green",
+    "integration": "yellow",
+    "functional": "blue",
+    "e2e": "magenta",
+    "load": "red",
+}
 
-    ENVIRONMENT, when given, is the whole environment of every run (the
-    neutral app's). Otherwise each run gets this process's, with the import
-    path and the feature sources of the active product. PYTHON, when given,
-    is the interpreter that runs pytest (the neutral app's virtual
-    environment).
+# Levels that drive something only one run may use at a time (the product's
+# server, a load generator), which never run beside other levels.
+_SERIAL_LEVELS = ("e2e", "load")
+
+
+def _plan_units(
+    test_paths, levels, extra_sources, environment, split
+) -> list[test_runs.Unit]:
+    """The pytest runs for TEST_PATHS, in report order.
+
+    A feature's unit, integration and functional tests share one run, which
+    builds the app once, unless SPLIT asks for one run per level (fewer
+    features than workers) or two of their modules would clash. End-to-end
+    and load tests always run on their own.
     """
-    passed = failed = skipped = 0
+    units: list[test_runs.Unit] = []
     for pkg, test_dir, src_dir in test_paths:
-        click.secho(f"\n  ▶  {pkg}", fg="cyan", bold=True)
-
         # The app under test imports the copy these tests come from, even
         # when the product pins another version of the feature (framework
         # 1.18 resolves the feature to it), and the working copies --with
@@ -808,71 +825,189 @@ def _run_pytest(
         sources = [(pkg, Path(src_dir).parent)] + [
             (name, Path(root)) for name, root in extra_sources if name != pkg
         ]
-        import_path = feature_src_dirs(sources) if environment is None else []
+        if environment is not None:
+            env = dict(environment)
+        else:
+            env = os.environ.copy()
+            env["PYTHONPATH"] = with_import_path(feature_src_dirs(sources), env)
+            env["SPLENT_FEATURE_SOURCES"] = ",".join(
+                f"{name}={root}" for name, root in sources
+            )
 
+        notes: list[str] = []
+        chosen: list[tuple[str, Path]] = []
         for level in levels:
             level_dir = test_dir / level
             if not level_dir.is_dir():
                 continue
-
-            # Check there are actual test files
-            test_files = list(level_dir.glob("test_*.py"))
-            if not test_files:
+            if not list(level_dir.glob("test_*.py")):
                 note = f"     {level}  skipped, no test_*.py files"
                 if level == "load":
                     short = pkg.removeprefix("splent_feature_")
                     note += f". Run the Locust file with splent locust {short}"
-                click.secho(note, fg="yellow")
+                notes.append(note)
                 continue
+            chosen.append((level, level_dir))
 
-            if environment is not None:
-                env = dict(environment)
-            else:
-                env = os.environ.copy()
-                env["PYTHONPATH"] = with_import_path(import_path, env)
-                env["SPLENT_FEATURE_SOURCES"] = ",".join(
-                    f"{name}={root}" for name, root in sources
-                )
-
-            cmd = [
-                *([python, "-m", "pytest"] if python else ["pytest"]),
-                str(level_dir),
-                "--rootdir=.",
-                "-W",
-                "ignore::DeprecationWarning",
+        together = [(lv, d) for lv, d in chosen if lv not in _SERIAL_LEVELS]
+        if split or not test_runs.share_a_run([d for _, d in together]):
+            groups = [[c] for c in chosen]
+        else:
+            groups = ([together] if together else []) + [
+                [c] for c in chosen if c[0] in _SERIAL_LEVELS
             ]
-            if verbose:
-                cmd.append("-v")
-            if keyword:
-                cmd.extend(["-k", keyword])
 
-            level_color = {
-                "unit": "green",
-                "integration": "yellow",
-                "functional": "blue",
-                "e2e": "magenta",
-                "load": "red",
-            }.get(level, "white")
+        first = len(units)
+        for group in groups:
+            units.append(
+                test_runs.Unit(
+                    pkg=pkg,
+                    levels=tuple(lv for lv, _ in group),
+                    dirs=[d for _, d in group],
+                    cwd=Path(src_dir),
+                    env=env,
+                    weight=sum(test_runs.weight(lv, d) for lv, d in group),
+                )
+            )
+        if notes:
+            if len(units) > first:
+                units[first].notes = notes
+            else:
+                units.append(
+                    test_runs.Unit(pkg, (), [], Path(src_dir), env, notes=notes)
+                )
+    return units
 
-            click.echo(f"     {click.style(level, fg=level_color, bold=True)}")
 
+def _pytest_command(unit, keyword, verbose, python, color=False) -> list[str]:
+    cmd = [
+        *([python, "-m", "pytest"] if python else ["pytest"]),
+        *(str(d) for d in unit.dirs),
+        "--rootdir=.",
+        "-W",
+        "ignore::DeprecationWarning",
+    ]
+    if color:
+        cmd.append("--color=yes")
+    if verbose:
+        cmd.append("-v")
+    if keyword:
+        cmd.extend(["-k", keyword])
+    return cmd
+
+
+def _header(unit, previous) -> None:
+    """The feature's name, when it changes, and the levels of UNIT."""
+    if previous is None or previous.pkg != unit.pkg:
+        click.secho(f"\n  ▶  {unit.pkg}", fg="cyan", bold=True)
+    for note in unit.notes:
+        click.secho(note, fg="yellow")
+    if unit.levels:
+        labels = ", ".join(
+            click.style(lv, fg=_LEVEL_COLOR.get(lv, "white"), bold=True)
+            for lv in unit.levels
+        )
+        click.echo(f"     {labels}")
+
+
+def _run_pytest(
+    test_paths: list[tuple[str, Path, Path]],
+    levels: tuple[str, ...],
+    keyword: str | None,
+    verbose: bool,
+    extra_sources: list[tuple[str, Path]] = (),
+    environment: dict | None = None,
+    python: str | None = None,
+    jobs: int = 1,
+):
+    """Run the features' tests, JOBS runs at a time, and exit 1 if any failed.
+
+    ENVIRONMENT, when given, is the whole environment of every run (the
+    neutral app's). Otherwise each run gets this process's, with the import
+    path and the feature sources of the active product. PYTHON, when given,
+    is the interpreter that runs pytest (the neutral app's virtual
+    environment).
+
+    With one job, or one run, pytest prints straight to the terminal. With
+    more, each worker gets a test database of its own (services/test_runs)
+    and every run's output is shown whole, in the order of the features.
+    """
+    if any(level in _SERIAL_LEVELS for level in levels):
+        jobs = 1
+    features = len(test_paths)
+    units = _plan_units(
+        test_paths,
+        levels,
+        extra_sources,
+        environment,
+        split=1 < jobs and features < jobs,
+    )
+    runnable = [u for u in units if u.dirs]
+    workers = min(jobs, len(runnable))
+
+    databases: list[str] = []
+    if workers > 1:
+        env = environment if environment is not None else os.environ
+        databases, problem = test_runs.prepare_worker_databases(env, workers)
+        if not databases:
+            click.secho(f"  Running the tests one at a time: {problem}.", dim=True)
+            workers = 1
+
+    passed = failed = skipped = 0
+
+    def count(code: int) -> None:
+        nonlocal passed, failed, skipped
+        if code == 0:
+            passed += 1
+        elif code == 5:
+            # pytest exit code 5 = no tests collected (not a failure)
+            skipped += 1
+        else:
+            failed += 1
+
+    if workers > 1:
+        click.secho(
+            f"  {len(runnable)} test runs on {workers} workers, each with its own "
+            "test database.",
+            dim=True,
+        )
+        shown = {"last": None}
+
+        def show(_, unit, code, output):
+            _header(unit, shown["last"])
+            shown["last"] = unit
+            click.echo(output, nl=False)
+            count(code)
+
+        color = sys.stdout.isatty()
+        test_runs.run_parallel(
+            runnable,
+            databases,
+            lambda u: _pytest_command(u, keyword, verbose, python, color),
+            show,
+        )
+        # A feature whose levels all lacked test files still says so.
+        for unit in units:
+            if not unit.dirs:
+                _header(unit, None)
+    else:
+        previous = None
+        for unit in units:
+            _header(unit, previous)
+            previous = unit
+            if not unit.dirs:
+                continue
             result = run(
-                cmd,
+                _pytest_command(unit, keyword, verbose, python),
                 check=False,
-                env=env,
-                cwd=src_dir,
+                env=unit.env,
+                cwd=unit.cwd,
                 tool_hint=(
                     "Install pytest in the active environment, e.g.:\n"
                     "  pip install pytest"
                 ),
             )
-            if result.returncode == 0:
-                passed += 1
-            elif result.returncode == 5:
-                # pytest exit code 5 = no tests collected (not a failure)
-                skipped += 1
-            else:
-                failed += 1
+            count(result.returncode)
 
     click.echo()
     if passed + failed + skipped == 0:
@@ -882,15 +1017,15 @@ def _run_pytest(
         )
         return
 
-    # These count pytest runs (one per feature and level), not tests: pytest
-    # already printed the test counts, and "1 passed" under "3 passed in
-    # 0.06s" reads as if two tests went missing.
+    # These count pytest runs, not tests: pytest already printed the test
+    # counts, and "1 passed" under "3 passed in 0.06s" reads as if two tests
+    # went missing.
     parts = [f"{passed} passed"]
     if skipped:
         parts.append(f"{skipped} skipped")
     if failed:
         parts.append(f"{failed} failed")
-    summary = "Test runs (feature × level): " + ", ".join(parts)
+    summary = "Test runs: " + ", ".join(parts)
 
     if failed == 0:
         click.secho(f"✅ {summary}.", fg="green")
@@ -933,6 +1068,13 @@ def _run_pytest(
     "default configuration. Automatic for a feature the product does not "
     "declare.",
 )
+@click.option(
+    "-j",
+    "--jobs",
+    type=click.IntRange(min=1),
+    help="Test runs at a time, each on its own test database. Defaults to "
+    "SPLENT_TEST_JOBS, or half the CPUs up to 4.",
+)
 # The neutral app as the CLI container resolved it, for the run in the
 # product's container, which then fetches nothing.
 @click.option("--neutral-member", "neutral_members", multiple=True, hidden=True)
@@ -947,6 +1089,7 @@ def feature_test(
     load,
     with_features,
     neutral,
+    jobs,
     neutral_members,
 ):
     """
@@ -963,6 +1106,7 @@ def feature_test(
         splent feature:test --unit             # only unit tests
         splent feature:test auth --functional  # functional tests for auth
         splent feature:test -k test_login -v   # keyword filter, verbose
+        splent feature:test -j 1               # one test run at a time
         splent feature:test profile --with auth  # profile's tests, auth's working copy
         splent feature:test recaptcha          # not in the product: a neutral app
         splent feature:test theme --neutral    # in the product, tested without it
@@ -972,6 +1116,11 @@ def feature_test(
     tests come from. --with does the same for other features the tests
     cross into, so changes made to two features together are tested
     together.
+
+    A feature's unit, integration and functional tests share one pytest
+    run, and several runs go at once (--jobs), each on a test database of
+    its own: MARIADB_TEST_DATABASE for the first worker, <that name>_2 and
+    so on for the others, created when missing.
 
     A feature the product does not declare is tested in a neutral app, and
     --neutral chooses it for one the product declares. The neutral app is a
@@ -996,7 +1145,7 @@ def feature_test(
         )
     if not _is_product_container():
         argv = _passthrough_args(
-            feature_ref, keyword, verbose, levels_flags, with_features
+            feature_ref, keyword, verbose, levels_flags, with_features, jobs
         )
         if feature_ref and (neutral or declaring_product(feature_ref) is None):
             members = neutral_plan(feature_ref, with_features)
@@ -1005,6 +1154,7 @@ def feature_test(
                 argv += ["--neutral-member", member.entry]
         _delegate_to_web_container(argv)
 
+    jobs = jobs or test_runs.default_jobs()
     if feature_ref and (neutral or declaring_product(feature_ref) is None):
         _run_neutral(
             feature_ref,
@@ -1013,6 +1163,7 @@ def feature_test(
             _resolve_levels(unit, integration, functional, e2e, load),
             keyword,
             verbose,
+            jobs,
         )
         return
 
@@ -1035,7 +1186,7 @@ def feature_test(
     level_labels = ", ".join(levels)
     click.secho(f"\n🧪 Running tests for {label} [{level_labels}]...", fg="cyan")
 
-    _run_pytest(test_paths, levels, keyword, verbose, extra_sources)
+    _run_pytest(test_paths, levels, keyword, verbose, extra_sources, jobs=jobs)
 
 
 cli_command = feature_test

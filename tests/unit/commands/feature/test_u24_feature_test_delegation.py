@@ -208,27 +208,37 @@ def _run_levels(workspace, tests, levels, rcs):
     return calls
 
 
+def test_levels_that_cannot_clash_share_one_run(workspace, capsys):
+    tests = _tests_tree(workspace, {"unit/test_a.py": "", "integration/test_b.py": ""})
+
+    calls = _run_levels(workspace, tests, ("unit", "integration"), [0])
+
+    assert len(calls) == 1
+    cmd = calls[0][0]
+    assert cmd[1].endswith("unit") and cmd[2].endswith("integration")
+    assert "Test runs: 1 passed." in capsys.readouterr().out
+
+
 def test_a_failing_level_exits_1(workspace, capsys):
+    # Same file name in both levels: pytest cannot collect them together.
     tests = _tests_tree(
         workspace,
-        {"unit/test_a.py": "", "integration/test_b.py": ""},
+        {"unit/test_a.py": "", "integration/test_a.py": ""},
     )
 
     with pytest.raises(SystemExit) as exc:
         _run_levels(workspace, tests, ("unit", "integration"), [0, 1])
 
     assert exc.value.code == 1
-    assert "Test runs (feature × level): 1 passed, 1 failed." in capsys.readouterr().out
+    assert "Test runs: 1 passed, 1 failed." in capsys.readouterr().out
 
 
 def test_no_tests_collected_counts_as_skipped(workspace, capsys):
-    tests = _tests_tree(workspace, {"unit/test_a.py": "", "functional/test_c.py": ""})
+    tests = _tests_tree(workspace, {"unit/test_a.py": "", "functional/test_a.py": ""})
 
     _run_levels(workspace, tests, ("unit", "functional"), [0, 5])
 
-    assert (
-        "Test runs (feature × level): 1 passed, 1 skipped." in capsys.readouterr().out
-    )
+    assert "Test runs: 1 passed, 1 skipped." in capsys.readouterr().out
 
 
 def test_only_the_selected_levels_run(workspace):
@@ -267,7 +277,7 @@ def test_an_empty_selected_level_is_reported(workspace, capsys):
     assert len(calls) == 1
     assert "integration" in out and "no test_*.py files" in out
     assert "splent locust" not in out
-    assert "Test runs (feature × level): 1 passed." in out
+    assert "Test runs: 1 passed." in out
 
 
 def test_a_missing_level_directory_stays_quiet(workspace, capsys):

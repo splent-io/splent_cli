@@ -23,4 +23,4 @@ def test_summary_names_what_it_counts(workspace, capsys):
         )
 
     assert run.call_count == 2
-    assert "Test runs (feature × level): 2 passed." in capsys.readouterr().out
+    assert "Test runs: 2 passed." in capsys.readouterr().out

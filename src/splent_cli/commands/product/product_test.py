@@ -99,7 +99,7 @@ def own_test_files(product_path) -> list[Path]:
     return sorted(path for path in found if path.is_file())
 
 
-def _run_product_tests(product, workspace, levels, verbose):
+def _run_product_tests(product, workspace, levels, verbose, jobs=None):
     """Run a product's tests, its features' then its own. Returns the exit code."""
     product_path = os.path.join(workspace, product)
 
@@ -128,6 +128,8 @@ def _run_product_tests(product, workspace, levels, verbose):
         cmd.extend(levels)
         if verbose:
             cmd.append("-v")
+        if jobs:
+            cmd += ["-j", str(jobs)]
 
         rc = run(cmd, check=False, env=env_vars).returncode
 
@@ -252,6 +254,14 @@ def _run_own_tests(product, verbose) -> None:
 )
 @click.option("-v", "verbose", is_flag=True, help="Verbose output.")
 @click.option(
+    "-j",
+    "--jobs",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Test runs at a time (see feature:test). Default SPLENT_TEST_JOBS, "
+    "or half the CPUs up to 4.",
+)
+@click.option(
     "--own-tests",
     "own_tests",
     is_flag=True,
@@ -260,7 +270,13 @@ def _run_own_tests(product, verbose) -> None:
     "(used internally by product:test).",
 )
 def product_test(
-    products, level_unit, level_integration, level_functional, verbose, own_tests
+    products,
+    level_unit,
+    level_integration,
+    level_functional,
+    verbose,
+    jobs,
+    own_tests,
 ):
     """Run the tests of one or more products: every feature's, then its own.
 
@@ -277,6 +293,7 @@ def product_test(
         splent product:test                              # active product
         splent product:test --product my_app             # explicit product
         splent product:test --product app_a --product app_b --unit
+        splent product:test -j 1                         # one run at a time
     """
     if own_tests:
         if len(products) > 1:
@@ -330,7 +347,7 @@ def product_test(
 
     failed = []
     for product in products:
-        rc = _run_product_tests(product, workspace, levels, verbose)
+        rc = _run_product_tests(product, workspace, levels, verbose, jobs)
         if rc != 0:
             failed.append(product)
 

@@ -94,6 +94,15 @@ def test_levels_and_verbose_are_forwarded_with_splent_app(runner, ws, launches):
     assert "All 2 product(s) passed." in result.output
 
 
+def test_jobs_are_forwarded_to_feature_test(runner, ws, launches):
+    _product(ws, "app_a")
+
+    result = runner.invoke(product_test.product_test, ["--product", "app_a", "-j", "2"])
+
+    assert result.exit_code == 0, result.output
+    assert launches.calls[0][1][-2:] == ["-j", "2"]
+
+
 def test_a_failing_product_is_summarised_and_exits_1(runner, ws, launches):
     for name in ("app_a", "app_b", "app_c"):
         _product(ws, name)
