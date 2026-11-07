@@ -36,8 +36,21 @@ def check_docker():
     click.echo(click.style("\n🐳 Docker Check\n", fg="cyan", bold=True))
     ok_count = fail_count = 0
 
+    # Each waits on Docker, so all four are asked at once and read in order.
+    from splent_cli.utils import background
+
+    version, compose, info, ps = (
+        background.start(_run, cmd)
+        for cmd in (
+            ["docker", "--version"],
+            ["docker", "compose", "version"],
+            ["docker", "info"],
+            ["docker", "ps", "--format", "{{.Names}}"],
+        )
+    )
+
     # 1. docker binary
-    rc, out, _ = _run(["docker", "--version"])
+    rc, out, _ = version.result()
     if rc == 0:
         click.echo(_ok(f"Docker installed  —  {out}"))
         ok_count += 1
@@ -46,7 +59,7 @@ def check_docker():
         fail_count += 1
 
     # 2. docker compose
-    rc, out, _ = _run(["docker", "compose", "version"])
+    rc, out, _ = compose.result()
     if rc == 0:
         click.echo(_ok(f"Docker Compose available  —  {out}"))
         ok_count += 1
@@ -65,7 +78,7 @@ def check_docker():
             fail_count += 1
 
     # 3. daemon responding
-    rc, _, err = _run(["docker", "info"])
+    rc, _, err = info.result()
     if rc == 0:
         click.echo(_ok("Docker daemon is running"))
         ok_count += 1
@@ -75,7 +88,7 @@ def check_docker():
         fail_count += 1
 
     # 4. can list containers (basic permissions check)
-    rc, out, err = _run(["docker", "ps", "--format", "{{.Names}}"])
+    rc, out, err = ps.result()
     if rc == 0:
         n = len([line for line in out.splitlines() if line.strip()])
         click.echo(_ok(f"Docker socket accessible  —  {n} container(s) running"))
