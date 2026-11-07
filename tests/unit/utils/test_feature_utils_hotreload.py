@@ -354,13 +354,15 @@ class TestPipWritesAreHandedBack:
     not release the feature or remove the snapshot. pip stays root (the
     image's site-packages are root's), what it wrote is handed back."""
 
-    def _run(self, monkeypatch, rcs):
+    def _run(self, monkeypatch, rcs, mounts="", stderr="chown: denied"):
         calls = []
         codes = iter(rcs)
 
         def fake_run(cmd, *args, **kwargs):
             calls.append(cmd)
-            return _completed(returncode=next(codes), stderr="chown: denied")
+            if cmd[-1] == "/proc/mounts":
+                return _completed(stdout=mounts)
+            return _completed(returncode=next(codes), stderr=stderr)
 
         monkeypatch.setattr("splent_cli.utils.proc.subprocess.run", fake_run)
         feature_utils.hot_reinstall("/p", "/workspace/x", "x")
@@ -374,10 +376,41 @@ class TestPipWritesAreHandedBack:
     def test_a_failure_to_hand_back_only_warns(self, monkeypatch, capsys, fake_compose):
         calls = self._run(monkeypatch, [0, 1, 0])
 
-        assert len(calls) == 3
+        assert len(calls) == 4  # pip, chown, the mounts, touch
         out = capsys.readouterr().out
         assert "stay root's" in out
         assert "chown: denied" in out
+
+    def test_a_long_refusal_is_summed_up(self, monkeypatch, capsys, fake_compose):
+        many = "\n".join(f"chown: f{i}: denied" for i in range(4405))
+        self._run(monkeypatch, [0, 1, 0], stderr=many)
+
+        out = capsys.readouterr().out
+        assert "chown: f0: denied" in out
+        assert "f1:" not in out
+        assert "4404 more like it" in out
+
+    def test_a_mount_the_host_owns_stays_quiet(self, monkeypatch, capsys, fake_compose):
+        mounts = (
+            "overlay / overlay rw 0 0\n"
+            "/run/host_mark/Users /workspace fakeowner rw,fakeowner 0 0\n"
+        )
+        self._run(monkeypatch, [0, 1, 0], mounts=mounts)
+
+        assert "stay root's" not in capsys.readouterr().out
+
+    def test_the_deepest_mount_decides(self, monkeypatch):
+        mounts = (
+            "/run/host_mark/Users /workspace fakeowner rw 0 0\n"
+            "/dev/vda1 /workspace/x ext4 rw 0 0\n"
+            "/dev/vda2 /workspace/xy ext4 rw 0 0\n"
+        )
+        monkeypatch.setattr(
+            "splent_cli.utils.proc.subprocess.run",
+            lambda cmd, *a, **k: _completed(stdout=mounts),
+        )
+        assert feature_utils._mount_type("c", "/workspace/x/src") == "ext4"
+        assert feature_utils._mount_type("c", "/workspace/xz") == "fakeowner"
 
     def test_a_workspace_root_owns_is_left_alone(
         self, monkeypatch, fake_compose, workspace_owner

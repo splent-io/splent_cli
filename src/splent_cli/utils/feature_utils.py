@@ -102,7 +102,8 @@ def _give_back_to_workspace_owner(container_id: str, install_path: str) -> None:
     root's (installed as the owner, it would go to a user site the app does
     not read), so the exec that follows gives every file root owns there to
     the uid and gid that own the workspace, as feature:test runs as them.
-    A workspace root owns is left as it is, and a failure only warns.
+    A workspace root owns is left as it is, a mount where the host already
+    owns the files is left quiet, and any other failure warns in two lines.
     """
     import click
     from splent_cli.services import context
@@ -136,15 +137,47 @@ def _give_back_to_workspace_owner(container_id: str, install_path: str) -> None:
         check=False,
         capture=True,
     )
+    if result.returncode == 0:
+        return
+    if _mount_type(container_id, install_path) in _HOST_OWNED_MOUNTS:
+        return
+    lines = (result.stderr or result.stdout or "").strip().splitlines()
+    msg = (
+        f"    could not give {install_path} back to the workspace's owner "
+        f"(exit {result.returncode}); files pip wrote there stay root's."
+    )
+    if lines:
+        msg += f"\n    {lines[0]}"
+        if len(lines) > 1:
+            msg += f"\n    ...and {len(lines) - 1} more like it."
+    click.secho(msg, fg="yellow")
+
+
+# Mounts where a file the container sees as root's is the host user's on the
+# host (Docker Desktop shares the host's folders this way). chown is refused
+# there, and nothing needs handing back.
+_HOST_OWNED_MOUNTS = frozenset({"fakeowner"})
+
+
+def _mount_type(container_id: str, path: str) -> str:
+    """The filesystem type of the mount holding PATH in the container, or ''."""
+    result = run(
+        ["docker", "exec", container_id, "cat", "/proc/mounts"],
+        check=False,
+        capture=True,
+    )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        msg = (
-            f"    could not give {install_path} back to the workspace's owner "
-            f"(exit {result.returncode}); files pip wrote there stay root's."
-        )
-        if detail:
-            msg += f"\n{detail}"
-        click.secho(msg, fg="yellow")
+        return ""
+    best, kind = "", ""
+    for line in (result.stdout or "").splitlines():
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        point = fields[1].rstrip("/") or "/"
+        inside = point == "/" or path == point or path.startswith(point + "/")
+        if inside and len(point) >= len(best):
+            best, kind = point, fields[2]
+    return kind
 
 
 def hot_uninstall(product_path: str, name: str):
