@@ -23,6 +23,19 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def no_real_workspace(monkeypatch, tmp_path_factory):
+    """A test reaches only the workspace it builds.
+
+    Without this, a test that sets no WORKING_DIR reads the developer's real
+    workspace (WORKING_DIR, or /workspace in the CLI's container): its result
+    depends on what that machine holds, and the contract scan reads every
+    feature and snapshot there, once per test.
+    """
+    missing = tmp_path_factory.getbasetemp() / "no-workspace"
+    monkeypatch.setenv("WORKING_DIR", str(missing))
+
+
 @pytest.fixture
 def runner():
     """A Click CliRunner that mixes stdout/stderr into a single stream."""
