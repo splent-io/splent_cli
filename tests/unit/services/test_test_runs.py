@@ -229,7 +229,7 @@ def test_longest_first_keeps_plan_order_among_equals(tmp_path):
     assert test_runs.longest_first(units) == [1, 3, 0, 2]
 
 
-def test_runs_are_shown_in_plan_order_with_their_own_database(tmp_path):
+def test_runs_are_shown_as_they_end_each_with_its_own_database(tmp_path):
     units = [_unit(n, w, tmp_path) for n, w in [("a", 1), ("b", 9), ("c", 3)]]
     seen_env: dict[str, dict] = {}
     busy: set[str] = set()
@@ -260,7 +260,9 @@ def test_runs_are_shown_in_plan_order_with_their_own_database(tmp_path):
         )
 
     assert codes == [0, 1, 5]
-    assert shown == [(0, "a", 0, "a"), (1, "b", 1, "b"), (2, "c", 5, "c")]
+    # b and c start first (heaviest) and end before a, which waits for them.
+    assert shown[-1] == (0, "a", 0, "a")
+    assert sorted(shown) == [(0, "a", 0, "a"), (1, "b", 1, "b"), (2, "c", 5, "c")]
     assert clashes == []  # two runs at once never share a worker
     for env in seen_env.values():
         assert env["KEEP"] == "1"

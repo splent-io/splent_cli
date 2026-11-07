@@ -930,7 +930,7 @@ def _run_pytest(
 
     With one job, or one run, pytest prints straight to the terminal. With
     more, each worker gets a test database of its own (services/test_runs)
-    and every run's output is shown whole, in the order of the features.
+    and every run's output is shown whole as soon as it ends.
     """
     if any(level in _SERIAL_LEVELS for level in levels):
         jobs = 1

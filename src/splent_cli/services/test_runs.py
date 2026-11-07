@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import queue
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -180,8 +180,8 @@ def run_parallel(
     """Run UNITS on one worker per database; return their exit codes.
 
     Each run's output is captured and handed to SHOW (index, unit, exit
-    code, output) in plan order, as soon as it and every run before it are
-    done, so the report reads the same whatever finished first.
+    code, output) as soon as that run ends, so a long run never holds back
+    the report of the short ones. The codes come back in plan order.
     """
     free: queue.Queue[int] = queue.Queue()
     for worker in range(1, len(databases) + 1):
@@ -212,9 +212,10 @@ def run_parallel(
 
     codes: list[int | None] = [None] * len(units)
     with ThreadPoolExecutor(max_workers=len(databases)) as pool:
-        futures = {i: pool.submit(one, units[i]) for i in longest_first(units)}
-        for i in range(len(units)):
-            code, output = futures[i].result()
+        futures = {pool.submit(one, units[i]): i for i in longest_first(units)}
+        for future in as_completed(futures):
+            i = futures[future]
+            code, output = future.result()
             codes[i] = code
             show(i, units[i], code, output)
     return [c if c is not None else 1 for c in codes]
