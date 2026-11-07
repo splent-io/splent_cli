@@ -443,3 +443,35 @@ class TestTheAppBuildIsWrittenDown:
             self._get_app(monkeypatch, build)()
 
         assert not app_elsewhere.lacks_packages("hub_app")
+
+
+def test_the_help_does_not_build_an_app_that_lacks_a_package_here(
+    monkeypatch, workspace, product_pyproject
+):
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setenv("SPLENT_APP", "hub_app")
+    built = []
+    monkeypatch.setattr(
+        "splent_cli.utils.dynamic_imports.get_app", lambda: built.append(True)
+    )
+    app_elsewhere.remember("hub_app", ABSENT)
+
+    result = CliRunner().invoke(cli_module.cli, ["--help"])
+
+    assert result.exit_code == 0
+    assert built == []
+
+
+def test_what_was_written_down_an_hour_ago_is_tried_again(workspace, product_pyproject):
+    import os
+    import time
+
+    from splent_cli.utils import app_elsewhere
+
+    app_elsewhere.remember("hub_app", ABSENT)
+    assert app_elsewhere.lacks_packages("hub_app")
+    old = time.time() - app_elsewhere.MAX_AGE - 1
+    os.utime(app_elsewhere._mark("hub_app"), (old, old))
+
+    assert not app_elsewhere.lacks_packages("hub_app")

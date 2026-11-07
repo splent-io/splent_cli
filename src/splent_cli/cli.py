@@ -140,13 +140,16 @@ class SPLENTCLI(click.Group):
             splent feature:mail check --to user@example.com
 
         Commands are only available when a product is active and the app can
-        be built.  On any failure the result is an empty dict — built-in CLI
-        commands are never affected.
+        be built, which is not tried again where it failed for a missing
+        package (utils.app_elsewhere). On any failure the result is an empty
+        dict, and built-in CLI commands are never affected.
         """
         if hasattr(self, "_feature_cmds_cache"):
             return self._feature_cmds_cache
 
         self._feature_cmds_cache: dict[str, click.BaseCommand] = {}
+        if app_elsewhere.lacks_packages(context.active_app()):
+            return self._feature_cmds_cache
         debug = bool(os.getenv("SPLENT_DEBUG"))
         try:
             with _quiet_unless(debug):
@@ -189,6 +192,8 @@ class SPLENTCLI(click.Group):
         from splent_cli.services import own_commands
 
         self._own_cmds_cache = own_commands.NONE
+        if app_elsewhere.lacks_packages(context.active_app()):
+            return self._own_cmds_cache
         debug = bool(os.getenv("SPLENT_DEBUG"))
         try:
             with _quiet_unless(debug):

@@ -6,10 +6,11 @@ the command runs in the product's web container instead. That failure is
 written down, with the package it lacked, so the next command goes there
 at once.
 
-What is written down holds while the package is still missing here and the
-product's pyproject.toml is the one it was written for. Installing the
-package, or changing the product, makes the next command build the app here
-again, and writes down what comes of it.
+What is written down holds for an hour, while the package is still missing
+here and the product's pyproject.toml is the one it was written for.
+Installing the package, changing the product, or the hour going by makes
+the next command build the app here again, and writes down what comes of
+it: a feature whose code stopped importing the package is noticed then.
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ import importlib.util
 import json
 import os
 import sys
+import time
+
+MAX_AGE = 3600
 
 
 def missing_module(exc: BaseException | None) -> str | None:
@@ -72,6 +76,8 @@ def lacks_packages(product: str | None) -> bool:
         return False
     try:
         with open(_mark(product), encoding="utf-8") as f:
+            if time.time() - os.fstat(f.fileno()).st_mtime > MAX_AGE:
+                return False
             body = json.load(f)
         missing = str(body["missing"]).partition(".")[0]
         if body.get("pyproject") != _pyproject_stamp(product):
