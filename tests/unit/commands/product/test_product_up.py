@@ -5,6 +5,8 @@ Pattern: filesystem via product_workspace fixture + mock subprocess.run
 to avoid actually running docker compose.
 """
 
+import time
+
 import pytest
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
@@ -291,3 +293,211 @@ class TestMissingComposeFile:
 
         # Should still exit OK and launch the product itself
         assert result.exit_code == 0
+
+
+# ---------------------------------------------------------------------------
+# Stacks start together unless one depends on another
+# ---------------------------------------------------------------------------
+
+
+def _feature_stacks(tmp_path, names, uvl_constraints=()):
+    """test_app with one pinned feature per name, each with a Docker stack."""
+    entries = [f"splent_io/splent_feature_{n}@v1.0.0" for n in names]
+    pyproject = tmp_path / "test_app" / "pyproject.toml"
+    text = (
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n'
+        "[project.optional-dependencies]\n"
+        f"features = {entries!r}\n".replace("'", '"')
+    )
+    if uvl_constraints:
+        text += '[tool.splent]\nspl = "app_spl"\n'
+        spl = tmp_path / "splent_spl_app"
+        spl.mkdir()
+        features = "".join(
+            f"\t\t\t{n} {{package 'splent_feature_{n}'}}\n" for n in names
+        )
+        constraints = "".join(f"\t{a} => {b}\n" for a, b in uvl_constraints)
+        (spl / "app_spl.uvl").write_text(
+            f"features\n\tapp\n\t\toptional\n{features}constraints\n{constraints}"
+        )
+        (spl / "metadata.toml").write_text(
+            '[spl]\nname = "app_spl"\n[spl.uvl]\nfile = "app_spl.uvl"\n'
+        )
+    pyproject.write_text(text)
+    for n in names:
+        docker = (
+            tmp_path
+            / ".splent_cache"
+            / "features"
+            / "splent_io"
+            / f"splent_feature_{n}@v1.0.0"
+            / "docker"
+        )
+        docker.mkdir(parents=True)
+        (docker / "docker-compose.dev.yml").write_text("services: {}")
+
+
+def _timed_run(log):
+    """subprocess.run that records when each stack's 'up' starts and ends."""
+
+    def run(cmd, **kwargs):
+        if "up" in cmd:
+            project = cmd[cmd.index("-p") + 1]
+            log.append(("start", project, time.monotonic()))
+            time.sleep(0.2)
+            log.append(("end", project, time.monotonic()))
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    return run
+
+
+def _span(log, needle):
+    start = next(t for kind, p, t in log if kind == "start" and needle in p)
+    end = next(t for kind, p, t in log if kind == "end" and needle in p)
+    return start, end
+
+
+class TestParallelStacks:
+    def test_unrelated_stacks_start_together(self, runner, product_workspace):
+        _feature_stacks(product_workspace, ["cache", "mail"])
+        log = []
+        with patch("subprocess.run", side_effect=_timed_run(log)):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 0, result.output
+        cache_start, cache_end = _span(log, "splent_feature_cache")
+        mail_start, mail_end = _span(log, "splent_feature_mail")
+        assert mail_start < cache_end and cache_start < mail_end
+        product_start, _ = _span(log, "test_app_dev")
+        assert product_start >= max(cache_end, mail_end)
+
+    def test_a_stack_waits_for_the_stack_it_requires(self, runner, product_workspace):
+        _feature_stacks(
+            product_workspace,
+            ["worker", "cache"],
+            uvl_constraints=[("worker", "cache")],
+        )
+        log = []
+        with patch("subprocess.run", side_effect=_timed_run(log)):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 0, result.output
+        _, cache_end = _span(log, "splent_feature_cache")
+        worker_start, _ = _span(log, "splent_feature_worker")
+        assert worker_start >= cache_end
+
+    def test_the_product_image_builds_while_the_stacks_start(
+        self, runner, product_workspace
+    ):
+        (
+            product_workspace / "test_app" / "docker" / "docker-compose.dev.yml"
+        ).write_text("services:\n  web:\n    build: .\n")
+        _feature_stacks(product_workspace, ["cache"])
+        built = []
+
+        class Build:
+            def __init__(self, cmd, **kwargs):
+                built.append(cmd)
+
+            def wait(self, timeout=None):
+                return 0
+
+            def poll(self):
+                return 0
+
+        ups = []
+
+        def run(cmd, **kwargs):
+            if "up" in cmd:
+                ups.append(cmd)
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with (
+            patch("subprocess.Popen", Build),
+            patch("subprocess.run", side_effect=run),
+        ):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 0, result.output
+        assert built and built[0][-1] == "build"
+        product_up_cmd = ups[-1]
+        assert product_up_cmd[product_up_cmd.index("-p") + 1] == "test_app_dev"
+        assert "--build" not in product_up_cmd
+
+    def test_a_failed_image_build_fails_the_product(self, runner, product_workspace):
+        (
+            product_workspace / "test_app" / "docker" / "docker-compose.dev.yml"
+        ).write_text("services:\n  web:\n    build: .\n")
+
+        class Build:
+            def __init__(self, cmd, stderr=None, **kwargs):
+                stderr.write("failed to solve: missing file\n")
+
+            def wait(self, timeout=None):
+                return 1
+
+            def poll(self):
+                return 1
+
+        with (
+            patch("subprocess.Popen", Build),
+            patch("subprocess.run", side_effect=_success_run),
+        ):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 1
+        assert "failed to solve" in result.output
+
+    def test_standalone_services_start_while_the_stacks_do(
+        self, runner, product_workspace
+    ):
+        (
+            product_workspace / "test_app" / "docker" / "docker-compose.dev.yml"
+        ).write_text(
+            "services:\n"
+            "  db:\n    image: mariadb\n"
+            "  web:\n    image: app\n    depends_on: [db]\n"
+            "  hub:\n    image: selenium\n    profiles: [test]\n"
+        )
+        _feature_stacks(product_workspace, ["cache"])
+        events = []
+
+        class Early:
+            def __init__(self, cmd, **kwargs):
+                self.cmd = cmd
+                events.append(("popen", cmd))
+
+            def wait(self, timeout=None):
+                events.append(("early-done", self.cmd))
+                return 0
+
+        def run(cmd, **kwargs):
+            if "up" in cmd:
+                events.append(("up", cmd))
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with (
+            patch("subprocess.Popen", Early),
+            patch("subprocess.run", side_effect=run),
+        ):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 0, result.output
+        kinds = [kind for kind, _ in events]
+        early_cmd = events[0][1]
+        assert kinds[0] == "popen" and early_cmd[-3:] == ["up", "-d", "db"]
+        # The feature stack started after it, the product's own 'up' after
+        # the early one finished.
+        feature_up = kinds.index("up")
+        assert "splent_feature_cache" in " ".join(events[feature_up][1])
+        assert kinds.index("early-done") < len(kinds) - 1
+        assert kinds[-1] == "up" and "test_app_dev" in events[-1][1]
+
+    def test_no_early_start_without_standalone_services(
+        self, runner, product_workspace
+    ):
+        (
+            product_workspace / "test_app" / "docker" / "docker-compose.dev.yml"
+        ).write_text("services:\n  web:\n    image: app\n    depends_on: [db]\n")
+        with (
+            patch("subprocess.Popen") as popen,
+            patch("subprocess.run", side_effect=_success_run),
+        ):
+            result = runner.invoke(product_up, ["--dev"])
+        assert result.exit_code == 0, result.output
+        popen.assert_not_called()

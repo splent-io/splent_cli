@@ -268,12 +268,78 @@ class TestHealthWait:
     def test_returns_once_every_container_is_healthy(self, tmp_path):
         clock = _Clock()
         answers = iter([_ps("starting", ""), _ps("healthy", "")])
+
+        def run(cmd, **kwargs):
+            if cmd[:2] == ["docker", "inspect"]:
+                return MagicMock(returncode=0, stdout="null", stderr="")
+            return next(answers)
+
         with (
             patch.object(up_mod, "time", clock),
-            patch("subprocess.run", side_effect=lambda *a, **k: next(answers)),
+            patch("subprocess.run", side_effect=run),
         ):
             assert up_mod._wait_for_healthy(["docker", "compose"], str(tmp_path))
-        assert clock.now == 1002.0
+        assert clock.now == 1000.0 + up_mod.HEALTH_POLL_INTERVAL
+
+    def test_a_starting_container_that_passes_its_check_is_ready(self, tmp_path):
+        """Docker would say healthy only at its next interval."""
+        clock = _Clock()
+        calls = []
+        check = {"Test": ["CMD-SHELL", "redis-cli ping | grep -q PONG"]}
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ["docker", "inspect"]:
+                return MagicMock(returncode=0, stdout=json.dumps(check), stderr="")
+            if cmd[:2] == ["docker", "exec"]:
+                return MagicMock(returncode=0, stdout="", stderr="")
+            return _ps("starting")
+
+        with (
+            patch.object(up_mod, "time", clock),
+            patch("subprocess.run", side_effect=run),
+        ):
+            assert up_mod._wait_for_healthy(["docker", "compose"], str(tmp_path))
+        assert clock.now == 1000.0
+        assert ["docker", "exec", "c0", "/bin/sh", "-c", check["Test"][1]] in calls
+
+    def test_a_failing_check_keeps_waiting_and_is_read_once(self, tmp_path):
+        clock = _Clock()
+        answers = iter([_ps("starting"), _ps("starting"), _ps("healthy")])
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ["docker", "inspect"]:
+                return MagicMock(
+                    returncode=0, stdout='{"Test": ["CMD", "true"]}', stderr=""
+                )
+            if cmd[:2] == ["docker", "exec"]:
+                return MagicMock(returncode=1, stdout="", stderr="")
+            return next(answers)
+
+        with (
+            patch.object(up_mod, "time", clock),
+            patch("subprocess.run", side_effect=run),
+        ):
+            assert up_mod._wait_for_healthy(["docker", "compose"], str(tmp_path))
+        assert sum(c[:2] == ["docker", "inspect"] for c in calls) == 1
+        assert ["docker", "exec", "c0", "true"] in calls
+
+    def test_an_unhealthy_container_is_not_probed(self, tmp_path):
+        clock = _Clock()
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return _ps("unhealthy")
+
+        with (
+            patch.object(up_mod, "time", clock),
+            patch("subprocess.run", side_effect=run),
+        ):
+            assert not up_mod._wait_for_healthy(["docker", "compose"], str(tmp_path), 2)
+        assert all(c[:2] == ["docker", "compose"] for c in calls)
 
     def test_times_out(self, tmp_path):
         clock = _Clock()

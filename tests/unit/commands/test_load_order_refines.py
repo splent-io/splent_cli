@@ -74,7 +74,16 @@ def test_product_up_orders_the_refiner_after_its_base(ws):
 def test_product_restart_uses_the_same_order(ws):
     from splent_cli.commands.product import product_restart, product_up
 
-    assert product_restart._get_feature_order is product_up._get_feature_order
+    assert product_restart._feature_plan is product_up._feature_plan
+
+
+def test_the_refiner_starts_after_its_base(ws):
+    from splent_cli.commands.product.product_up import _feature_plan
+
+    _, depends_on = _feature_plan(str(ws), str(ws / "test_app"), "dev")
+    refiner = next(e for e in depends_on if REFINER in e)
+
+    assert any(BASE in d and REFINER not in d for d in depends_on[refiner])
 
 
 def test_feature_order_lists_the_refiner_after_its_base(ws):

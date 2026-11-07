@@ -1,12 +1,16 @@
+import json
 import os
 import subprocess
 import time
+import tempfile
+from typing import NamedTuple
 
 import click
 import tomllib
 import yaml
 
 from splent_cli.services import compose, context
+from splent_cli.utils import dag
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_docker
@@ -16,6 +20,8 @@ ENVIRONMENTS = ("dev", "prod")
 # Per poll of 'docker compose ps' while waiting for health checks, so a hung
 # daemon cannot hold the wait past its deadline.
 HEALTH_POLL_TIMEOUT = 10
+# Between polls: a stack that turned healthy is noticed within half a second.
+HEALTH_POLL_INTERVAL = 0.5
 
 
 def _check_docker_running() -> None:
@@ -69,6 +75,17 @@ def _get_feature_order(workspace, product_path, env):
     from the refinement metadata the boot reads, whether there is a UVL or
     not.
     """
+    return _feature_plan(workspace, product_path, env)[0]
+
+
+def _feature_plan(workspace, product_path, env):
+    """The features in load order, and what each one must start after.
+
+    The second value maps each feature to the features it depends on (UVL
+    ``A => B`` and refinements), so features with no path between them can
+    start at the same time. When the edges cannot be known, each feature
+    depends on the one before it and everything starts in order.
+    """
     py = os.path.join(product_path, "pyproject.toml")
     if not os.path.isfile(py):
         click.secho("  pyproject.toml not found in product path.", fg="red")
@@ -84,7 +101,7 @@ def _get_feature_order(workspace, product_path, env):
         from splent_framework.managers.feature_order import FeatureLoadOrderResolver
     except ImportError:
         # Framework not available: fall back to declared feature order silently.
-        return features
+        return features, dag.chain(features)
 
     from splent_cli.services import spl_store
     from splent_cli.utils.refinement_facts import read_refines
@@ -100,9 +117,14 @@ def _get_feature_order(workspace, product_path, env):
             doi=pin.doi if pin else None,
         )
     try:
-        return FeatureLoadOrderResolver().resolve(
-            features, uvl, refines=read_refines(product_path, features)
-        )
+        resolver = FeatureLoadOrderResolver()
+        refines = read_refines(product_path, features)
+        ordered = resolver.resolve(features, uvl, refines=refines)
+        # Frameworks before 1.31 order without saying why.
+        dependencies = getattr(resolver, "dependencies", None)
+        if dependencies is None:
+            return ordered, dag.chain(ordered)
+        return ordered, dependencies(features, uvl, refines=refines)
     except Exception as e:
         where = f"UVL load order from {uvl}" if uvl else "the feature load order"
         click.secho(
@@ -112,7 +134,7 @@ def _get_feature_order(workspace, product_path, env):
             fg="yellow",
         )
 
-    return features
+    return features, dag.chain(features)
 
 
 def _services(data) -> dict:
@@ -190,6 +212,90 @@ def _get_service_names(docker_dir, env):
     return list(_services(data).keys())
 
 
+def _standalone_services(docker_dir, env):
+    """Services of a compose file that need nothing to start.
+
+    An image of its own (no ``build``) and no ``depends_on``: a database, a
+    browser for the tests. None of them reaches a feature stack while it
+    starts, so they can start while the feature stacks do.
+    """
+    compose_file = compose.resolve_file(os.path.dirname(docker_dir), env)
+    if not compose_file:
+        return []
+    try:
+        with open(compose_file) as f:
+            data = yaml.safe_load(f) or {}
+    except (yaml.YAMLError, OSError):
+        return []
+    return [
+        name
+        for name, svc in _services(data).items()
+        if isinstance(svc, dict)
+        and svc.get("image")
+        and "build" not in svc
+        and not svc.get("depends_on")
+        and not svc.get("profiles")
+    ]
+
+
+def _probe_command(container_id):
+    """The healthcheck a container declares, as a command to exec, or None."""
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{json .Config.Healthcheck}}",
+                container_id,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=HEALTH_POLL_TIMEOUT,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        test = (json.loads(result.stdout) or {}).get("Test") or []
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if len(test) >= 2 and test[0] == "CMD-SHELL":
+        return ["/bin/sh", "-c", test[1]]
+    if len(test) >= 2 and test[0] == "CMD":
+        return test[1:]
+    return None
+
+
+def _probe(container, probes):
+    """Whether a container still starting already passes its healthcheck.
+
+    Docker runs the check every ``interval`` (5 to 30 seconds in most
+    stacks, ``start_interval`` only on recent engines and only if the stack
+    sets it), so a server listening after one second is reported healthy
+    many seconds later. Running the same check here answers as soon as it
+    passes. Docker's own status catches up on its next run.
+    """
+    cid = container.get("ID") or container.get("Name")
+    if not cid:
+        return False
+    if cid not in probes:
+        probes[cid] = _probe_command(cid)
+    command = probes[cid]
+    if not command:
+        return False
+    try:
+        result = subprocess.run(
+            ["docker", "exec", cid, *command],
+            capture_output=True,
+            timeout=HEALTH_POLL_TIMEOUT,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return result.returncode == 0
+
+
 def _wait_for_healthy(base_cmd, docker_dir, timeout=60):
     """Wait for all services in a compose project to be healthy.
 
@@ -201,6 +307,7 @@ def _wait_for_healthy(base_cmd, docker_dir, timeout=60):
     means this product's own stack, not another product's.
     """
     deadline = time.time() + timeout
+    probes = {}
 
     while time.time() < deadline:
         try:
@@ -214,26 +321,27 @@ def _wait_for_healthy(base_cmd, docker_dir, timeout=60):
         except subprocess.TimeoutExpired:
             continue
         if result.returncode != 0:
-            time.sleep(2)
+            time.sleep(HEALTH_POLL_INTERVAL)
             continue
-
-        import json
 
         all_healthy = True
         for line in result.stdout.strip().splitlines():
             try:
                 container = json.loads(line)
-                health = container.get("Health", "")
-                if health and health != "healthy":
-                    all_healthy = False
-                    break
             except json.JSONDecodeError:
                 continue
+            health = container.get("Health", "")
+            if not health or health == "healthy":
+                continue
+            if health == "starting" and _probe(container, probes):
+                continue
+            all_healthy = False
+            break
 
         if all_healthy:
             return True
 
-        time.sleep(2)
+        time.sleep(HEALTH_POLL_INTERVAL)
 
     return False
 
@@ -248,8 +356,10 @@ def product_up(dev, prod):
     """Start the product and its features using Docker Compose.
 
     \b
-    Features are launched in UVL dependency order. If a feature declares
-    a Docker healthcheck, the next feature waits until it is healthy.
+    A feature stack starts once the stacks it depends on (UVL and
+    refinements) are up, and healthy if they declare a healthcheck.
+    Unrelated stacks start together, and the product's image builds
+    meanwhile. The product starts last.
     """
     if dev and prod:
         click.secho("  You cannot specify both --dev and --prod.", fg="red")
@@ -292,71 +402,65 @@ def product_up(dev, prod):
         )
         raise SystemExit(1)
 
-    failed: list[str] = []
-    started: list[str] = []
-
-    def launch(name, base_path, wait_health=False, feature=False):
+    def stack_cmd(name, base_path, feature):
         compose_file = compose.resolve_file(base_path, env)
         if compose_file is None:
-            return True
-
+            return None
         # A feature's stack is one instance per product, so it is named after
         # the product too and reads the product's merged .env. The product's own
         # stack keeps the name it has always had.
         if feature:
             project = compose.feature_project_name(name, product, env)
-            base_cmd = compose.feature_compose_cmd(
-                project, compose_file, product_path, env
-            )
-        else:
-            base_cmd = compose.product_compose_args(product_path, env, compose_file)
+            return compose.feature_compose_cmd(project, compose_file, product_path, env)
+        return compose.product_compose_args(product_path, env, compose_file)
+
+    def launch(name, base_path, wait_health=False, feature=False, build=None):
+        """Start one stack and say how it went, as a line to print.
+
+        ``build`` is the product's image build already running in the
+        background: the stack waits for it and starts without building again.
+        """
+        base_cmd = stack_cmd(name, base_path, feature)
+        if base_cmd is None:
+            return _Launch(True, None)
         docker_dir = os.path.join(base_path, "docker")
-
-        # Build if needed (dev mode — compose handles it natively with up --build)
-        needs_build = False
-        feat_docker = os.path.join(base_path, "docker")
-        if os.path.isdir(feat_docker) and _has_build(feat_docker, env):
-            needs_build = True
-
-        cmd = base_cmd + ["up", "-d"]
-        if needs_build:
-            cmd.append("--build")
-
         short = name.split("/")[-1] if "/" in name else name
+        head = click.style("    ⏳ ", dim=True) + click.style(short, dim=True)
 
-        # Show progress: service name while launching
-        click.echo(
-            click.style("    ⏳ ", dim=True) + click.style(short, dim=True),
-            nl=False,
-        )
+        if build is not None:
+            returncode, stderr = build.wait()
+            if returncode != 0:
+                return _Launch(False, head + click.style(" ✗", fg="red"), stderr)
+            cmd = base_cmd + ["up", "-d"]
+        else:
+            cmd = base_cmd + ["up", "-d"]
+            if os.path.isdir(docker_dir) and _has_build(docker_dir, env):
+                cmd.append("--build")
 
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-
         if result.returncode != 0:
-            click.echo(click.style(" ✗", fg="red"))
-            if result.stderr.strip():
-                for line in result.stderr.strip().splitlines():
-                    click.echo(f"       {line}")
-            failed.append(name)
-            return False
+            return _Launch(False, head + click.style(" ✗", fg="red"), result.stderr)
 
-        started.append(short)
+        if not wait_health:
+            return _Launch(True, head + click.style(" ✓", fg="green"))
+        healthy = _wait_for_healthy(base_cmd, docker_dir)
+        tail = (
+            click.style(" ✓", fg="green")
+            if healthy
+            else click.style(" timeout", fg="yellow")
+        )
+        return _Launch(True, head + click.style(" waiting...", dim=True) + tail)
 
-        # Wait for health if this feature has healthchecks
-        if wait_health:
-            click.echo(click.style(" waiting...", dim=True), nl=False)
-            healthy = _wait_for_healthy(base_cmd, docker_dir)
-            if healthy:
-                click.echo(click.style(" ✓", fg="green"))
-            else:
-                click.echo(click.style(" timeout", fg="yellow"))
-        else:
-            click.echo(click.style(" ✓", fg="green"))
-
-        return True
+    def report(name, outcome):
+        if outcome.line is None:
+            return
+        click.echo(outcome.line)
+        if not outcome.ok:
+            for line in (outcome.stderr or "").strip().splitlines():
+                click.echo(f"       {line}")
 
     # Get features in UVL dependency order
-    features = _get_feature_order(workspace, product_path, env)
+    features, depends_on = _feature_plan(workspace, product_path, env)
 
     # Said before anything starts, not after. A stack that comes up without
     # the product's values reports success and listens on an unpredictable
@@ -384,19 +488,53 @@ def product_up(dev, prod):
     # before the first container starts.
     compose.ensure_network(compose.network_name(product))
 
-    # Launch features in order
+    # The product's image does not depend on the feature stacks, only its
+    # containers do: it builds while they start.
+    product_docker = os.path.join(product_path, "docker")
+    product_cmd = stack_cmd(product, product_path, False)
+    build = None
+    if _has_build(product_docker, env):
+        build = _Background(product_cmd + ["build"])
+    # Its database and the like need nothing from the features either: they
+    # start now and are healthy by the time the product's app starts.
+    standalone = _standalone_services(product_docker, env)
+    early = _Background(product_cmd + ["up", "-d", *standalone]) if standalone else None
+
+    # Each feature stack starts once the stacks it depends on are up (and
+    # healthy, when they say how); unrelated stacks start together.
+    stacks = {}
     for feat in features:
         clean = compose.normalize_feature_ref(feat)
         feat_docker = compose.feature_docker_dir(workspace, clean)
-        feat_base = os.path.dirname(feat_docker)
+        if os.path.isdir(feat_docker):
+            stacks[feat] = (clean, feat_docker)
 
-        if not os.path.isdir(feat_docker):
-            continue
-
-        has_hc = _has_healthcheck(feat_docker, env)
-        launch(clean, feat_base, wait_health=has_hc, feature=True)
+    try:
+        outcomes = dag.run(
+            list(stacks),
+            dag.restrict(stacks, depends_on),
+            lambda feat: launch(
+                stacks[feat][0],
+                os.path.dirname(stacks[feat][1]),
+                wait_health=_has_healthcheck(stacks[feat][1], env),
+                feature=True,
+            ),
+            report,
+        )
+    except BaseException:
+        # Ctrl+C or a crash: the build would outlive this process.
+        if build is not None:
+            build.stop()
+        if early is not None:
+            early.wait()
+        raise
+    failed = [stacks[f][0] for f, outcome in outcomes.items() if not outcome.ok]
 
     if failed:
+        if build is not None:
+            build.stop()
+        if early is not None:
+            early.wait()
         click.secho(
             f"\n  {len(failed)} service(s) failed to start: {', '.join(failed)}\n"
             "  The product was not launched. Fix the failing services and retry.",
@@ -410,11 +548,54 @@ def product_up(dev, prod):
     # product container is recreated next, with the new value.
     _sync_splent_env(product_path, env)
 
-    # Launch product last
-    launch(product, product_path)
+    # Launch product last. Two 'up' on one project at once race for its
+    # containers, so the early one finishes first; if it failed, the full
+    # 'up' below meets the same problem and says so.
+    if early is not None:
+        early.wait()
+    outcome = launch(product, product_path, build=build)
+    report(product, outcome)
 
-    if failed:
+    if not outcome.ok:
         raise SystemExit(1)
+
+
+class _Background:
+    """A ``docker compose`` command running while the caller does other work.
+
+    Its output goes to a temporary file, not a pipe nobody reads until the
+    end, which would stall the build once the pipe filled.
+    """
+
+    def __init__(self, cmd):
+        self._log = tempfile.TemporaryFile(mode="w+")
+        self._proc = subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=self._log, text=True
+        )
+
+    def wait(self):
+        """The command's return code and what it printed."""
+        returncode = self._proc.wait()
+        self._log.seek(0)
+        stderr = self._log.read()
+        self._log.close()
+        return returncode, stderr
+
+    def stop(self):
+        """Abandon the command: nothing will start from it."""
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+        self._log.close()
+
+
+class _Launch(NamedTuple):
+    ok: bool
+    line: str | None
+    stderr: str | None = None
 
 
 cli_command = product_up

@@ -19,8 +19,9 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     read_features_from_data,
 )
-from splent_cli.commands.product.product_up import _get_feature_order
+from splent_cli.commands.product.product_up import _feature_plan
 from splent_cli.commands.product.product_shell import _running_container
+from splent_cli.utils import dag
 from splent_cli.utils.proc import require_docker, run
 
 
@@ -521,47 +522,44 @@ def product_restart(env_dev, env_prod, full):
         raise SystemExit(1)
 
     # ── Restart feature Docker containers (nginx, redis, etc.) ──
-    features = _get_feature_order(workspace, product_path, env)
-    restarted = 0
-    services_failed: list[str] = []
+    features, depends_on = _feature_plan(workspace, product_path, env)
+    stacks = {}
     for feat in features:
         clean = compose.normalize_feature_ref(feat)
         feat_docker = compose.feature_docker_dir(workspace, clean)
-        feat_base = os.path.dirname(feat_docker)
+        feat_compose = compose.resolve_file(os.path.dirname(feat_docker), env)
+        if os.path.isdir(feat_docker) and feat_compose:
+            stacks[feat] = (clean, feat_docker, feat_compose)
 
-        if not os.path.isdir(feat_docker):
-            continue
-
-        feat_compose = compose.resolve_file(feat_base, env)
-        if not feat_compose:
-            continue
-
+    def restart_stack(feat):
+        clean, feat_docker, feat_compose = stacks[feat]
         # Restart this product's instance of the feature stack, not the one a
         # sibling product started from the same feature version.
         feat_project = compose.feature_project_name(clean, product, env)
-        short = clean.split("/")[-1] if "/" in clean else clean
-        short = short.replace("splent_feature_", "")
-
-        click.echo(
-            click.style("    ⏳ ", dim=True) + click.style(short, dim=True),
-            nl=False,
-        )
-        result = subprocess.run(
+        return subprocess.run(
             compose.feature_compose_cmd(feat_project, feat_compose, product_path, env)
             + ["restart"],
             cwd=feat_docker,
             capture_output=True,
             text=True,
         )
+
+    services_failed: list[str] = []
+
+    def report_stack(feat, result):
+        short = stacks[feat][0].split("/")[-1].replace("splent_feature_", "")
+        head = click.style("    ⏳ ", dim=True) + click.style(short, dim=True)
         if result.returncode == 0:
-            click.echo(click.style(" ✓", fg="green"))
-            restarted += 1
-        else:
-            click.echo(click.style(" ✗", fg="red"))
-            detail = (result.stderr or result.stdout or "").strip()
-            if detail:
-                click.secho(f"      {_tail(detail, 3)}", fg="red")
-            services_failed.append(short)
+            click.echo(head + click.style(" ✓", fg="green"))
+            return
+        click.echo(head + click.style(" ✗", fg="red"))
+        detail = (result.stderr or result.stdout or "").strip()
+        if detail:
+            click.secho(f"      {_tail(detail, 3)}", fg="red")
+        services_failed.append(short)
+
+    # Stacks restart together unless one depends on another.
+    dag.run(list(stacks), dag.restrict(stacks, depends_on), restart_stack, report_stack)
 
     # ── Production: restart the web container ─────────────────────
     # Its command is the entrypoint, which ends by running gunicorn in the
