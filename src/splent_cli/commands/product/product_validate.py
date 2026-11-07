@@ -418,9 +418,22 @@ def _report_spl_refinement(spl, *, product_collides: bool = False) -> None:
 # ── Phase 5: Menus ───────────────────────────────────────────────────
 
 
-def _run_menus_check(workspace, product_dir, data, layout):
+def _start_menus_check(product_dir, layout):
+    """Start building the app phase 5 reads, in another process, and return
+    what menu_keys.run_report will give (a Future), or None when the table
+    names no key. Most of phase 5 is waiting for that process, so the
+    phases before it run meanwhile."""
+    from splent_cli.utils import background, menu_keys
+
+    if not (layout["hide"] or layout["order"]):
+        return None
+    product = os.path.basename(product_dir)
+    return background.start(menu_keys.run_report, product, layout)
+
+
+def _run_menus_check(workspace, product_dir, data, layout, started=None):
     """Phase 5, for the parsed [tool.splent.layout.menu]. Returns a
-    menu_keys.MenuCheck.
+    menu_keys.MenuCheck. ``started`` is what _start_menus_check returned.
 
     A product whose table names no key passes without its app being built.
     Raises menu_keys.Unavailable when the app could not be built to check
@@ -431,7 +444,10 @@ def _run_menus_check(workspace, product_dir, data, layout):
     if not (layout["hide"] or layout["order"]):
         return menu_keys.MenuCheck(hide=[], order=[])
     product = os.path.basename(product_dir)
-    report, container = menu_keys.run_report(product, layout)
+    if started is not None:
+        report, container = started.result()
+    else:
+        report, container = menu_keys.run_report(product, layout)
     if not report.get("ok"):
         raise menu_keys.Unavailable(_menus_unavailable(report, product))
     return menu_keys.classify(report, data, workspace, product_dir, container)
@@ -886,6 +902,15 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
         click.echo(f"  Model: {model_uvl}")
         click.echo()
 
+    menus_started = None
+    if run_menus:
+        from splent_cli.utils.menu_keys import layout_table
+
+        try:
+            menus_started = _start_menus_check(product_dir, layout_table(data))
+        except ValueError:
+            pass  # phase 5 says why
+
     # ── Phase 1: Configuration (UVL SAT) ─────────────────────────────
     if run_config:
         click.echo(
@@ -1088,7 +1113,9 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             failed = True
         else:
             try:
-                menus = _run_menus_check(workspace, product_dir, data, layout)
+                menus = _run_menus_check(
+                    workspace, product_dir, data, layout, menus_started
+                )
             except Unavailable as e:
                 not_checked = str(e)
             except Exception as e:
