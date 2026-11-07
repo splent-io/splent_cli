@@ -79,3 +79,8 @@ def test_a_missing_feature_is_installed(tmp_path):
     assert _detect({}, [_feature("1.0.0")], tmp_path) == [
         ("splent_feature_notes", "splent_io/splent_feature_notes@1.0.0", False)
     ]
+
+
+def test_a_pin_tagged_with_v_matches_what_pip_reports(tmp_path):
+    installed = _installed("1.28.0", f"{LINKS}/splent_feature_notes@v1.28.0")
+    assert _detect(installed, [_feature("v1.28.0")], tmp_path) == []

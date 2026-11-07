@@ -92,6 +92,19 @@ def _declared_features(workspace: str, product: str, env: str) -> list[dict]:
     return result
 
 
+def _same_version(installed: str, pinned: str) -> bool:
+    """Whether pip's version of a package is the one the pin names.
+
+    Pins are tags (v1.2.0) and pip reports the normalized version (1.2.0).
+    """
+    from packaging.version import InvalidVersion, Version
+
+    try:
+        return Version(installed) == Version(pinned)
+    except InvalidVersion:
+        return installed == pinned
+
+
 def _feature_link(product: str, feat: dict) -> str:
     """Container path of the product's link to a feature: features/<ns>/<name>
     for an editable one (the entrypoint installs it from there, this command
@@ -127,7 +140,7 @@ def _detect_changes(container_id, workspace, product, env):
             location = found["location"] if found else ""
             if (
                 found is None
-                or found["version"] != feat["version"]
+                or not _same_version(found["version"], feat["version"])
                 or (location and location != _feature_link(product, feat))
             ):
                 to_install.append((name, feat["entry"], False))
