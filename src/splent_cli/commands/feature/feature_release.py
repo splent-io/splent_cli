@@ -208,7 +208,7 @@ def _extract_registered_providers(init_path: Path) -> list[str]:
     if not init_path.exists():
         return []
     try:
-        tree = ast.parse(init_path.read_text())
+        tree = _parse(init_path.read_text())
     except (SyntaxError, OSError, UnicodeDecodeError):
         return []
     found: set[str] = set()
@@ -664,7 +664,7 @@ def _extract_command_help(commands_path: Path) -> dict:
     if not commands_path.exists():
         return {}
     try:
-        tree = ast.parse(commands_path.read_text())
+        tree = _parse(commands_path.read_text())
     except SyntaxError:
         return {}
     found = {}
@@ -701,6 +701,17 @@ def _extract_command_help(commands_path: Path) -> dict:
             "help": _first_line(help_text) or _first_line(ast.get_docstring(node)),
         }
     return dict(sorted(found.items()))
+
+
+@functools.lru_cache(maxsize=256)
+def _parse(source: str) -> ast.Module:
+    """``ast.parse`` of SOURCE, shared by the scans of one contract.
+
+    Each scan of a feature parses its modules again, two hundred times for a
+    large feature. The trees are read, never changed. A SyntaxError is not
+    kept and is raised again.
+    """
+    return ast.parse(source)
 
 
 def _feature_sources(src_dir: Path):
@@ -1001,6 +1012,20 @@ def _framework_config_keys() -> frozenset[str]:
     return frozenset(k for k in keys if _SETTING_NAME.fullmatch(k))
 
 
+@functools.lru_cache(maxsize=4096)
+def _config_keys_of_source(text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """``(read, written)`` app.config keys of one module, memoised by its
+    text: the cached releases of a feature share most modules."""
+    # Most modules never touch the config, and parsing is the cost.
+    if ".config" not in text and "param(" not in text:
+        return frozenset(), frozenset()
+    try:
+        read, written = _config_keys(_parse(text))
+    except SyntaxError:
+        return frozenset(), frozenset()
+    return frozenset(read), frozenset(written)
+
+
 def _config_keys_of(py_files) -> tuple[set[str], set[str]]:
     """``(read, written)`` app.config keys over some Python files."""
     read: set[str] = set()
@@ -1008,13 +1033,9 @@ def _config_keys_of(py_files) -> tuple[set[str], set[str]]:
     for py_file in py_files:
         try:
             text = py_file.read_text()
-            # Most modules never touch the config, and parsing is the cost.
-            if ".config" not in text and "param(" not in text:
-                continue
-            tree = ast.parse(text)
-        except (SyntaxError, OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError):
             continue
-        module_read, module_written = _config_keys(tree)
+        module_read, module_written = _config_keys_of_source(text)
         read |= module_read
         written |= module_written
     return read, written
@@ -1137,7 +1158,7 @@ def _scan_dependencies(
         code = _strip_docstrings_and_comments(text)
 
         try:
-            tree = ast.parse(text)
+            tree = _parse(text)
         except SyntaxError:
             tree = None
         if tree is not None:
@@ -1251,7 +1272,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
     for py_file in _feature_sources(src_dir):
         text = py_file.read_text()
         try:
-            tree = ast.parse(text)
+            tree = _parse(text)
         except SyntaxError:
             # Unparseable file: fall back to the conservative regex (all
             # calls count) rather than silently dropping dependencies.
@@ -1422,7 +1443,7 @@ def _parsed_sources(src_dir: Path):
     """``(path, tree)`` for every source of the feature that parses."""
     for py_file in _feature_sources(src_dir):
         try:
-            yield py_file, ast.parse(py_file.read_text())
+            yield py_file, _parse(py_file.read_text())
         except (SyntaxError, OSError, UnicodeDecodeError):
             continue
 
