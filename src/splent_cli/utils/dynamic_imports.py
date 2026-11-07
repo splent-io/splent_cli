@@ -3,7 +3,6 @@ import sys
 import importlib
 import click
 from dotenv import load_dotenv
-from flask import Flask
 
 import splent_cli
 from splent_framework.utils.path_utils import PathUtils
@@ -243,5 +242,5 @@ def _join_the_products_network() -> None:
 
 
 def get_current_app_config_value(key: str):
-    app: Flask = get_create_app_in_testing_mode()
+    app = get_create_app_in_testing_mode()
     return app.config.get(key)
