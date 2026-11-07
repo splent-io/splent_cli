@@ -288,3 +288,158 @@ def test_help_after_the_end_of_options_is_an_argument(
     CliRunner().invoke(cli_module.cli, ["db:status", "--", "--help"])
 
     assert built == [True]
+
+
+# An app that could not be built here for a missing package is not built
+# here again, only to fail the same way, before the command moves.
+
+ABSENT = "splent_absent_package_for_tests"
+
+
+@pytest.fixture
+def built(monkeypatch):
+    calls = []
+
+    def build():
+        calls.append(True)
+        raise SystemExit(0)
+
+    monkeypatch.setattr("splent_cli.utils.dynamic_imports.get_app", build)
+    return calls
+
+
+@pytest.fixture
+def product_pyproject(workspace):
+    path = workspace / "hub_app" / "pyproject.toml"
+    path.parent.mkdir()
+    path.write_text("[project]\nname = 'hub_app'\n")
+    return path
+
+
+def test_after_a_missing_package_the_command_moves_without_building_here(
+    from_the_cli_container, monkeypatch, built, product_pyproject
+):
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    app_elsewhere.remember("hub_app", ABSENT)
+
+    result = CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == [("hub_app", ["db:status"])]
+    assert result.exit_code == 7
+    assert built == []
+
+
+def test_a_feature_command_moves_without_looking_for_it_here(
+    from_the_cli_container, monkeypatch, product_pyproject
+):
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    looked = []
+    monkeypatch.setattr(
+        cli_module.SPLENTCLI,
+        "_load_feature_commands",
+        lambda self: looked.append(True) or {},
+    )
+    app_elsewhere.remember("hub_app", ABSENT)
+
+    CliRunner().invoke(cli_module.cli, ["feature:hubcatalog", "rebuild"])
+
+    assert from_the_cli_container == [("hub_app", ["feature:hubcatalog", "rebuild"])]
+    assert looked == []
+
+
+def test_a_command_without_the_app_stays_here(
+    from_the_cli_container, monkeypatch, product_pyproject
+):
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    app_elsewhere.remember("hub_app", ABSENT)
+
+    CliRunner().invoke(cli_module.cli, ["version"])
+    CliRunner().invoke(cli_module.cli, ["db:status", "--help"])
+
+    assert from_the_cli_container == []
+
+
+def test_a_package_installed_since_builds_here_again(
+    from_the_cli_container, monkeypatch, built, product_pyproject
+):
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    app_elsewhere.remember("hub_app", "json")
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == []
+    assert built == [True]
+
+
+def test_a_changed_product_builds_here_again(
+    from_the_cli_container, monkeypatch, built, product_pyproject
+):
+    import os
+
+    from splent_cli.utils import app_elsewhere
+
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    app_elsewhere.remember("hub_app", ABSENT)
+    stat = product_pyproject.stat()
+    os.utime(product_pyproject, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+
+    CliRunner().invoke(cli_module.cli, ["db:status"])
+
+    assert from_the_cli_container == []
+    assert built == [True]
+
+
+class TestTheAppBuildIsWrittenDown:
+    def _get_app(self, monkeypatch, build):
+        from splent_cli.utils import dynamic_imports
+
+        monkeypatch.setattr(dynamic_imports, "module_name", "hub_app")
+        monkeypatch.setattr(dynamic_imports, "_app_instance", None)
+        monkeypatch.setattr(dynamic_imports, "_app_failure", None)
+        monkeypatch.setattr(dynamic_imports, "_build_app", build)
+        return dynamic_imports.get_app
+
+    def test_a_missing_package_is_written_down(
+        self, monkeypatch, workspace, product_pyproject
+    ):
+        from splent_cli.utils import app_elsewhere
+
+        def build():
+            try:
+                raise ModuleNotFoundError(ABSENT, name=ABSENT)
+            except ModuleNotFoundError as e:
+                raise RuntimeError("Cannot import a feature") from e
+
+        with pytest.raises(RuntimeError):
+            self._get_app(monkeypatch, build)()
+
+        assert app_elsewhere.lacks_packages("hub_app")
+
+    def test_an_app_built_here_clears_it(
+        self, monkeypatch, workspace, product_pyproject
+    ):
+        from splent_cli.utils import app_elsewhere
+
+        app_elsewhere.remember("hub_app", ABSENT)
+        self._get_app(monkeypatch, lambda: object())()
+
+        assert not app_elsewhere.lacks_packages("hub_app")
+
+    def test_another_failure_is_not(self, monkeypatch, workspace, product_pyproject):
+        from splent_cli.utils import app_elsewhere
+
+        def build():
+            raise RuntimeError("database down")
+
+        with pytest.raises(RuntimeError):
+            self._get_app(monkeypatch, build)()
+
+        assert not app_elsewhere.lacks_packages("hub_app")

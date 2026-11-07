@@ -32,6 +32,8 @@ import re
 import sys
 from dataclasses import dataclass, field
 
+from splent_cli.utils import app_elsewhere
+
 MODULE = "splent_cli.utils.menu_keys"
 REPORT_PREFIX = "SPLENT_MENU_REPORT "
 LAYOUT_ENV = "SPLENT_MENU_LAYOUT"
@@ -100,15 +102,6 @@ def layout_table(data: dict) -> dict:
 
 
 # ── In the product's environment ─────────────────────────────────────
-
-
-def _missing_module(exc: BaseException | None) -> str | None:
-    """The module whose absence made building the app fail, if that is why."""
-    while exc is not None:
-        if isinstance(exc, ModuleNotFoundError) and exc.name:
-            return exc.name
-        exc = exc.__cause__ or exc.__context__
-    return None
 
 
 def _snapshot(menus) -> dict:
@@ -183,7 +176,7 @@ def collect(build_app=None, layout: dict | None = None) -> dict:
         return {
             "ok": False,
             "error": str(e).strip() or type(e).__name__,
-            "missing": _missing_module(e),
+            "missing": app_elsewhere.missing_module(e),
         }
     finally:
         FeatureIntegrator.integrate = integrate
@@ -270,17 +263,6 @@ def _web_container_running(container: str) -> bool:
         return False
 
 
-def _lacked_packages_mark(product: str) -> str:
-    """The file that says the app of ``product`` could not be built here,
-    last time, for a package the features need."""
-    import hashlib
-
-    from splent_cli.utils.user_cache import user_cache_path
-
-    key = hashlib.sha256(f"{sys.executable}\0{product}".encode()).hexdigest()
-    return user_cache_path("menus-built-in-container", key[:16])
-
-
 def _exec_command(container: str, product: str, table: str) -> list[str]:
     from splent_cli.services import web_container
 
@@ -323,9 +305,11 @@ def run_report(
     container = (
         None if web_container.is_product_container() else (web_container.name(product))
     )
-    mark = _lacked_packages_mark(product)
-
-    if container and os.path.exists(mark) and _web_container_running(container):
+    if (
+        container
+        and app_elsewhere.lacks_packages(product)
+        and _web_container_running(container)
+    ):
         from splent_cli.utils import background
 
         there = background.start(
@@ -336,7 +320,7 @@ def run_report(
         )
         report = _run(here, where="here", timeout=timeout, env=env)
         if report.get("ok") or not report.get("missing"):
-            _forget(mark)
+            app_elsewhere.forget(product)
             return report, None
         return there.result(), container
 
@@ -345,7 +329,7 @@ def run_report(
         return report, None
     if container is None:
         return report, None
-    _remember(mark)
+    app_elsewhere.remember(product, report["missing"])
     if not _web_container_running(container):
         return report, None
     return _run(
@@ -353,19 +337,6 @@ def run_report(
         where=f"in {container}",
         timeout=timeout,
     ), container
-
-
-def _remember(mark: str) -> None:
-    from splent_cli.utils.user_cache import write_atomically
-
-    write_atomically(mark, b"")
-
-
-def _forget(mark: str) -> None:
-    try:
-        os.remove(mark)
-    except OSError:
-        pass
 
 
 # ── Verdict ──────────────────────────────────────────────────────────

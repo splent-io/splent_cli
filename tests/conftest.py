@@ -13,6 +13,8 @@ picks it up automatically. No Docker, no real filesystem, no env vars leak betwe
 """
 
 import os
+import shutil
+
 import pytest
 from click.testing import CliRunner
 from pathlib import Path
@@ -35,7 +37,10 @@ def no_real_workspace(monkeypatch, tmp_path_factory):
     missing = tmp_path_factory.getbasetemp() / "no-workspace"
     monkeypatch.setenv("WORKING_DIR", str(missing))
     # The command index lives in the user's cache; tests keep their own.
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / "cache"))
+    cache = tmp_path_factory.getbasetemp() / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    # Not what another test's app lacked, which sends commands elsewhere.
+    shutil.rmtree(cache / "splent" / "app-elsewhere", ignore_errors=True)
 
 
 @pytest.fixture

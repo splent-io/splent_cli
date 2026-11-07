@@ -202,11 +202,18 @@ def get_app():
         return _app_instance
     if _app_failure is not None:
         raise _app_failure
+    from splent_cli.utils import app_elsewhere
+
     try:
         _app_instance = _build_app()
     except Exception as e:
         _app_failure = e
+        missing = app_elsewhere.missing_module(e)
+        if module_name and missing:
+            app_elsewhere.remember(module_name, missing)
         raise
+    if module_name:
+        app_elsewhere.forget(module_name)
     return _app_instance
 
 

@@ -7,22 +7,13 @@ import click
 from dotenv import load_dotenv
 
 from splent_cli.services import context
-from splent_cli.utils import command_loader
+from splent_cli.utils import app_elsewhere, command_loader
 
 # From here on os.environ holds the workspace .env as well. What the shell
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
 # Nothing exported is replaced, so a SPLENT_APP given to one command beats
 # the selection in the file (context.active_app has the whole rule).
 load_dotenv()
-
-
-def _missing_module(exc: BaseException) -> str | None:
-    """The module whose absence made building the app fail, if that is why."""
-    while exc is not None:
-        if isinstance(exc, ModuleNotFoundError) and exc.name:
-            return exc.name
-        exc = exc.__cause__ or exc.__context__
-    return None
 
 
 @contextlib.contextmanager
@@ -263,6 +254,20 @@ class SPLENTCLI(click.Group):
         argv = [*ctx.protected_args, *ctx.args]
         raise SystemExit(web_container.delegate(product, argv))
 
+    def _needs_the_app(self, ctx, cmd_name: str | None) -> bool:
+        """Whether running CMD_NAME builds the product's app: to find the
+        command, as for a feature's or the product's own, or to run it."""
+        if not cmd_name:
+            return False
+        if self._may_belong_to_a_feature(cmd_name):
+            return True
+        command = self._builtin(cmd_name)
+        if command is None:
+            return cmd_name.startswith("product:")
+        return bool(getattr(command, "requires_app", False)) and not (
+            self._asks_for_help(ctx, command)
+        )
+
     @staticmethod
     def _asks_for_help(ctx, command) -> bool:
         """Whether click answers this call with the command's help.
@@ -285,6 +290,15 @@ class SPLENTCLI(click.Group):
         from splent_cli.utils import dynamic_imports
 
         cmd_name = ctx.protected_args[0] if ctx.protected_args else None
+
+        # Where the app could not be built here last time for a package
+        # the features need, building it again only to fail the same way
+        # took seconds before the command went to the web container anyway.
+        if app_elsewhere.lacks_packages(context.active_app()) and self._needs_the_app(
+            ctx, cmd_name
+        ):
+            self._delegate_to_the_product(ctx)
+
         command = self.get_command(ctx, cmd_name)
 
         # A feature's commands, and the product's own, are only found by
@@ -322,7 +336,7 @@ class SPLENTCLI(click.Group):
                 with _held_logs(debug) as held:
                     app = get_app()
             except Exception as exc:
-                missing = _missing_module(exc)
+                missing = app_elsewhere.missing_module(exc)
                 if missing is None:
                     _replay(held)
                     raise
