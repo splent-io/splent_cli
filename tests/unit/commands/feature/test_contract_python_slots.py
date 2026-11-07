@@ -46,3 +46,36 @@ def test_a_slot_a_template_draws_through_a_helper_is_extensible(tmp_path):
         "frame.footer",
         "layout.authenticated_sidebar",
     ]
+
+
+def test_a_source_that_names_no_slot_function_is_not_parsed(monkeypatch):
+    from splent_cli.commands.feature import feature_release
+
+    def parse(source):
+        raise AssertionError("parsed")
+
+    monkeypatch.setattr(feature_release.ast, "parse", parse)
+    assert feature_release._python_slot_helpers("def f(x):\n    return x\n") == set()
+
+
+def test_a_helper_is_found_however_often_it_is_asked():
+    from splent_cli.commands.feature.feature_release import _python_slot_helpers
+
+    source = "def slot_of(name):\n    return get_template_hooks(name)\n"
+    assert _python_slot_helpers(source) == {"slot_of"}
+    assert _python_slot_helpers(source) == {"slot_of"}
+
+
+def test_a_changed_pyproject_is_read_again(tmp_path):
+    import os
+
+    from splent_cli.commands.feature.feature_release import _pyproject_data
+
+    path = tmp_path / "pyproject.toml"
+    path.write_text('[project]\nname = "a"\n')
+    assert _pyproject_data(path)["project"]["name"] == "a"
+    path.write_text('[project]\nname = "bb"\n')
+    os.utime(path, ns=(1, 1))
+    assert _pyproject_data(path)["project"]["name"] == "bb"
+    path.write_text("not = [toml")
+    assert _pyproject_data(path) == {}

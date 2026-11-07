@@ -246,10 +246,25 @@ _MACRO = re.compile(
 def _python_slot_helpers(source: str) -> set[str]:
     """The functions of SOURCE that open the slot their first argument
     names: they hand it to get_template_hooks or render_template_hooks."""
+    # A helper calls one of them by name, so a source that never writes
+    # either has none. Most do not, and parsing and walking every module of
+    # every cached release took most of feature:contract's 40 seconds.
+    if not any(name in source for name in _SLOT_FUNCTIONS):
+        return set()
+    return set(_python_slot_helpers_of(source))
+
+
+@functools.lru_cache(maxsize=4096)
+def _python_slot_helpers_of(source: str) -> frozenset[str]:
+    """_python_slot_helpers for a source that names a slot function.
+
+    Memoised by the text: the cached releases of a feature share most of
+    their modules word for word.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return set()
+        return frozenset()
     helpers = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -277,7 +292,7 @@ def _python_slot_helpers(source: str) -> set[str]:
             ):
                 helpers.add(node.name)
                 break
-    return helpers
+    return frozenset(helpers)
 
 
 def _template_slot_helpers(source: str) -> set[str]:
@@ -1053,13 +1068,31 @@ def _template_param_reads(src_dir: Path) -> set[str]:
     return keys
 
 
+#: Parsed pyproject.toml files by path, with the mtime and size they were
+#: read at. The workspace maps read the pyproject of every feature in reach,
+#: several hundred with the cache's releases, once per map.
+_PYPROJECTS: dict[str, tuple[int, int, dict]] = {}
+
+
+def _pyproject_data(path: Path) -> dict:
+    """The parsed pyproject at PATH, read again only once it changed; an
+    empty table when it cannot be read. Callers must not change it."""
+    try:
+        st = path.stat()
+        cached = _PYPROJECTS.get(str(path))
+        if cached and cached[:2] == (st.st_mtime_ns, st.st_size):
+            return cached[2]
+        data = tomllib.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return {}
+    _PYPROJECTS[str(path)] = (st.st_mtime_ns, st.st_size, data)
+    return data
+
+
 def declared_param_keys(feature_root: Path) -> set[str]:
     """The keys the feature declares in [tool.splent.config_schema]. The
     framework sets them on its behalf, so it reads them as its own."""
-    try:
-        data = tomllib.loads((Path(feature_root) / "pyproject.toml").read_text())
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return set()
+    data = _pyproject_data(Path(feature_root) / "pyproject.toml")
     schema = data.get("tool", {}).get("splent", {}).get("config_schema", {})
     return set(schema) if isinstance(schema, dict) else set()
 
@@ -1685,10 +1718,7 @@ def build_service_map(workspace: str) -> dict[str, str]:
             for svc in _extract_registered_providers(init_path):
                 _add(svc, short)
 
-        try:
-            data = tomllib.loads(py_path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
+        data = _pyproject_data(py_path)
         services = (
             data.get("tool", {})
             .get("splent", {})
@@ -1715,10 +1745,7 @@ def _feature_dirs_in_reach(workspace: str):
         dir_name = feature_dir.name.split("@", 1)[0]
         if not dir_name.startswith("splent_feature_"):
             continue
-        try:
-            data = tomllib.loads(py_path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
-            data = {}
+        data = _pyproject_data(py_path)
         contract = data.get("tool", {}).get("splent", {}).get("contract", {})
         packages = sorted(
             p for p in feature_dir.glob(f"src/*/{dir_name}") if p.is_dir()
