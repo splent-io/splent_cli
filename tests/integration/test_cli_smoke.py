@@ -67,17 +67,15 @@ def test_cli_is_splentcli_group():
 
 
 def test_builtin_commands_loaded():
-    """load_commands discovered and registered built-in commands on the group.
+    """The CLI knows its built-in commands, imported or still lazy.
 
-    A non-trivial command set proves every command module imported cleanly at
-    collection time (load_commands skips broken modules silently, so an empty
-    or tiny set would signal mass import breakage).
+    A non-trivial command set proves the command modules were found (a broken
+    module is skipped with a warning, so an empty or tiny set would signal
+    mass import breakage).
     """
-    builtin = cli.commands
-    assert builtin, "no built-in commands registered on the CLI group"
-    # 'version' is a core built-in and must always be present.
-    assert "version" in builtin
-    assert isinstance(builtin["version"], click.Command)
+    builtin = cli.builtin_names()
+    assert len(builtin) > 50, "no built-in commands registered on the CLI group"
+    assert isinstance(cli.get_command(None, "version"), click.Command)
 
 
 def test_no_subcommand_of_a_group_is_also_a_top_level_command():
