@@ -270,35 +270,23 @@ def _web_container_running(container: str) -> bool:
         return False
 
 
-def run_report(
-    product: str, layout: dict, *, timeout: float = BOOT_TIMEOUT
-) -> tuple[dict, str | None]:
-    """collect() for ``product`` and the parsed ``layout``, and the
-    container it ran in (None: here).
+def _lacked_packages_mark(product: str) -> str:
+    """The file that says the app of ``product`` could not be built here,
+    last time, for a package the features need."""
+    import hashlib
 
-    It runs here first. When the app cannot be built here for a package the
-    features need, it runs again in the product's web container, if that
-    container is up. Raises Unavailable when no report comes back.
-    """
+    from splent_cli.utils.user_cache import user_cache_path
+
+    key = hashlib.sha256(f"{sys.executable}\0{product}".encode()).hexdigest()
+    return user_cache_path("menus-built-in-container", key[:16])
+
+
+def _exec_command(container: str, product: str, table: str) -> list[str]:
     from splent_cli.services import web_container
 
-    table = json.dumps(layout)
-    report = _run(
-        [sys.executable, "-m", MODULE],
-        where="here",
-        timeout=timeout,
-        env=_child_env(product, table),
-    )
-    if report.get("ok") or not report.get("missing"):
-        return report, None
-    if web_container.is_product_container():
-        return report, None
-    container = web_container.name(product)
-    if not _web_container_running(container):
-        return report, None
     # As the workspace's owner, as the tests run there: the build imports
     # every feature, and as root its bytecode stayed root's in their copies.
-    command = [
+    return [
         "docker",
         "exec",
         "-i",
@@ -312,7 +300,72 @@ def run_report(
         "-lc",
         f"python -m {MODULE}",
     ]
-    return _run(command, where=f"in {container}", timeout=timeout), container
+
+
+def run_report(
+    product: str, layout: dict, *, timeout: float = BOOT_TIMEOUT
+) -> tuple[dict, str | None]:
+    """collect() for ``product`` and the parsed ``layout``, and the
+    container it ran in (None: here).
+
+    It runs here first. When the app cannot be built here for a package the
+    features need, it runs again in the product's web container, if that
+    container is up. A product whose app could not be built here last time
+    is built in both places at once, and the report from here still wins
+    when it can be built here now. Raises Unavailable when no report comes
+    back.
+    """
+    from splent_cli.services import web_container
+
+    table = json.dumps(layout)
+    here = [sys.executable, "-m", MODULE]
+    env = _child_env(product, table)
+    container = (
+        None if web_container.is_product_container() else (web_container.name(product))
+    )
+    mark = _lacked_packages_mark(product)
+
+    if container and os.path.exists(mark) and _web_container_running(container):
+        from splent_cli.utils import background
+
+        there = background.start(
+            _run,
+            _exec_command(container, product, table),
+            where=f"in {container}",
+            timeout=timeout,
+        )
+        report = _run(here, where="here", timeout=timeout, env=env)
+        if report.get("ok") or not report.get("missing"):
+            _forget(mark)
+            return report, None
+        return there.result(), container
+
+    report = _run(here, where="here", timeout=timeout, env=env)
+    if report.get("ok") or not report.get("missing"):
+        return report, None
+    if container is None:
+        return report, None
+    _remember(mark)
+    if not _web_container_running(container):
+        return report, None
+    return _run(
+        _exec_command(container, product, table),
+        where=f"in {container}",
+        timeout=timeout,
+    ), container
+
+
+def _remember(mark: str) -> None:
+    from splent_cli.utils.user_cache import write_atomically
+
+    write_atomically(mark, b"")
+
+
+def _forget(mark: str) -> None:
+    try:
+        os.remove(mark)
+    except OSError:
+        pass
 
 
 # ── Verdict ──────────────────────────────────────────────────────────

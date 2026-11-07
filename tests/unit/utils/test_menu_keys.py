@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import threading
 import textwrap
 
 import pytest
@@ -458,6 +459,46 @@ class TestRunReport:
 
         assert menu_keys.run_report("demo", LAYOUT) == (failure, None)
         assert len(calls) == 1
+
+    def test_after_a_missing_package_both_places_build_at_once(
+        self, calls, monkeypatch
+    ):
+        calls, replies = calls
+        replies[sys.executable] = {"ok": False, "error": "x", "missing": "authlib"}
+        replies["docker"] = {"ok": True, "named": ["a"]}
+        monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: True)
+        menu_keys.run_report("demo", LAYOUT)
+        both = threading.Barrier(2, timeout=5)
+
+        def fake_run(cmd, *, where, timeout, env=None):
+            both.wait()  # the one here and the one there run together
+            return replies[cmd[0]]
+
+        monkeypatch.setattr(menu_keys, "_run", fake_run)
+
+        assert menu_keys.run_report("demo", LAYOUT) == (
+            {"ok": True, "named": ["a"]},
+            "demo_web",
+        )
+
+    def test_an_app_built_here_again_wins_and_is_remembered(self, calls, monkeypatch):
+        calls, replies = calls
+        replies[sys.executable] = {"ok": False, "error": "x", "missing": "authlib"}
+        replies["docker"] = {"ok": True, "named": ["there"]}
+        monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: True)
+        menu_keys.run_report("demo", LAYOUT)
+
+        replies[sys.executable] = {"ok": True, "named": ["here"]}
+        assert menu_keys.run_report("demo", LAYOUT) == (
+            {"ok": True, "named": ["here"]},
+            None,
+        )
+        calls.clear()
+        assert menu_keys.run_report("demo", LAYOUT) == (
+            {"ok": True, "named": ["here"]},
+            None,
+        )
+        assert [where for _, where in calls] == ["here"]
 
     def test_the_build_here_sees_the_shell_not_the_workspace_env(self, monkeypatch):
         import splent_cli
