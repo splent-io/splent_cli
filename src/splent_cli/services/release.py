@@ -6,6 +6,7 @@ All release commands delegate to these functions instead of reimplementing
 git, PyPI, or git host logic.
 """
 
+import importlib.util
 import os
 import re
 import sys
@@ -1386,6 +1387,21 @@ def _test_feature(feature_name: str, neutral: bool = False) -> bool:
     return True
 
 
+def _pytest_workers() -> list[str]:
+    """pytest-xdist arguments, when this interpreter has it.
+
+    The suite then runs on as many processes as feature:test uses workers
+    (SPLENT_TEST_JOBS, or half the CPUs up to four). Without xdist, or with
+    one job, it runs in one process as before.
+    """
+    if importlib.util.find_spec("xdist") is None:
+        return []
+    from splent_cli.services.test_runs import default_jobs
+
+    jobs = default_jobs()
+    return ["-n", str(jobs)] if jobs > 1 else []
+
+
 def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> bool:
     """Run the released entity's test suite. True if it passes.
 
@@ -1398,7 +1414,7 @@ def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> b
     """
     if kind in ("cli", "framework"):
         result = run(
-            [sys.executable, "-m", "pytest", "tests", "-q"],
+            [sys.executable, "-m", "pytest", "tests", "-q", *_pytest_workers()],
             cwd=path,
             check=False,
         )

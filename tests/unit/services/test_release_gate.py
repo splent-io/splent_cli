@@ -63,11 +63,33 @@ class TestRunPreReleaseChecks:
 
 class TestTestEntityDispatch:
     def test_cli_runs_pytest_in_package_dir(self):
-        with patch.object(release, "run", return_value=_cp(0)) as r:
+        with (
+            patch.object(release, "_pytest_workers", return_value=[]),
+            patch.object(release, "run", return_value=_cp(0)) as r,
+        ):
             assert release._test_entity("cli", "splent_cli", "/pkg") is True
         cmd = r.call_args[0][0]
         assert cmd[1:] == ["-m", "pytest", "tests", "-q"]
         assert r.call_args[1]["cwd"] == "/pkg"
+
+    def test_the_suite_spreads_over_processes_with_xdist(self):
+        with (
+            patch.object(release, "_pytest_workers", return_value=["-n", "4"]),
+            patch.object(release, "run", return_value=_cp(0)) as r,
+        ):
+            release._test_entity("framework", "splent_framework", "/fw")
+        assert r.call_args[0][0][-2:] == ["-n", "4"]
+
+    def test_without_xdist_there_are_no_workers(self, monkeypatch):
+        monkeypatch.setattr(release.importlib.util, "find_spec", lambda name: None)
+        assert release._pytest_workers() == []
+
+    def test_with_xdist_the_workers_follow_the_jobs(self, monkeypatch):
+        monkeypatch.setattr(release.importlib.util, "find_spec", lambda name: object())
+        monkeypatch.setenv("SPLENT_TEST_JOBS", "3")
+        assert release._pytest_workers() == ["-n", "3"]
+        monkeypatch.setenv("SPLENT_TEST_JOBS", "1")
+        assert release._pytest_workers() == []
 
     def test_framework_runs_pytest_in_package_dir(self):
         with patch.object(release, "run", return_value=_cp(0)) as r:
