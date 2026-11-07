@@ -138,10 +138,16 @@ PY
 
 # The dev image ships setuptools, so building without isolation needs no
 # network. A feature with another build backend falls back to an isolated
-# build. All features go to pip at once, which resolves their dependencies
+# build. All features go in one install, which resolves their dependencies
 # once instead of once per feature; if that fails, they are installed one by
-# one so the failing feature is named.
+# one so the failing feature is named. uv does it in a fraction of pip's time
+# (it runs on every container the product gets); an image built before it
+# shipped uv, or anything uv refuses, goes to pip as before.
 pip_install() {
+    if command -v uv >/dev/null 2>&1; then
+        uv pip install --system --no-build-isolation "$@" >/dev/null 2>&1 && return 0
+        uv pip install --system "$@" >/dev/null 2>&1 && return 0
+    fi
     pip install --root-user-action=ignore --no-build-isolation "$@" >/dev/null 2>&1 \
         || pip install --root-user-action=ignore "$@" >/dev/null 2>&1
 }
