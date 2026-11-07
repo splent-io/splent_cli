@@ -679,3 +679,25 @@ def test_a_finding_in_a_pinned_release_does_not_fail_the_scan(tmp_path):
     assert result.pinned == {"theme": "v0.16.0"}
     assert list(result.findings) == ["theme"]
     assert result.ok
+
+
+def test_an_unchanged_file_is_not_read_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root, package = _feature(tmp_path / "a")
+    sql = "from sqlalchemy import text\n\ndef run(c, q):\n    return c.execute(text(f'{q}'))\n"
+    (package / "routes.py").write_text(sql)
+    (package / "views.py").write_text("X = 1\n")
+    first = [str(f) for f in scan_feature(root)]
+
+    parsed = []
+    real = scan._PythonScan
+    monkeypatch.setattr(scan, "_PythonScan", lambda *a: parsed.append(a[1]) or real(*a))
+    other_root, other = _feature(tmp_path / "b")
+    (other / "api.py").write_text(sql)  # the same bytes, another file
+    (package / "views.py").write_text("Y = 2\n")
+
+    assert [str(f) for f in scan_feature(root)] == first
+    assert [str(f) for f in scan_feature(other_root)] == [
+        first[0].replace("routes.py", "api.py")
+    ]
+    assert parsed == ["views.py"]

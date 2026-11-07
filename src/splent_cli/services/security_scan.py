@@ -44,10 +44,15 @@ from __future__ import annotations
 
 import ast
 import bisect
+import contextlib
 import dataclasses
+import functools
+import hashlib
 import io
+import json
 import os
 import re
+import sys
 import tokenize
 from pathlib import Path
 
@@ -988,25 +993,101 @@ def _source_files(directory: Path):
             yield Path(current) / name
 
 
+# What each file held is kept between runs, by its bytes and the scanner's
+# own, so an unchanged file is not parsed again: a pinned feature's
+# snapshot never changes, and a working copy changes a file at a time.
+_KEPT: dict | None = None
+_KEPT_MOST = 20000
+
+
+@functools.cache
+def _scanner_stamp() -> str:
+    """This scanner: its source and the Python whose ast it reads with."""
+    with open(__file__, "rb") as f:
+        own = f.read()
+    return hashlib.sha256(own + repr(sys.version_info[:2]).encode()).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def _keeping_findings():
+    """Read and write what each file held, around a scan that may be one of
+    several in this one (a product's features)."""
+    global _KEPT
+    if _KEPT is not None:
+        yield
+        return
+    from splent_cli.utils.user_cache import user_cache_path, write_atomically
+
+    folder = user_cache_path("security-findings")
+    path = os.path.join(folder, f"{_scanner_stamp()}.json")
+    try:
+        with open(path, "rb") as f:
+            kept = json.load(f)
+        if not isinstance(kept, dict):
+            kept = {}
+    except (OSError, ValueError):
+        kept = {}
+    known = len(kept)
+    used: set[str] = set()
+    _KEPT = {"rows": kept, "used": used}
+    try:
+        yield
+    finally:
+        _KEPT = None
+        if len(kept) != known:
+            if len(kept) > _KEPT_MOST:
+                kept = {key: kept[key] for key in used}
+            if write_atomically(path, json.dumps(kept).encode()):
+                for name in os.listdir(folder):  # another scanner's
+                    if name.endswith(".json") and name != os.path.basename(path):
+                        with contextlib.suppress(OSError):
+                            os.remove(os.path.join(folder, name))
+
+
+def _scan_file(scan, data: bytes, relative: str) -> list[Finding]:
+    def fresh() -> list[Finding]:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return []
+        # As read_text() reads it, with universal newlines.
+        return scan(text.replace("\r\n", "\n").replace("\r", "\n"), relative)
+
+    if _KEPT is None:
+        return fresh()
+    key = hashlib.sha256(scan.__name__.encode() + b"\0" + data).hexdigest()
+    _KEPT["used"].add(key)
+    rows = _KEPT["rows"].get(key)
+    if isinstance(rows, list):
+        try:
+            return [Finding(relative, *row) for row in rows]
+        except TypeError:
+            pass
+    found = fresh()
+    _KEPT["rows"][key] = [[f.line, f.rule, f.message, f.fix] for f in found]
+    return found
+
+
 def scan_directory(directory, *, templates: bool = True) -> list[Finding]:
     """The findings in the Python files under DIRECTORY and, with
     TEMPLATES, in its templates, with paths relative to it. A ``tests``
     folder is not scanned."""
     directory = Path(directory)
     findings: list[Finding] = []
-    for path in _source_files(directory):
-        relative = path.relative_to(directory)
-        if path.suffix == ".py":
-            scan = scan_python
-        elif templates and _is_template(relative):
-            scan = scan_template
-        else:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        findings += scan(text, relative.as_posix())
+    with _keeping_findings():
+        for path in _source_files(directory):
+            relative = path.relative_to(directory)
+            if path.suffix == ".py":
+                scan = scan_python
+            elif templates and _is_template(relative):
+                scan = scan_template
+            else:
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            findings += _scan_file(scan, data, relative.as_posix())
     return findings
 
 
@@ -1030,8 +1111,9 @@ def scan_feature(root) -> list[Finding]:
     """The findings in the feature at ROOT, with paths relative to its
     package, its tests left out."""
     findings: list[Finding] = []
-    for package in feature_packages(root):
-        findings += scan_directory(package)
+    with _keeping_findings():
+        for package in feature_packages(root):
+            findings += scan_directory(package)
     return findings
 
 
@@ -1069,6 +1151,11 @@ def short_name(name: str) -> str:
 def scan_product(workspace: str, entries) -> ProductScan:
     """The features ENTRIES names, each read from the copy the product
     loads: its snapshot when it is pinned, its working copy when not."""
+    with _keeping_findings():
+        return _scan_product(workspace, entries)
+
+
+def _scan_product(workspace: str, entries) -> ProductScan:
     from splent_cli.services import compose
 
     result = ProductScan()
