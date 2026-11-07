@@ -150,7 +150,9 @@ def index_path(commands_path: str) -> str:
     return user_cache_path(f"commands-{tag}.json")
 
 
-def _read_index(path: str, key: str) -> dict[str, str] | None:
+def _read_index(path: str, key: str) -> dict | None:
+    """The index kept at PATH for KEY: ``commands``, the module of each
+    command name, and ``help``, what the help listing shows of each."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -158,16 +160,26 @@ def _read_index(path: str, key: str) -> dict[str, str] | None:
         return None
     if not isinstance(data, dict) or data.get("key") != key:
         return None
-    commands = data.get("commands")
-    return commands if isinstance(commands, dict) and commands else None
+    commands, shown = data.get("commands"), data.get("help")
+    if not isinstance(commands, dict) or not commands or not isinstance(shown, dict):
+        return None
+    return data
 
 
-def _write_index(path: str, key: str, index: dict[str, str]) -> None:
+def listed(command: click.Command) -> list:
+    """What the help listing shows of COMMAND: its short help, and whether
+    it is hidden."""
+    return [command.get_short_help_str(), bool(command.hidden)]
+
+
+def _write_index(path: str, key: str, index: dict[str, str], cli_group) -> None:
     """Keep the index for the next run. A cache that cannot be written (a
     read-only home, no home at all) only means the next run loads it all."""
     from splent_cli.utils.user_cache import write_atomically
 
-    write_atomically(path, json.dumps({"key": key, "commands": index}).encode())
+    shown = {name: listed(cli_group.commands[name]) for name in index}
+    body = {"key": key, "commands": index, "help": shown}
+    write_atomically(path, json.dumps(body).encode())
 
 
 def forget_index() -> None:
@@ -183,18 +195,21 @@ def install_commands(cli_group) -> None:
     With an index that matches the command modules, the group gets the names
     only (``lazy_commands``) and imports a module the first time one of its
     commands is looked up. Without one, every module is imported as before and
-    the index is written for the next run.
+    the index is written for the next run, with what the help listing
+    shows of each command (``lazy_help``), so listing them imports none.
     """
     commands_path = _commands_root()
     key = _fingerprint(commands_path)
     path = index_path(commands_path)
-    index = _read_index(path, key)
-    if index is not None:
-        cli_group.lazy_commands = index
+    cli_group.commands_key = key
+    data = _read_index(path, key)
+    if data is not None:
+        cli_group.lazy_commands = data["commands"]
+        cli_group.lazy_help = data["help"]
         return
     index, complete = load_commands(cli_group)
     if complete:
-        _write_index(path, key, index)
+        _write_index(path, key, index, cli_group)
 
 
 def _reinstall_hint() -> str:

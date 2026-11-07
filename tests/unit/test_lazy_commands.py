@@ -159,3 +159,19 @@ def test_a_command_that_reaches_services_joins_the_network(monkeypatch):
     assert joined == []
     assert CliRunner().invoke(group, ["db:thing"]).output == "ran\n"
     assert joined == [1]
+
+
+def test_the_help_lists_built_ins_without_importing_them(cache, monkeypatch):
+    first = _group()
+    command_loader.install_commands(first)
+    group = _group()
+    command_loader.install_commands(group)
+    monkeypatch.setattr(cli_module.SPLENTCLI, "_load_feature_commands", lambda s: {})
+    monkeypatch.setattr(cli_module, "_declared_features", lambda: [])
+
+    with click.Context(group) as ctx:
+        listed = group.get_help(ctx)
+
+    assert group.commands == {}
+    assert first.commands["db:console"].get_short_help_str() in listed
+    assert "feature:hook:add " not in listed

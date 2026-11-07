@@ -7,7 +7,7 @@ import click
 from dotenv import load_dotenv
 
 from splent_cli.services import context
-from splent_cli.utils import app_elsewhere, command_loader
+from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
 
 # From here on os.environ holds the workspace .env as well. What the shell
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
@@ -86,6 +86,10 @@ class SPLENTCLI(click.Group):
     # The module of each built-in command not imported yet (see
     # command_loader.install_commands). self.commands holds the imported ones.
     lazy_commands: dict[str, str] = {}
+    # What the help listing shows of each built-in, [short help, hidden],
+    # kept in the same index, and the key the index was kept under.
+    lazy_help: dict[str, list] = {}
+    commands_key: str = ""
 
     def builtin_names(self) -> set[str]:
         """The names of the CLI's own commands, imported or not."""
@@ -108,6 +112,7 @@ class SPLENTCLI(click.Group):
             # The full load reports it the way it always did, and with the
             # index gone the next runs load everything until it is fixed.
             self.lazy_commands = {}
+            self.lazy_help = {}
             command_loader.forget_index()
             command_loader.load_commands(self)
         return self.commands.get(name)
@@ -171,6 +176,7 @@ class SPLENTCLI(click.Group):
                         for cmd in commands:
                             group.add_command(cmd)
                         self._feature_cmds_cache[group.name] = group
+            self._app_built = True
         except Exception as e:
             if debug:
                 click.secho(
@@ -204,6 +210,7 @@ class SPLENTCLI(click.Group):
                     self._own_cmds_cache = own_commands.collect(
                         context.active_app(), self.builtin_names()
                     )
+            self._app_built = True
         except Exception as e:
             if debug:
                 click.secho(
@@ -232,10 +239,58 @@ class SPLENTCLI(click.Group):
             command = self.load_own_commands().commands.get(cmd_name)
         return command
 
+    def _app_listing(self) -> dict[str, dict[str, list]]:
+        """What the help shows of the commands the product's app gives the
+        CLI: ``feature`` and ``own``, each name to [short help, hidden].
+
+        Kept between runs (utils.app_commands_cache), so the help builds the
+        app only when something the listing was read from has changed.
+        """
+        if hasattr(self, "_app_listing_cache"):
+            return self._app_listing_cache
+        product = context.active_app()
+        listing = cache_key = None
+        if product and not hasattr(self, "_feature_cmds_cache"):
+            try:
+                cache_key = app_commands_cache.key(product, self.commands_key)
+                listing = app_commands_cache.read(product, cache_key)
+            except Exception:
+                cache_key = None
+        if listing is None:
+            feat = self._load_feature_commands()
+            own = self.load_own_commands().commands
+            listing = {
+                "feature": {n: command_loader.listed(c) for n, c in feat.items()},
+                "own": {n: command_loader.listed(c) for n, c in own.items()},
+            }
+            if cache_key is not None and getattr(self, "_app_built", False):
+                packages = [f"{ns}.{name}" for ns, name in _declared_features() or ()]
+                app_commands_cache.write(
+                    product, cache_key, [*packages, product], listing
+                )
+        self._app_listing_cache = listing
+        return listing
+
+    def _shown(self, name: str) -> list | None:
+        """[short help, hidden] of command NAME, the one get_command gives,
+        without importing it where the listing was kept."""
+        app = self._app_listing()
+        if name in app["feature"]:
+            return app["feature"][name]
+        if name in self.commands:
+            return command_loader.listed(self.commands[name])
+        if name in self.lazy_help:
+            return self.lazy_help[name]
+        if name in app["own"]:
+            return app["own"][name]
+        command = self._builtin(name)
+        return command_loader.listed(command) if command is not None else None
+
     def list_commands(self, ctx):
         builtin = sorted(self.builtin_names())
-        feat = sorted(self._load_feature_commands().keys())
-        own = sorted(self.load_own_commands().commands)
+        app = self._app_listing()
+        feat = sorted(app["feature"])
+        own = sorted(app["own"])
         # A name a feature claimed is listed once, as the feature's.
         return [name for name in builtin if name not in feat] + feat + own
 
@@ -371,8 +426,8 @@ class SPLENTCLI(click.Group):
     def format_commands(self, ctx, formatter):
         """Group SPLENT commands by category in the CLI help output."""
         all_cmds = self.list_commands(ctx)
-        feat_cmds = self._load_feature_commands()
-        own_cmds = self.load_own_commands().commands
+        feat_cmds = self._app_listing()["feature"]
+        own_cmds = self._app_listing()["own"]
         groups = {
             "🌿 Feature Management": [
                 cmd
@@ -423,10 +478,10 @@ class SPLENTCLI(click.Group):
             with formatter.section(f"{title} ({len(cmds)})"):
                 rows = []
                 for cmd_name in sorted(cmds):
-                    cmd = self.get_command(ctx, cmd_name)
-                    if cmd is None or cmd.hidden:
+                    shown = self._shown(cmd_name)
+                    if shown is None or shown[1]:
                         continue
-                    rows.append((cmd_name, cmd.get_short_help_str()))
+                    rows.append((cmd_name, shown[0]))
                 if rows:
                     formatter.write_dl(rows)
             total += len(cmds)
@@ -437,9 +492,18 @@ class SPLENTCLI(click.Group):
 def _declared_feature_names() -> set[str] | None:
     """The short names of the features the active product declares, in any
     environment, or None when they cannot be read."""
+    declared = _declared_features()
+    if declared is None:
+        return None
+    return {name.removeprefix("splent_feature_") for _, name in declared}
+
+
+def _declared_features() -> list[tuple[str, str]] | None:
+    """(namespace, name) of each feature the active product declares, in any
+    environment, or None when they cannot be read."""
     product = context.active_app()
     if not product:
-        return set()
+        return []
     try:
         from splent_cli.utils.feature_utils import (
             load_product_pyproject,
@@ -451,10 +515,9 @@ def _declared_feature_names() -> set[str] | None:
         data = load_product_pyproject(
             os.path.join(PathUtils.get_working_dir(), product)
         )
-        return {
-            parse_feature_entry(entry)[1].removeprefix("splent_feature_")
-            for entry in read_all_feature_entries(data)
-        }
+        return [
+            parse_feature_entry(entry)[:2] for entry in read_all_feature_entries(data)
+        ]
     except Exception:
         return None
 
