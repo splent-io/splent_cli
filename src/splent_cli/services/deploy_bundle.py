@@ -361,12 +361,17 @@ def inspection_env(compose_path: str, base: dict | None = None) -> dict:
 
 
 def build_override(product: str, version: str) -> dict:
-    """``docker-compose.build.yml``: build the web image here instead of pulling it."""
+    """``docker-compose.build.yml``: build the web image here instead of pulling it.
+
+    The name is only the tag the build gets, so ``pull_policy: build`` keeps
+    ``docker compose pull`` from asking a registry for an image of that name.
+    """
     return {
         "services": {
             web_service(product): {
                 "image": f"{product}:{version}",
                 "build": local_build(product),
+                "pull_policy": "build",
             }
         }
     }

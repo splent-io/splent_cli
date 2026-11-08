@@ -225,6 +225,18 @@ class TestProductBuild:
         ):
             assert (bundle / name).is_file(), name
 
+    def test_the_build_override_never_pulls_the_name_it_builds(self, built):
+        from splent_cli.utils import image_pins
+
+        path = built / "deploy" / "docker-compose.build.yml"
+        raw = yaml.safe_load(path.read_text())
+        web = raw["services"][deploy_bundle.web_service(APP)]
+        assert web["pull_policy"] == "build"
+        assert not any(
+            "pull_policy" in f
+            for f in image_pins.compose_findings(raw, str(path.parent))
+        )
+
     def test_secrets_are_empty_and_marked_required(self, built):
         lines = (built / "deploy" / ".env.example").read_text().splitlines()
         i = lines.index("SECRET_KEY=")
