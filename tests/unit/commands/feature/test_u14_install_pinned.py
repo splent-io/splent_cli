@@ -15,6 +15,7 @@ from splent_cli.commands.feature import feature_clone as clone_module
 from splent_cli.commands.feature import feature_install as module
 from splent_cli.commands.feature import feature_unlock
 from splent_cli.commands.feature.feature_install import feature_install
+from splent_cli.services import registry
 from splent_cli.utils import git_url
 
 NAME = "splent_feature_nginx"
@@ -62,7 +63,7 @@ class TestPinnedFetch:
             asked.append(ref)
             return git_url.CLONE_REF_NOT_FOUND, None, ""
 
-        monkeypatch.setattr(clone_module, "git_clone", fake_clone)
+        monkeypatch.setattr(git_url, "clone", fake_clone)
         pyproject = env / "test_app" / "pyproject.toml"
         before = pyproject.read_text()
 
@@ -80,8 +81,8 @@ class TestPinnedFetch:
 
     def test_a_clone_failure_shows_why(self, runner, env, calls, monkeypatch):
         monkeypatch.setattr(
-            clone_module,
-            "git_clone",
+            git_url,
+            "clone",
             lambda *a, **k: (git_url.CLONE_FAILED, None, "Permission denied"),
         )
 
@@ -104,7 +105,7 @@ class TestPinnedFetch:
             os.makedirs(dest)
             return git_url.CLONE_SUCCESS, "ssh", ""
 
-        monkeypatch.setattr(clone_module, "git_clone", fake_clone)
+        monkeypatch.setattr(git_url, "clone", fake_clone)
 
         result = runner.invoke(
             feature_install, [f"splent-io/{NAME}", "--pinned", "--version", "v1.0.0"]
@@ -125,9 +126,7 @@ class TestEditableClone:
             return git_url.CLONE_SUCCESS, "ssh", ""
 
         monkeypatch.setattr(git_url, "clone", fake_clone)
-        monkeypatch.setattr(
-            module.registry, "latest_semver_tag", lambda *a, **k: "v1.0.0"
-        )
+        monkeypatch.setattr(registry, "latest_semver_tag", lambda *a, **k: "v1.0.0")
 
     def test_a_fresh_clone_is_put_on_main(self, runner, env, calls, monkeypatch):
         self._clone_creates(monkeypatch)

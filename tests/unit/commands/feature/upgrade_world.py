@@ -116,7 +116,7 @@ def install(monkeypatch, workspace, versions: dict[str, list[str]]):
     )
     forge_tags: dict[str, str | None] = {}
 
-    def latest(org, repo, token):
+    def latest(org, repo):
         if repo in forge_tags:
             return forge_tags[repo]
         known = index.versions.get(repo)
@@ -139,7 +139,6 @@ def install(monkeypatch, workspace, versions: dict[str, list[str]]):
     monkeypatch.setattr(upgrade_plan, "pypi_releases", index.releases)
     monkeypatch.setattr(upgrade_plan, "run", index.pip)
     monkeypatch.setattr(module, "_validate_product", validate)
-    monkeypatch.setattr(module.registry, "github_token", lambda: "token")
 
     def no_network(url):
         raise AssertionError(f"tried to download {url}")

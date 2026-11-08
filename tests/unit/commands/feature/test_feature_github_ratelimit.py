@@ -163,9 +163,7 @@ class TestVersions403:
                 "splent_cli.services.registry.urllib.request.urlopen",
                 _raise_403(remaining="0"),
             )
-            result = runner.invoke(
-                feature_versions, ["splent_feature_auth", "--github"]
-            )
+            result = runner.invoke(feature_versions, ["splent_feature_auth", "--forge"])
 
         assert result.exit_code == 0
         _no_traceback(result.output)
@@ -250,7 +248,7 @@ class TestHappyPath:
         runner = CliRunner(mix_stderr=False)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
-                "splent_cli.commands.feature.feature_versions._github_versions",
+                "splent_cli.commands.feature.feature_versions._remote_versions",
                 lambda *a, **k: ["v2.0.0", "v1.0.0"],
             )
             mp.setattr(
@@ -286,7 +284,7 @@ class TestHappyPath:
             )
             mp.setattr(
                 "splent_cli.services.registry.latest_semver_tag",
-                lambda org, repo, token=None: "v1.2.3",
+                lambda org, repo, token=None, **kw: "v1.2.3",
             )
             result = runner.invoke(feature_search, [])
 

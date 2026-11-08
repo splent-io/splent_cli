@@ -3,7 +3,11 @@ import shutil
 import tomllib
 import click
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
+from splent_cli.utils.feature_utils import (
+    local_ref,
+    normalize_namespace,
+    read_features_from_data,
+)
 
 
 @click.command(
@@ -60,8 +64,12 @@ def feature_env(feature_name, generate, env_name):
         raise SystemExit(1)
 
     # 3️⃣ Buscar la feature pedida con su versión
+    # A host in front only says where a feature comes from; the product's
+    # symlinks are keyed without it.
+    wanted = local_ref(feature_name, note=True)
     feature_entry = next(
-        (f for f in feature_entries if f.startswith(feature_name)), None
+        (local_ref(f) for f in feature_entries if local_ref(f).startswith(wanted)),
+        None,
     )
     if not feature_entry:
         click.echo(f"❌ Feature '{feature_name}' not found in pyproject.toml")

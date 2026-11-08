@@ -23,6 +23,7 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.refinement_facts import read_refines
+from splent_cli.utils.feature_utils import local_ref
 from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
@@ -94,7 +95,7 @@ def _build_requires_map(uvl: str | None) -> dict[str, list[str]]:
 
 def _parse_entry(entry: str) -> tuple[str, str, str | None]:
     """Return (namespace, name, version | None) from a pyproject feature entry."""
-    base, _, version = entry.partition("@")
+    base, _, version = local_ref(entry).partition("@")
     # base is like "splent_feature_auth" or "splent_io/splent_feature_auth"
     if "/" in base:
         namespace, name = base.split("/", 1)

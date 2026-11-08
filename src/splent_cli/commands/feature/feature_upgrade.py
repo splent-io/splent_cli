@@ -35,9 +35,14 @@ import click
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from splent_cli.services import context, registry
-from splent_cli.utils import forge, upgrade_plan
-from splent_cli.utils.feature_utils import editable_feature_dir, prune_feature_links
+from splent_cli.services import context, registry, remote
+from splent_cli.utils import upgrade_plan
+from splent_cli.utils.feature_utils import (
+    editable_feature_dir,
+    local_ref,
+    prune_feature_links,
+    with_version,
+)
 from splent_cli.utils.io_utils import atomic_write, load_toml
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
@@ -45,20 +50,25 @@ from splent_cli.utils.ci_workflow import keeps_ci_workflows
 # ── The forge ─────────────────────────────────────────────────────────
 
 
-def _latest_remote_version(org: str, repo: str, token: str | None) -> str | None:
-    """The newest tag on the forge, or None when it could not be read."""
+def _latest_remote_version(org: str, repo: str) -> str | None:
+    """The newest tag on the feature's host, or None when it could not be read."""
+    repository = remote.lookup(org, repo)
+    account = repository.account
     try:
-        tags = registry.list_tags(org, repo, token, max_pages=1)
-    except registry.RegistryError as e:
+        tags = repository.tags(max_pages=1)
+    except remote.RemoteError as e:
         if e.status == 403 or e.rate_limited:
+            hint = account.hint("raise the limit") or account.scope_hint()
             click.secho(
-                f"  The forge rate limit stopped the check of {repo} "
-                f"(HTTP {e.status or 403}). Set {forge.token_env_name()} "
-                "to raise the limit.",
+                f"  The {account.name} rate limit stopped the check of {repo} "
+                f"(HTTP {e.status or 403}). {hint}",
                 fg="yellow",
             )
             return None
-        click.secho(f"  The forge could not be read for {repo} ({e}).", fg="yellow")
+        click.secho(
+            f"  {account.name} could not be read for {repo} ({e.message}).",
+            fg="yellow",
+        )
         return None
     if not tags:
         return None
@@ -73,14 +83,13 @@ def _clone_if_missing(ns_fs: str, name: str, version: str, cache_root: Path):
     target = cache_root / ns_fs / f"{name}@{version}"
     if target.exists():
         return
-    ns_github = ns_fs.replace("_", "-")
-    from splent_cli.utils.git_url import clone as git_clone, CLONE_SUCCESS
+    ns_forge = ns_fs.replace("_", "-")
 
     click.echo(f"    cache    cloning {ns_fs}/{name}@{version}")
     # SSH first, then HTTPS. A version that does not exist stays an error
     # here, upgrade must not silently fall back to a different ref.
-    outcome, _used, err = git_clone(ns_github, name, str(target), ref=version)
-    if outcome != CLONE_SUCCESS:
+    outcome, _used, err = remote.lookup(ns_forge, name).clone(str(target), rev=version)
+    if outcome != remote.CLONE_SUCCESS:
         raise click.ClickException(
             f"Could not clone {ns_fs}/{name}@{version} (tried SSH and HTTPS). {err}".strip()
         )
@@ -514,7 +523,7 @@ def _apply(upgrades, product, product_path, pyproject_path, cache_root) -> bool:
 
     text = pyproject_path.read_text(encoding="utf-8")
     replacements = {
-        entry: f"{entry.partition('@')[0]}@{item.target}"
+        entry: with_version(entry, item.target)
         for item in upgrades
         for _key, entry in item.feature.entries
     }
@@ -604,7 +613,7 @@ def feature_upgrade(feature_refs, dry_run, yes):
         declared = {f.name for f in features}
         targets, unknown = set(), []
         for ref in feature_refs:
-            name = ref.split("/", 1)[-1].partition("@")[0]
+            name = local_ref(ref, note=True).split("/", 1)[-1].partition("@")[0]
             if name not in declared and f"splent_feature_{name}" in declared:
                 name = f"splent_feature_{name}"
             if name in declared:
@@ -650,10 +659,7 @@ def feature_upgrade(feature_refs, dry_run, yes):
         f"  Reading {n} feature{'s' if n != 1 else ''} from the forge and from PyPI..."
     )
 
-    token = registry.github_token()
-    forge_latest = {
-        f.name: _latest_remote_version(f.ns_forge, f.name, token) for f in chosen
-    }
+    forge_latest = {f.name: _latest_remote_version(f.ns_forge, f.name) for f in chosen}
 
     releases: dict[str, list[str] | None] = {}
     unreadable: list[tuple[str, str]] = []

@@ -595,19 +595,19 @@ class TestFeatureMigrations:
     def test_a_version_pypi_does_not_serve_is_read_from_its_tag(
         self, tmp_path, monkeypatch
     ):
-        from splent_cli.utils import git_url
+        from splent_cli.services import remote
 
         monkeypatch.setattr(up, "pypi_file_url", lambda dist, version: None)
         cloned = []
 
-        def fake_clone(namespace, repo, dest, ref=None, depth=1):
-            cloned.append((namespace, repo, ref))
+        def fake_clone(repo, dest, rev=None, depth=1):
+            cloned.append((repo.namespace, repo.name, rev))
             from pathlib import Path
 
             _feature_dir(Path(dest), {"i.py": INITIAL})
-            return git_url.CLONE_SUCCESS, "ssh", ""
+            return remote.CLONE_SUCCESS, "ssh", ""
 
-        monkeypatch.setattr(git_url, "clone", fake_clone)
+        monkeypatch.setattr(remote.Repository, "clone", fake_clone)
 
         found = up.feature_migrations(
             AUTH_FEATURE, "v1.6.2", workspace=tmp_path, cache_root=tmp_path / "cache"

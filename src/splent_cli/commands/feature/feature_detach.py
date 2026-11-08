@@ -2,8 +2,8 @@ import os
 import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
-    FEATURE_LIST_KEYS,
     entry_matches_feature,
+    FEATURE_LIST_KEYS,
     find_feature_entries,
     hot_uninstall,
     parse_feature_entry,
@@ -11,6 +11,7 @@ from splent_cli.utils.feature_utils import (
     remove_feature_link,
     require_valid_feature_ref,
     set_feature_distribution,
+    with_version,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml
@@ -49,7 +50,7 @@ def feature_detach(feature_identifier, version, force):
     ws = context.workspace()
 
     # --- Parse namespace + feature -----------------------------------------
-    namespace, namespace_github, namespace_fs, feature_name = (
+    namespace, namespace_remote, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )
     # Each part becomes a path component of the symlink this removes.
@@ -119,16 +120,16 @@ def feature_detach(feature_identifier, version, force):
 
         updated = []
         for entry in features:
-            _, name, entry_version = parse_feature_entry(entry)
+            entry_version = parse_feature_entry(entry)[2]
             # Namespace spelling is normalized on both sides, so an entry written
             # as splent-io/… is detached by splent_io/… and vice versa.
             if (
                 entry_matches_feature(entry, feature_name, namespace_fs)
                 and entry_version == version
             ):
-                # Drop the @version pin → revert to editable entry.
-                ns_raw = entry.split("/", 1)[0] if "/" in entry else None
-                updated.append(f"{ns_raw}/{name}" if ns_raw else name)
+                # Drop the @version pin → revert to editable entry, the
+                # namespace spelling and any host kept.
+                updated.append(with_version(entry, None))
             else:
                 updated.append(entry)
 

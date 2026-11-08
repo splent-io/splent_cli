@@ -15,7 +15,7 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.command_loader import old_name
 
@@ -38,7 +38,7 @@ def resolve_editable(
     location. A ``name@version`` snapshot is refused: it is the released copy
     products pin, not something to edit.
     """
-    base, _, version = feature_ref.partition("@")
+    base, _, version = local_ref(feature_ref, note=True).partition("@")
     if version:
         raise SystemExit(
             f"❌ {command} only works on editable features.\n"

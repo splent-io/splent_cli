@@ -18,7 +18,7 @@ import click
 import tomllib
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils.feature_utils import local_ref, read_features_from_data
 
 DEFAULT_UVLHUB_URL = "https://www.uvlhub.io"
 
@@ -285,7 +285,7 @@ def normalize_feature_name(dep: str) -> str:
     Normalize a feature dependency string to its short name.
     e.g. "splent_io/splent_feature_auth@v1.0.0" -> "auth"
     """
-    s = dep.strip()
+    s = local_ref(dep.strip())
     if "/" in s:
         s = s.split("/", 1)[1]
     s = s.split("@", 1)[0]

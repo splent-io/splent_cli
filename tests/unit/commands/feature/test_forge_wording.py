@@ -43,9 +43,10 @@ def test_help_does_not_say_github(command):
     assert "GitHub" not in result.output
 
 
-def test_versions_takes_forge_and_keeps_github_as_an_alias():
+def test_versions_takes_forge_only():
     opts = {opt for param in feature_versions.params for opt in param.opts}
-    assert {"--forge", "--github"} <= opts
+    assert "--forge" in opts
+    assert "--github" not in opts
 
 
 class TestLiveSearchHints:

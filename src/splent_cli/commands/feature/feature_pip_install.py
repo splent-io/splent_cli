@@ -49,7 +49,7 @@ feature:attach writes, and is installed by that name.
 
 Example:
     splent-io/splent_feature_auth@v1.2.7  ->  pip install splent_feature_auth==1.2.7
-                                          ->  or git+https://github.com/…@v1.2.7
+                                          ->  or git+https://<host>/…@v1.2.7
     splent-io/splent_feature_auth         ->  pip install splent_feature_auth
 """
 
@@ -63,11 +63,13 @@ from concurrent.futures import ThreadPoolExecutor
 import click
 import tomllib
 
-from splent_cli.services import context
-from splent_cli.utils import forge
+from splent_cli.services import context, remote
 from splent_cli.utils.dependency_overrides import read_overrides, without_overridden
-from splent_cli.utils.feature_utils import feature_distribution
-from splent_cli.utils.git_url import https_url, namespace_spellings
+from splent_cli.utils.feature_utils import (
+    feature_distribution,
+    local_ref,
+    namespace_spellings,
+)
 from splent_cli.utils.proc import run
 
 
@@ -82,8 +84,12 @@ def _parse_feature_entry(entry: str) -> tuple[str, str, str | None, str | None]:
     'splent-io/splent_feature_auth@v1.2.7' → ('splent-io', 'splent_feature_auth', '1.2.7', 'v1.2.7')
     'splent-io/splent_feature_auth'        → ('splent-io', 'splent_feature_auth', None, None)
     'splent_feature_auth@v1.2.7'           → ('', 'splent_feature_auth', '1.2.7', 'v1.2.7')
+    'gitlab.com/acme/splent_feature_x@v1'  → ('acme', 'splent_feature_x', '1', 'v1')
+
+    A host in front is noted as the feature's forge, so its tag is fetched
+    from there.
     """
-    namespace, _, name_ver = entry.rpartition("/")
+    namespace, _, name_ver = local_ref(entry, note=True).rpartition("/")
     name, _, ref = name_ver.partition("@")
     version = ref.lstrip("v") if ref else None
     return namespace, name, version, (ref or None)
@@ -138,7 +144,7 @@ def _git_candidates(
     """
     candidates = []
     for spelling in namespace_spellings(namespace):
-        real, display = https_url(spelling, name)
+        real = display = remote.lookup(spelling, name).https_url
         candidates.append(
             (f"{dist or name} @ git+{real}@{ref}", f"git+{display}@{ref}")
         )
@@ -148,17 +154,16 @@ def _git_candidates(
 def _redacted(text: str) -> str:
     """Never echo a credential back, whatever pip decided to print.
 
-    Masks the forge token whichever variable holds it (SPLENT_FORGE_TOKEN or
-    GITHUB_TOKEN) and the userinfo of any https URL.
+    Masks the token of every host and the userinfo of any https URL.
     """
-    return forge.redact_credentials(text)
+    return remote.redact(text)
 
 
 def _pip_install(spec: str) -> tuple[bool, str]:
     # pip clones a git+https requirement with the environment it inherits, so
     # the forge credential travels there (GIT_CONFIG_* entries) and never in
     # the requirement URL, which pip may print.
-    auth = forge.git_auth_env()
+    auth = remote.git_env()
     result = run(
         [sys.executable, "-m", "pip", "install", "--no-cache-dir", spec],
         check=False,
@@ -224,12 +229,12 @@ def _tag_commit(namespace: str, name: str, ref: str) -> tuple[str, str, str] | N
     """
     env = {
         **os.environ,
-        **forge.git_auth_env(),
+        **remote.git_env(),
         "GIT_TERMINAL_PROMPT": "0",
         "LC_ALL": "C",
     }
     for spelling in namespace_spellings(namespace):
-        real, display = https_url(spelling, name)
+        real = display = remote.lookup(spelling, name).https_url
         try:
             result = subprocess.run(
                 ["git", "ls-remote", real, f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"],
@@ -265,7 +270,7 @@ def _stream(cmd: list[str]) -> tuple[bool, str]:
     so a long build is never silent. Returns whether it succeeded and its
     last lines.
     """
-    auth = forge.git_auth_env()
+    auth = remote.git_env()
     tail: list[str] = []
     try:
         process = subprocess.Popen(

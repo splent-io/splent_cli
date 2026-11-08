@@ -2,8 +2,7 @@ import os
 import shutil
 import stat
 import click
-from splent_cli.services import context
-from splent_cli.utils import forge
+from splent_cli.services import context, remote
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.feature_utils import (
@@ -49,8 +48,7 @@ def feature_rename(old_name, new_name, namespace):
     # -----------------------------
     # Namespace resolution
     # -----------------------------
-    github_user = forge.user()
-    org = namespace or github_user or "splent-io"
+    org = namespace or remote.account().user or "splent-io"
     org_safe = normalize_namespace(org)
 
     workspace = str(context.workspace())

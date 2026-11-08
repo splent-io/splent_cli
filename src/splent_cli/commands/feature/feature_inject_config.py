@@ -15,7 +15,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
 
 
@@ -260,6 +260,7 @@ def feature_inject_config(feature_ref, dry_run, force=False):
     workspace = str(context.workspace())
 
     # Resolve feature path
+    feature_ref = local_ref(feature_ref, note=True)
     if "/" in feature_ref:
         ns_raw, name = feature_ref.split("/", 1)
     else:

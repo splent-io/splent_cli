@@ -18,6 +18,7 @@ from splent_cli.utils.feature_utils import (
     editable_feature_dirs,
     get_normalize_feature_name_in_splent_format,
     load_product_features,
+    local_ref,
     normalize_namespace,
     parse_feature_entry,
 )
@@ -56,7 +57,7 @@ def _target_name(feature_ref):
     Accepts ``auth``, ``splent_feature_auth``, ``<ns>/splent_feature_auth`` and
     any of those with ``@<version>``.
     """
-    ref = feature_ref.split("@", 1)[0]
+    ref = local_ref(feature_ref, note=True).split("@", 1)[0]
     if "/" in ref:
         ref = ref.split("/", 1)[1]
     return get_normalize_feature_name_in_splent_format(ref.strip())
@@ -70,7 +71,7 @@ def _working_copy_entry(workspace, feature_ref, name):
     being written, or one released for products other than the active
     one, is translated where it is edited.
     """
-    base = feature_ref.split("@", 1)[0]
+    base = local_ref(feature_ref).split("@", 1)[0]
     wanted = normalize_namespace(base.split("/", 1)[0]) if "/" in base else None
     for ns, leaf, _ in editable_feature_dirs(workspace):
         if leaf == name and (wanted is None or ns == wanted):

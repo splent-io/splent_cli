@@ -2,15 +2,16 @@ import os
 import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
-    FEATURE_LIST_KEYS,
     drop_feature_entries,
-    set_feature_distribution,
+    FEATURE_LIST_KEYS,
     find_feature_entries,
+    hot_uninstall,
+    local_ref,
     normalize_namespace,
     parse_feature_entry,
     remove_feature_link,
     require_valid_feature_ref,
-    hot_uninstall,
+    set_feature_distribution,
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
@@ -62,7 +63,9 @@ def feature_remove(feature_name, namespace, env_scope, force):
     product = context.require_app()
     workspace = str(context.workspace())
 
-    # Parse namespace from argument if present (e.g. "splent-io/splent_feature_auth_2fa")
+    # Parse namespace from argument if present (e.g. "splent-io/splent_feature_auth_2fa"),
+    # past any host in front (github.com/acme/splent_feature_x)
+    feature_name = local_ref(feature_name, note=True)
     if "/" in feature_name and not namespace:
         namespace, feature_name = feature_name.split("/", 1)
 
@@ -99,7 +102,10 @@ def feature_remove(feature_name, namespace, env_scope, force):
         if elsewhere:
             entries = sorted({entry for _, entry in elsewhere})
             first = entries[0]
-            other_ns = first.split("/", 1)[0] if "/" in first else "splent-io"
+            first_local = local_ref(first)
+            other_ns = (
+                first_local.split("/", 1)[0] if "/" in first_local else "splent-io"
+            )
             click.secho(
                 f"  It is declared as {', '.join(entries)}. "
                 f"Use --namespace {other_ns}.",

@@ -24,7 +24,7 @@ def feature_delete(feature_identifier, version, force):
     workspace = str(context.workspace())
 
     # --- Parse namespace + feature -----------------------------------------
-    namespace, namespace_github, namespace_fs, feature_name = (
+    namespace, namespace_remote, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )
 

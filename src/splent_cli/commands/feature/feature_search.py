@@ -1,43 +1,41 @@
 """
-feature:search, Find features in the marketplace index (or live on GitHub).
+feature:search, Find features in the marketplace index (or live on their forge).
 
 With an index available (built via `marketplace:index` or fetched from
 SPLENT_INDEX_URL) the search is instant, works offline, and can filter by
 what features actually ARE (category, archetype, tags) and by their
 contracts (--provides, --requires). Passing --org or --all switches to the
-historical live GitHub listing.
+live listing of the organisation on its forge.
 """
 
 import os
 
 import click
 
-from splent_cli.services import context, marketplace, registry
-from splent_cli.utils import forge
+from splent_cli.services import context, marketplace, remote
 
 
-# ── Live GitHub fallback ──────────────────────────────────────────────
+# ── Live forge fallback ───────────────────────────────────────────────
 
 
-def _live_search(query: str | None, org: str, show_all: bool, token: str | None):
-    """List repos of a GitHub organisation (the pre-index behavior)."""
+def _live_search(query: str | None, org: str, show_all: bool):
+    """List the repositories of an organisation on its host (``acme`` or ``host/acme``)."""
+    space = remote.namespace(org)
+    account = space.account
     click.echo(click.style(f"\n🔍 Searching features in {org}...\n", fg="cyan"))
 
     try:
-        repos = registry.list_org_repos(org, token)
-    except registry.RegistryError as e:
+        repos = space.repositories()
+    except remote.RemoteError as e:
         if e.rate_limited:
-            click.secho("❌ Forge API rate limit exceeded.", fg="red")
+            click.secho(f"❌ {account.name} API rate limit exceeded.", fg="red")
         elif e.status == 403:
-            click.secho("❌ Forge API access forbidden (HTTP 403).", fg="red")
+            click.secho(f"❌ {account.name} API access forbidden (HTTP 403).", fg="red")
         else:
-            click.secho(f"❌ {e}.", fg="red")
-        if not token:
-            click.secho(
-                f"💡 Set {forge.token_env_name()} to raise your rate limit "
-                "and access private repos.",
-                fg="yellow",
-            )
+            click.secho(f"❌ {e.message}.", fg="red")
+        hint = e.hint or account.hint()
+        if hint:
+            click.secho(f"💡 {hint}", fg="yellow")
         raise SystemExit(1)
 
     if repos is None:
@@ -62,7 +60,7 @@ def _live_search(query: str | None, org: str, show_all: bool, token: str | None)
     for repo in sorted(repos, key=lambda r: r["name"]):
         name = repo["name"]
         desc = repo.get("description") or ""
-        latest = registry.latest_semver_tag(org, name, token)
+        latest = space.repository(name).latest()
         version_label = (
             click.style(latest, fg="green")
             if latest
@@ -71,12 +69,9 @@ def _live_search(query: str | None, org: str, show_all: bool, token: str | None)
         click.echo(f"  {name:<{col}} {version_label:<20}  {desc}")
 
     click.echo()
-    if not token:
-        click.secho(
-            f"💡 Set {forge.token_env_name()} to avoid rate limits and access "
-            "private repos.",
-            fg="yellow",
-        )
+    hint = account.hint("avoid rate limits and read private repositories")
+    if hint:
+        click.secho(f"💡 {hint}", fg="yellow")
 
 
 # ── Index-backed search ───────────────────────────────────────────────
@@ -216,11 +211,9 @@ def feature_search(
         splent feature:search --requires auth
         splent feature:search --org my-org        # live forge listing
     """
-    token = registry.github_token()
-
-    # Explicit --org / --all always means the live GitHub listing.
+    # Explicit --org / --all always means the live forge listing.
     if org or show_all:
-        _live_search(query, org or "splent-io", show_all, token)
+        _live_search(query, org or "splent-io", show_all)
         return
 
     workspace = str(context.workspace())
@@ -228,7 +221,7 @@ def feature_search(
 
     if index is None:
         # No index anywhere — behave like the historical live search.
-        _live_search(query, "splent-io", show_all, token)
+        _live_search(query, "splent-io", show_all)
         click.secho(
             "💡 Build a local index for instant, filterable search: "
             "splent marketplace:index",

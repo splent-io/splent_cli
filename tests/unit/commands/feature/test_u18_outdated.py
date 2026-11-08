@@ -47,7 +47,8 @@ def _completed(returncode):
 
 def test_outdated_normalises_underscore_namespace(outdated_product):
     with patch(
-        f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
+        "splent_cli.services.registry.list_semver_tags",
+        side_effect=_forge_with_dash_org_only,
     ) as tags:
         result = CliRunner().invoke(feature_outdated, [])
 
@@ -62,7 +63,8 @@ def test_outdated_upgrade_passes_dash_namespace(outdated_product):
     """One feature:upgrade call for all of them, so pip resolves them as a set."""
     with (
         patch(
-            f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
+            "splent_cli.services.registry.list_semver_tags",
+            side_effect=_forge_with_dash_org_only,
         ),
         patch(f"{MOD}.run", return_value=_completed(0)) as run,
     ):
@@ -82,7 +84,8 @@ def test_outdated_upgrade_passes_dash_namespace(outdated_product):
 def test_outdated_upgrade_failure_exits_1(outdated_product):
     with (
         patch(
-            f"{MOD}.registry.list_semver_tags", side_effect=_forge_with_dash_org_only
+            "splent_cli.services.registry.list_semver_tags",
+            side_effect=_forge_with_dash_org_only,
         ),
         patch(f"{MOD}.run", return_value=_completed(1)),
     ):

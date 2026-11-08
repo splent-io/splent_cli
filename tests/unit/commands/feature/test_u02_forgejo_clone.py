@@ -12,6 +12,7 @@ from click.testing import CliRunner
 
 from splent_cli.commands.feature.feature_clone import feature_clone
 from splent_cli.commands.feature.feature_fork import feature_fork
+from splent_cli.services import registry
 from splent_cli.utils import git_url
 
 
@@ -75,36 +76,28 @@ class TestCloneOnForgejo:
 
 
 class TestForkOnForgejo:
-    def test_fork_posts_empty_payload_with_json_accept(self, monkeypatch):
+    def test_fork_goes_to_the_default_forge(self, monkeypatch):
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", "tok")
         monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
-        post_resp = MagicMock(status_code=201, text="{}")
-        post_resp.json.return_value = {
-            "html_url": "https://git.splent.io/alice/splent_feature_auth"
-        }
-        get_resp = MagicMock(status_code=200)
-        with (
-            patch(
-                "splent_cli.commands.feature.feature_fork.requests.post",
-                return_value=post_resp,
-            ) as post,
-            patch(
-                "splent_cli.commands.feature.feature_fork.requests.get",
-                return_value=get_resp,
-            ) as get,
-            patch("splent_cli.commands.feature.feature_fork.feature_clone") as clone,
-        ):
+        calls = []
+
+        def fake_fork(org, repo, token, **kwargs):
+            calls.append(("fork", org, repo, token))
+            return {"owner": {"login": "alice"}}
+
+        def fake_repo(org, repo, token=None):
+            calls.append(("repo", org, repo))
+            return {"html_url": "x"}
+
+        monkeypatch.setattr(registry, "create_fork", fake_fork)
+        monkeypatch.setattr(registry, "fetch_repo", fake_repo)
+        with patch("splent_cli.commands.feature.feature_fork.feature_clone") as clone:
             result = CliRunner().invoke(feature_fork, ["splent_feature_auth"])
 
         assert result.exit_code == 0, result.output
-        assert post.call_args.args[0] == (
-            "https://git.splent.io/api/v1/repos/splent-io/splent_feature_auth/forks"
-        )
-        assert post.call_args.kwargs["json"] == {}
-        assert post.call_args.kwargs["headers"]["Accept"] == "application/json"
-        assert get.call_args.args[0] == (
-            "https://git.splent.io/api/v1/repos/alice/splent_feature_auth"
-        )
+        assert calls[0] == ("fork", "splent-io", "splent_feature_auth", "tok")
+        assert calls[1] == ("repo", "alice", "splent_feature_auth")
+        assert "https://git.splent.io/alice/splent_feature_auth" in result.output
         assert clone.call_args.kwargs["full_name"] == (
             "alice/splent_feature_auth@v1.0.0"
         )

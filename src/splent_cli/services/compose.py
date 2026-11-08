@@ -10,7 +10,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
 # Bounded wait for a docker probe that only reads state. Interactive and
 # streaming calls (exec -it, logs -f, compose up) are never given one.
@@ -56,9 +56,10 @@ def feature_project_name(feature_ref: str, product: str, env: str) -> str:
     a patch release.
 
     ``feature_ref`` is a normalised ref (``splent_io/splent_feature_x@v0.1.0``);
-    everything from the ``@`` on is dropped here.
+    everything from the ``@`` on is dropped here, and so is a host in front,
+    which says where the feature comes from and nothing about the stack.
     """
-    return project_name(f"{product}/{feature_ref.split('@')[0]}", env)
+    return project_name(f"{product}/{local_ref(feature_ref).split('@')[0]}", env)
 
 
 def deploy_project_name(product: str) -> str:
@@ -137,7 +138,7 @@ def legacy_feature_project_name(feature_ref: str, env: str) -> str:
     letting them run on unnoticed next to the per-product stack that replaced
     them.
     """
-    return project_name(feature_ref, env)
+    return project_name(local_ref(feature_ref), env)
 
 
 def network_name(product: str) -> str:
@@ -441,7 +442,7 @@ def superseded_version_notice(feature_ref: str, product: str, env: str) -> str |
     courtesy notice must never be the reason a command fails.
     """
     current = feature_project_name(feature_ref, product, env)
-    without_version = feature_ref.split("@")[0]
+    without_version = local_ref(feature_ref).split("@")[0]
     prefix = project_name(f"{product}/{without_version}", "").rstrip("_")
     # Only the old versioned name, '<prefix>_v1_5_6_<env>'. A plain prefix
     # match also caught a sibling feature such as redis_insight next to
@@ -524,6 +525,7 @@ def feature_dir(workspace: str, feature: str) -> str:
     config would run unreleased code in a product that pinned a release. Only
     when the cache entry is missing does the checkout stand in, with a warning.
     """
+    feature = local_ref(feature)
     name = feature.split("/")[-1] if "/" in feature else feature
     bare_name = name.split("@")[0]
     root = os.path.join(workspace, bare_name)
@@ -563,7 +565,9 @@ def normalize_feature_ref(feat: str) -> str:
     'splent_feature_auth'                    -> 'splent_io/splent_feature_auth'
     'splent_io/splent_feature_auth'          -> 'splent_io/splent_feature_auth'
     'splent-io/splent_feature_auth'          -> 'splent_io/splent_feature_auth'
+    'github.com/acme/splent_feature_x@v1'    -> 'acme/splent_feature_x@v1'
     """
+    feat = local_ref(feat)
     if "features/" in feat:
         feat = feat.split("features/")[-1]
     if "/" not in feat:
@@ -582,24 +586,27 @@ def product_path(product: str, workspace: str) -> str:
 def parse_feature_identifier(identifier: str) -> tuple[str, str, str, str]:
     """Parse a feature identifier into its components.
 
-    Accepts two forms:
+    Accepts three forms:
+      - "host/namespace/feature_name" → the host is noted as the feature's
+        forge and left out of the answer
       - "namespace/feature_name"   → explicit namespace
       - "feature_name"             → defaults to "splent-io"
 
-    Returns (namespace, namespace_github, namespace_fs, feature_name) where:
-      namespace_github  dash-separated  (GitHub org name)
+    Returns (namespace, namespace_hosted, namespace_fs, feature_name) where:
+      namespace_hosted  dash-separated  (the organization on its host)
       namespace_fs      underscore-separated (filesystem safe)
     """
+    identifier = local_ref(identifier, note=True)
     if "/" in identifier:
         namespace, feature_name = identifier.split("/", 1)
     else:
         namespace = "splent-io"
         feature_name = identifier
 
-    namespace_github = namespace.replace("_", "-")
+    namespace_hosted = namespace.replace("_", "-")
     namespace_fs = normalize_namespace(namespace)
 
-    return namespace, namespace_github, namespace_fs, feature_name
+    return namespace, namespace_hosted, namespace_fs, feature_name
 
 
 def find_main_container(

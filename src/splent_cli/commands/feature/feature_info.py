@@ -3,7 +3,7 @@ feature:info, Show a feature's contract card without cloning anything.
 
 Data comes from the marketplace index (built with `marketplace:index` or
 fetched from SPLENT_INDEX_URL). When no index is available, falls back to
-reading the feature's pyproject.toml straight from GitHub at its latest
+reading the feature's pyproject.toml straight from its host at its latest
 released tag, always the real contract, never a hand-maintained copy.
 """
 
@@ -13,26 +13,37 @@ import tomllib
 
 import click
 
-from splent_cli.services import context, marketplace, registry
-from splent_cli.utils import forge
+from splent_cli.services import context, marketplace, remote
 from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     load_product_features,
+    local_ref,
 )
 
 
-def _fetch_live_entry(org: str, repo: str, token: str | None) -> dict | None:
-    """Build an index-shaped entry for one feature straight from GitHub."""
-    version = registry.latest_semver_tag(org, repo, token)
-    if not version:
+def _fetch_live_entry(repository: remote.Repository) -> dict | None:
+    """Build an index-shaped entry for one feature straight from its host."""
+    try:
+        version = repository.latest()
+        if not version:
+            return None
+        text = repository.read_file("pyproject.toml", version)
+    except remote.RemoteError as e:
+        click.secho(f"   {repository.account.name}: {e}", fg="yellow")
         return None
-    text = registry.fetch_file(org, repo, "pyproject.toml", ref=version, token=token)
     if text is None:
         return None
     try:
         return marketplace.feature_entry_from_pyproject(
-            text, org=org, repo=repo, source="github", version=version
+            text,
+            org=repository.namespace,
+            repo=repository.name,
+            source="forge",
+            version=version,
+            host=repository.host,
+            ref=repository.ref,
+            repository={"url": repository.web_url},
         )
     except tomllib.TOMLDecodeError:
         return None
@@ -80,7 +91,9 @@ def feature_info(feature_ref, refresh, as_json):
       splent feature:info media --json
     """
     workspace = str(context.workspace())
-    token = registry.github_token()
+    # A host in front (github.com/acme/splent_feature_x) says which forge to
+    # ask; the index and the rest of the command know the feature without it.
+    feature_ref = local_ref(feature_ref, note=True)
 
     index, origin = marketplace.resolve_index(workspace, refresh=refresh)
 
@@ -89,15 +102,16 @@ def feature_info(feature_ref, refresh, as_json):
         entry = marketplace.find_feature(index, feature_ref)
 
     if entry is None:
-        # Live fallback: one feature, straight from GitHub.
+        # Live fallback: one feature, straight from its host.
         if "/" in feature_ref:
             org, _, repo = feature_ref.partition("/")
         else:
             org = os.getenv("SPLENT_DEFAULT_ORG", "splent-io")
             repo = feature_ref
         repo = get_normalize_feature_name_in_splent_format(repo.split("@")[0])
-        entry = _fetch_live_entry(org, repo, token)
-        origin = f"{forge.host()} (live)"
+        repository = remote.lookup(org, repo)
+        entry = _fetch_live_entry(repository)
+        origin = f"{repository.host} (live)"
 
     if entry is None:
         click.secho(f"❌ Feature '{feature_ref}' not found.", fg="red")
@@ -196,9 +210,14 @@ def feature_info(feature_ref, refresh, as_json):
                 + click.style("not published (dev-only via the forge)", fg="yellow")
             )
 
-    gh = entry.get("github") or {}
-    if gh.get("url"):
-        click.echo(f"  {'repo':<14}{gh['url']}")
+    ref = entry.get("ref") or f"{entry['org']}/{entry['repo']}"
+    host = entry.get("host")
+    where = ref if not host or ref.startswith(f"{host}/") else f"{host}/{ref}"
+    click.echo(f"  {'origin':<14}{where}")
+    # Older indexes keep the repository details under the previous key.
+    repo_info = entry.get("repository") or entry.get("github") or {}
+    if repo_info.get("url"):
+        click.echo(f"  {'repo':<14}{repo_info['url']}")
 
     click.echo()
     click.echo(
@@ -209,10 +228,7 @@ def feature_info(feature_ref, refresh, as_json):
     if entry["short"] not in installed and context.active_app():
         click.echo()
         click.echo(
-            "  install with: "
-            + click.style(
-                f"splent feature:install {entry['org']}/{entry['repo']}", bold=True
-            )
+            "  install with: " + click.style(f"splent feature:install {ref}", bold=True)
         )
     click.echo()
 

@@ -7,9 +7,12 @@ import click
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_clone import feature_clone
 from splent_cli.utils.feature_utils import (
+    entry_host,
+    local_ref,
     normalize_namespace,
     parse_feature_entry,
     read_features_from_data,
+    with_host,
 )
 from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
@@ -190,7 +193,8 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
             ns_safe, repo, version = parse_feature_entry(entry)
             # Extract raw namespace (e.g. "splent-io") for Git URLs;
             # ns_safe ("splent_io") is only for filesystem paths.
-            ns_raw = entry.split("/", 1)[0] if "/" in entry else "splent-io"
+            local = local_ref(entry)
+            ns_raw = local.split("/", 1)[0] if "/" in local else "splent-io"
             names_r.append((_short_name(repo), entry, ns_safe, ns_raw, repo, version))
         max_w_r = max(len(n[0]) for n in names_r)
 
@@ -206,10 +210,14 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
                 if os.path.exists(cache_dir):
                     _force_remove_cache_dir(workspace, cache_dir, yes)
 
-        # Clone what is missing, several at once
+        # Clone what is missing, several at once, each from the host its
+        # entry names
         missing = [
-            (cache_dir_of(ns_safe, repo, version), f"{ns_raw}/{repo}@{version}")
-            for _, _, ns_safe, ns_raw, repo, version in names_r
+            (
+                cache_dir_of(ns_safe, repo, version),
+                with_host(entry_host(entry), f"{ns_raw}/{repo}@{version}"),
+            )
+            for _, entry, ns_safe, ns_raw, repo, version in names_r
             if not os.path.exists(cache_dir_of(ns_safe, repo, version))
         ]
         clone_codes = _clone_missing(ctx, missing) if missing else {}
@@ -301,6 +309,7 @@ def _clean_stale_symlinks(features_dir: str, declared: list[str]) -> None:
     # Build set of expected symlink names from declared features
     expected: set[str] = set()
     for entry in declared:
+        entry = local_ref(entry)
         if "/" in entry:
             ns_raw, rest = entry.split("/", 1)
         else:

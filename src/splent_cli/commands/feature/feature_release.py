@@ -22,6 +22,7 @@ import click
 from pathlib import Path
 
 from splent_cli.commands.feature.feature_attach import feature_attach
+from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.services import context, release, release_gate
 from splent_cli.utils.archetype import detect_archetype
 from splent_cli.utils.feature_requirements import (
@@ -29,7 +30,7 @@ from splent_cli.utils.feature_requirements import (
     requirement_names,
     with_specifiers,
 )
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.proc import run
 
 
@@ -50,6 +51,7 @@ def _valid_ref_part(part: str) -> bool:
 
 
 def parse_feature_ref(ref: str, default_ns: str = DEFAULT_NAMESPACE):
+    ref = local_ref(ref, note=True)
     m = re.match(r"^(?:(?P<ns>[^/@]+)/)?(?P<name>[^/@]+)(?:@(?P<ver>.+))?$", ref)
     if not m:
         raise ValueError(f"Invalid feature format: {ref}")
@@ -2949,7 +2951,7 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     package keeps its splent_io namespace.
     """
     namespace_fs = normalize_namespace(namespace)
-    org_github, repo_name = (
+    org, repo_name = (
         repo.split("/", 1) if repo else (namespace.replace("_", "-"), feature_name)
     )
 
@@ -2992,9 +2994,9 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
         )
         raise SystemExit(1)
 
-    from splent_cli.utils.git_url import build_git_url
+    from splent_cli.services import remote
 
-    clone_url, display_url = build_git_url(org_github, repo_name)
+    clone_url, display_url = remote.lookup(org, repo_name).git_url()
 
     click.echo(f"  snapshot cloning {feature_name}@{version}...")
 
@@ -3072,7 +3074,7 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
     is_flag=True,
     help="Publish to the git forge only. The feature will NOT exist on PyPI for this version.",
 )
-@release.no_forge_option(
+@no_forge_option(
     "Publish to PyPI only. Nothing at all is pushed to the git forge for this version."
 )
 @click.option(
@@ -3102,12 +3104,10 @@ def feature_release(
     skip_checks,
     no_pypi,
     no_forge,
-    no_github,
     allow_unfinished,
     wait,
     neutral,
 ):
-    no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
 
     if version and bump:
@@ -3123,7 +3123,7 @@ def feature_release(
         raise SystemExit(1)
 
     feature_path, namespace, feature_name = resolve_feature_path(feature_ref, workspace)
-    ns_github = namespace.replace("_", "-")
+    ns_hosted = namespace.replace("_", "-")
 
     channels = release.resolve_channels(
         feature_path, no_forge=no_forge, no_pypi=no_pypi
@@ -3162,7 +3162,7 @@ def feature_release(
     # The version already released is read where the release will push,
     # which is origin. A release of one's own lives under one's own account
     # while the reference keeps the splent-io namespace.
-    tags_org, tags_repo = _origin_or(feature_path, ns_github, feature_name)
+    tags_org, tags_repo = _origin_or(feature_path, ns_hosted, feature_name)
 
     if not version and bump:
         version = release.next_version(

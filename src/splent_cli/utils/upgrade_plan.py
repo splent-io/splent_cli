@@ -595,12 +595,13 @@ def pypi_file_url(dist: str, version: str) -> str | None:
 
 
 def _migrations_from_tag(feature: DeclaredFeature, tag: str) -> dict[str, Migration]:
-    from splent_cli.utils.git_url import CLONE_SUCCESS, clone
+    from splent_cli.services import remote
 
     with tempfile.TemporaryDirectory(prefix="splent-upgrade-") as tmp:
         dest = os.path.join(tmp, "checkout")
-        outcome, _, err = clone(feature.ns_forge, feature.name, dest, ref=tag)
-        if outcome != CLONE_SUCCESS:
+        hosted = remote.lookup(feature.ns_forge, feature.name)
+        outcome, _, err = hosted.clone(dest, rev=tag)
+        if outcome != remote.CLONE_SUCCESS:
             detail = (err or "").strip().splitlines()
             raise LookupFailed(
                 f"{tag} is not cached, not on PyPI, and its tag could not be cloned"

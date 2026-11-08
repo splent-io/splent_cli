@@ -3,6 +3,7 @@ import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     drop_feature_entries,
+    entry_host,
     find_feature_entries,
     hot_reinstall,
     normalize_namespace,
@@ -11,8 +12,11 @@ from splent_cli.utils.feature_utils import (
     prune_feature_links,
     read_feature_list,
     remove_feature_link,
+    split_ref,
+    with_host,
     write_features_to_data,
 )
+from splent_cli.services import remote
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
@@ -40,7 +44,8 @@ from splent_cli.utils.ci_workflow import keeps_ci_workflows
 def feature_add(full_name, env_scope):
     """
     Adds a local feature (no version, no repo) to the current SPLENT product.
-    The feature name must be in the format <namespace>/<feature_name>.
+    The feature name must be in the format <namespace>/<feature_name>, or
+    <host>/<namespace>/<feature_name> to say which forge it comes from.
 
     \b
     By default, adds to [tool.splent].features (all environments), or keeps
@@ -51,13 +56,20 @@ def feature_add(full_name, env_scope):
     Examples:
       splent feature:add splent-io/splent_feature_admin
       splent feature:add drorganvidez/notepad --dev
+      splent feature:add github.com/drorganvidez/splent_feature_notes
     """
 
-    if "/" not in full_name:
+    try:
+        host, local = split_ref(full_name, note=True)
+    except remote.BadReference as exc:
+        click.secho(f"  {exc}", fg="red")
+        raise SystemExit(1)
+
+    if "/" not in local:
         click.secho("  Invalid format. Use: <namespace>/<feature_name>", fg="red")
         raise SystemExit(1)
 
-    namespace, feature_name = full_name.split("/", 1)
+    namespace, feature_name = local.split("/", 1)
     org_safe = normalize_namespace(namespace)
 
     workspace = str(context.workspace())
@@ -101,9 +113,7 @@ def feature_add(full_name, env_scope):
 
     # Keep one spelling of the namespace per product, whichever it already
     # uses, instead of whichever this invocation happened to be typed with.
-    full_name = (
-        f"{product_namespace_spelling(data, org_safe, namespace)}/{feature_name}"
-    )
+    local = f"{product_namespace_spelling(data, org_safe, namespace)}/{feature_name}"
 
     short = feature_name.replace("splent_feature_", "")
 
@@ -112,6 +122,16 @@ def feature_add(full_name, env_scope):
     # Every previous declaration of this feature, wherever it lives and however
     # its namespace is spelled (splent-io and splent_io are the same namespace).
     declared = find_feature_entries(data, feature_name, namespace=org_safe)
+
+    # The host is written as given, or kept from the declaration this one
+    # replaces, so unlocking a feature from another forge still says where
+    # it comes from.
+    if host is None:
+        host = next(
+            (entry_host(e) for _, e in declared if entry_host(e)),
+            None,
+        )
+    full_name = with_host(host, local)
 
     # --dev, --prod or the contract's env decide when given. Otherwise the
     # feature keeps the list(s) it is already declared in, so unlocking a

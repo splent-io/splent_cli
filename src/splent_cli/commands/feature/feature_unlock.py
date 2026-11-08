@@ -4,11 +4,10 @@ import tomllib
 from urllib.parse import urlsplit, urlunsplit
 
 import click
-import requests
-from splent_cli.services import context, compose
-from splent_cli.utils import forge
+from splent_cli.services import context, compose, remote
 from splent_cli.utils.cache_utils import make_feature_writable
 from splent_cli.utils.proc import run
+from splent_cli.utils.feature_utils import local_ref
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
@@ -101,14 +100,13 @@ def _without_userinfo(url: str) -> str:
 
 def ensure_git_main(path: str, ns_git: str, name: str):
     from splent_cli.utils.feature_utils import normalize_namespace
-    from splent_cli.utils.git_url import build_git_url
 
     _require_own_repo(path)
 
-    # build_git_url() resolves the host and transport through the forge module,
-    # so rewriting origin here is also what repoints a checkout cloned from a
-    # previous forge at the one the workspace is configured for now.
-    remote_url, _ = build_git_url(ns_git, name)
+    # git_url() resolves the host and transport of the feature, so rewriting
+    # origin here is also what repoints a checkout cloned from a previous
+    # forge at the one the workspace is configured for now.
+    remote_url, _ = remote.lookup(ns_git, name).git_url()
     r = _git_out(path, "remote", "get-url", "origin")
     if r.returncode == 0:
         old_url = (r.stdout or "").strip()
@@ -301,33 +299,13 @@ def _compile_assets(workspace: str, product_path: str, name: str):
 # =====================================================================
 def _warn_no_push_access(ns_git: str, name: str):
     """Print a warning if the user cannot push to the repo. Non-blocking."""
-    token = forge.token()
-    if not token:
-        return  # no token = can't check, don't nag
-
-    headers = {
-        "Accept": (
-            "application/vnd.github+json" if forge.is_github() else "application/json"
-        ),
-        "Authorization": f"token {token}",
-        "User-Agent": "splent-cli",
-    }
-    try:
-        resp = requests.get(
-            f"{forge.api_base()}/repos/{ns_git}/{name}",
-            headers=headers,
-            timeout=5,
+    # None (no token, or a host that does not say) is no reason to nag.
+    if remote.lookup(ns_git, name).can_push() is False:
+        click.secho(
+            f"    note: no push access to {ns_git}/{name}\n"
+            f"    use 'splent feature:fork' to work on your own copy",
+            fg="yellow",
         )
-        if resp.status_code == 200:
-            perms = resp.json().get("permissions", {})
-            if not perms.get("push", False):
-                click.secho(
-                    f"    note: no push access to {ns_git}/{name}\n"
-                    f"    use 'splent feature:fork' to work on your own copy",
-                    fg="yellow",
-                )
-    except requests.RequestException:
-        pass  # network error — don't block
 
 
 # =====================================================================
@@ -502,6 +480,7 @@ def feature_edit(feature_name, edit_all, force):
 
     # ── Single feature ────────────────────────────────────────────────
     if feature_name:
+        feature_name = local_ref(feature_name, note=True)
         if "/" in feature_name:
             _, feature_name = feature_name.split("/", 1)
 

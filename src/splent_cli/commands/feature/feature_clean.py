@@ -27,7 +27,7 @@ from splent_cli.utils.archetype import (  # noqa: F401  (re-exported for callers
     has_real_functions,
     seeders_are_stub,
 )
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -48,6 +48,7 @@ TEST_DIRS = ("unit", "integration", "functional", "e2e", "load")
 
 
 def _resolve_feature(feature_ref, workspace):
+    feature_ref = local_ref(feature_ref, note=True)
     if "/" in feature_ref:
         ns_raw, rest = feature_ref.split("/", 1)
         ns = normalize_namespace(ns_raw)

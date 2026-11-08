@@ -27,7 +27,7 @@ def _product(tmp_path, monkeypatch, body):
     return product
 
 
-def _tags(org, repo, token=None):
+def _tags(org, repo, token=None, **kw):
     if repo == "splent_feature_local":
         raise RegistryError(
             f"{org}/{repo} does not exist or this token cannot see it", status=404
@@ -38,9 +38,9 @@ def _tags(org, repo, token=None):
 
 
 @pytest.fixture(autouse=True)
-def _no_token():
-    with patch(f"{MOD}.registry.github_token", return_value=None):
-        yield
+def _no_token(monkeypatch):
+    for var in ("GITHUB_TOKEN", "SPLENT_FORGE_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
 
 
 def test_versions_all_continues_after_404(tmp_path, monkeypatch):
@@ -52,7 +52,7 @@ def test_versions_all_continues_after_404(tmp_path, monkeypatch):
         '"splent-io/splent_feature_flaky@v1.0.0", '
         '"splent-io/splent_feature_auth@v1.0.0"]\n',
     )
-    with patch(f"{MOD}.registry.list_tags", side_effect=_tags):
+    with patch("splent_cli.services.registry.list_tags", side_effect=_tags):
         result = CliRunner().invoke(feature_versions, ["--all"])
 
     assert result.exit_code == 0, result.output
@@ -73,7 +73,7 @@ def test_versions_all_continues_after_404(tmp_path, monkeypatch):
 
 def test_versions_single_feature_404_still_exits_1(tmp_path, monkeypatch):
     _product(tmp_path, monkeypatch, "[tool.splent]\nfeatures = []\n")
-    with patch(f"{MOD}.registry.list_tags", side_effect=_tags):
+    with patch("splent_cli.services.registry.list_tags", side_effect=_tags):
         result = CliRunner().invoke(
             feature_versions, ["splent_feature_local", "--forge"]
         )
@@ -87,7 +87,7 @@ def test_status_for_undeclared_feature(tmp_path, monkeypatch):
         monkeypatch,
         '[tool.splent]\nfeatures = ["splent-io/splent_feature_auth@v1.0.0"]\n',
     )
-    with patch(f"{MOD}.registry.list_tags", side_effect=_tags):
+    with patch("splent_cli.services.registry.list_tags", side_effect=_tags):
         result = CliRunner().invoke(
             feature_versions, ["splent_feature_mail", "--status"]
         )
@@ -102,7 +102,7 @@ def test_status_for_editable_feature(tmp_path, monkeypatch):
         monkeypatch,
         '[tool.splent]\nfeatures = ["splent-io/splent_feature_mail"]\n',
     )
-    with patch(f"{MOD}.registry.list_tags", side_effect=_tags):
+    with patch("splent_cli.services.registry.list_tags", side_effect=_tags):
         result = CliRunner().invoke(
             feature_versions, ["splent_feature_mail", "--status"]
         )
@@ -119,7 +119,7 @@ def test_status_reads_env_lists(tmp_path, monkeypatch, key):
         "[tool.splent]\nfeatures = []\n"
         f'{key} = ["splent-io/splent_feature_mail@v1.0.0"]\n',
     )
-    with patch(f"{MOD}.registry.list_tags", side_effect=_tags):
+    with patch("splent_cli.services.registry.list_tags", side_effect=_tags):
         result = CliRunner().invoke(
             feature_versions, ["splent_feature_mail", "--status"]
         )

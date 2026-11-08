@@ -2,15 +2,10 @@ import os
 import re
 import shutil
 import click
-from splent_cli.services import context, registry
-from splent_cli.utils import forge
+from splent_cli.services import context, remote
+from splent_cli.services.remote import CLONE_REF_NOT_FOUND, CLONE_SUCCESS
 from splent_cli.utils.cache_utils import make_feature_readonly
-from splent_cli.utils.feature_utils import normalize_namespace
-from splent_cli.utils.git_url import (
-    CLONE_REF_NOT_FOUND,
-    CLONE_SUCCESS,
-    clone as git_clone,
-)
+from splent_cli.utils.feature_utils import normalize_namespace, split_ref
 from splent_cli.utils.proc import require_tool
 
 
@@ -24,8 +19,15 @@ DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
 
 def _parse_full_name(full_name: str):
     """
-    full_name = <namespace>/<repo>[@version]
+    full_name = [<host>/]<namespace>/<repo>[@version]
+
+    A host in front names the forge the feature comes from; it is noted for
+    the clone and left out of the answer, since the cache is keyed without it.
     """
+    try:
+        full_name = split_ref(full_name, note=True)[1]
+    except remote.BadReference as exc:
+        raise SystemExit(f"❌ Invalid reference. {exc}")
     if "/" not in full_name:
         raise SystemExit("❌ Invalid format. Use <namespace>/<repo>[@version]")
 
@@ -60,7 +62,7 @@ def _validate_identifier_part(value: str, label: str):
 @click.argument("full_name", required=True)
 def feature_clone(full_name, allow_default_branch=True):
     """
-    Clone <namespace>/<repo> into:
+    Clone [<host>/]<namespace>/<repo> into:
       .splent_cache/features/<namespace>/<repo>@<version>
 
     - If version is omitted, fetches the latest tag or 'main'.
@@ -82,7 +84,7 @@ def feature_clone(full_name, allow_default_branch=True):
         click.echo(
             f"🔍 No version provided → fetching latest tag for {namespace}/{repo}..."
         )
-        version = registry.latest_semver_tag(namespace, repo)
+        version = remote.lookup(namespace, repo).latest()
         if not version:
             click.secho(
                 f"❌ Could not fetch tags for {namespace}/{repo}. Is the repo reachable and does it have tags?",
@@ -111,12 +113,11 @@ def feature_clone(full_name, allow_default_branch=True):
 
     click.secho(f"⬇️ Cloning {namespace}/{repo}@{version}", fg="cyan")
 
-    # Always try SSH first, then HTTPS (authenticated with the forge token
-    # named by forge.token_env_name() if set, else anonymous). The transport is
-    # decided per repo from the real clone result (see git_url.clone), so a
-    # working SSH key that simply can't read THIS repo no longer blocks the
-    # HTTPS path.
-    outcome, used_url, stderr = git_clone(namespace, repo, local_path, ref=version)
+    # SSH first, then HTTPS with the host's token if set. The transport is
+    # decided per repo from the real clone result, so a working SSH key that
+    # cannot read THIS repo does not block the HTTPS path.
+    repository = remote.lookup(namespace, repo)
+    outcome, used_url, stderr = repository.clone(local_path, rev=version)
 
     # A genuinely missing tag/branch is the ONLY case where falling back to the
     # default branch is correct (the repo itself was reachable).
@@ -130,7 +131,7 @@ def feature_clone(full_name, allow_default_branch=True):
             f"⚠️ Version '{version}' not found. Cloning default branch instead.",
             fg="yellow",
         )
-        outcome, used_url, stderr = git_clone(namespace, repo, local_path, ref=None)
+        outcome, used_url, stderr = repository.clone(local_path, rev=None)
 
     if outcome != CLONE_SUCCESS:
         shutil.rmtree(local_path, ignore_errors=True)
@@ -142,7 +143,8 @@ def feature_clone(full_name, allow_default_branch=True):
         click.secho(
             "Check your network, that the repo exists, and that you have read "
             "access: an SSH key authorised for the repo, or a "
-            f"{forge.token_env_name()} with read scope in your .env.",
+            f"{repository.account.token_var} with read scope "
+            "in your .env.",
             fg="red",
         )
         if stderr:

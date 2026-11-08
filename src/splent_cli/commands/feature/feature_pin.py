@@ -16,9 +16,11 @@ from packaging.version import InvalidVersion, Version
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
+    local_ref,
     parse_feature_entry,
     read_project_name,
     set_feature_distribution,
+    with_version,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml
@@ -116,9 +118,11 @@ def feature_pin(dry_run):
                 updated.append(entry)
                 continue
 
-            # Reconstruct with original namespace format
-            ns_raw = entry.split("/", 1)[0] if "/" in entry else "splent-io"
-            new_entry = f"{ns_raw}/{name}@{latest}"
+            # Re-pin keeping the original namespace spelling and host
+            if "/" in local_ref(entry):
+                new_entry = with_version(entry, latest)
+            else:
+                new_entry = f"splent-io/{name}@{latest}"
             updated.append(new_entry)
 
             # The PyPI name this version was published under, recorded in the

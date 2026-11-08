@@ -30,7 +30,7 @@ from splent_cli.commands.feature.feature_release import (
     write_contract,
 )
 from splent_cli.utils.feature_resolution import package_identifier, resolve_feature_ref
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 
@@ -65,7 +65,7 @@ def _resolve_feature(feature_ref: str, workspace: str) -> tuple[Path, str, str]:
     looked for."""
     found = resolve_feature_ref(feature_ref, Path(workspace))
     if found is None:
-        identifier = package_identifier(feature_ref)
+        identifier = package_identifier(local_ref(feature_ref))
         base, at, version = identifier.partition("@")
         ns_raw, slash, name = base.rpartition("/")
         ns = normalize_namespace(ns_raw) if slash else DEFAULT_NAMESPACE

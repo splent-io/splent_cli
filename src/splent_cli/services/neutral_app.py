@@ -419,10 +419,10 @@ def published_version(
     Asked of the forge. When the forge does not answer, the newest release
     in the cache that meets it, which SAY reports.
     """
-    from splent_cli.services import registry
+    from splent_cli.services import remote
 
     org = namespace.replace("_", "-")
-    tags = registry.list_semver_tags(org, name, token=registry.github_token())
+    tags = remote.lookup(org, name).versions()
     offline = not tags
     candidates = tags or cached_versions(workspace, namespace, name)
     for version in candidates:
@@ -444,7 +444,7 @@ def ensure_cached(workspace: Path, namespace: str, name: str, version: str) -> P
     if path.is_dir():
         return path
     from splent_cli.commands.feature.feature_clone import feature_clone
-    from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+    from splent_cli.services.remote import CLONE_REF_NOT_FOUND
 
     outcome = feature_clone.callback(
         full_name=f"{namespace.replace('_', '-')}/{name}@{version}",

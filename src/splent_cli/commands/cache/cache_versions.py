@@ -1,5 +1,5 @@
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from packaging.version import Version, InvalidVersion
 import click
 
@@ -55,6 +55,7 @@ def cache_versions(feature_ref: str):
     FEATURE_REF format: namespace/feature_name
     Example:            splent_io/splent_feature_auth
     """
+    feature_ref = local_ref(feature_ref, note=True)
     if "/" not in feature_ref:
         click.secho("❌ Use format: namespace/feature_name", fg="red")
         raise SystemExit(1)

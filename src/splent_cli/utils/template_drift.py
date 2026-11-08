@@ -96,9 +96,9 @@ CI_RUFF_VERSION = "0.11.8"
 
 
 def _forge_host() -> str:
-    from splent_cli.utils import forge
+    from splent_cli.services import remote
 
-    return forge.host()
+    return remote.account().host
 
 
 def product_ctx(product_name: str) -> dict:

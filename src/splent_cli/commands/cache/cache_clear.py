@@ -4,7 +4,11 @@ import click
 from pathlib import Path
 
 from splent_cli.utils.cache_utils import rmtree_force
-from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
+from splent_cli.utils.feature_utils import (
+    local_ref,
+    normalize_namespace,
+    parse_feature_entry,
+)
 
 # A namespace, feature name or version is a single path component: it can
 # never be empty, a path, "." or "..", so a scope always stays inside
@@ -31,6 +35,7 @@ def _validate_namespace(ctx, param, value):
 def _validate_feature(ctx, param, value):
     if value is None:
         return None
+    value = local_ref(value, note=True)
     base, at, version = value.partition("@")
     explicit_ns, slash, name = base.rpartition("/")
     if (

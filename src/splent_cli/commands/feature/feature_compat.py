@@ -16,7 +16,7 @@ from splent_cli.utils.feature_requirements import (
     requirement_names,
     satisfies,
 )
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -40,7 +40,7 @@ def _resolve_feature(
     feature_ref: str, workspace: str
 ) -> tuple[Path, str, str, str | None]:
     """Resolve a feature_ref to (path, ns, name, version)."""
-    base, _, version = feature_ref.partition("@")
+    base, _, version = local_ref(feature_ref, note=True).partition("@")
     version = version or None
 
     if "/" in base:
@@ -249,7 +249,7 @@ def _analyse_pair(
 
 
 def _parse_pyproject_entry(entry: str) -> tuple[str, str, str | None]:
-    base, _, version = entry.partition("@")
+    base, _, version = local_ref(entry).partition("@")
     if "/" in base:
         ns_raw, name = base.split("/", 1)
         ns = normalize_namespace(ns_raw)

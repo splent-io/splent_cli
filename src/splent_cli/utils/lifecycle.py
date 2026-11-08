@@ -28,7 +28,7 @@ import os
 
 import click
 
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.manifest import (
     STATES,
     get_feature_state,
@@ -266,8 +266,9 @@ def resolve_feature_key_from_entry(entry: str) -> tuple[str, str, str, str | Non
         "splent-io/splent_feature_auth@v1.2.2"
         "splent_feature_auth@v1.2.2"
         "splent_feature_auth"
+        "github.com/acme/splent_feature_x@v1.0.0" (the host is left out)
     """
-    raw = entry.strip()
+    raw = local_ref(entry.strip())
     if "/" in raw:
         org_raw, rest = raw.split("/", 1)
         ns = normalize_namespace(org_raw)

@@ -11,7 +11,7 @@ import click
 from pathlib import Path
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -33,8 +33,9 @@ def _resolve_feature(
       splent-io/splent_feature_auth
       splent_feature_auth@v1.1.1
       splent-io/splent_feature_auth@v1.1.1
+      github.com/acme/splent_feature_x@v1.0.0 (the host is noted, not kept)
     """
-    base, _, version = feature_ref.partition("@")
+    base, _, version = local_ref(feature_ref, note=True).partition("@")
     version = version or None
 
     if "/" in base:

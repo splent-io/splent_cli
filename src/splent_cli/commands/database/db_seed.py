@@ -9,6 +9,7 @@ from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
 from splent_cli.utils.refinement_facts import read_refines
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
+    local_ref,
     normalize_namespace,
 )
 from splent_framework.seeders.BaseSeeder import BaseSeeder, SeederError
@@ -161,7 +162,7 @@ def get_installed_seeders(specific_module=None):
     replacing = []
     for feature in ordered:
         # Handle "splent-io/splent_feature_auth@v1.0.0" → org_safe.base_name.seeders
-        base_name = feature.split("@")[0]
+        base_name = local_ref(feature).split("@")[0]
         if "/" in base_name:
             org_raw, base_name = base_name.split("/", 1)
             org_safe = normalize_namespace(org_raw)

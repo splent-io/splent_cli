@@ -5,6 +5,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     editable_feature_dirs,
     get_normalize_feature_name_in_splent_format,
+    local_ref,
     normalize_namespace,
 )
 
@@ -58,9 +59,9 @@ def feature_pull(feature_ref):
 
     if feature_ref:
         ns_filter = None
-        name_filter = feature_ref
-        if "/" in feature_ref:
-            ns_filter, name_filter = feature_ref.split("/", 1)
+        name_filter = local_ref(feature_ref, note=True)
+        if "/" in name_filter:
+            ns_filter, name_filter = name_filter.split("/", 1)
             ns_filter = normalize_namespace(ns_filter)
         name_filter = get_normalize_feature_name_in_splent_format(name_filter)
 

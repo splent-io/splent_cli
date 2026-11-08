@@ -58,7 +58,9 @@ def forge(monkeypatch):
     tags: dict[str, list[str]] = {}
     monkeypatch.setattr(registry, "github_token", lambda: None)
     monkeypatch.setattr(
-        registry, "list_semver_tags", lambda org, name, token=None: tags.get(name, [])
+        registry,
+        "list_semver_tags",
+        lambda org, name, token=None, **kw: tags.get(name, []),
     )
     # A dependency named by its short name is looked up as splent-io.
     monkeypatch.setattr(

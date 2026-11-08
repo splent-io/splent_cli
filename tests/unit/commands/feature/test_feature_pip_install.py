@@ -12,6 +12,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.feature import feature_pip_install as module
+from splent_cli.services import remote
 from splent_cli.commands.feature.feature_pip_install import (
     _parse_feature_entry,
     _pypi_does_not_have_it,
@@ -62,6 +63,24 @@ class TestParsing:
             "1.2.7",
             "v1.2.7",
         )
+
+    def test_a_host_in_front_is_not_part_of_the_namespace(self):
+        assert _parse_feature_entry("gitlab.com/acme/splent_feature_x@v1.0.0") == (
+            "acme",
+            "splent_feature_x",
+            "1.0.0",
+            "v1.0.0",
+        )
+
+    def test_the_tag_of_a_feature_on_another_host_is_fetched_there(self):
+        namespace, name, _, ref = _parse_feature_entry(
+            "gitlab.com/acme/splent_feature_x@v1.0.0"
+        )
+        real, display = module._git_candidates(namespace, name, ref)[0]
+        assert real == (
+            "splent_feature_x @ git+https://gitlab.com/acme/splent_feature_x.git@v1.0.0"
+        )
+        assert display == "git+https://gitlab.com/acme/splent_feature_x.git@v1.0.0"
 
 
 class TestFailureClassification:
@@ -380,7 +399,7 @@ class TestTagCommit:
         return calls
 
     def test_an_annotated_tag_is_named_by_its_commit(self, monkeypatch):
-        real, _ = module.https_url("splent-io", "splent_feature_theme")
+        real = remote.lookup("splent-io", "splent_feature_theme").https_url
         self._ls_remote(
             monkeypatch,
             {
@@ -394,7 +413,7 @@ class TestTagCommit:
         assert found is not None and found[2] == "2222"
 
     def test_the_hosting_spelling_is_tried_after_the_python_one(self, monkeypatch):
-        real, _ = module.https_url("splent-io", "splent_feature_theme")
+        real = remote.lookup("splent-io", "splent_feature_theme").https_url
         calls = self._ls_remote(monkeypatch, {real: ("3333\trefs/tags/v0.2.1\n", 0)})
         found = module._tag_commit("splent_io", "splent_feature_theme", "v0.2.1")
         assert found is not None and found[2] == "3333"

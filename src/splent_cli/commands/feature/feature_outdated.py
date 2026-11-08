@@ -1,7 +1,7 @@
 """
 splent feature:outdated
 
-Check if any pinned features have newer versions available on GitHub.
+Check if any pinned features have newer versions available on their forge.
 """
 
 import os
@@ -10,17 +10,15 @@ import sys
 
 import click
 
-from splent_cli.services import compose, context, registry
+from splent_cli.services import compose, context, remote
 from splent_cli.utils.feature_utils import parse_feature_entry
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.proc import run
 
 
 def _fetch_latest_tag(namespace: str, repo: str) -> str | None:
-    """Fetch the latest semver tag from GitHub, sorted properly."""
-    tags = registry.list_semver_tags(
-        namespace, repo, token=registry.github_token(), limit=1
-    )
+    """The highest semver tag on the feature's host."""
+    tags = remote.lookup(namespace, repo).versions(limit=1)
     return tags[0] if tags else None
 
 

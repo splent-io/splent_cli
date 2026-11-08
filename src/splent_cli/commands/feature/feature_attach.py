@@ -3,6 +3,7 @@ import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import (
     drop_feature_entries,
+    entry_host,
     entry_matches_feature,
     find_feature_entries,
     hot_reinstall,
@@ -13,6 +14,7 @@ from splent_cli.utils.feature_utils import (
     read_project_name,
     remove_feature_link,
     set_feature_distribution,
+    with_host,
     write_features_to_data,
 )
 from splent_cli.utils.io_utils import load_toml
@@ -67,9 +69,12 @@ def feature_attach(feature_identifier, version, env_scope):
     ws = context.workspace()
 
     # --- Parse feature identifier -------------------------------------------
-    namespace, namespace_github, namespace_fs, feature_name = (
+    namespace, namespace_remote, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )
+    # A host in front (github.com/acme/...) says which forge the feature
+    # comes from; the cache and the links stay keyed by namespace/repo.
+    host = entry_host(feature_identifier)
 
     cache_base = str(ws / ".splent_cache" / "features" / namespace_fs)
     product_path = str(ws / product)
@@ -88,7 +93,7 @@ def feature_attach(feature_identifier, version, env_scope):
         # release, on a machine that has never seen that version, is the
         # normal case and not an error.
         from splent_cli.commands.feature.feature_clone import feature_clone
-        from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+        from splent_cli.services.remote import CLONE_REF_NOT_FOUND
 
         click.secho(
             f"  {feature_name}@{version} is not in the cache yet, fetching it.",
@@ -101,7 +106,7 @@ def feature_attach(feature_identifier, version, env_scope):
         # own, feature:clone falls back to the default branch when a tag does
         # not exist, and that checkout would be pinned under the tag's name.
         outcome = feature_clone.callback(
-            full_name=f"{namespace}/{feature_name}@{version}",
+            full_name=with_host(host, f"{namespace}/{feature_name}@{version}"),
             allow_default_branch=False,
         )
         if outcome == CLONE_REF_NOT_FOUND:
@@ -149,11 +154,14 @@ def feature_attach(feature_identifier, version, env_scope):
     # Keep one spelling of the namespace per product, whichever it already
     # uses, instead of whichever this invocation happened to be typed with.
     spelling = product_namespace_spelling(data, namespace_fs, namespace)
-    full_name = f"{spelling}/{feature_name}@{version}"
 
     # Every previous declaration of this feature, wherever it lives and however
     # its namespace is spelled (splent-io and splent_io are the same namespace).
     declared = find_feature_entries(data, feature_name, namespace=namespace_fs)
+    # The host named now, else the one the product already declares.
+    if host is None:
+        host = next((entry_host(e) for _, e in declared if entry_host(e)), None)
+    full_name = with_host(host, f"{spelling}/{feature_name}@{version}")
     target_keys = _target_lists(env_scope, declared)
     wanted = [(key, full_name) for key in target_keys]
     stale = [pair for pair in declared if pair not in wanted]

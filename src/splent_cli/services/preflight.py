@@ -9,8 +9,7 @@ from contextlib import contextmanager
 
 import click
 
-from splent_cli.services import context
-from splent_cli.utils import forge
+from splent_cli.services import context, remote
 from splent_cli.utils.feature_utils import (
     feature_distribution,
     read_features_from_data,
@@ -60,18 +59,19 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     feature and blocked product:build on a workspace whose key can read all
     of them.
     """
-    from splent_cli.utils.git_url import _non_interactive_env, namespace_spellings
     from splent_cli.utils.proc import CommandTimeout, run
 
-    for spelling in namespace_spellings(namespace):
-        https_real, _ = forge.https_url(spelling, repo)
-        for url in (forge.ssh_url(spelling, repo), https_real):
+    spellings = [namespace]
+    if "_" in namespace:
+        spellings.append(namespace.replace("_", "-"))
+    for spelling in spellings:
+        for url in remote.lookup(spelling, repo).clone_urls():
             try:
                 result = run(
                     ["git", "ls-remote", "--tags", url, f"refs/tags/{tag}"],
                     check=False,
                     capture=True,
-                    env=_non_interactive_env(),
+                    env=remote.batch_env(),
                     timeout=TAG_PROBE_TIMEOUT,
                 )
             except CommandTimeout:
@@ -89,6 +89,16 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
             # the next spelling.
             break
     return False
+
+
+def _host_of(namespace: str, name: str) -> str:
+    """The host a feature is published on, for messages."""
+    try:
+        return (
+            remote.lookup(namespace, name).host if namespace else remote.account().host
+        )
+    except Exception:
+        return remote.account().host
 
 
 def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -> bool:
@@ -151,7 +161,7 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
                 (
                     short,
                     f"@{version} is on neither channel, not on PyPI and not "
-                    f"tagged on {forge.host()}, so the image cannot install it",
+                    f"tagged on {_host_of(namespace, bare_name)}, so the image cannot install it",
                 )
             )
 

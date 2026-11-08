@@ -1,10 +1,13 @@
 import os
 import click
-from splent_cli.services import context, compose, registry
+from splent_cli.services import context, compose, remote
 from splent_cli.utils.feature_utils import (
     editable_feature_dirs,
+    entry_host,
+    local_ref,
     parse_feature_entry,
     read_all_feature_entries,
+    with_host,
     workspace_feature_entries,
 )
 from splent_cli.utils.proc import run, require_docker
@@ -42,6 +45,7 @@ def _get_product_feature_shorts(workspace: str, product: str) -> set[str]:
     entries = read_all_feature_entries(data)
     shorts = set()
     for entry in entries:
+        entry = local_ref(entry)
         name = entry.split("/")[-1] if "/" in entry else entry
         name = name.split("@")[0]
         name = name.replace("splent_feature_", "")
@@ -110,7 +114,7 @@ def _dependency_namespace(workspace: str, feature_name: str) -> str:
         for entry in entries:
             _ns_fs, name, _ = parse_feature_entry(entry)
             if name == feature_name:
-                base = entry.strip().partition("@")[0]
+                base = local_ref(entry.strip()).partition("@")[0]
                 return base.split("/", 1)[0] if "/" in base else "splent-io"
 
     cache = os.path.join(workspace, ".splent_cache", "features")
@@ -131,6 +135,16 @@ def _dependency_namespace(workspace: str, feature_name: str) -> str:
             return ns_fs
 
     return "splent-io"
+
+
+def _dependency_host(workspace: str, feature_name: str) -> str | None:
+    """The host a product of the workspace declares the dependency from, if
+    any, so it is installed from the same forge."""
+    for entries in workspace_feature_entries(workspace).values():
+        for entry in entries:
+            if parse_feature_entry(entry)[1] == feature_name:
+                return entry_host(entry)
+    return None
 
 
 def _install_dependencies(workspace, product, feature_pyproject, short):
@@ -156,8 +170,11 @@ def _install_dependencies(workspace, product, feature_pyproject, short):
         click.echo()
         dep_name = f"splent_feature_{m}"
         dep_ns = _dependency_namespace(workspace, dep_name)
+        dep_ref = with_host(
+            _dependency_host(workspace, dep_name), f"{dep_ns}/{dep_name}"
+        )
         dep = run(
-            ["splent", "feature:install", f"{dep_ns}/{dep_name}"],
+            ["splent", "feature:install", dep_ref],
             check=False,
         )
         if dep.returncode != 0:
@@ -166,10 +183,8 @@ def _install_dependencies(workspace, product, feature_pyproject, short):
 
 
 def _get_available_versions(namespace: str, repo: str, limit: int = 10) -> list[str]:
-    """Fetch semver tags from GitHub, sorted newest first."""
-    return registry.list_semver_tags(
-        namespace, repo, token=registry.github_token(), limit=limit
-    )
+    """Semver tags from the feature's host, newest first."""
+    return remote.lookup(namespace, repo).versions(limit=limit)
 
 
 @click.command(
@@ -233,9 +248,12 @@ def feature_install(feature_identifier, env_scope, mode, version):
     env_name = context.resolve_env()
 
     # ── Parse identifier ──────────────────────────────────────────────
-    namespace, namespace_github, namespace_fs, feature_name = (
+    namespace, namespace_remote, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )
+    # The forge the feature comes from, when the identifier names it: kept in
+    # every reference handed on, so feature:add writes it into the product.
+    host = entry_host(feature_identifier)
     short = feature_name.replace("splent_feature_", "")
 
     # ── Ask mode if not specified ─────────────────────────────────────
@@ -267,10 +285,10 @@ def feature_install(feature_identifier, env_scope, mode, version):
             click.echo(
                 click.style("  version  ", dim=True) + "fetching available versions..."
             )
-            versions = _get_available_versions(namespace_github, feature_name)
+            versions = _get_available_versions(namespace_remote, feature_name)
             if not versions:
                 click.secho(
-                    f"  No versions found for {namespace_github}/{feature_name}.",
+                    f"  No versions found for {namespace_remote}/{feature_name}.",
                     fg="red",
                 )
                 raise SystemExit(1)
@@ -304,11 +322,13 @@ def feature_install(feature_identifier, env_scope, mode, version):
         )
         if not os.path.isdir(cache_dir):
             from splent_cli.commands.feature.feature_clone import feature_clone
-            from splent_cli.utils.git_url import CLONE_REF_NOT_FOUND
+            from splent_cli.services.remote import CLONE_REF_NOT_FOUND
 
             click.echo(click.style("  clone    ", dim=True) + f"{short}@{version}")
             outcome = feature_clone.callback(
-                full_name=f"{namespace_github}/{feature_name}@{version}",
+                full_name=with_host(
+                    host, f"{namespace_remote}/{feature_name}@{version}"
+                ),
                 allow_default_branch=False,
             )
             if outcome == CLONE_REF_NOT_FOUND:
@@ -370,24 +390,15 @@ def feature_install(feature_identifier, env_scope, mode, version):
         if not os.path.isdir(feature_dir):
             # Clone to workspace root as editable
             click.echo(click.style("  clone    ", dim=True) + f"{short} (editable)")
-            from splent_cli.utils.git_url import (
-                clone as git_clone,
-                CLONE_SUCCESS,
-                CLONE_REF_NOT_FOUND,
-            )
-
-            # SSH first, then HTTPS (per repo). ref=tag (None → default branch).
-            tag = registry.latest_semver_tag(namespace_github, feature_name)
-            outcome, _used, err = git_clone(
-                namespace_github, feature_name, feature_dir, ref=tag
-            )
-            if outcome == CLONE_REF_NOT_FOUND:
-                outcome, _used, err = git_clone(
-                    namespace_github, feature_name, feature_dir, ref=None
-                )
-            if outcome != CLONE_SUCCESS:
+            # SSH first, then HTTPS (per repo). rev=tag (None → default branch).
+            repository = remote.lookup(namespace_remote, feature_name)
+            tag = repository.latest()
+            outcome, _used, err = repository.clone(feature_dir, rev=tag)
+            if outcome == remote.CLONE_REF_NOT_FOUND:
+                outcome, _used, err = repository.clone(feature_dir, rev=None)
+            if outcome != remote.CLONE_SUCCESS:
                 click.secho(
-                    f"  Could not clone {namespace_github}/{feature_name} "
+                    f"  Could not clone {namespace_remote}/{feature_name} "
                     f"(tried SSH and HTTPS): {err}",
                     fg="red",
                 )
@@ -400,7 +411,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
 
             try:
                 feature_unlock.ensure_git_main(
-                    feature_dir, namespace_github, feature_name
+                    feature_dir, namespace_remote, feature_name
                 )
             except click.ClickException as e:
                 click.secho(
@@ -432,7 +443,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
 
         # Add to product
         click.echo(click.style("  add      ", dim=True) + f"{short}")
-        full_name = f"{namespace_github}/{feature_name}"
+        full_name = with_host(host, f"{namespace_remote}/{feature_name}")
         cmd = ["splent", "feature:add", full_name]
         if env_scope:
             cmd.append(f"--{env_scope}")
@@ -475,7 +486,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
     # hot_reinstall already reloaded Flask in the web container.
     # Here we only start the feature's own Docker services (nginx, redis, etc.)
     clean_ref = compose.normalize_feature_ref(
-        f"{namespace_github}/{feature_name}" + (f"@{version}" if version else "")
+        f"{namespace_remote}/{feature_name}" + (f"@{version}" if version else "")
     )
     docker_dir_f = compose.feature_docker_dir(workspace, clean_ref)
     base_path = os.path.dirname(docker_dir_f)
