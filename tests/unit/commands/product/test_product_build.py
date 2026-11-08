@@ -136,6 +136,32 @@ class TestMergeCompose:
         )
         assert "/Users/" not in vols[1] and "/home/" not in vols[1]
 
+    def test_a_feature_image_built_here_is_never_pulled(self):
+        override = {
+            "services": {
+                "splent_feature_nginx": {"build": ".", "image": "x/nginx:latest"},
+                "splent_feature_autodeploy": {"build": "."},
+            }
+        }
+        result = merge_compose(
+            {},
+            override,
+            build_services={
+                "splent_feature_nginx": "Dockerfile.prod",
+                "splent_feature_autodeploy": "Dockerfile",
+            },
+        )
+        services = result["services"]
+        assert services["splent_feature_nginx"]["pull_policy"] == "build"
+        assert services["splent_feature_autodeploy"] == {
+            "build": {
+                "context": "features/splent_feature_autodeploy",
+                "dockerfile": "Dockerfile",
+            },
+            "image": "splent/splent_feature_autodeploy:latest",
+            "pull_policy": "build",
+        }
+
 
 class TestHostDeployDirEnv:
     def test_unset_outside_the_cli_container(self, monkeypatch):

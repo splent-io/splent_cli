@@ -747,6 +747,11 @@ def merge_compose(
                         }
                         if "image" not in svc_def:
                             svc_def["image"] = f"splent/{svc}:latest"
+                        # The image is built here, from the copied Dockerfile.
+                        # Without this Compose first tries to pull the name
+                        # from Docker Hub, and an image someone published
+                        # under it would run instead of the feature's.
+                        svc_def.setdefault("pull_policy", "build")
                     else:
                         if "image" not in svc_def:
                             svc_def["image"] = f"splent/{svc}:latest"
