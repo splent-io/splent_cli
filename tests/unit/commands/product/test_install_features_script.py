@@ -73,8 +73,13 @@ def run_script(tmp_path):
             (bin_dir / "uv").write_text(uv)
             (bin_dir / "uv").chmod(0o755)
         # python3 parses the pyproject; the manifest update it also runs is
-        # best effort and may fail here without affecting the result.
-        (bin_dir / "python3").symlink_to(sys.executable)
+        # best effort and may fail here without affecting the result. A
+        # wrapper, not a symlink: a venv's python reached through a symlink
+        # elsewhere finds no pyvenv.cfg and runs without the venv.
+        python3 = bin_dir / "python3"
+        if not python3.exists():
+            python3.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+            python3.chmod(0o755)
 
         log = tmp_path / "pip.log"
         env = {
