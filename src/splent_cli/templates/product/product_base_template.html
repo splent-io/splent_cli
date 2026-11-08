@@ -35,9 +35,9 @@
 {% endfor %}
 {%- endmacro -%}
 
-{%- set sections = menu_sections() if menu_sections is defined else [] -%}
-{%- set user_sections = user_menu_sections() if user_menu_sections is defined else [] -%}
-{%- set signed_in = current_user is defined and current_user.is_authenticated -%}
+{%- set _menu_sections = menu_sections() if menu_sections is defined else [] -%}
+{%- set _user_menu_sections = user_menu_sections() if user_menu_sections is defined else [] -%}
+{%- set _signed_in = current_user is defined and current_user.is_authenticated -%}
 
 <head>
     <meta charset="utf-8">
@@ -47,9 +47,9 @@
 
     {#- A page names itself in the title block, or sets the variable title,
         and the site's name follows it. -#}
-    {% set page_title %}{% block title %}{{ title if title is defined else '' }}{% endblock %}{% endset %}
-    {% set page_title = page_title | trim %}
-    <title>{{ (page_title ~ ' · ' if page_title else '') ~ (config.SITE_NAME or SPLENT_APP) }}</title>
+    {% set _page_title %}{% block title %}{{ title if title is defined else '' }}{% endblock %}{% endset %}
+    {% set _page_title = _page_title | trim %}
+    <title>{{ (_page_title ~ ' · ' if _page_title else '') ~ (config.SITE_NAME or SPLENT_APP) }}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
 
     {# No web fonts from a third party: every visit told Google who came, and
@@ -79,12 +79,12 @@
             </a>
 
             <ul class="sidebar-nav">
-                {% for section in sections %}
+                {% for section in _menu_sections %}
                     {{ sidebar_section(section) }}
                     {% if loop.last %}
                         {% if current_user is defined and current_user.is_anonymous %}
                             {{ menu_slots(["layout.anonymous_sidebar"]) }}
-                        {% elif signed_in %}
+                        {% elif _signed_in %}
                             {{ menu_slots(["layout.authenticated_sidebar", "layout.sidebar.authenticated.items"]) }}
                         {% endif %}
                     {% endif %}
@@ -93,7 +93,7 @@
                     {% if current_user is defined and current_user.is_anonymous %}
                         <li class="sidebar-header">Get started</li>
                         {{ slot("layout.anonymous_sidebar") }}
-                    {% elif signed_in %}
+                    {% elif _signed_in %}
                         <li class="sidebar-header">Menu</li>
                         {{ slot("layout.authenticated_sidebar") }}
                         {{ slot("layout.sidebar.authenticated.items") }}
@@ -124,9 +124,9 @@
             <div class="navbar-collapse collapse">
                 <ul class="navbar-nav navbar-align">
 
-                    {% set navbar_items = slot("layout.navbar.items") %}
-                    {% if navbar_items | trim %}
-                        <li class="nav-item">{{ navbar_items }}</li>
+                    {% set _navbar_items = slot("layout.navbar.items") %}
+                    {% if _navbar_items | trim %}
+                        <li class="nav-item">{{ _navbar_items }}</li>
                     {% endif %}
 
                     {% if site is defined and site.locales and site.locales | length > 1 %}
@@ -135,19 +135,19 @@
                         </li>
                     {% endif %}
 
-                    {% set who = slot("layout.navbar.user") if signed_in else "" %}
+                    {% set _who = slot("layout.navbar.user") if _signed_in else "" %}
                     <li class="nav-item dropdown">
                         <a class="nav-link dropdown-toggle topbar-user" href="#" data-bs-toggle="dropdown">
                             <i class="align-middle" data-feather="user"></i>
-                            {% if signed_in %}
+                            {% if _signed_in %}
                                 <span class="topbar-user__name">{{ current_user.email }}</span>
                             {% endif %}
                         </a>
 
-                        {% if user_sections or who | trim %}
+                        {% if _user_menu_sections or _who | trim %}
                         <div class="dropdown-menu dropdown-menu-end">
-                            {% if who | trim %}{{ who }}{% if user_sections %}<div class="dropdown-divider"></div>{% endif %}{% endif %}
-                            {% for section in user_sections %}
+                            {% if _who | trim %}{{ _who }}{% if _user_menu_sections %}<div class="dropdown-divider"></div>{% endif %}{% endif %}
+                            {% for section in _user_menu_sections %}
                                 {% if not loop.first %}<div class="dropdown-divider"></div>{% endif %}
                                 {% if section.label %}<h6 class="dropdown-header">{{ section.label }}</h6>{% endif %}
                                 {% for entry in section.entries %}
@@ -160,7 +160,7 @@
                         </div>
                         {% elif current_user is defined and current_user.is_anonymous %}
                             {{ slot("layout.navbar.anonymous") }}
-                        {% elif signed_in %}
+                        {% elif _signed_in %}
                             {{ slot("layout.navbar.authenticated") }}
                         {% endif %}
                     </li>

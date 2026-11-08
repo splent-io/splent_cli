@@ -205,3 +205,46 @@ def test_a_page_names_itself_before_the_site():
 
     assert "<title>Datasets · Demo hub</title>" in named
     assert "<title>Files · Demo hub</title>" in by_variable
+
+
+def test_a_page_keeps_the_variables_its_view_passed():
+    """The shell's own top-level names never reach a page's blocks.
+
+    It set ``sections`` to the menu registry, so a panel listing its own
+    ``sections`` iterated the menu's dicts and failed on ``s.id``.
+    """
+    from flask import render_template
+    from jinja2 import DictLoader
+
+    app = Flask(__name__)
+    app.config["SITE_NAME"] = "Demo hub"
+    app.jinja_loader = DictLoader(
+        {
+            "base_template.html": TEMPLATE.read_text(),
+            "list.html": "{% extends 'base_template.html' %}{% block content %}"
+            "{% for s in sections %}[{{ s.id }}]{% endfor %}"
+            "{{ signed_in }}|{{ who }}|{{ page_title }}|{{ navbar_items }}"
+            "{% endblock %}",
+        }
+    )
+    app.jinja_env.globals.update(
+        SPLENT_APP="demo_app",
+        get_template_hooks=lambda name: [],
+        menu_sections=lambda: [MAIN],
+        user_menu_sections=lambda: [],
+        current_user=SimpleNamespace(
+            is_authenticated=True, is_anonymous=False, email="a@b.c"
+        ),
+    )
+    with app.test_request_context("/"):
+        html = render_template(
+            "list.html",
+            sections=[SimpleNamespace(id=7)],
+            signed_in="view-signed-in",
+            who="view-who",
+            page_title="view-title",
+            navbar_items="view-items",
+        )
+
+    assert "[7]" in html
+    assert "view-signed-in|view-who|view-title|view-items" in html
