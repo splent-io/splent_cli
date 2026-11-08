@@ -1,0 +1,169 @@
+"""Dependency overrides: a version of a package that replaces whatever any
+requirement asks of it.
+
+A feature declares one when a package it depends on pins a dependency more
+tightly than it needs. flamapy-sat pins ``python-sat~=0.1.7``, a release with
+no wheel for current Pythons, so every install compiled it for two minutes;
+``python-sat>=1.8.dev19`` serves the same API from a wheel. The declaration is
+uv's own, in the feature's pyproject.toml::
+
+    [tool.uv]
+    override-dependencies = ["python-sat>=1.8.dev19"]
+
+so ``uv pip install`` in the feature's checkout already honours it. A product
+collects the overrides of every feature it declares, and its own
+``[tool.uv] override-dependencies``, which win over a feature's, into
+``docker/requirements.overrides``. product:build writes that file, the
+production image installs with it, and the development install collects the
+same set from the features it links. pip has no overrides, so only uv applies
+them.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tomllib
+from collections.abc import Iterable, Sequence
+
+import click
+
+# Next to docker/requirements.lock, and versioned with it.
+OVERRIDES_FILE = "requirements.overrides"
+
+
+def overrides_path(product_path: str) -> str:
+    return os.path.join(product_path, "docker", OVERRIDES_FILE)
+
+
+def declared_overrides(pyproject_path: str) -> list[str]:
+    """``[tool.uv] override-dependencies`` of one pyproject.toml, or []."""
+    try:
+        with open(pyproject_path, "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    entries = data.get("tool", {}).get("uv", {}).get("override-dependencies") or []
+    return [str(e).strip() for e in entries if str(e).strip()]
+
+
+def _name(requirement: str) -> str:
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
+    try:
+        return canonicalize_name(Requirement(requirement).name)
+    except InvalidRequirement as exc:
+        raise click.ClickException(
+            f"Invalid override {requirement!r} in [tool.uv] override-dependencies: {exc}"
+        ) from None
+
+
+def merge_overrides(
+    product_entries: Iterable[str],
+    feature_entries: Iterable[tuple[str, Iterable[str]]],
+) -> list[str]:
+    """One override per package, sorted by package.
+
+    ``feature_entries`` is (who, entries) per feature. The product's own entry
+    for a package wins over any feature's. Two features that override one
+    package differently are refused, since neither can be picked for the
+    other: the product settles it by overriding that package itself.
+    """
+    chosen: dict[str, str] = {}
+    origin: dict[str, str] = {}
+    own = {_name(entry): entry for entry in product_entries}
+    for who, entries in feature_entries:
+        for entry in entries:
+            name = _name(entry)
+            if name in own:
+                continue
+            if name in chosen and chosen[name] != entry:
+                raise click.ClickException(
+                    f"{origin[name]} overrides {chosen[name]!r} and {who} "
+                    f"overrides {entry!r}. Override {name} in the product's "
+                    f"[tool.uv] override-dependencies to choose."
+                )
+            chosen.setdefault(name, entry)
+            origin.setdefault(name, who)
+    chosen.update(own)
+    return [chosen[name] for name in sorted(chosen)]
+
+
+def product_overrides(
+    workspace: str, product: str, features: Sequence[str]
+) -> list[str]:
+    """The overrides of a product and every feature it declares."""
+    from splent_cli.services import compose
+
+    product_pyproject = os.path.join(workspace, product, "pyproject.toml")
+    per_feature = []
+    for feature in features:
+        clean = compose.normalize_feature_ref(feature)
+        pyproject = os.path.join(
+            compose.feature_dir(workspace, clean), "pyproject.toml"
+        )
+        per_feature.append((clean, declared_overrides(pyproject)))
+    return merge_overrides(declared_overrides(product_pyproject), per_feature)
+
+
+def overrides_text(overrides: Sequence[str]) -> str:
+    return "".join(f"{entry}\n" for entry in overrides)
+
+
+def write_overrides(product_path: str, overrides: Sequence[str]) -> bool:
+    """Keep docker/requirements.overrides at ``overrides``, absent when there
+    are none. Returns whether the file changed."""
+    from splent_cli.utils.io_utils import atomic_write
+
+    path = overrides_path(product_path)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            current = fh.read()
+    except OSError:
+        current = None
+    if not overrides:
+        if current is None:
+            return False
+        os.remove(path)
+        return True
+    text = overrides_text(overrides)
+    if text == current:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    atomic_write(path, text)
+    return True
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -m splent_cli.utils.dependency_overrides PRODUCT_DIR [FEATURE_DIR...]``
+
+    Prints the overrides of the product and the features whose checkouts are
+    given, one per line. The development install runs it on the features it
+    links, which it reaches by path rather than by pin.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print(main.__doc__, file=sys.stderr)
+        return 2
+    product_dir, feature_dirs = args[0], args[1:]
+    try:
+        merged = merge_overrides(
+            declared_overrides(os.path.join(product_dir, "pyproject.toml")),
+            [
+                (
+                    os.path.basename(d.rstrip("/")),
+                    declared_overrides(os.path.join(d, "pyproject.toml")),
+                )
+                for d in feature_dirs
+            ],
+        )
+    except click.ClickException as exc:
+        print(exc.message, file=sys.stderr)
+        return 1
+    sys.stdout.write(overrides_text(merged))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

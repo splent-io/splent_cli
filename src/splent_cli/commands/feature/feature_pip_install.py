@@ -22,6 +22,14 @@ in its cache, and the next build takes it from there instead of cloning and
 building the feature again. Only when that run fails are the features
 installed one at a time, which says which one failed and why.
 
+Where uv is installed (the production image ships it in its build stages),
+that run is uv's: it resolves the features in a fraction of pip's time and
+applies docker/requirements.overrides (see
+:mod:`splent_cli.utils.dependency_overrides`), which pip cannot. uv resolves
+against what is installed, keeping each installed version unless a feature
+needs another, and installs only what is missing, into pip's user site when
+PIP_USER is set, as pip would. Anything uv refuses goes to pip as before.
+
 Three things about this are worth stating plainly rather than discovering:
 
   * only [tool.splent].features is read. features_dev and features_prod are
@@ -46,8 +54,10 @@ Example:
 """
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import click
@@ -243,13 +253,18 @@ def _tag_commit(namespace: str, name: str, ref: str) -> tuple[str, str, str] | N
 
 
 def _pip_install_many(specs: list[str]) -> tuple[bool, str]:
-    """One pip run for every requirement in ``specs``.
+    """One pip run for every requirement in ``specs``."""
+    return _stream(
+        [sys.executable, "-m", "pip", "install", "--progress-bar", "off", *specs]
+    )
 
-    What pip says is shown as it says it, redacted line by line, so a long
-    build is never silent. Returns whether it succeeded and its last lines.
+
+def _stream(cmd: list[str]) -> tuple[bool, str]:
+    """Run ``cmd``, showing what it says as it says it, redacted line by line,
+    so a long build is never silent. Returns whether it succeeded and its
+    last lines.
     """
     auth = forge.git_auth_env()
-    cmd = [sys.executable, "-m", "pip", "install", "--progress-bar", "off", *specs]
     tail: list[str] = []
     try:
         process = subprocess.Popen(
@@ -267,6 +282,151 @@ def _pip_install_many(specs: list[str]) -> tuple[bool, str]:
         click.echo(f"    {line}")
         tail = [*tail, line][-TAIL_LINES:]
     return process.wait() == 0, "\n".join(tail)
+
+
+def _truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _installed_versions() -> dict[str, str]:
+    """{canonical name: version} of what this interpreter sees installed."""
+    import importlib.metadata as md
+
+    from packaging.utils import canonicalize_name
+
+    found: dict[str, str] = {}
+    for dist in md.distributions():
+        name = dist.metadata["Name"]
+        if name:
+            found.setdefault(canonicalize_name(name), dist.version)
+    return found
+
+
+def _product_overrides() -> str | None:
+    from splent_cli.utils.dependency_overrides import overrides_path
+
+    path = overrides_path(os.path.join(str(context.workspace()), context.require_app()))
+    return path if os.path.isfile(path) else None
+
+
+def _uv_index_args() -> list[str]:
+    """pip's index settings, which uv does not read, as uv's arguments."""
+    args = []
+    index = os.getenv("PIP_INDEX_URL", "").strip()
+    if index:
+        args += ["--index-url", index]
+    for extra in os.getenv("PIP_EXTRA_INDEX_URL", "").split():
+        args += ["--extra-index-url", extra]
+    return args
+
+
+def _missing(resolved: str, installed: dict[str, str]) -> list[str]:
+    """The lines of a resolution that are not installed at that version."""
+    from packaging.utils import canonicalize_name
+
+    wanted = []
+    for line in resolved.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "-")):
+            continue
+        if "==" in line and " @ " not in line:
+            name, _, version = line.partition("==")
+            version = version.split(";")[0].strip()
+            if installed.get(canonicalize_name(name.split("[")[0].strip())) == version:
+                continue
+        wanted.append(line)
+    return wanted
+
+
+def _uv_install_many(uv: str, specs: list[str]) -> tuple[bool, str]:
+    """Resolve ``specs`` with uv, then install what is missing.
+
+    The resolution starts from what is installed (uv keeps a version it finds
+    in its output file unless something needs another), is bound by pip's
+    constraint files and docker/requirements.overrides, and is installed
+    without resolving again, into pip's user site when PIP_USER is set.
+    """
+    python = ["--python", sys.executable]
+    installed = _installed_versions()
+    with tempfile.TemporaryDirectory(prefix="splent-uv-") as tmp:
+        wanted = os.path.join(tmp, "features.in")
+        resolved = os.path.join(tmp, "resolved.txt")
+        with open(wanted, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{spec}\n" for spec in specs))
+        with open(resolved, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{n}=={v}\n" for n, v in sorted(installed.items())))
+        compile_cmd = [
+            uv,
+            "pip",
+            "compile",
+            wanted,
+            "-o",
+            resolved,
+            *python,
+            "--no-header",
+            "--no-annotate",
+            "--quiet",
+            *_uv_index_args(),
+        ]
+        for constraint in os.getenv("PIP_CONSTRAINT", "").split():
+            if os.path.isfile(constraint) and os.path.getsize(constraint):
+                compile_cmd += ["--constraints", constraint]
+        overrides = _product_overrides()
+        if overrides:
+            compile_cmd += ["--overrides", overrides]
+        ok, tail = _stream(compile_cmd)
+        if not ok:
+            return False, tail
+        with open(resolved, encoding="utf-8") as fh:
+            missing = _missing(fh.read(), installed)
+        if not missing:
+            click.echo("    everything is already installed")
+            return True, ""
+        install = os.path.join(tmp, "install.txt")
+        with open(install, "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{line}\n" for line in missing))
+        install_cmd = [
+            uv,
+            "pip",
+            "install",
+            *python,
+            "--no-deps",
+            "--compile-bytecode",
+            *_uv_index_args(),
+            "-r",
+            install,
+        ]
+        prefix = None
+        if _truthy(os.getenv("PIP_USER")):
+            import site
+
+            prefix = site.getuserbase()
+            install_cmd += ["--prefix", prefix]
+        ok, tail = _stream(install_cmd)
+        if prefix:
+            # uv's lock for the prefix, which no one else reads.
+            try:
+                os.remove(os.path.join(prefix, ".lock"))
+            except OSError:
+                pass
+        return ok, tail
+
+
+def _uv_executable() -> str | None:
+    return shutil.which("uv")
+
+
+def _install_many(specs: list[str]) -> tuple[bool, str]:
+    """One run for every requirement: uv's when it is installed, pip's
+    otherwise or when uv refuses."""
+    uv = _uv_executable()
+    if uv:
+        ok, tail = _uv_install_many(uv, specs)
+        if ok:
+            return True, tail
+        click.secho("  uv could not install them, trying pip:", fg="yellow")
+        click.echo()
+    return _pip_install_many(specs)
 
 
 def _requirement(entry, data, pypi_only, asks_pypi):
@@ -304,7 +464,7 @@ def _requirement(entry, data, pypi_only, asks_pypi):
 
 
 def _install_together(features, data, pypi_only) -> list[str] | None:
-    """Install every feature in one pip run.
+    """Install every feature in one run.
 
     Returns what came from a git tag, or None when the features have to be
     installed one at a time: one of them could not be settled in advance, or
@@ -324,7 +484,7 @@ def _install_together(features, data, pypi_only) -> list[str] | None:
     for _spec, display, from_git in plan:
         click.echo(f"  {'git ' if from_git else 'pypi'}  {display}")
     click.echo()
-    ok, tail = _pip_install_many([spec for spec, _display, _git in plan])
+    ok, tail = _install_many([spec for spec, _display, _git in plan])
     click.echo()
     if not ok:
         click.secho(

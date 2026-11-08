@@ -269,6 +269,7 @@ class TestTogether:
             state.serial.append(spec)
             return True, ""
 
+        monkeypatch.setattr(module, "_uv_executable", lambda: None)
         monkeypatch.setattr(module, "_pip_install_many", pip_many)
         monkeypatch.setattr(module, "_pip_install", serial)
         monkeypatch.setattr(
