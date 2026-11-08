@@ -32,6 +32,7 @@ from splent_cli.services import (
     release_workspace,
     source_mirror,
 )
+from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.utils.proc import run, require_docker
 
 
@@ -370,7 +371,7 @@ def _left_out_flags(channels) -> list[str]:
     is_flag=True,
     help="Publish to the git forge only. The product will NOT exist on PyPI for this version.",
 )
-@release.no_forge_option(
+@no_forge_option(
     "Publish to PyPI only. Nothing at all is pushed to the git forge for this version."
 )
 @click.option(
@@ -400,13 +401,11 @@ def product_release(
     skip_checks,
     no_pypi,
     no_forge,
-    no_github,
     no_docker,
     no_mirror,
     allow_unfinished,
     wait,
 ):
-    no_forge = release.no_forge_requested(no_forge, no_github)
     product = product or context.active_app()
     if not product:
         click.secho("  error: no product specified and SPLENT_APP not set", fg="red")

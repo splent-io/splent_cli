@@ -50,10 +50,11 @@ def gh(monkeypatch):
             raise value
         return value
 
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setattr(
-        registry, "github_rate_limit", lambda token=None: _value("rate_limit")
+        registry, "github_rate_limit", lambda token=None, **kw: _value("rate_limit")
     )
-    monkeypatch.setattr(registry, "github_user", lambda token: _value("user"))
+    monkeypatch.setattr(registry, "github_user", lambda token, **kw: _value("user"))
     monkeypatch.setattr(
         registry, "fetch_repo", lambda org, name, token=None: _value("repo")
     )
@@ -115,26 +116,27 @@ def _text(status) -> str:
 # ── GitHub channel ────────────────────────────────────────────────────
 
 
-class TestCheckGitHub:
+class TestCheckForge:
     def test_healthy_repo_is_ready(self, gh):
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.ok is True
         assert st.blocked is False
         assert "org/repo" in st.summary
 
-    def test_missing_token_is_a_refusal_not_a_warning(self, gh):
-        st = release_gate.check_github("org/repo", "v1.0.0", token=None)
+    def test_missing_token_is_a_refusal_not_a_warning(self, gh, monkeypatch):
+        monkeypatch.delenv("GITHUB_TOKEN")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert "github_token" in _text(st)
         # The escape hatch is offered, never taken silently.
         assert "--no-forge" in _text(st)
 
     def test_401_is_credentials_never_rate_limit(self, gh, monkeypatch):
-        def _raise(token):
+        def _raise(token, **kw):
             raise registry.RegistryError("boom", status=401)
 
         monkeypatch.setattr(registry, "github_user", _raise)
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert st.rate_limited is False
         assert "401" in st.summary
@@ -143,7 +145,7 @@ class TestCheckGitHub:
     def test_exhausted_budget_is_a_rate_limit_with_a_real_window(self, gh):
         reset = int(time.time()) + 600
         gh["rate_limit"] = {"limit": 5000, "remaining": 0, "reset": reset}
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert st.rate_limited is True
         # The window comes from GitHub's own reset header, not from a guess.
@@ -151,52 +153,52 @@ class TestCheckGitHub:
         assert "not a credential problem" in _text(st)
 
     def test_429_is_a_rate_limit_not_a_credential_problem(self, gh, monkeypatch):
-        def _raise(token):
+        def _raise(token, **kw):
             raise registry.RegistryError("boom", status=429, rate_limited=True)
 
         monkeypatch.setattr(registry, "github_user", _raise)
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.rate_limited is True
         assert "429" in st.summary
         assert "invalid" not in _text(st)
 
     def test_403_with_exhausted_header_is_a_rate_limit(self, gh, monkeypatch):
-        def _raise(token):
+        def _raise(token, **kw):
             raise registry.RegistryError("boom", status=403, rate_limited=True)
 
         monkeypatch.setattr(registry, "github_user", _raise)
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.rate_limited is True
 
     def test_unknown_repo_is_blocked(self, gh):
         gh["repo"] = None
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert "does not exist" in st.summary
 
     def test_archived_repo_is_blocked(self, gh):
         gh["repo"] = _repo(archived=True)
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert "archived" in st.summary
 
     def test_no_push_permission_is_blocked(self, gh):
         """A token can pass /user and still not be able to tag THIS repo."""
         gh["repo"] = _repo(push=False)
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert "cannot push" in st.summary
 
     def test_existing_tag_blocks_a_fresh_release(self, gh):
         gh["tag_exists"] = True
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v1.0.0")
         assert st.blocked is True
         assert "release:resume" in _text(st)
 
     def test_existing_tag_is_expected_when_resuming(self, gh):
         gh["tag_exists"] = True
         gh["release"] = {"html_url": "https://gh/r/1"}
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok", resume=True)
+        st = release_gate.check_forge("org/repo", "v1.0.0", resume=True)
         assert st.ok is True
         assert st.tag_exists is True
         assert st.already_published is True
@@ -204,12 +206,12 @@ class TestCheckGitHub:
     def test_resume_reports_missing_release(self, gh):
         gh["tag_exists"] = True
         gh["release"] = None
-        st = release_gate.check_github("org/repo", "v1.0.0", token="tok", resume=True)
+        st = release_gate.check_forge("org/repo", "v1.0.0", resume=True)
         assert st.ok is True
         assert st.already_published is False
 
     def test_malformed_repo_reference(self, gh):
-        st = release_gate.check_github("notarepo", "v1.0.0", token="tok")
+        st = release_gate.check_forge("notarepo", "v1.0.0")
         assert st.blocked is True
 
     # ── Version regression ────────────────────────────────────────────
@@ -222,19 +224,19 @@ class TestCheckGitHub:
         failed and answered "no tags found".
         """
         gh["latest_tag"] = "v0.2.0"
-        st = release_gate.check_github("org/repo", "v0.0.1", token="tok")
+        st = release_gate.check_forge("org/repo", "v0.0.1")
         assert st.blocked is True
         assert "older than v0.2.0" in st.summary
 
     def test_a_version_above_the_newest_tag_is_fine(self, gh):
         gh["latest_tag"] = "v0.2.0"
-        st = release_gate.check_github("org/repo", "v0.3.0", token="tok")
+        st = release_gate.check_forge("org/repo", "v0.3.0")
         assert st.ok is True
 
     def test_a_failed_tag_lookup_is_a_refusal(self, gh):
         """ "GitHub did not answer" must never be read as "there are no tags"."""
         gh["latest_tag"] = registry.RegistryError("boom", status=500)
-        st = release_gate.check_github("org/repo", "v0.0.1", token="tok")
+        st = release_gate.check_forge("org/repo", "v0.0.1")
         assert st.blocked is True
         assert "500" in st.summary
 
@@ -496,7 +498,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="1.0.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
         )
@@ -509,7 +510,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="1.0.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
         )
@@ -530,7 +530,6 @@ class TestRunGate:
             package="pkg",
             version="1.0.0",
             channels=("github",),
-            token="tok",
         )
         assert report.ok is True
         assert [st.channel for st in report.skipped] == [release_gate.PYPI]
@@ -554,7 +553,6 @@ class TestRunGate:
                 repo="org/repo",
                 package="pkg",
                 version="1.2.3",
-                token="tok",
                 pypi_username="u",
                 pypi_password="p",
             )
@@ -567,7 +565,7 @@ class TestRunGate:
         monkeypatch.setenv("TWINE_USERNAME", "__token__")
         monkeypatch.setenv("TWINE_PASSWORD", "pypi-x")
         report = release_gate.run_gate(repo="org/repo", package="pkg", version="1.0.0")
-        assert report.github.blocked is True
+        assert report.forge.blocked is True
         assert report.pypi.ok is True
 
     def test_docker_is_checked_when_it_is_a_declared_channel(
@@ -590,7 +588,6 @@ class TestRunGate:
             package="pkg",
             version="1.0.0",
             channels=("github", "pypi", "docker"),
-            token="tok",
             pypi_username="u",
             pypi_password="p",
             image_targets=image_registry.image_targets("app", "1.0.0", "org"),
@@ -612,7 +609,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="0.3.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
         )
@@ -628,7 +624,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="0.3.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
             allow_unfinished=True,
@@ -643,7 +638,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="0.3.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
         )
@@ -658,12 +652,11 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="0.3.0",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
         )
         assert report.ok is False
-        assert "previous release finished" in report.github.summary
+        assert "previous release finished" in report.forge.summary
 
     def test_resuming_never_looks_for_an_unfinished_release(self, gh, pypi):
         gh["latest_tag"] = "v0.2.1"
@@ -673,7 +666,6 @@ class TestRunGate:
             repo="org/repo",
             package="pkg",
             version="0.2.1",
-            token="tok",
             pypi_username="u",
             pypi_password="p",
             resume=True,
@@ -694,7 +686,7 @@ class TestRefuse:
         report = self._report(
             [
                 release_gate.ChannelStatus(
-                    release_gate.GITHUB,
+                    release_gate.FORGE,
                     ok=False,
                     summary="blocked, GITHUB_TOKEN was rejected (HTTP 401)",
                 ),
@@ -719,7 +711,7 @@ class TestRefuse:
     def test_a_pure_rate_limit_still_says_the_credentials_are_fine(self, capsys):
         report = self._report(
             [
-                release_gate.ChannelStatus(release_gate.GITHUB, ok=True),
+                release_gate.ChannelStatus(release_gate.FORGE, ok=True),
                 release_gate.ChannelStatus(
                     release_gate.PYPI, ok=False, rate_limited=True, summary="429"
                 ),
@@ -733,7 +725,7 @@ class TestRefuse:
 
     def test_an_unfinished_release_names_the_resume_command(self, capsys):
         report = self._report(
-            [release_gate.ChannelStatus(release_gate.GITHUB, ok=True)],
+            [release_gate.ChannelStatus(release_gate.FORGE, ok=True)],
             unfinished=release_gate.IncompleteRelease(tag="v0.2.1", missing=["PyPI"]),
         )
         with pytest.raises(SystemExit):
@@ -838,13 +830,13 @@ class TestPyPICredentials:
 
 
 class TestWindows:
-    def test_github_window_uses_the_reported_reset(self):
-        text = release_gate.github_window(int(time.time()) + 3600)
+    def test_forge_window_uses_the_reported_reset(self):
+        text = release_gate.forge_window(int(time.time()) + 3600)
         assert "resets at" in text
         assert "min from now" in text
 
-    def test_github_window_without_a_reset_says_so(self):
-        assert "did not report" in release_gate.github_window(None)
+    def test_forge_window_without_a_reset_says_so(self):
+        assert "did not report" in release_gate.forge_window(None)
 
     def test_pypi_window_reports_retry_after_when_present(self):
         assert "900" in release_gate.pypi_window("900")
@@ -1012,7 +1004,7 @@ class TestIntentionalChannelSkip:
 
     def test_refusal_names_the_escape_and_the_declaration(self, capsys):
         report = release_gate.GateReport(
-            statuses=[release_gate.ChannelStatus(release_gate.GITHUB, ok=True)],
+            statuses=[release_gate.ChannelStatus(release_gate.FORGE, ok=True)],
             unfinished=release_gate.IncompleteRelease(tag="v1.0.0", missing=["PyPI"]),
         )
         with pytest.raises(SystemExit):

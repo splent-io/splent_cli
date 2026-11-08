@@ -578,7 +578,7 @@ class TestAnEditableFeatureNotClonedYet:
         )
         assert "product:resolve" not in result.output
 
-        def clone(namespace, name, dest, ref=None):
+        def clone(namespace, name, dest, ref=None, **kw):
             from splent_cli.utils.git_url import CLONE_SUCCESS
 
             _redis_feature(ws, name)
@@ -586,8 +586,7 @@ class TestAnEditableFeatureNotClonedYet:
 
         with (
             patch(
-                "splent_cli.commands.feature.feature_install.registry."
-                "latest_semver_tag",
+                "splent_cli.services.registry.latest_semver_tag",
                 return_value="v1.0.0",
             ),
             patch("splent_cli.utils.git_url.clone", clone),

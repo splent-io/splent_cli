@@ -79,12 +79,13 @@ def test_is_older_blocks_an_unparseable_candidate_when_a_tag_exists():
 
 
 def test_gate_blocks_unparseable_version_below_latest(monkeypatch):
-    monkeypatch.setattr(registry, "github_rate_limit", lambda token=None: None)
-    monkeypatch.setattr(registry, "github_user", lambda token: {"login": "owner"})
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setattr(registry, "github_rate_limit", lambda token=None, **kw: None)
+    monkeypatch.setattr(registry, "github_user", lambda token, **kw: {"login": "owner"})
     monkeypatch.setattr(
         registry,
         "fetch_repo",
-        lambda org, name, token=None: {"permissions": {"push": True}},
+        lambda org, name, token=None, **kw: {"permissions": {"push": True}},
     )
     monkeypatch.setattr(
         registry, "github_tag_exists", lambda org, name, tag, token=None: False
@@ -94,7 +95,7 @@ def test_gate_blocks_unparseable_version_below_latest(monkeypatch):
         "latest_semver_tag",
         lambda org, name, token=None, strict=False: "v2.3.0",
     )
-    st = release_gate.check_github("org/repo", "v1.9", token="tok")
+    st = release_gate.check_forge("org/repo", "v1.9")
     assert st.blocked is True
     assert "v1.9" in st.summary
     assert "v2.3.0" in st.summary

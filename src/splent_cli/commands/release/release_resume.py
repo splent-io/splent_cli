@@ -43,10 +43,10 @@ from splent_cli.services import (
     release,
     release_gate,
     release_workspace,
+    remote,
     source_mirror,
 )
-from splent_cli.utils import forge
-from splent_cli.utils.git_url import _non_interactive_env
+from splent_cli.commands.release.release_core import no_forge_option
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -182,18 +182,20 @@ def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
             ["git", "fetch", "origin", branch],
             cwd=path,
             capture_output=True,
-            env=_non_interactive_env(),
+            env=remote.batch_env(),
             timeout=release.GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         return "timeout", _git_out(path, ["rev-parse", "--verify", ref])
     sha = _git_out(path, ["rev-parse", "--verify", ref])
-    remote = _git_out(path, ["rev-parse", "--verify", f"refs/remotes/origin/{branch}"])
-    if not sha or not remote:
+    upstream = _git_out(
+        path, ["rev-parse", "--verify", f"refs/remotes/origin/{branch}"]
+    )
+    if not sha or not upstream:
         return "unknown", sha
-    if sha == remote or _is_ancestor(path, sha, remote):
+    if sha == upstream or _is_ancestor(path, sha, upstream):
         return "contained", sha
-    if _is_ancestor(path, remote, sha):
+    if _is_ancestor(path, upstream, sha):
         return "push", sha
     return "diverged", sha
 
@@ -207,7 +209,7 @@ def push_commit_to_main(path: str, sha: str) -> str | None:
             cwd=path,
             capture_output=True,
             text=True,
-            env=_non_interactive_env(),
+            env=remote.batch_env(),
             timeout=release.GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
@@ -300,9 +302,7 @@ def build_tree(path: str, tag: str):
     is_flag=True,
     help="Do not touch PyPI, even if something is missing there.",
 )
-@release.no_forge_option(
-    "Do not touch the git forge, even if something is missing there."
-)
+@no_forge_option("Do not touch the git forge, even if something is missing there.")
 @click.option(
     "--no-docker",
     is_flag=True,
@@ -314,7 +314,7 @@ def build_tree(path: str, tag: str):
     is_flag=True,
     help="If PyPI's new-project limit is spent, wait for it however long it takes.",
 )
-def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, wait):
+def release_resume(target, assume_yes, no_pypi, no_forge, no_docker, wait):
     """Publish the parts of the current version that never made it out.
 
     \b
@@ -326,7 +326,6 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
         splent release:resume product
         splent release:resume product:my_app --no-docker
     """
-    no_forge = release.no_forge_requested(no_forge, no_github)
     workspace = str(context.workspace())
     path, label, kind = resolve_target(target, workspace)
     if kind == "product" and release_workspace.in_development_mode(path):
@@ -675,7 +674,7 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
                     cwd=path,
                     check=True,
                     capture_output=True,
-                    env=_non_interactive_env(),
+                    env=remote.batch_env(),
                     timeout=release.GIT_NETWORK_TIMEOUT,
                 )
             except subprocess.TimeoutExpired:
@@ -698,10 +697,9 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_github, no_docker, 
             click.echo(f"  tag      {tag} pushed to origin")
 
     if make_release:
-        failure = release.create_github_release(
+        failure = release.create_forge_release(
             repo,
             tag,
-            forge.token(),
             on_pypi=_declares_pypi(pyproject),
             resume_target=hint_target,
             fatal=False,

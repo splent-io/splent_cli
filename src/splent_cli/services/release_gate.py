@@ -42,18 +42,15 @@ import tomllib
 
 import click
 
-from splent_cli.services import registry
-from splent_cli.utils import forge
+from splent_cli.services import registry, remote
 
 
 FORGE = "forge"
 PYPI = "pypi"
 DOCKER = "docker"
 
-# The forge channel was called "github" while the features lived on GitHub.
-# The constant stays importable and the name stays readable, so a package
-# that declares channels = ["github"] keeps publishing exactly where it did.
-GITHUB = FORGE
+# The forge channel had an older name. A package that still declares it keeps
+# publishing exactly where it did.
 CHANNEL_ALIASES = {"github": FORGE}
 
 # Every channel the pipeline knows how to publish to, in the order they are
@@ -140,9 +137,6 @@ class GateReport:
     @property
     def forge(self) -> ChannelStatus | None:
         return self.of(FORGE)
-
-    # The name the forge channel had while it was GitHub.
-    github = forge
 
     @property
     def pypi(self) -> ChannelStatus | None:
@@ -291,12 +285,12 @@ def docker_credentials() -> tuple[str | None, str | None]:
 # ── Rate limit windows, reported without inventing numbers ────────────
 
 
-def github_window(reset_epoch) -> str:
-    """What is actually known about a GitHub rate-limit window."""
+def forge_window(reset_epoch, host: str = "The host") -> str:
+    """What is actually known about a forge's rate-limit window."""
     try:
         reset = int(reset_epoch)
     except (TypeError, ValueError):
-        return "GitHub did not report when this window resets."
+        return f"{host} did not report when this window resets."
     stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(reset))
     remaining = reset - int(time.time())
     if remaining <= 0:
@@ -349,28 +343,24 @@ def _is_older(candidate: str, existing: str | None) -> bool:
     return a < b
 
 
-def _forge_label() -> str:
-    """How the forge is named in a refusal: GitHub, or the host it really is."""
-    return "GitHub" if forge.is_github() else forge.host()
-
-
-def _github_error(
-    st: ChannelStatus, e: registry.RegistryError, what: str
+def _forge_error(
+    st: ChannelStatus, e: registry.RegistryError, what: str, acct: remote.Account
 ) -> ChannelStatus:
-    """Translate a registry failure into a refusal, keeping the causes apart."""
-    label, var = _forge_label(), forge.token_env_name()
+    """Translate a forge failure into a refusal, keeping the causes apart."""
+    label, var = acct.name, acct.token_var
     if e.rate_limited or e.status == 429:
         st.rate_limited = True
         st.summary = f"blocked, {label} is rate limiting this token (HTTP {e.status})"
-        st.hints.append(github_window(None))
+        st.hints.append(forge_window(None, label))
         st.hints.append("This is a rate limit, not a credential problem.")
     elif e.status == 401:
         st.summary = f"blocked, {var} was rejected (HTTP 401)"
         st.hints.append("The token is invalid, expired or revoked. " + _TOKENS_HINT)
     elif e.status == 403:
         st.summary = f"blocked, {var} is not allowed to {what} (HTTP 403)"
-        scope = "'repo'" if forge.is_github() else "write:repository"
-        st.hints.append(f"The token needs the {scope} scope for this repository.")
+        st.hints.append(
+            f"The token needs the '{acct.write_scope}' scope for this repository."
+        )
     elif e.status is None:
         st.summary = f"blocked, {label} could not be reached ({e})"
     else:
@@ -378,18 +368,22 @@ def _github_error(
     return st
 
 
-def check_github(
-    repo: str,
-    tag: str,
-    *,
-    token: str | None,
-    resume: bool = False,
-) -> ChannelStatus:
-    """Establish that *repo* will accept a push, the tag *tag*, and a release."""
+def check_forge(repo: str, tag: str, *, resume: bool = False) -> ChannelStatus:
+    """Establish that *repo* will accept a push, the tag *tag*, and a release.
+
+    Asked of the host *repo* lives on, with that host's token.
+    """
     st = ChannelStatus(FORGE)
 
-    if not token:
-        st.summary = f"blocked, {forge.token_env_name()} is not set"
+    if "/" not in repo:
+        st.summary = f"blocked, '{repo}' is not an org/repo reference"
+        return st
+    org, name = repo.split("/", 1)
+    repository = remote.lookup(org, name)
+    acct = repository.account
+
+    if not repository.credential:
+        st.summary = f"blocked, {acct.token_var} is not set"
         st.hints.append(
             "Without it a push, a tag and a release cannot be verified. " + _TOKENS_HINT
         )
@@ -398,36 +392,29 @@ def check_github(
         )
         return st
 
-    if "/" not in repo:
-        st.summary = f"blocked, '{repo}' is not an org/repo reference"
-        return st
-    org, name = repo.split("/", 1)
-
     # Budget first. Asking for it costs nothing, and an exhausted budget is the
     # one failure that would otherwise masquerade as a permission problem.
     try:
-        limit = registry.github_rate_limit(token)
+        limit = acct.rate_limit()
     except registry.RegistryError as e:
-        return _github_error(st, e, "read the rate limit")
+        return _forge_error(st, e, "read the rate limit", acct)
     if limit and limit.get("remaining") == 0:
         st.rate_limited = True
-        st.summary = (
-            f"blocked, the {_forge_label()} API budget for this token is exhausted"
-        )
-        st.hints.append(github_window(limit.get("reset")))
+        st.summary = f"blocked, the {acct.name} API budget for this token is exhausted"
+        st.hints.append(forge_window(limit.get("reset"), acct.name))
         st.hints.append("This is a rate limit, not a credential problem.")
         return st
 
     try:
-        user = registry.github_user(token)
+        user = acct.whoami()
     except registry.RegistryError as e:
-        return _github_error(st, e, "identify the token")
+        return _forge_error(st, e, "identify the token", acct)
     login = (user or {}).get("login") or "unknown"
 
     try:
-        data = registry.fetch_repo(org, name, token)
+        data = repository.info()
     except registry.RegistryError as e:
-        return _github_error(st, e, f"read {repo}")
+        return _forge_error(st, e, f"read {repo}", acct)
     if data is None:
         st.summary = f"blocked, {repo} does not exist or this token cannot see it"
         st.hints.append(
@@ -456,18 +443,18 @@ def check_github(
     # means this version was released before, which is the incomplete-release
     # case, not a new one.
     try:
-        st.tag_exists = registry.github_tag_exists(org, name, tag, token)
+        st.tag_exists = repository.has_tag(tag)
     except registry.RegistryError as e:
-        return _github_error(st, e, f"read the tags of {repo}")
+        return _forge_error(st, e, f"read the tags of {repo}", acct)
 
     # A version LOWER than what is already tagged is a regression, and a tag can
     # never be taken back. This is the failure a wizard that could not read the
     # tag list produces: it offers v0.0.1 for a repo that is already at v0.2.0.
     if not resume:
         try:
-            st.latest_tag = registry.latest_semver_tag(org, name, token, strict=True)
+            st.latest_tag = repository.latest(strict=True)
         except registry.RegistryError as e:
-            return _github_error(st, e, f"read the latest tag of {repo}")
+            return _forge_error(st, e, f"read the latest tag of {repo}", acct)
         if _is_older(tag, st.latest_tag):
             if semver_key(tag) is None:
                 st.summary = (
@@ -488,9 +475,9 @@ def check_github(
 
     if st.tag_exists:
         try:
-            release_data = registry.github_release_by_tag(org, name, tag, token)
+            release_data = repository.release(tag)
         except registry.RegistryError as e:
-            return _github_error(st, e, f"read the releases of {repo}")
+            return _forge_error(st, e, f"read the releases of {repo}", acct)
         st.already_published = release_data is not None
 
     if st.tag_exists and not resume:
@@ -723,7 +710,7 @@ def check_docker(
     """Establish that Docker Hub will accept this image push.
 
     A product release publishes an image too, and it publishes it LAST, after
-    GitHub and PyPI are already irreversible. That makes it the channel most
+    The forge and PyPI are already irreversible. That makes it the channel most
     able to diverge, so it is verified with the others, before anything moves.
     """
     st = ChannelStatus(DOCKER)
@@ -917,7 +904,6 @@ def run_gate(
     version: str,
     channels=None,
     resume: bool = False,
-    token: str | None = None,
     pypi_username: str | None = None,
     pypi_password: str | None = None,
     image_targets=None,
@@ -932,8 +918,6 @@ def run_gate(
     enabled = normalize_channels(channels)
     tag = version if version.startswith("v") else f"v{version}"
 
-    if token is None:
-        token = registry.github_token()
     if pypi_username is None or pypi_password is None:
         env_user, env_password = pypi_credentials()
         pypi_username = pypi_username or env_user
@@ -953,7 +937,7 @@ def run_gate(
             report.statuses.append(skipped)
             continue
         if channel == FORGE:
-            report.statuses.append(check_github(repo, tag, token=token, resume=resume))
+            report.statuses.append(check_forge(repo, tag, resume=resume))
         elif channel == PYPI:
             report.statuses.append(
                 check_pypi(
@@ -978,7 +962,6 @@ def run_gate(
                 repo,
                 package,
                 channels=enabled,
-                token=token,
                 strict=True,
                 skip_tag=tag,
             )
@@ -1141,7 +1124,6 @@ def find_incomplete_release(
     package: str,
     *,
     channels=None,
-    token: str | None = None,
     strict: bool = False,
     skip_tag: str | None = None,
 ) -> IncompleteRelease | None:
@@ -1152,17 +1134,16 @@ def find_incomplete_release(
 
     Quiet by default. With ``strict=True`` a failed lookup raises instead of
     answering "nothing is wrong", because a silent no-op here is exactly how a
-    version gets burned while GitHub is answering 401.
+    version gets burned while the forge is answering 401.
     """
     enabled = normalize_channels(channels)
     if "/" not in repo:
         return None
     org, name = repo.split("/", 1)
-    if token is None:
-        token = registry.github_token()
+    repository = remote.lookup(org, name)
 
     try:
-        tag = registry.latest_semver_tag(org, name, token, strict=strict)
+        tag = repository.latest(strict=strict)
     except registry.RegistryError:
         if strict:
             raise
@@ -1177,7 +1158,7 @@ def find_incomplete_release(
         )
         release_data = None
         if FORGE in enabled or pypi_missing:
-            release_data = registry.github_release_by_tag(org, name, tag, token)
+            release_data = repository.release(tag)
         # A version released with --no-pypi finished on every channel it was
         # meant for, and its forge release says so. Without the forge release
         # there is nothing to read that from, so the strict answer stays.

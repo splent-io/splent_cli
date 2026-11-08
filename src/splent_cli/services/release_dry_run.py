@@ -34,8 +34,7 @@ import zipfile
 
 import click
 
-from splent_cli.services import registry, release, release_gate
-from splent_cli.utils import forge
+from splent_cli.services import registry, release, release_gate, remote
 
 
 # What a copy of the feature leaves behind: version control, previous builds
@@ -113,9 +112,9 @@ def read_git_state(path: str, tag: str) -> GitState:
     origin = _git(path, "config", "--get", "remote.origin.url")
     if origin.returncode == 0 and origin.stdout.strip():
         state.origin = origin.stdout.strip()
-        parsed = forge.parse_remote_url(state.origin)
-        if parsed:
-            state.repo = "/".join(parsed)
+        repository = remote.from_url(state.origin)
+        if repository is not None:
+            state.repo = repository.path
 
     status = _git(path, "status", "--porcelain")
     state.dirty = [line for line in status.stdout.splitlines() if line.strip()]
@@ -142,7 +141,7 @@ def _check_git(r: Rehearsal, state: GitState, tag: str, fallback_repo: str) -> N
         _line("git", "no 'origin' remote", fg="red")
         _hint(
             "The release pushes main and the tag to origin. Add it with: "
-            f"git remote add origin {forge.ssh_url(*fallback_repo.split('/', 1))}"
+            f"git remote add origin {remote.lookup(fallback_repo).ssh_url}"
         )
         r.block("the repository has no 'origin' remote")
     elif not state.repo:
@@ -192,20 +191,20 @@ def _check_channels(
     for st in report.blocked:
         r.block(f"{st.label}: {st.summary.removeprefix('blocked, ')}")
 
-    org, _, name = repo.partition("/")
     fst = report.forge
-    if fst is not None and fst.blocked and not forge.token():
+    repository = remote.lookup(repo) if "/" in repo else None
+    if fst is not None and fst.blocked and repository and not repository.credential:
         # No token, so the gate could not ask anything. Whether the repository
         # exists is still public knowledge on a forge that serves it.
         try:
-            exists = registry.fetch_repo(org, name, None) is not None
+            exists = repository.exists(anonymous=True)
         except registry.RegistryError:
             exists = None
         if exists is True:
-            _hint(f"{repo} exists on {forge.host()} and can be read anonymously.")
+            _hint(f"{repo} exists on {repository.host} and can be read anonymously.")
         elif exists is False:
             _hint(
-                f"{repo} is not on {forge.host()}, or not visible without a token. "
+                f"{repo} is not on {repository.host}, or not visible without a token. "
                 "A real release needs it to exist and your token to push to it."
             )
 
@@ -796,9 +795,10 @@ def rehearse_feature_release(
     else:
         r.step("pypi", "nothing, the PyPI channel is off for this release")
     if to_forge:
-        r.step("forge", f"push main to {forge.web_url(*repo.split('/', 1))}")
+        repository = remote.lookup(repo)
+        r.step("forge", f"push main to {repository.web_url}")
         r.step("tag", f"create {tag} and push it to origin")
-        r.step("release", f"create the release {tag} on {forge.host()}")
+        r.step("release", f"create the release {tag} on {repository.host}")
         r.step(
             "snapshot",
             os.path.join(

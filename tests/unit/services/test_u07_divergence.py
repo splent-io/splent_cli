@@ -85,7 +85,7 @@ def _common_patches(**overrides):
         "get_repo_from_path": "org/repo",
         "run_pre_release_checks": None,
         "build_and_upload_pypi": None,
-        "create_github_release": None,
+        "create_forge_release": None,
     }
     targets.update(overrides)
     patches = [

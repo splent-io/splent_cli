@@ -29,7 +29,7 @@ def _passing_gate():
     """A GateReport where both channels accept the release."""
     return release_gate.GateReport(
         statuses=[
-            release_gate.ChannelStatus(release_gate.GITHUB, ok=True, summary="ready"),
+            release_gate.ChannelStatus(release_gate.FORGE, ok=True, summary="ready"),
             release_gate.ChannelStatus(release_gate.PYPI, ok=True, summary="ready"),
         ]
     )
@@ -161,7 +161,7 @@ class TestPipelineGateOrdering:
             patch.object(release, "commit_locally"),
             patch.object(release, "push_main"),
             patch.object(release, "create_and_push_tag"),
-            patch.object(release, "create_github_release", return_value=None),
+            patch.object(release, "create_forge_release", return_value=None),
             patch.object(release, "build_and_upload_pypi"),
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
         ):

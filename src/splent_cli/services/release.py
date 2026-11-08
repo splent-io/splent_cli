@@ -16,10 +16,8 @@ import tomllib
 
 import click
 
-from splent_cli.services import release_gate
+from splent_cli.services import registry, release_gate, remote
 from splent_cli.services import source_mirror as source_mirror_service
-from splent_cli.utils import forge
-from splent_cli.utils.git_url import _non_interactive_env
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_tool, run
 
@@ -32,8 +30,8 @@ def validate_release_env(
     require_pypi: bool = True,
     require_docker: bool = False,
     require_forge: bool = True,
-    require_github: bool | None = None,
     image_targets=None,
+    repo: str | None = None,
 ):
     """Check that the required credentials are present in the environment.
 
@@ -43,12 +41,11 @@ def validate_release_env(
     mutation and refuses instead of warning.
     """
     missing = []
-    if require_github is not None:
-        require_forge = require_github
 
-    if require_forge and not forge.token():
+    acct = remote.lookup(repo).account if repo else remote.account()
+    if require_forge and not acct.token:
         click.secho(
-            f"  warn: {forge.token_env_name()} not set, the release gate will "
+            f"  warn: {acct.token_var} not set, the release gate will "
             "refuse the forge channel",
             fg="yellow",
         )
@@ -86,17 +83,17 @@ def validate_release_env(
 def extract_repo(remote_url: str) -> str:
     """Extract 'org/repo' from a git remote URL (HTTPS or SSH).
 
-    The parsing lives in :mod:`splent_cli.utils.forge` and is host-agnostic on
-    purpose: the remotes of a checkout point at whichever forge hosts it, so a
-    per-host pattern rejects every repository the day the host changes.
+    Host-agnostic on purpose: the remotes of a checkout point at whichever
+    forge hosts it, so a per-host pattern rejects every repository the day the
+    host changes. The host is remembered, so the release talks to it with its
+    own token.
     """
-    parsed = forge.parse_remote_url(remote_url)
-    if not parsed:
+    repository = remote.from_url(remote_url)
+    if repository is None:
         raise SystemExit(
             f"  error: cannot extract org/repo from the git remote URL: {remote_url}"
         )
-    org, repo = parsed
-    return f"{org}/{repo}"
+    return repository.path
 
 
 def get_repo_from_path(cwd: str) -> str:
@@ -331,7 +328,7 @@ def release_branch(cwd: str) -> str:
                 cwd=cwd,
                 capture_output=True,
                 text=True,
-                env=_non_interactive_env(),
+                env=remote.batch_env(),
                 timeout=GIT_NETWORK_TIMEOUT,
             )
             out = r.stdout if isinstance(r.stdout, str) else ""
@@ -354,7 +351,7 @@ def push_main(cwd: str) -> None:
     branch shows up on the git host as a release of source nobody can find, and
     that is what happens when a clean working tree is read as "nothing to do".
     """
-    env = _non_interactive_env()
+    env = remote.batch_env()
     branch = release_branch(cwd)
     try:
         subprocess.run(
@@ -392,8 +389,8 @@ def push_main(cwd: str) -> None:
         # The push itself moved the remote branch in this clone, which is what the
         # check below reads.
         pass
-    remote = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
-    if head and remote and head != remote:
+    remote_head = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
+    if head and remote_head and head != remote_head:
         # Not necessarily wrong (someone else may have pushed on top), but the
         # tag must describe a commit the remote branch contains.
         contains = subprocess.run(
@@ -482,14 +479,14 @@ def sync_main_if_needed(cwd: str) -> None:
             cwd=cwd,
             capture_output=True,
             text=True,
-            env=_non_interactive_env(),
+            env=remote.batch_env(),
             timeout=GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         pass
     head = _git_out(cwd, ["rev-parse", "HEAD"])
-    remote = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
-    if not head or not remote or head == remote:
+    remote_head = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
+    if not head or not remote_head or head == remote_head:
         return
 
     def _is_ancestor(a: str, b: str) -> bool:
@@ -504,7 +501,7 @@ def sync_main_if_needed(cwd: str) -> None:
 
     if _is_ancestor(head, f"origin/{branch}"):
         return
-    if _is_ancestor(remote, "HEAD"):
+    if _is_ancestor(remote_head, "HEAD"):
         push_main(cwd)
         return
     click.secho(
@@ -523,7 +520,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
     and neither of the two can be corrected afterwards.
     """
     tag = version if version.startswith("v") else f"v{version}"
-    env = _non_interactive_env()
+    env = remote.batch_env()
     try:
         # With the forge off nothing has to reach it, so the fetch is best
         # effort: an unreachable origin still gets its local tag.
@@ -613,7 +610,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
     return tag
 
 
-# ── GitHub release ────────────────────────────────────────────────────
+# ── Forge release ─────────────────────────────────────────────────────
 
 
 def release_body(
@@ -640,34 +637,31 @@ def release_body(
     if on_pypi:
         body += f"### Install\n```\npip install {package}=={version_number}\n```\n"
     else:
-        # 'org/repo' is what web_url() takes apart, and it is the forge that
-        # knows which host the tag can actually be installed from.
-        namespace, _, name = repo.rpartition("/")
+        # The repository knows which host the tag can be installed from.
         body += (
             "### Install\n"
             "This version is **not published on PyPI**. It was released on the "
             "git host only, on purpose. Install it from this tag.\n"
-            f"```\npip install git+{forge.web_url(namespace, name)}@{tag}\n```\n"
+            f"```\npip install git+{remote.lookup(repo).web_url}@{tag}\n```\n"
         )
     return body
 
 
-def manual_github_release_command(repo: str, tag: str, resume_target: str) -> str:
-    """The exact command that finishes the whole release, not just its GitHub half."""
+def manual_forge_release_command(repo: str, tag: str, resume_target: str) -> str:
+    """The exact command that finishes the whole release, not just its forge half."""
     return f"splent release:resume {resume_target}"
 
 
-def create_github_release(
+def create_forge_release(
     repo: str,
     version: str,
-    token: str | None,
     *,
     on_pypi: bool = True,
     resume_target: str | None = None,
     fatal: bool = True,
     package: str | None = None,
 ) -> str | None:
-    """Create the release on the git host via its API.
+    """Create the release on the repository's own host, with that host's token.
 
     Returns ``None`` on success and the reason on failure. A failure is never
     swallowed: with ``fatal`` it exits non zero, and without it the caller is
@@ -694,31 +688,26 @@ def create_github_release(
                 "without bumping the version with",
                 fg="yellow",
             )
-            click.echo(f"    {manual_github_release_command(repo, tag, target)}")
+            click.echo(f"    {manual_forge_release_command(repo, tag, target)}")
             click.echo()
             raise SystemExit(1)
         return reason
 
-    if not token:
-        return _fail(f"{forge.token_env_name()} is not set")
-
     if "/" not in repo:
         return _fail(f"'{repo}' is not an org/repo reference")
-    org, name = repo.split("/", 1)
-
-    from splent_cli.services import registry
+    repository = remote.lookup(repo)
+    acct = repository.account
+    if not repository.credential:
+        return _fail(f"{acct.token_var} is not set")
 
     try:
-        result = registry.github_create_release(
-            org,
-            name,
-            tag=tag,
+        result = repository.publish(
+            tag,
             name=f"Release {tag}",
-            body=release_body(repo, tag, on_pypi=on_pypi, package=package),
-            token=token,
+            notes=release_body(repo, tag, on_pypi=on_pypi, package=package),
         )
     except registry.RegistryError as e:
-        return _fail(f"the git host could not be reached ({e})")
+        return _fail(f"{acct.name} could not be reached ({e})")
 
     if result.created:
         click.echo(f"  forge    release created {result.url or tag}")
@@ -728,28 +717,21 @@ def create_github_release(
         return None
     if result.rate_limited:
         return _fail(
-            f"the git host is rate limiting this token (HTTP {result.status})",
+            f"{acct.name} is rate limiting this token (HTTP {result.status})",
             extra="This is a rate limit, not a credential problem.",
         )
     if result.status == 401:
         return _fail(
-            f"{forge.token_env_name()} was rejected (HTTP 401)",
+            f"{acct.token_var} was rejected (HTTP 401)",
             extra="The token is invalid, expired or revoked.",
         )
     if result.status == 403:
-        # Only GitHub calls the permission a 'repo' scope, so the hint that
-        # names it is the one place this branches on the forge.
-        scope = (
-            "The token needs the 'repo' scope for this repository."
-            if forge.is_github()
-            else "The token needs write access to this repository."
-        )
         return _fail(
-            f"{forge.token_env_name()} is not allowed to create releases here "
-            "(HTTP 403)",
-            extra=scope,
+            f"{acct.token_var} is not allowed to create releases here (HTTP 403)",
+            extra=f"The token needs the '{acct.write_scope}' scope for this "
+            "repository.",
         )
-    return _fail(f"the git host answered HTTP {result.status}", extra=result.detail)
+    return _fail(f"{acct.name} answered HTTP {result.status}", extra=result.detail)
 
 
 # ── PyPI ──────────────────────────────────────────────────────────────
@@ -1009,9 +991,7 @@ def fetch_latest_tag(org: str, repo_name: str, *, strict: bool = False) -> str |
     ``strict`` a failure raises instead of answering ``None``, so "this repo has
     no tags" is never manufactured out of "the git host did not answer".
     """
-    from splent_cli.services import registry
-
-    return registry.latest_semver_tag(org, repo_name, strict=strict)
+    return remote.lookup(org, repo_name).latest(strict=strict)
 
 
 def local_latest_tag(cwd: str) -> str | None:
@@ -1503,46 +1483,12 @@ def run_pre_release_checks(
 # ── Orchestrator ──────────────────────────────────────────────────────
 
 
-def no_forge_option(help_text: str):
-    """``--no-forge``, plus the hidden ``--no-github`` it replaces.
-
-    The forge channel was called "github" while the features lived there, and
-    scripts that pass ``--no-github`` keep working: it means ``--no-forge``,
-    and saying so is :func:`no_forge_requested`'s job.
-    """
-
-    def decorator(fn):
-        fn = click.option(
-            "--no-github",
-            "no_github",
-            is_flag=True,
-            hidden=True,
-            help="Deprecated name of --no-forge.",
-        )(fn)
-        return click.option("--no-forge", "no_forge", is_flag=True, help=help_text)(fn)
-
-    return decorator
-
-
-def no_forge_requested(no_forge: bool, no_github: bool) -> bool:
-    """Whether the forge is off for this run, noting the deprecated spelling."""
-    if no_github:
-        click.secho(
-            "  note: --no-github is now --no-forge. The old name still works, "
-            "and will be removed in a future version.",
-            fg="yellow",
-            err=True,
-        )
-    return bool(no_forge or no_github)
-
-
 def resolve_channels(
     path: str,
     *,
     no_forge: bool = False,
     no_pypi: bool = False,
     extra=(),
-    no_github: bool = False,
 ):
     """The channels this release publishes to.
 
@@ -1568,7 +1514,7 @@ def resolve_channels(
         if channel not in channels:
             channels.append(channel)
     channels = [release_gate.canonical_channel(c) for c in channels]
-    if (no_forge or no_github) and release_gate.FORGE in channels:
+    if no_forge and release_gate.FORGE in channels:
         channels.remove(release_gate.FORGE)
     if no_pypi and release_gate.PYPI in channels:
         channels.remove(release_gate.PYPI)
@@ -1580,7 +1526,6 @@ def confirm_single_channel(
     *,
     no_forge: bool = False,
     no_pypi: bool = False,
-    no_github: bool = False,
 ):
     """Make an ad-hoc one-channel release an explicit, deliberate act.
 
@@ -1590,7 +1535,6 @@ def confirm_single_channel(
     from the repository, so it is confirmed out loud, and refused by default
     when there is nobody to ask.
     """
-    no_forge = no_forge or no_github
     if not (no_forge or no_pypi):
         return
 
@@ -1694,11 +1638,17 @@ def run_release_pipeline(
     to_forge = release_gate.FORGE in channels
     to_docker = release_gate.DOCKER in channels
 
+    # The token that matters is the one of the host the origin points at.
+    try:
+        origin = get_repo_from_path(path) if to_forge else None
+    except (click.ClickException, SystemExit):
+        origin = None
     validate_release_env(
         require_pypi=to_pypi,
         require_docker=require_docker and to_docker,
         require_forge=to_forge,
         image_targets=image_targets,
+        repo=origin,
     )
 
     # Validate git availability + origin remote up front, before any
@@ -1864,10 +1814,9 @@ def run_release_pipeline(
             accepted.append(f"origin/{release_branch(path)}")
             create_and_push_tag(path, tag)
             accepted.append(f"the {tag} tag on the forge")
-            failure = create_github_release(
+            failure = create_forge_release(
                 repo,
                 tag,
-                forge.token(),
                 on_pypi=to_pypi,
                 resume_target=resume_arg,
                 fatal=False,

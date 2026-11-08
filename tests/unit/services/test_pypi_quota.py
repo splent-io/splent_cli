@@ -422,7 +422,7 @@ class TestUploadCreationRefusal:
 def _report(*, new_project):
     return release_gate.GateReport(
         statuses=[
-            release_gate.ChannelStatus(release_gate.GITHUB, ok=True, summary="github"),
+            release_gate.ChannelStatus(release_gate.FORGE, ok=True, summary="github"),
             release_gate.ChannelStatus(
                 release_gate.PYPI,
                 ok=True,
@@ -453,7 +453,7 @@ class TestPipelineBudget:
             patch.object(release, "commit_locally", side_effect=_record("commit")),
             patch.object(release, "push_main", side_effect=_record("push")),
             patch.object(release, "create_and_push_tag", side_effect=_record("tag")),
-            patch.object(release, "create_github_release", return_value=None),
+            patch.object(release, "create_forge_release", return_value=None),
             patch.object(
                 release, "build_and_upload_pypi", side_effect=_record("pypi")
             ) as pypi,
@@ -535,7 +535,7 @@ class TestResumeBudget:
         report = release_gate.GateReport(
             statuses=[
                 release_gate.ChannelStatus(
-                    release_gate.GITHUB, ok=True, summary="github", tag_exists=False
+                    release_gate.FORGE, ok=True, summary="github", tag_exists=False
                 ),
                 release_gate.ChannelStatus(
                     release_gate.PYPI, ok=True, summary="pypi", new_project=True
@@ -550,7 +550,7 @@ class TestResumeBudget:
             patch.object(release_gate, "run_gate", return_value=report),
             patch.object(release, "build_and_upload_pypi") as pypi,
             patch.object(release, "create_and_push_tag") as tag,
-            patch.object(release, "create_github_release") as gh,
+            patch.object(release, "create_forge_release") as gh,
             patch.object(pypi_quota.time, "time", return_value=NOW),
             patch("subprocess.run") as sub,
         ):

@@ -16,6 +16,7 @@ What the pipeline must guarantee, and what these tests pin down:
 No test here touches the network or publishes anything.
 """
 
+import os
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -23,7 +24,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.services import registry, release, release_gate
+from splent_cli.services import registry, release, release_gate, remote
 
 
 @pytest.fixture(autouse=True)
@@ -36,7 +37,7 @@ def _gate(github_ok=True, pypi_ok=True, **kw):
     return release_gate.GateReport(
         statuses=[
             release_gate.ChannelStatus(
-                release_gate.GITHUB, ok=github_ok, summary="github", **kw
+                release_gate.FORGE, ok=github_ok, summary="github", **kw
             ),
             release_gate.ChannelStatus(release_gate.PYPI, ok=pypi_ok, summary="pypi"),
         ]
@@ -77,7 +78,7 @@ class TestChannelGateOrdering:
                 release, "create_and_push_tag", side_effect=_record("tag")
             ) as tag,
             patch.object(
-                release, "create_github_release", side_effect=_record("release")
+                release, "create_forge_release", side_effect=_record("release")
             ) as gh_release,
             patch.object(
                 release, "build_and_upload_pypi", side_effect=_record("pypi")
@@ -217,7 +218,7 @@ class TestChannelGateOrdering:
         _pyproject(tmp_path)
         report = release_gate.GateReport(
             statuses=[
-                release_gate.ChannelStatus(release_gate.GITHUB, ok=True),
+                release_gate.ChannelStatus(release_gate.FORGE, ok=True),
                 release_gate.ChannelStatus(
                     release_gate.PYPI,
                     ok=False,
@@ -264,7 +265,7 @@ class TestChannelGateOrdering:
             patch.object(release, "commit_locally"),
             patch.object(release, "push_main") as push,
             patch.object(release, "create_and_push_tag") as tag,
-            patch.object(release, "create_github_release") as gh_release,
+            patch.object(release, "create_forge_release") as gh_release,
             patch.object(release, "build_and_upload_pypi", side_effect=SystemExit(1)),
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
         ):
@@ -292,7 +293,7 @@ class TestChannelGateOrdering:
 
     def test_no_pypi_skips_only_the_upload(self, tmp_path):
         _pyproject(tmp_path)
-        result, mocks = self._run(tmp_path, _gate(), channels=(release_gate.GITHUB,))
+        result, mocks = self._run(tmp_path, _gate(), channels=(release_gate.FORGE,))
         assert result.exit_code == 0
         mocks["pypi"].assert_not_called()
         mocks["github_release"].assert_called_once()
@@ -370,7 +371,7 @@ class TestChannelGateOrdering:
             patch.object(release, "commit_locally"),
             patch.object(release, "push_main"),
             patch.object(release, "create_and_push_tag"),
-            patch.object(release, "create_github_release", return_value="HTTP 403"),
+            patch.object(release, "create_forge_release", return_value="HTTP 403"),
             patch.object(release, "build_and_upload_pypi") as pypi,
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
         ):
@@ -413,13 +414,9 @@ class TestResolveChannels:
         _pyproject(tmp_path)
         assert release.resolve_channels(str(tmp_path), no_pypi=True) == ("forge",)
 
-    def test_no_github_removes_github(self, tmp_path):
-        _pyproject(tmp_path)
-        assert release.resolve_channels(str(tmp_path), no_github=True) == ("pypi",)
-
     def test_declaration_and_flag_combine(self, tmp_path):
         _pyproject(tmp_path, extra='\n[tool.splent.release]\nchannels = ["github"]\n')
-        assert release.resolve_channels(str(tmp_path), no_github=True) == ()
+        assert release.resolve_channels(str(tmp_path), no_forge=True) == ()
 
     def test_extra_channels_are_added(self, tmp_path):
         _pyproject(tmp_path)
@@ -451,12 +448,8 @@ class TestForgeChannelName:
         _pyproject(tmp_path)
         assert release.resolve_channels(str(tmp_path), no_forge=True) == ("pypi",)
 
-    def test_no_github_still_removes_the_forge(self, tmp_path):
-        _pyproject(tmp_path)
-        assert release.resolve_channels(str(tmp_path), no_github=True) == ("pypi",)
-
-    def test_github_constant_is_the_forge(self):
-        assert release_gate.GITHUB == release_gate.FORGE == "forge"
+    def test_the_old_channel_name_is_an_alias_of_the_forge(self):
+        assert release_gate.canonical_channel("github") == release_gate.FORGE
 
     def test_feature_release_help_shows_no_forge_and_hides_no_github(self):
         from splent_cli.commands.feature.feature_release import feature_release
@@ -493,8 +486,8 @@ class TestConfirmSingleChannel:
         assert "PyPI is turned off" in result.output
         assert result.exit_code == 0
 
-    def test_no_github_says_the_commit_and_tag_stay_local(self):
-        result = self._invoke("y\n", no_github=True)
+    def test_no_forge_says_the_commit_and_tag_stay_local(self):
+        result = self._invoke("y\n", no_forge=True)
         assert "stay on this machine" in result.output
 
     def test_refusing_aborts(self):
@@ -507,22 +500,23 @@ class TestConfirmSingleChannel:
         assert result.exit_code != 0
 
 
-# ── A failed GitHub release is a failure ──────────────────────────────
+# ── A failed forge release is a failure ───────────────────────────────
 
 
-class TestCreateGitHubReleaseNeverSwallows:
+class TestCreateForgeReleaseNeverSwallows:
     def _invoke(self, result_obj=None, error=None, token="tok", **kwargs):
         @click.command()
         def cmd():
-            release.create_github_release("org/repo", "v1.2.3", token, **kwargs)
+            release.create_forge_release("org/repo", "v1.2.3", **kwargs)
 
+        env = {"GITHUB_TOKEN": token} if token else {}
         target = patch.object(
             registry,
             "github_create_release",
             side_effect=error if error else None,
             return_value=result_obj,
         )
-        with target:
+        with target, patch.dict(os.environ, env):
             return CliRunner(mix_stderr=False).invoke(cmd)
 
     def test_success_is_quiet(self):
@@ -561,7 +555,7 @@ class TestCreateGitHubReleaseNeverSwallows:
         assert "rate limiting" in result.output
         assert "not a credential problem" in result.output
 
-    def test_unreachable_github_aborts(self):
+    def test_unreachable_forge_aborts(self):
         result = self._invoke(error=registry.RegistryError("Network error: down"))
         assert result.exit_code == 1
         assert "diverged" in result.output.lower()
@@ -579,19 +573,71 @@ class TestCreateGitHubReleaseNeverSwallows:
 
         @click.command()
         def cmd():
-            reason["value"] = release.create_github_release(
-                "org/repo", "v1.2.3", "tok", fatal=False
+            reason["value"] = release.create_forge_release(
+                "org/repo", "v1.2.3", fatal=False
             )
 
-        with patch.object(
-            registry,
-            "github_create_release",
-            return_value=registry.ReleaseResult(status=403),
+        with (
+            patch.object(
+                registry,
+                "github_create_release",
+                return_value=registry.ReleaseResult(status=403),
+            ),
+            patch.dict(os.environ, {"GITHUB_TOKEN": "tok"}),
         ):
             result = CliRunner(mix_stderr=False).invoke(cmd)
 
         assert result.exit_code == 0
         assert "403" in reason["value"]
+
+
+class TestEachRepositoryIsReleasedWithItsHostsToken:
+    """The release goes to the host of the repository, with that host's token."""
+
+    def _release(self, repo):
+        seen = {}
+
+        def _create(org, repo_name, **kw):
+            seen.update(kw, org=org, repo=repo_name)
+            return registry.ReleaseResult(status=201, created=True)
+
+        @click.command()
+        def cmd():
+            release.create_forge_release(repo, "v1.0.0")
+
+        with patch.object(registry, "github_create_release", side_effect=_create):
+            result = CliRunner(mix_stderr=False).invoke(cmd)
+        assert result.exit_code == 0, result.output
+        return seen
+
+    @pytest.fixture
+    def two_hosts(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "forge-secret")
+        monkeypatch.setenv("GITHUB_TOKEN", "github-secret")
+
+    def test_a_feature_on_github_uses_the_github_token(self, two_hosts):
+        repo = release.extract_repo("git@github.com:someorg/splent_feature_x.git")
+        assert remote.lookup(repo).host == "github.com"
+        assert self._release(repo)["token"] == "github-secret"
+
+    def test_a_feature_on_the_default_forge_uses_its_own_token(self, two_hosts):
+        repo = release.extract_repo("git@git.splent.io:splent-io/splent_feature_y.git")
+        assert remote.lookup(repo).host == "git.splent.io"
+        assert self._release(repo)["token"] == "forge-secret"
+
+    def test_a_missing_token_names_the_hosts_variable(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        monkeypatch.setenv("GITHUB_TOKEN", "github-secret")
+        repo = release.extract_repo("https://code.example.org/o/splent_feature_z")
+
+        @click.command()
+        def cmd():
+            release.create_forge_release(repo, "v1.0.0")
+
+        result = CliRunner(mix_stderr=False).invoke(cmd)
+        assert result.exit_code == 1
+        assert "SPLENT_TOKEN_code_example_org is not set" in result.output
 
 
 class TestReleaseBody:

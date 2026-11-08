@@ -383,15 +383,15 @@ def local_build(product: str) -> dict:
     With the forge this workspace uses, so a feature PyPI does not serve is
     installed from its tag on the same forge. None of them is a credential.
     They are written the same wherever the forge is the same, whichever
-    variables spell it out (forge.build_settings), so the bundle a workspace
-    writes is the one the product's CI writes.
+    variables spell it out (remote.image_build_args), so the bundle a
+    workspace writes is the one the product's CI writes.
     """
-    from splent_cli.utils import forge
+    from splent_cli.services import remote
 
     return {
         "context": "..",
         "dockerfile": f"docker/Dockerfile.{product}.prod",
-        "args": forge.build_settings(),
+        "args": remote.image_build_args(),
     }
 
 

@@ -18,7 +18,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.services import registry, release, release_gate, source_mirror
+from splent_cli.services import registry, release, release_gate, remote, source_mirror
 
 
 def _git(path, *args):
@@ -63,7 +63,7 @@ def api():
     """The mirror's API: this token can push, and there is no release yet."""
     created = registry.ReleaseResult(status=201, created=True, url="https://x/r")
 
-    def _json(url, token=None):
+    def _json(url, token=None, timeout=10, **kw):
         return None if "/releases/tags/" in url else {"permissions": {"push": True}}
 
     with (
@@ -110,7 +110,7 @@ class TestDeclaration:
         assert mirror.web_url == "https://github.com/org/repo"
         assert mirror.push_url == "git@github.com:org/repo.git"
         assert mirror.branches == ("main", "develop")
-        assert mirror.api_base == "https://api.github.com"
+        assert mirror.repository.host == "github.com"
 
     def test_main_when_it_names_no_branch(self, tmp_path):
         mirror = source_mirror.declared(
@@ -120,7 +120,18 @@ class TestDeclaration:
             )
         )
         assert mirror.branches == ("main",)
-        assert mirror.api_base == "https://x.org/api/v1"
+        assert mirror.repository.host == "x.org"
+        assert mirror.push_url.startswith("git@x.org")
+
+    def test_declaring_a_mirror_does_not_move_the_repository_it_mirrors(self, tmp_path):
+        """A mirror often shares its org and name with the forge repository."""
+        source_mirror.declared(
+            _pyproject(
+                tmp_path,
+                '[tool.splent.release.source_mirror]\nurl = "https://x.org/org/repo"\n',
+            )
+        )
+        assert remote.lookup("org", "repo").host == "github.com"
 
     @pytest.mark.parametrize(
         "body",
@@ -210,8 +221,20 @@ class TestPublish:
         make = api["create"].call_args
         assert make.args == ("org", "repo")
         assert make.kwargs["tag"] == "v1.0.0"
-        assert make.kwargs["api_base"] == "https://api.github.com"
+        assert make.kwargs["f"].host == "github.com"
+        assert make.kwargs["token"] == "secret"
         assert make.kwargs["generate_notes"] is True
+
+    def test_a_mirror_on_another_host_is_asked_there(self, repos, api):
+        work, bare, mirror = repos
+        _release_tag(work)
+        elsewhere = source_mirror.SourceMirror(
+            "x.org", mirror.org, mirror.repo, mirror.branches, mirror.push_url
+        )
+
+        assert source_mirror.publish(elsewhere, str(work), "v1.0.0") is None
+        assert api["create"].call_args.kwargs["f"].host == "x.org"
+        assert remote.lookup("org", "repo").host == "github.com"
 
     def test_publishing_again_changes_nothing(self, repos, api):
         work, bare, mirror = repos
@@ -307,13 +330,27 @@ class TestToken:
         mirror = source_mirror.SourceMirror("github.com", "o", "r", ("main",), "u")
         assert source_mirror.token(mirror) == "mine"
 
-    def test_github_token_is_not_sent_to_another_host(self, monkeypatch):
+    def test_a_token_is_not_sent_to_another_host(self, monkeypatch):
         monkeypatch.delenv("SPLENT_SOURCE_MIRROR_TOKEN", raising=False)
-        monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.setenv("GITHUB_TOKEN", "other")
-        monkeypatch.setattr(source_mirror.shutil, "which", lambda _name: None)
         mirror = source_mirror.SourceMirror("x.org", "o", "r", ("main",), "u")
         assert source_mirror.token(mirror) is None
+
+    def test_without_the_explicit_one_it_is_the_hosts_own(self, monkeypatch):
+        monkeypatch.delenv("SPLENT_SOURCE_MIRROR_TOKEN", raising=False)
+        monkeypatch.setenv("GITHUB_TOKEN", "github-token")
+        monkeypatch.setenv("SPLENT_TOKEN_x_org", "x-token")
+        on_x = source_mirror.SourceMirror("x.org", "o", "r", ("main",), "u")
+        on_github = source_mirror.SourceMirror("github.com", "o", "r", ("main",), "u")
+        assert source_mirror.token(on_x) == "x-token"
+        assert source_mirror.token(on_github) == "github-token"
+
+    def test_no_token_names_both_variables(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("SPLENT_SOURCE_MIRROR_TOKEN", raising=False)
+        mirror = source_mirror.SourceMirror("x.org", "o", "r", ("main",), "u")
+        st = source_mirror.check(mirror, str(tmp_path), "v1.0.0")
+        assert st.blocked
+        assert "SPLENT_SOURCE_MIRROR_TOKEN or SPLENT_TOKEN_x_org" in " ".join(st.hints)
 
 
 class TestPipeline:
@@ -349,7 +386,7 @@ class TestPipeline:
             patch.object(release, "release_branch", return_value="main"),
             patch.object(release, "create_and_push_tag", side_effect=_record("tag")),
             patch.object(
-                release, "create_github_release", side_effect=_record("forge release")
+                release, "create_forge_release", side_effect=_record("forge release")
             ),
             patch.object(
                 source_mirror,

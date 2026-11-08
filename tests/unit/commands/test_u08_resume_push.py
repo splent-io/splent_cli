@@ -91,7 +91,7 @@ def _invoke(args, input_text=None, *, pypi_published=True):
             "run_gate",
             return_value=_report(pypi_published=pypi_published),
         ),
-        patch.object(release, "create_github_release", return_value=None) as gh,
+        patch.object(release, "create_forge_release", return_value=None) as gh,
         patch.object(release, "build_and_upload_pypi") as pypi,
         patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
         patch(
@@ -372,7 +372,7 @@ class TestRefusedMainPushBuildsNothingFromHead:
         with (
             patch.object(release, "get_repo_from_path", return_value="org/my_app"),
             patch.object(release_gate, "run_gate", return_value=report),
-            patch.object(release, "create_github_release", return_value=None) as gh,
+            patch.object(release, "create_forge_release", return_value=None) as gh,
             patch.object(release, "build_and_upload_pypi") as pypi,
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
             patch(

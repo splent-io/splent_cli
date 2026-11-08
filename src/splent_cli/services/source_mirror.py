@@ -6,7 +6,7 @@ page of a version is often linked from the app itself, so an image that reaches
 production before its release exists there links to a 404.
 
     [tool.splent.release.source_mirror]
-    url = "https://github.com/org/repo"
+    url = "https://code.example.org/org/repo"
     branches = ["main", "develop"]
 
 A release moves every branch named to the commit of its tag, pushes the tag and
@@ -14,26 +14,24 @@ creates the release there, before the image goes out. Branches only ever move
 forward: a mirror with commits this repository lacks refuses the release at the
 gate, before anything changes.
 
-The push goes over SSH, as the forge's does. The API call takes a token, from
-SPLENT_SOURCE_MIRROR_TOKEN, GH_TOKEN, the GitHub CLI's login or GITHUB_TOKEN.
+The push goes over SSH, as the forge's does. The API calls take a token, from
+SPLENT_SOURCE_MIRROR_TOKEN when set, else the one the CLI uses for that host.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import os
-import shutil
 import subprocess
 import tomllib
 from urllib.parse import urlparse
 
 import click
 
-from splent_cli.services import registry, release_gate
-from splent_cli.utils.git_url import _non_interactive_env
+from splent_cli.services import release_gate, remote
 
 CHANNEL = "mirror"
-GITHUB_HOST = "github.com"
+TOKEN_VAR = "SPLENT_SOURCE_MIRROR_TOKEN"
 GIT_NETWORK_TIMEOUT = 600
 
 
@@ -58,14 +56,9 @@ class SourceMirror:
         return f"https://{self.host}/{self.org}/{self.repo}"
 
     @property
-    def is_github(self) -> bool:
-        return self.host == GITHUB_HOST
-
-    @property
-    def api_base(self) -> str:
-        if self.is_github:
-            return "https://api.github.com"
-        return f"https://{self.host}/api/v1"
+    def repository(self) -> remote.Repository:
+        """The mirror on its host, asked with :func:`token`."""
+        return remote.at(self.host, self.org, self.repo).with_token(token(self))
 
 
 def declared(pyproject_path: str) -> SourceMirror | None:
@@ -91,7 +84,7 @@ def declared(pyproject_path: str) -> SourceMirror | None:
     if not parsed or parsed.scheme != "https" or not parsed.hostname or len(parts) != 2:
         raise MirrorDeclarationError(
             "[tool.splent.release.source_mirror] url must be the repository's web "
-            'address, for example url = "https://github.com/org/repo".'
+            'address, for example url = "https://code.example.org/org/repo".'
         )
     org, repo = parts[0], parts[1].removesuffix(".git")
 
@@ -110,29 +103,20 @@ def declared(pyproject_path: str) -> SourceMirror | None:
         org=org,
         repo=repo,
         branches=tuple(dict.fromkeys(b.strip() for b in branches)),
-        push_url=f"git@{parsed.hostname}:{org}/{repo}.git",
+        push_url=remote.at(parsed.hostname, org, repo).ssh_url,
     )
 
 
 def token(mirror: SourceMirror) -> str | None:
-    """The token for the mirror's API. Never printed."""
-    explicit = os.getenv("SPLENT_SOURCE_MIRROR_TOKEN") or os.getenv("GH_TOKEN")
-    if explicit:
-        return explicit
-    gh = shutil.which("gh")
-    if gh:
-        try:
-            result = subprocess.run(
-                [gh, "auth", "token", "--hostname", mirror.host],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            result = None
-        if result is not None and result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    return os.getenv("GITHUB_TOKEN") if mirror.is_github else None
+    """The token for the mirror's API. Never printed.
+
+    SPLENT_SOURCE_MIRROR_TOKEN when set, else the token for the mirror's host,
+    so a token for one host never goes to another.
+    """
+    return (
+        os.getenv(TOKEN_VAR)
+        or remote.at(mirror.host, mirror.org, mirror.repo).account.token
+    )
 
 
 def _git(path: str, *args: str) -> subprocess.CompletedProcess:
@@ -141,7 +125,7 @@ def _git(path: str, *args: str) -> subprocess.CompletedProcess:
         cwd=path,
         capture_output=True,
         text=True,
-        env=_non_interactive_env(),
+        env=remote.batch_env(),
         timeout=GIT_NETWORK_TIMEOUT,
     )
 
@@ -184,23 +168,21 @@ def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStat
         st.hints.extend(hints)
         return st
 
-    secret = token(mirror)
-    if not secret:
+    repository = mirror.repository
+    if not repository.credential:
         return blocked(
             f"no token for {mirror.host}",
-            "Set SPLENT_SOURCE_MIRROR_TOKEN, or log in with the GitHub CLI.",
+            f"Set {TOKEN_VAR} or {repository.account.token_var}.",
         )
     try:
-        repository = registry.github_json(
-            f"{mirror.api_base}/repos/{mirror.org}/{mirror.repo}", secret
-        )
-    except (registry.RegistryError, ValueError) as e:
+        data = repository.info()
+    except (remote.RemoteError, ValueError) as e:
         return blocked(f"{mirror.web_url} could not be asked ({e})")
-    if repository is None:
+    if data is None:
         return blocked(f"{mirror.web_url} does not exist, or this token cannot see it")
-    if repository.get("archived"):
+    if data.get("archived"):
         return blocked(f"{mirror.web_url} is archived")
-    if (repository.get("permissions") or {}).get("push") is False:
+    if (data.get("permissions") or {}).get("push") is False:
         return blocked(f"this token cannot push to {mirror.web_url}")
 
     try:
@@ -279,11 +261,8 @@ def missing(mirror: SourceMirror, path: str, tag: str) -> list[str]:
     if f"refs/tags/{tag}" not in refs:
         steps.append(f"push the tag {tag} to {mirror.web_url}")
     try:
-        existing = registry.github_json(
-            f"{mirror.api_base}/repos/{mirror.org}/{mirror.repo}/releases/tags/{tag}",
-            token(mirror),
-        )
-    except (registry.RegistryError, ValueError) as e:
+        existing = mirror.repository.release(tag)
+    except (remote.RemoteError, ValueError) as e:
         raise MirrorUnreachable(str(e)) from e
     if existing is None:
         steps.append(f"create the release for {tag} on {mirror.web_url}")
@@ -327,25 +306,21 @@ def publish(mirror: SourceMirror, path: str, tag: str) -> str | None:
     if move:
         click.echo(f"  mirror   {names_of(mirror)} at {tag} on {mirror.web_url}")
 
-    secret = token(mirror)
-    if not secret:
+    repository = mirror.repository
+    if not repository.credential:
         return f"no token for {mirror.host}"
     try:
-        result = registry.github_create_release(
-            mirror.org,
-            mirror.repo,
-            tag=tag,
+        result = repository.publish(
+            tag,
             name=f"{mirror.repo} {tag}",
-            body=(
+            notes=(
                 "Released with [SPLENT](https://www.splent.io). The `deploy/` "
                 "directory of this tag holds what a server needs to run this "
                 "version.\n"
             ),
-            token=secret,
-            api_base=mirror.api_base,
-            generate_notes=mirror.is_github,
+            generate_notes=True,
         )
-    except registry.RegistryError as e:
+    except remote.RemoteError as e:
         return f"{mirror.host} could not be reached ({e})"
     if result.created:
         click.echo(f"  mirror   release created {result.url or tag}")

@@ -169,7 +169,7 @@ def stubs(monkeypatch):
         (release, "_twine_upload"),
         (release, "push_main"),
         (release, "create_and_push_tag"),
-        (release, "create_github_release"),
+        (release, "create_forge_release"),
         (release, "run_release_pipeline"),
         (release, "semver_wizard"),
         (release, "confirm_single_channel"),
@@ -240,7 +240,9 @@ class TestNothingChanges:
         assert "create v1.0.0 and push it to origin" in out
         assert "upload splent_feature_notes 1.0.0 to PyPI" in out
         assert "splent_feature_notes-1.0.0-py3-none-any.whl" in out
-        assert "push main to https://github.com/someone/splent_feature_notes" in out
+        # The origin lives on git.splent.io, so the plan names that host.
+        assert "push main to https://git.splent.io/someone/splent_feature_notes" in out
+        assert "create the release v1.0.0 on git.splent.io" in out
         assert "Nothing was changed" in out
         assert "Ready." in out
         # The contract was refreshed in a temporary copy, never in place.

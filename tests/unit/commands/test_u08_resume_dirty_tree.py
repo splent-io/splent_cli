@@ -59,7 +59,7 @@ def _invoke(report, *, clean, at_tag, tag=True, args=("product", "--yes")):
         patch.object(release, "git_is_clean", return_value=clean),
         patch.object(release, "head_is_at_tag", return_value=at_tag),
         patch.object(release_gate, "run_gate", return_value=report),
-        patch.object(release, "create_github_release", return_value=None) as gh,
+        patch.object(release, "create_forge_release", return_value=None) as gh,
         patch.object(release, "build_and_upload_pypi") as pypi,
         patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
         patch(

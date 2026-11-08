@@ -8,6 +8,45 @@ import os
 import click
 from splent_cli.services import context, editable_refresh, release
 
+#: What the old spelling of --no-forge prints when used.
+NO_FORGE_RENAMED = "note: --no-github is now --no-forge. The old name still works."
+_RENAMED_USED = "splent.no_forge_old_spelling"
+
+
+def no_forge_option(help_text: str):
+    """``--no-forge``, plus its old spelling as a hidden alias.
+
+    The alias sets ``no_forge`` and prints :data:`NO_FORGE_RENAMED`, so the
+    command receives one parameter whichever spelling was typed.
+    """
+
+    def _old_spelling(ctx, param, value):
+        if value:
+            click.secho(f"  {NO_FORGE_RENAMED}", fg="yellow", err=True)
+            ctx.meta[_RENAMED_USED] = True
+            if "no_forge" in ctx.params:
+                ctx.params["no_forge"] = True
+        return value
+
+    def _no_forge(ctx, param, value):
+        return bool(value or ctx.meta.get(_RENAMED_USED))
+
+    def decorator(fn):
+        fn = click.option(
+            "--no-github",
+            "old_no_forge",
+            is_flag=True,
+            hidden=True,
+            expose_value=False,
+            callback=_old_spelling,
+            help="Old name of --no-forge.",
+        )(fn)
+        return click.option(
+            "--no-forge", "no_forge", is_flag=True, callback=_no_forge, help=help_text
+        )(fn)
+
+    return decorator
+
 
 def _wizard_from_remote(package_path: str, channels, resume_target: str) -> str:
     """Run the semver wizard using the org/repo from git remote."""
@@ -34,7 +73,7 @@ def _channel_options(fn):
         is_flag=True,
         help="Publish to the git forge only. The package will NOT exist on PyPI for this version.",
     )(fn)
-    fn = release.no_forge_option(
+    fn = no_forge_option(
         "Publish to PyPI only. Nothing at all is pushed to the git forge for this version."
     )(fn)
     fn = click.option(
@@ -66,11 +105,9 @@ def release_cli(
     skip_checks: bool,
     no_pypi: bool,
     no_forge: bool,
-    no_github: bool,
     allow_unfinished: bool,
     wait: bool,
 ):
-    no_forge = release.no_forge_requested(no_forge, no_github)
     if version is not None:
         release.require_release_version(version)
     workspace = str(context.workspace())
@@ -116,11 +153,9 @@ def release_framework(
     skip_checks: bool,
     no_pypi: bool,
     no_forge: bool,
-    no_github: bool,
     allow_unfinished: bool,
     wait: bool,
 ):
-    no_forge = release.no_forge_requested(no_forge, no_github)
     if version is not None:
         release.require_release_version(version)
     workspace = str(context.workspace())

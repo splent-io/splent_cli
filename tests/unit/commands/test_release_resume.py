@@ -62,7 +62,7 @@ def _gate(
     return release_gate.GateReport(
         statuses=[
             release_gate.ChannelStatus(
-                release_gate.GITHUB,
+                release_gate.FORGE,
                 ok=ok if github_ok is None else github_ok,
                 summary="github",
                 tag_exists=tag_exists,
@@ -88,7 +88,7 @@ def _run(args, report=None, *, clean=True, tag=True, at_tag=True, input_text="y\
         patch.object(release, "git_is_clean", return_value=clean),
         patch.object(release, "head_is_at_tag", return_value=at_tag),
         patch.object(release_gate, "run_gate", return_value=report) as gate,
-        patch.object(release, "create_github_release", return_value=None) as gh,
+        patch.object(release, "create_forge_release", return_value=None) as gh,
         patch.object(release, "build_and_upload_pypi") as pypi,
         patch.object(release, "create_and_push_tag") as make_tag,
         patch.object(release, "update_version") as bump,
@@ -333,7 +333,7 @@ class TestPartialRecovery:
         behind a token none of them needed.
         """
         report = _gate(github_ok=False, pypi_ok=True, pypi_published=False)
-        report.github.summary = "blocked, GITHUB_TOKEN was rejected (HTTP 401)"
+        report.forge.summary = "blocked, GITHUB_TOKEN was rejected (HTTP 401)"
         result, mocks = _run(["splent_feature_demo"], report)
 
         mocks["pypi"].assert_called_once()
@@ -396,7 +396,7 @@ class TestPartialRecovery:
         """The snapshot is a clone of the tag from GitHub."""
         report = release_gate.GateReport(
             statuses=[
-                release_gate.ChannelStatus(release_gate.GITHUB, skipped=True),
+                release_gate.ChannelStatus(release_gate.FORGE, skipped=True),
                 release_gate.ChannelStatus(release_gate.PYPI, ok=True),
             ]
         )
@@ -425,7 +425,7 @@ class TestPartialRecovery:
             patch.object(release, "head_is_at_tag", return_value=True),
             patch.object(release_gate, "run_gate", return_value=report),
             patch.object(
-                release, "create_github_release", return_value="HTTP 403"
+                release, "create_forge_release", return_value="HTTP 403"
             ) as gh,
             patch.object(release, "build_and_upload_pypi") as pypi,
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
@@ -461,7 +461,7 @@ class TestProductDockerChannel:
         report = release_gate.GateReport(
             statuses=[
                 release_gate.ChannelStatus(
-                    release_gate.GITHUB,
+                    release_gate.FORGE,
                     ok=True,
                     tag_exists=True,
                     already_published=True,
@@ -516,7 +516,7 @@ class TestOfficialRepository:
         report = release_gate.GateReport(
             statuses=[
                 release_gate.ChannelStatus(
-                    release_gate.GITHUB,
+                    release_gate.FORGE,
                     ok=True,
                     tag_exists=True,
                     already_published=True,

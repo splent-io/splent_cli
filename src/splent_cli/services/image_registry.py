@@ -23,7 +23,7 @@ import dataclasses
 import os
 import tomllib
 
-from splent_cli.utils import forge
+from splent_cli.services import remote
 
 FORGE = "forge"
 DOCKERHUB = "dockerhub"
@@ -114,12 +114,13 @@ class ImageTarget:
             return os.getenv("DOCKERHUB_USERNAME") or None, os.getenv(
                 "DOCKERHUB_PASSWORD"
             ) or None
-        return forge_registry_user(), forge.token()
+        return forge_registry_user(), remote.account().token
 
     def credential_names(self) -> tuple[str, str]:
         if self.registry == DOCKERHUB:
             return "DOCKERHUB_USERNAME", "DOCKERHUB_PASSWORD"
-        return forge.user_env_name(), forge.token_env_name()
+        acct = remote.account()
+        return acct.user_var, acct.token_var
 
 
 def forge_registry_user() -> str | None:
@@ -128,16 +129,13 @@ def forge_registry_user() -> str | None:
     The configured username when there is one, otherwise the account the
     forge token belongs to, asked of the forge itself.
     """
-    configured = forge.user()
-    if configured:
-        return configured
-    token = forge.token()
-    if not token:
+    acct = remote.account()
+    if acct.user:
+        return acct.user
+    if not acct.token:
         return None
-    from splent_cli.services import registry
-
     try:
-        me = registry.github_user(token) or {}
+        me = acct.whoami() or {}
     except Exception:  # noqa: BLE001 - an unknown user is reported by the gate
         return None
     return me.get("login") or me.get("username") or None
@@ -158,7 +156,7 @@ def image_targets(
         *((m, True) for m in mirrors),
     ]:
         if name == FORGE:
-            repository = f"{forge.host()}/{org.lower()}/{product}"
+            repository = f"{remote.account().registry_host}/{org.lower()}/{product}"
             tags = (normalized, CHANNEL_TAG)
         else:
             user = os.getenv("DOCKERHUB_USERNAME") or "<DOCKERHUB_USERNAME>"
@@ -170,4 +168,4 @@ def image_targets(
 
 def channel_image(product: str, org: str) -> str:
     """The image a production host follows to run every release of ``product``."""
-    return f"{forge.host()}/{org.lower()}/{product}:{CHANNEL_TAG}"
+    return f"{remote.account().registry_host}/{org.lower()}/{product}:{CHANNEL_TAG}"
