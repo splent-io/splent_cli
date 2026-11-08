@@ -729,6 +729,10 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_docker, wait):
         namespace, feature_name = label.split("/", 1)
         create_versioned_snapshot(namespace, feature_name, tag, workspace, repo=repo)
 
+        from splent_cli.services import feature_listing
+
+        feature_listing.list_released_feature(path)
+
     click.echo()
     if failures or stuck:
         if failures:

@@ -12,6 +12,16 @@ from splent_cli.commands.feature.feature_info import feature_info
 from splent_cli.services import marketplace
 
 
+@pytest.fixture(autouse=True)
+def _no_listings(monkeypatch):
+    """No test here reaches a real marketplace for its feature listings."""
+    from splent_cli.services import marketplace_api
+
+    monkeypatch.setattr(
+        marketplace_api.MarketplaceClient, "list_feature_repositories", lambda self: []
+    )
+
+
 CONTRACT = """
 [project]
 name = "splent_feature_{short}"
@@ -346,6 +356,59 @@ class TestIndexRemoteSpls:
 
         assert result.exit_code == 1
         assert "Index NOT written" in result.output
+        assert not marketplace.index_cache_path(str(tmp_path)).exists()
+
+
+class TestListedFeatures:
+    """Features listed in the marketplace join the index on their own."""
+
+    def _wire(self, tmp_path, monkeypatch, listings):
+        from splent_cli.services import marketplace_api
+
+        _workspace(tmp_path, monkeypatch)
+        monkeypatch.setenv("SPLENT_MARKETPLACE_URL", "https://marketplace.example")
+        monkeypatch.setattr(
+            marketplace_api.MarketplaceClient,
+            "list_feature_repositories",
+            lambda self: listings(),
+        )
+        monkeypatch.setattr(
+            marketplace_api.MarketplaceClient, "list_spls", lambda self: []
+        )
+        captured = {}
+
+        def _fake_build(orgs, repos, **kwargs):
+            captured.update(kwargs)
+            return [], []
+
+        monkeypatch.setattr(marketplace, "build_remote_features", _fake_build)
+        return captured
+
+    def test_the_listings_are_indexed(self, tmp_path, monkeypatch):
+        listed = ["github.com/acme/splent_feature_notes"]
+        captured = self._wire(tmp_path, monkeypatch, lambda: listed)
+
+        result = CliRunner().invoke(marketplace_index, [])
+
+        assert result.exit_code == 0, result.output
+        assert captured["listed_repos"] == listed
+        assert "listed   1 in https://marketplace.example" in result.output
+        index = json.loads(marketplace.index_cache_path(str(tmp_path)).read_text())
+        assert index["sources"]["listed"] == listed
+
+    def test_unreadable_listings_write_no_index(self, tmp_path, monkeypatch):
+        from splent_cli.services import marketplace_api
+
+        def _down():
+            raise marketplace_api.MarketplaceError("The marketplace is down.")
+
+        captured = self._wire(tmp_path, monkeypatch, _down)
+
+        result = CliRunner().invoke(marketplace_index, [])
+
+        assert result.exit_code == 1
+        assert "Index NOT written" in result.output
+        assert captured == {}
         assert not marketplace.index_cache_path(str(tmp_path)).exists()
 
 

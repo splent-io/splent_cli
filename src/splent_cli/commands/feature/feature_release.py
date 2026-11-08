@@ -3235,6 +3235,11 @@ def feature_release(
                 workspace,
                 repo=release.get_repo_from_path(path),
             )
+            # Before the index rebuild the pipeline asks for next, so the
+            # build that follows already reads it.
+            from splent_cli.services import feature_listing
+
+            feature_listing.list_released_feature(path)
         else:
             # The snapshot is a clone of the tag from the forge, and with the
             # forge channel off the tag never left this machine.

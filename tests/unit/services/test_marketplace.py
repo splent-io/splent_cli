@@ -797,3 +797,79 @@ class TestBuildRemoteFeatures:
         )
         assert entries == []
         assert problems and problems[0].startswith("notahost/a/b")
+
+    def test_a_listed_feature_is_indexed(self, monkeypatch):
+        from splent_cli.services import registry
+
+        self._wire(
+            monkeypatch,
+            repos=[],
+            tags={"splent_feature_notes": ["v0.2.0"]},
+            files={"splent_feature_notes": CONTRACT_TOML},
+        )
+        monkeypatch.setattr(
+            registry, "fetch_repo", lambda org, repo, token=None: {"html_url": "u"}
+        )
+        entries, problems = marketplace.build_remote_features(
+            [],
+            [],
+            listed_repos=["github.com/drorg/splent_feature_notes"],
+            check_pypi=False,
+        )
+        assert not problems
+        assert [e["ref"] for e in entries] == ["github.com/drorg/splent_feature_notes"]
+
+    def test_a_listed_feature_that_fails_never_aborts_the_build(self, monkeypatch):
+        """Anyone can list a repo on a host that answers 429 on purpose."""
+        from splent_cli.services import registry
+
+        repos = [{"name": "splent_feature_auth", "html_url": "u", "archived": False}]
+        self._wire(
+            monkeypatch,
+            repos=repos,
+            tags={"splent_feature_auth": ["v1.0.0"]},
+            files={"splent_feature_auth": CONTRACT_TOML},
+        )
+
+        def _repo(org, repo, token=None):
+            if repo == "splent_feature_evil":
+                raise registry.RegistryError(
+                    "API error (HTTP 429)", status=429, rate_limited=True
+                )
+            return {"html_url": "u"}
+
+        monkeypatch.setattr(registry, "fetch_repo", _repo)
+        entries, problems = marketplace.build_remote_features(
+            ["splent-io"],
+            [],
+            listed_repos=["github.com/evil/splent_feature_evil", "not a ref at all"],
+            check_pypi=False,
+        )
+        assert [e["repo"] for e in entries] == ["splent_feature_auth"]
+        assert any(
+            p.startswith("github.com/evil/splent_feature_evil") for p in problems
+        )
+        assert len(problems) == 2
+
+    def test_an_archived_listed_feature_is_skipped(self, monkeypatch):
+        from splent_cli.services import registry
+
+        self._wire(
+            monkeypatch,
+            repos=[],
+            tags={"splent_feature_old": ["v1.0.0"]},
+            files={"splent_feature_old": CONTRACT_TOML},
+        )
+        monkeypatch.setattr(
+            registry,
+            "fetch_repo",
+            lambda org, repo, token=None: {"html_url": "u", "archived": True},
+        )
+        entries, problems = marketplace.build_remote_features(
+            [],
+            [],
+            listed_repos=["github.com/drorg/splent_feature_old"],
+            check_pypi=False,
+        )
+        assert entries == []
+        assert any("archived" in p for p in problems)

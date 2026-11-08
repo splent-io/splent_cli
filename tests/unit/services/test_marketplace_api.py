@@ -704,3 +704,53 @@ class TestRefusalsWithoutACode:
             MarketplaceClient(BASE, token="tok").whoami()
         assert exc.value.code == marketplace_api.CODE_ACCOUNT_INACTIVE
         assert exc.value.dead_token is False
+
+
+# ── Feature listings ────────────────────────────────────────────────────────
+
+
+class TestFeatureListings:
+    def test_reads_the_listed_repositories(self, monkeypatch):
+        payload = {
+            "repositories": [
+                {"repository": "github.com/acme/splent_feature_notes"},
+                {"repository": "  "},
+                {"other": "shape"},
+            ],
+            "total": 3,
+        }
+        recorder = _install(monkeypatch, _Response(200, payload))
+        assert MarketplaceClient(BASE).list_feature_repositories() == [
+            "github.com/acme/splent_feature_notes"
+        ]
+        assert recorder.last["method"] == "GET"
+        assert recorder.last["url"] == f"{BASE}/api/v1/features"
+        assert "Authorization" not in recorder.last["headers"]
+
+    def test_a_marketplace_without_listings_has_none(self, monkeypatch):
+        _install(monkeypatch, _Response(404, {"error": {"code": "not_found"}}))
+        assert MarketplaceClient(BASE).list_feature_repositories() == []
+
+    def test_an_unusable_list_is_an_error(self, monkeypatch):
+        _install(monkeypatch, _Response(200, {"repositories": "nope"}))
+        with pytest.raises(MarketplaceError) as exc:
+            MarketplaceClient(BASE).list_feature_repositories()
+        assert exc.value.code == marketplace_api.CODE_BAD_RESPONSE
+
+    def test_a_server_error_is_not_swallowed(self, monkeypatch):
+        _install(monkeypatch, _Response(503, {"error": {"code": "registry_busy"}}))
+        with pytest.raises(MarketplaceError):
+            MarketplaceClient(BASE).list_feature_repositories()
+
+    def test_listing_sends_the_reference_with_the_token(self, monkeypatch):
+        listing = {"repository": "github.com/acme/splent_feature_notes"}
+        recorder = _install(monkeypatch, _Response(201, listing))
+        result = MarketplaceClient(BASE, token="tok").list_feature(
+            "github.com/acme/splent_feature_notes"
+        )
+        assert result == listing
+        call = recorder.last
+        assert call["method"] == "POST"
+        assert call["url"] == f"{BASE}/api/v1/features"
+        assert call["headers"]["Authorization"] == "Bearer tok"
+        assert call["json"] == {"repository": "github.com/acme/splent_feature_notes"}

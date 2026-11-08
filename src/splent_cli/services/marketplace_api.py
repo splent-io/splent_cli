@@ -21,6 +21,8 @@ extra fields and loud about missing ones)::
                                         version, state} while the DOI is minted
     GET    /api/v1/spls/<name>/releases/<version>
                                         Bearer -> {state, doi, uvl{...}, ...}
+    GET    /api/v1/features             public -> {total, repositories[...]}
+    POST   /api/v1/features             Bearer {repository} -> 201 new, 200 known
 
 Nothing here prints, and nothing here ever puts a token in a message: an error
 string from this module is safe to show to the user verbatim.
@@ -696,3 +698,47 @@ class MarketplaceClient:
             "GET", f"/api/v1/spls/{name}/releases/{int(version)}", auth=True
         )
         return self._expect_dict(payload, "release status")
+
+    # -- feature listings ----------------------------------------------
+
+    def list_feature_repositories(self) -> list[str]:
+        """The feature repositories developers listed, as ``host/org/name``.
+
+        A marketplace that predates listings answers 404, which means none
+        were listed there, not that something broke.
+        """
+        try:
+            payload = self._request("GET", "/api/v1/features")
+        except MarketplaceError as e:
+            if e.code == CODE_NOT_FOUND:
+                return []
+            raise
+        items = payload.get("repositories") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise MarketplaceError(
+                "The marketplace returned an unexpected feature list.",
+                status=None,
+                code=CODE_BAD_RESPONSE,
+            )
+        repositories = []
+        for item in items:
+            value = item.get("repository") if isinstance(item, dict) else item
+            if isinstance(value, str) and value.strip():
+                repositories.append(value.strip())
+        return repositories
+
+    def list_feature(self, repository: str) -> dict:
+        """List one feature repository (``host/org/splent_feature_x``).
+
+        Listing one that is already listed is not an error, so running it
+        again after a retry is safe.
+        """
+        payload = self._request(
+            "POST",
+            "/api/v1/features",
+            auth=True,
+            json_body={"repository": repository},
+        )
+        if payload is None:
+            return {}
+        return self._expect_dict(payload, "listing response")

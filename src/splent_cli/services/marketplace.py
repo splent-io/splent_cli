@@ -253,6 +253,7 @@ def build_remote_features(
     orgs: list[str],
     extra_repos: list[str],
     *,
+    listed_repos: list[str] = (),
     check_pypi: bool = True,
     progress=None,
 ) -> tuple[list[dict], list[str]]:
@@ -265,14 +266,20 @@ def build_remote_features(
     problems are human-readable strings for repos that could not be indexed,
     the index build NEVER fails silently. A requested org that does not
     answer raises :class:`IndexSourceMissing` before anything is indexed.
+
+    ``listed_repos`` are the references developers listed in the marketplace
+    themselves. Anyone with an account can list one, on any host, so a failure
+    reading one of them, a rate limit included, is a problem for that
+    repository and never aborts the build: a host that answers 429 on purpose
+    must not be able to keep the index from being rebuilt.
     """
-    from splent_cli.services import registry, remote
+    from splent_cli.services import remote
 
     def _note(msg: str):
         if progress:
             progress(msg)
 
-    targets: list[tuple[str, remote.Repository, dict | None]] = []
+    targets: list[tuple[str, remote.Repository, dict | None, bool]] = []
     problems: list[str] = []
 
     org_repos: list[tuple[remote.Namespace, list[dict]]] = []
@@ -292,77 +299,101 @@ def build_remote_features(
             name = r.get("name", "")
             if name.startswith(FEATURE_PREFIX) and not r.get("archived"):
                 repo = ns.repository(name)
-                targets.append((repo.ref, repo, r))
+                targets.append((repo.ref, repo, r, False))
 
-    for ref in extra_repos:
-        try:
-            repo = remote.lookup(ref)
-        except remote.BadReference as e:
-            problems.append(f"{ref}: {e}")
-            continue
-        targets.append((repo.ref, repo, None))
+    for refs, listed in ((extra_repos, False), (listed_repos, True)):
+        for ref in refs:
+            try:
+                repo = remote.lookup(ref)
+            except remote.BadReference as e:
+                problems.append(f"{ref}: {e}")
+                continue
+            except Exception as e:  # noqa: BLE001 - see listed_repos above
+                if not listed:
+                    raise
+                problems.append(f"{ref}: could not be read ({e})")
+                continue
+            targets.append((repo.ref, repo, None, listed))
 
     entries: list[dict] = []
     seen: set[str] = set()
-    for ref, repo, repo_meta in targets:
+    for ref, repo, repo_meta, listed in targets:
         if ref in seen:
             continue
         seen.add(ref)
         _note(f"indexing {ref}")
-
-        if repo_meta is None:
-            repo_meta = repo.info()
-            if repo_meta is None:
-                problems.append(f"{ref}: repo not found")
+        if not listed:
+            entry = _index_remote(repo, ref, repo_meta, problems, check_pypi)
+        else:
+            try:
+                entry = _index_remote(repo, ref, repo_meta, problems, check_pypi)
+            except Exception as e:  # noqa: BLE001 - see listed_repos above
+                problems.append(f"{ref}: could not be read ({e})")
                 continue
-
-        # Resolve the version loudly: a rate limit here must abort the build
-        # (propagating the error) instead of masquerading as "no released
-        # tags" and silently producing a truncated index.
-        tags = repo.tags(max_pages=1)
-        ordered = registry.semver_sorted(tags)
-        version = ordered[0] if ordered else (tags[0] if tags else None)
-        if not version:
-            problems.append(f"{ref}: no released tags, skipped (release it first)")
-            continue
-
-        pyproject_text = repo.read_file("pyproject.toml", version)
-        if pyproject_text is None:
-            problems.append(f"{ref}@{version}: pyproject.toml not found at tag")
-            continue
-
-        try:
-            entry = feature_entry_from_pyproject(
-                pyproject_text,
-                org=repo.namespace,
-                repo=repo.name,
-                source="forge",
-                version=version,
-                host=repo.host,
-                ref=ref,
-                repository={
-                    "url": repo_meta.get("html_url") or repo.web_url,
-                    "description": repo_meta.get("description"),
-                    "pushed_at": repo_meta.get("pushed_at"),
-                    "stars": repo_meta.get("stargazers_count", 0),
-                    "private": repo_meta.get("private", False),
-                },
-            )
-        except tomllib.TOMLDecodeError as e:
-            problems.append(f"{ref}@{version}: invalid pyproject.toml ({e})")
-            continue
-
-        if check_pypi:
-            pypi = registry.pypi_versions(repo.name)
-            entry["pypi"] = {
-                "published": bool(pypi),
-                "latest": pypi[0] if pypi else None,
-                "has_current": version.lstrip("v") in pypi if pypi else False,
-            }
-
-        entries.append(entry)
+        if entry is not None:
+            entries.append(entry)
 
     return entries, problems
+
+
+def _index_remote(repo, ref: str, repo_meta, problems: list[str], check_pypi: bool):
+    """The index entry of one repository, or None with the reason in problems."""
+    from splent_cli.services import registry
+
+    if repo_meta is None:
+        repo_meta = repo.info()
+        if repo_meta is None:
+            problems.append(f"{ref}: repo not found")
+            return None
+        if repo_meta.get("archived"):
+            problems.append(f"{ref}: archived, skipped")
+            return None
+
+    # Resolve the version loudly: a rate limit here must abort the build
+    # (propagating the error) instead of masquerading as "no released
+    # tags" and silently producing a truncated index.
+    tags = repo.tags(max_pages=1)
+    ordered = registry.semver_sorted(tags)
+    version = ordered[0] if ordered else (tags[0] if tags else None)
+    if not version:
+        problems.append(f"{ref}: no released tags, skipped (release it first)")
+        return None
+
+    pyproject_text = repo.read_file("pyproject.toml", version)
+    if pyproject_text is None:
+        problems.append(f"{ref}@{version}: pyproject.toml not found at tag")
+        return None
+
+    try:
+        entry = feature_entry_from_pyproject(
+            pyproject_text,
+            org=repo.namespace,
+            repo=repo.name,
+            source="forge",
+            version=version,
+            host=repo.host,
+            ref=ref,
+            repository={
+                "url": repo_meta.get("html_url") or repo.web_url,
+                "description": repo_meta.get("description"),
+                "pushed_at": repo_meta.get("pushed_at"),
+                "stars": repo_meta.get("stargazers_count", 0),
+                "private": repo_meta.get("private", False),
+            },
+        )
+    except tomllib.TOMLDecodeError as e:
+        problems.append(f"{ref}@{version}: invalid pyproject.toml ({e})")
+        return None
+
+    if check_pypi:
+        pypi = registry.pypi_versions(repo.name)
+        entry["pypi"] = {
+            "published": bool(pypi),
+            "latest": pypi[0] if pypi else None,
+            "has_current": version.lstrip("v") in pypi if pypi else False,
+        }
+
+    return entry
 
 
 def build_workspace_features(workspace: str) -> list[dict]:

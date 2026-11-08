@@ -5,8 +5,9 @@ The index is a regenerable cache: every entry derives from a feature's
 [tool.splent.contract] (read at its latest released tag on the forge, or from
 the workspace in --local mode) plus the SPL lines the marketplace publishes
 (or the models the workspace knows, in --local mode). Publishing a feature
-is `splent feature:release`, and publishing an SPL is `splent spl:publish`;
-this command just picks both up. Nothing is kept in sync by hand: when in
+is `splent feature:release`, which also lists a third-party feature in the
+marketplace when the developer is logged in, and publishing an SPL is
+`splent spl:publish`. This command just picks them up. Nothing is kept in sync by hand: when in
 doubt, rebuild.
 """
 
@@ -23,9 +24,9 @@ from splent_cli.utils.io_utils import load_toml
 def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     """Read orgs/repos from a registry.toml ([registry] orgs = [...], repos = [...]).
 
-    This file is the curation point for third-party features: external
-    authors get listed by adding their org or repo here (PR-reviewed),
-    never by pushing data into the marketplace.
+    Organisations named here are read in full. Third-party features need not
+    be named: a release lists them in the marketplace, and the index reads
+    those listings on its own.
     """
     data = load_toml(path, what="registry file")
     reg = data.get("registry", {})
@@ -83,7 +84,8 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     \b
     The index is derived from:
       - [tool.splent.contract] of each feature at its latest released tag
-        (or the workspace pyprojects with --local)
+        (or the workspace pyprojects with --local), for the organisations,
+        the extra repos and the features listed in the marketplace
       - every SPL line the marketplace publishes, at the DOI it publishes
         (or every SPL model the workspace knows, with --local): UVL
         structure and constraints
@@ -111,11 +113,24 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     click.echo(click.style(f"  {'─' * 60}", fg="bright_black"))
 
     problems: list[str] = []
+    listed: list[str] = []
+    marketplace_url = None
 
     if local:
         click.echo("  source   workspace (editable features)")
         features = marketplace.build_workspace_features(workspace)
     else:
+        try:
+            marketplace_url = resolve_registry(None).url
+            listed = marketplace_api.MarketplaceClient(
+                marketplace_url
+            ).list_feature_repositories()
+        except (InvalidRegistryURL, marketplace_api.MarketplaceError) as e:
+            # The listings are part of the catalog: an index without them
+            # must never overwrite a good one.
+            click.secho(f"  Could not read the listed features. {e}", fg="red")
+            click.secho("  Index NOT written.", fg="red")
+            raise SystemExit(1)
         if not org_list:
             org_list = [os.getenv("SPLENT_DEFAULT_ORG", "splent-io")]
         located = []
@@ -125,6 +140,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
         click.echo(f"  source   {', '.join(located)}")
         if repo_list:
             click.echo(f"  extra    {', '.join(repo_list)}")
+        click.echo(f"  listed   {len(listed)} in {marketplace_url}")
 
         def _progress(msg: str):
             click.echo(click.style(f"  index    {msg}", dim=True))
@@ -133,6 +149,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             features, problems = marketplace.build_remote_features(
                 org_list,
                 repo_list,
+                listed_repos=listed,
                 check_pypi=not no_pypi,
                 progress=_progress,
             )
@@ -164,13 +181,11 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
 
     if local:
         spls = marketplace.build_spls(workspace, features)
-        marketplace_url = None
     else:
         try:
-            marketplace_url = resolve_registry(None).url
             click.echo(f"  spls     marketplace: {marketplace_url}")
             lines = marketplace_api.MarketplaceClient(marketplace_url).list_spls()
-        except (InvalidRegistryURL, marketplace_api.MarketplaceError) as e:
+        except marketplace_api.MarketplaceError as e:
             # Same rule as the features: an index without the product lines
             # must never overwrite a good one.
             click.secho(f"  ❌ Could not read the SPL lines. {e}", fg="red")
@@ -184,6 +199,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
         sources={
             "orgs": org_list if not local else [],
             "repos": repo_list if not local else [],
+            "listed": listed,
             "workspace": local,
             "marketplace": marketplace_url,
         },
