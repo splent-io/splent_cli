@@ -329,3 +329,21 @@ def contract_maps_are_not_shared():
     clear_default_maps()
     yield
     clear_default_maps()
+
+
+@pytest.fixture(autouse=True)
+def cli_forgets_what_it_found():
+    """Every test meets the CLI object as a fresh process would.
+
+    One ``cli`` serves every test, and it keeps the feature commands, the
+    product's own commands and the help listing it found on itself. A help
+    rendered by one test was what the next test's help listed.
+    """
+    from splent_cli import cli as cli_module
+
+    caches = ("_feature_cmds_cache", "_own_cmds_cache", "_app_listing_cache")
+    for cache in caches:
+        cli_module.cli.__dict__.pop(cache, None)
+    yield
+    for cache in caches:
+        cli_module.cli.__dict__.pop(cache, None)
