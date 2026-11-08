@@ -290,6 +290,16 @@ class TestFrameworkVersion:
         )
         assert build_module.framework_version(str(tmp_path)) == "9.8.7"
 
+    def test_without_a_checkout_the_installed_source_decides(
+        self, tmp_path, monkeypatch
+    ):
+        """A release run from a temporary workspace has no framework checkout;
+        an editable install's stale metadata must not decide the pin."""
+        from splent_cli.utils import running_version
+
+        monkeypatch.setattr(running_version, "installed_version", lambda name: "1.31.0")
+        assert build_module.framework_version(str(tmp_path)) == "1.31.0"
+
 
 # ── product:deploy runs it ────────────────────────────────────────────────────
 

@@ -404,15 +404,17 @@ def framework_version(workspace: str) -> str:
         declared = load_toml(pyproject).get("project", {}).get("version")
         if declared:
             return str(declared)
-    from importlib.metadata import PackageNotFoundError, version
+    from splent_cli.utils.running_version import installed_version
 
-    try:
-        return version("splent_framework")
-    except PackageNotFoundError:
-        raise click.ClickException(
-            "splent_framework is neither in the workspace nor installed, so the "
-            "image cannot be told which version to install."
-        )
+    # An editable install's metadata keeps the version of the day it was
+    # installed; installed_version reads its checkout instead.
+    installed = installed_version("splent_framework")
+    if installed:
+        return installed
+    raise click.ClickException(
+        "splent_framework is neither in the workspace nor installed, so the "
+        "image cannot be told which version to install."
+    )
 
 
 def runtime_pins(workspace: str) -> dict:
