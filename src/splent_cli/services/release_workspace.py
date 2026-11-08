@@ -174,6 +174,13 @@ def run_from_head(
         f"holds ({start[:12]}).",
         fg="cyan",
     )
+    # product:test runs in the product's running containers, which hold the
+    # checkout and its editable features, not HEAD's pins.
+    click.secho(
+        "  checks   the tests run in your development containers, on the editable "
+        "features; CI runs them on HEAD's pins.",
+        fg="cyan",
+    )
     status = _git(product_path, "status", "--porcelain").stdout.splitlines()
     left_out = [line[3:] for line in status if line[3:] != PYPROJECT]
     if left_out:
