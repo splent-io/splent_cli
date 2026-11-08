@@ -80,7 +80,7 @@ fi
 # 1. Docker installed
 # ----------------------------------------------------------------------------
 if command -v docker >/dev/null 2>&1; then
-    ok "Docker installed — $(docker --version 2>/dev/null)"
+    ok "Docker installed, $(docker --version 2>/dev/null)"
 else
     fail "Docker is not installed."
     hint "Install Docker Desktop (macOS/Windows) or Docker Engine (Linux):"
@@ -104,10 +104,10 @@ if command -v docker >/dev/null 2>&1; then
             fail "Docker daemon is up but not reachable without sudo (permission denied)."
             hint "Add your user to the 'docker' group, then re-login:"
             hint "sudo usermod -aG docker \$USER && newgrp docker"
-            hint "Do NOT run SPLENT with sudo — fix the group instead."
+            hint "Do NOT run SPLENT with sudo, fix the group instead."
         else
             fail "Docker is installed but the daemon is not responding."
-            hint "Start it — Docker Desktop, or on Linux: sudo systemctl start docker"
+            hint "Start it, Docker Desktop, or on Linux: sudo systemctl start docker"
         fi
         FAILED=1
     fi
@@ -118,9 +118,9 @@ fi
 # ----------------------------------------------------------------------------
 if command -v docker >/dev/null 2>&1; then
     if docker compose version >/dev/null 2>&1; then
-        ok "Docker Compose v2 available — $(docker compose version --short 2>/dev/null)"
+        ok "Docker Compose v2 available, $(docker compose version --short 2>/dev/null)"
     elif command -v docker-compose >/dev/null 2>&1; then
-        warn "Only legacy 'docker-compose' found — upgrade to Compose v2 (the 'docker compose' plugin)."
+        warn "Only legacy 'docker-compose' found, upgrade to Compose v2 (the 'docker compose' plugin)."
         hint "https://docs.docker.com/compose/install/"
     else
         fail "Docker Compose is not available ('docker compose' plugin missing)."
@@ -141,13 +141,13 @@ GITCONFIG="${HOME}/.gitconfig"
 SSH_DIR="${HOME}/.ssh"
 
 if [ -d "$GITCONFIG" ]; then
-    warn "~/.gitconfig is a DIRECTORY, not a file — git will fail inside the container."
+    warn "~/.gitconfig is a DIRECTORY, not a file, git will fail inside the container."
     hint "Fix it on the host:"
     hint "rm -rf ~/.gitconfig && touch ~/.gitconfig"
     hint "git config --global user.name \"Your Name\""
     hint "git config --global user.email \"you@example.com\""
 elif [ ! -e "$GITCONFIG" ]; then
-    warn "~/.gitconfig does not exist — Docker will mount it as an empty directory and break git."
+    warn "~/.gitconfig does not exist, Docker will mount it as an empty directory and break git."
     hint "Create it before launching the container:"
     hint "touch ~/.gitconfig"
     hint "git config --global user.name \"Your Name\""
@@ -156,11 +156,11 @@ else
     name="$(git config --global user.name 2>/dev/null || true)"
     email="$(git config --global user.email 2>/dev/null || true)"
     if [ -z "$name" ] || [ -z "$email" ]; then
-        warn "~/.gitconfig exists but user.name/user.email are not set — commits inside the container will fail."
+        warn "~/.gitconfig exists but user.name/user.email are not set, commits inside the container will fail."
         hint "git config --global user.name \"Your Name\""
         hint "git config --global user.email \"you@example.com\""
     else
-        ok "Git identity configured — ${name} <${email}>"
+        ok "Git identity configured, ${name} <${email}>"
     fi
 fi
 
@@ -211,7 +211,7 @@ if [ -n "$CONTAINER_NAME" ] && [ "$FAILED" -eq 0 ]; then
         if [ "$state" = "true" ]; then
             ok "Container '${CONTAINER_NAME}' is running"
         else
-            warn "Container '${CONTAINER_NAME}' is stopped — starting it..."
+            warn "Container '${CONTAINER_NAME}' is stopped, starting it..."
             if docker start "$CONTAINER_NAME" >/dev/null 2>&1; then
                 ok "Container '${CONTAINER_NAME}' started"
                 running="true"
@@ -226,7 +226,7 @@ if [ -n "$CONTAINER_NAME" ] && [ "$FAILED" -eq 0 ]; then
         # for credentials. Missing/empty .env is a silent source of clone/auth
         # failures, so warn before dropping into the shell.
         if [ -n "$expected_ws" ] && [ ! -f "${expected_ws}/.env" ]; then
-            warn "No .env found at ${expected_ws}/.env — SPLENT commands will run without credentials."
+            warn "No .env found at ${expected_ws}/.env, SPLENT commands will run without credentials."
             hint "Create it with: make setup   (copies .env.example), then fill in your tokens."
         fi
 
@@ -250,7 +250,7 @@ fi
 # ----------------------------------------------------------------------------
 if [ "$FAILED" -ne 0 ]; then
     echo
-    printf "${C_RED}${C_BOLD}❌ Pre-flight failed — resolve the items above before continuing.${C_RESET}\n\n"
+    printf "${C_RED}${C_BOLD}❌ Pre-flight failed, resolve the items above before continuing.${C_RESET}\n\n"
     exit 1
 fi
 # In --quiet mode, stay silent on success — the validation still ran.

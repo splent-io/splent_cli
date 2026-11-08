@@ -12,7 +12,7 @@ include makefiles/Makefile.cli
 
 help: ## Show this help (list of make targets)
 	@echo ""
-	@echo "SPLENT CLI — host-side Make targets"
+	@echo "SPLENT CLI host-side Make targets"
 	@echo ""
 	@grep -hE '^[a-zA-Z][a-zA-Z0-9_-]*:.*## ' $(MAKEFILE_LIST) \
 		| sort \

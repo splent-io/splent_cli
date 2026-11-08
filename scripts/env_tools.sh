@@ -294,7 +294,7 @@ do_check() {
             [ -z "$k" ] && continue
             local lines
             lines="$(grep -nE "${KEY_PREFIX_RE}${k}=" "$ENV_FILE" | cut -d: -f1 | paste -sd, - | sed 's/,/, /g')"
-            fail "Duplicate variable '${k}' (lines ${lines}) — last one silently wins."
+            fail "Duplicate variable '${k}' (lines ${lines}), last one silently wins."
             FAILED=1
         done <<< "$dupes"
         hint "Remove the redundant line(s); keep a single definition per key."
@@ -330,7 +330,7 @@ do_check() {
     # 3. Host path (SPLENT_HOST_PROJECT_DIR) ----------------------------------
     local host_dir; host_dir="$(env_get SPLENT_HOST_PROJECT_DIR)"
     if [ -z "$host_dir" ]; then
-        warn "SPLENT_HOST_PROJECT_DIR is not set — the bind-mount source is unknown."
+        warn "SPLENT_HOST_PROJECT_DIR is not set, the bind-mount source is unknown."
         hint "Fix it with: make fix-workdir"
         WARNED=1
     elif [ "$host_dir" != "$EXPECTED_HOST_DIR" ]; then
@@ -379,7 +379,7 @@ do_check() {
         missing="$(comm -23 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
         if [ -n "$missing" ]; then
             warn "Keys present in .env.example but missing here: $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g')"
-            hint "These are runtime defaults — add them if a command complains."
+            hint "These are runtime defaults, add them if a command complains."
             WARNED=1
         fi
 
@@ -402,7 +402,7 @@ do_check() {
         done <<< "$unknown"
         if [ -n "$reported" ]; then
             warn "Overlapping/unknown keys not in .env.example: ${reported%% }"
-            hint "Confirm they are intentional — typos here are a common silent bug."
+            hint "Confirm they are intentional, typos here are a common silent bug."
             WARNED=1
         fi
         [ -z "$missing" ] && [ -z "$reported" ] && ok "No drift versus .env.example"
@@ -419,7 +419,7 @@ summary() {
     fi
     echo
     if [ "$FAILED" -ne 0 ]; then
-        printf "${C_RED}${C_BOLD}❌ .env has problems — resolve the items above.${C_RESET}\n\n"
+        printf "${C_RED}${C_BOLD}❌ .env has problems, resolve the items above.${C_RESET}\n\n"
         exit 1
     fi
     if [ "$WARNED" -ne 0 ]; then
@@ -476,9 +476,9 @@ do_fix_app() {
 
     local app; app="$(env_get SPLENT_APP)"
     if [ -z "$app" ]; then
-        ok "No product selected (already detached) — nothing to fix"
+        ok "No product selected (already detached), nothing to fix"
     elif [ -d "$WORKSPACE_DIR/$app" ]; then
-        ok "SPLENT_APP = ${app} is valid — nothing to fix"
+        ok "SPLENT_APP = ${app} is valid, nothing to fix"
     else
         env_delete SPLENT_APP
         act "Cleared dangling SPLENT_APP='${app}' → detached mode"
