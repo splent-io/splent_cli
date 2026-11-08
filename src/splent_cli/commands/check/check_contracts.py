@@ -1,5 +1,5 @@
 """
-check:contracts — Verify that feature contracts and SPL UVL models agree.
+check:contracts, Verify that feature contracts and SPL UVL models agree.
 
 The dependency truth must not be split: a feature's requires.features (in
 [tool.splent.contract]) and the SPL's UVL implications (A => B) describe

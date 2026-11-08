@@ -100,7 +100,7 @@ def feature_outdated(upgrade):
 
         if not latest:
             status = click.style("? unreachable", fg="yellow")
-            latest_col = f"{'—':<{col_ver}}"
+            latest_col = f"{'-':<{col_ver}}"
         else:
             cur_sem = _parse_semver(current)
             lat_sem = _parse_semver(latest)

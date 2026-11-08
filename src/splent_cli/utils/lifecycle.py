@@ -1,5 +1,5 @@
 """
-Feature lifecycle state machine — single source of truth for valid transitions.
+Feature lifecycle state machine, single source of truth for valid transitions.
 
 State machine
 ─────────────
@@ -132,7 +132,7 @@ def require_state(
     blocked = BLOCKED_STATES.get(command, set())
     if current in blocked:
         guidance = BLOCKED_GUIDANCE.get(current, "")
-        msg = f"Feature '{key}' is in state '{current}' — cannot run '{command}'."
+        msg = f"Feature '{key}' is in state '{current}', cannot run '{command}'."
         if guidance:
             msg += f"\n   {guidance}"
 

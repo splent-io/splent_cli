@@ -1,5 +1,5 @@
 """
-feature:clean — Detect and remove scaffold stubs from a feature.
+feature:clean, Detect and remove scaffold stubs from a feature.
 
 Analyzes source files to detect which archetype the feature really is,
 then removes what feature:create wrote and nobody filled in: empty stubs,
@@ -449,7 +449,7 @@ def _remove(path):
 
 def _print_plan(feature_name, archetype, removable, src_dir):
     click.echo()
-    click.echo(click.style(f"  feature:clean — {feature_name}", bold=True))
+    click.echo(click.style(f"  feature:clean · {feature_name}", bold=True))
     click.echo(click.style(f"  {'─' * 56}", fg="bright_black"))
     click.echo()
     click.echo(
@@ -526,7 +526,7 @@ def feature_clean(feature_ref, apply):
 
     if not apply:
         click.echo(
-            click.style("  Dry-run — ", fg="yellow")
+            click.style("  Dry-run, ", fg="yellow")
             + "run with "
             + click.style("--apply", bold=True)
             + " to remove these files."
@@ -574,7 +574,7 @@ def feature_clean(feature_ref, apply):
         click.secho("  ✅ Contract updated.", fg="green")
     except Exception:
         click.echo(
-            click.style("  ⚠  Could not update contract — run ", fg="yellow")
+            click.style("  ⚠  Could not update contract, run ", fg="yellow")
             + "splent feature:contract --write"
             + click.style(" manually.", fg="yellow")
         )

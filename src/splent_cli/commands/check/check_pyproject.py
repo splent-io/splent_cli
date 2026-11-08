@@ -1,5 +1,5 @@
 """
-check:pyproject — Validate the active product's pyproject.toml.
+check:pyproject, Validate the active product's pyproject.toml.
 """
 
 import os
@@ -189,7 +189,7 @@ def check_pyproject():
             else:
                 _fail(f"UVL file not found: uvl/{uvl_file}")
         else:
-            _warn("No SPL configured — set [tool.splent].spl in pyproject.toml")
+            _warn("No SPL configured, set [tool.splent].spl in pyproject.toml")
 
     click.echo()
     if fail:

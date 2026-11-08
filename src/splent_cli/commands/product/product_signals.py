@@ -38,7 +38,7 @@ def product_signals():
         return
 
     click.echo()
-    click.secho(f"  {product}  —  {len(registry)} signal(s)", bold=True)
+    click.secho(f"  {product} · {len(registry)} signal(s)", bold=True)
     click.echo()
 
     col_signal = max(len(name) for name in registry)

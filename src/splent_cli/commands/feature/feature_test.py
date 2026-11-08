@@ -454,14 +454,14 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
             except ValueError:
                 click.secho(
                     f"  ⚠️  {pkg} resolves outside the workspace "
-                    f"({resolved}) — skipping.",
+                    f"({resolved}), skipping.",
                     fg="yellow",
                 )
                 continue
             result.append((pkg, root))
             _announce_working_copy(ref, pkg, root, workspace, splent_app)
         else:
-            click.secho(f"  ⚠️  {pkg} not found on disk — skipping.", fg="yellow")
+            click.secho(f"  ⚠️  {pkg} not found on disk, skipping.", fg="yellow")
     return result
 
 

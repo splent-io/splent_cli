@@ -1,5 +1,5 @@
 """
-spl:add-constraints — Interactive wizard to add missing UVL constraints based on code analysis.
+spl:add-constraints, Interactive wizard to add missing UVL constraints based on code analysis.
 
 Scans all splent_feature_* directories at workspace root (detached mode).
 """
@@ -97,7 +97,7 @@ def _scan_imports(
 def _resolve_feature_paths(workspace: str, spl_packages: set[str]) -> dict[str, str]:
     """Find feature directories at workspace root, filtered to SPL packages only.
 
-    Only returns features declared in the SPL's UVL — features from other SPLs
+    Only returns features declared in the SPL's UVL, features from other SPLs
     in the same workspace are ignored.
     """
     result = {}
@@ -194,7 +194,7 @@ def spl_fix(spl_name):
     """Scan feature source code for cross-feature imports, compare with
     existing UVL constraints, and offer to add the missing ones.
 
-    Only scans features declared in the SPL's UVL — features from other SPLs
+    Only scans features declared in the SPL's UVL, features from other SPLs
     in the same workspace are ignored.
 
     \b
@@ -290,7 +290,7 @@ def spl_fix(spl_name):
         elif choice == "invert":
             inversions.append((importer, imported))
             click.secho(
-                f"    Marked as inversion — needs code refactoring in {importer}",
+                f"    Marked as inversion, needs code refactoring in {importer}",
                 fg="yellow",
             )
         else:

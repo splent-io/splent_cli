@@ -29,9 +29,9 @@ def test_groups_and_total(list_product):
     )
     result = CliRunner().invoke(feature_list, [])
     assert result.exit_code == 0, result.output
-    assert "All environments — [tool.splent.features] (2):" in result.output
-    assert "Dev only — [tool.splent.features_dev] (1):" in result.output
-    assert "Prod only — [tool.splent.features_prod] (1):" in result.output
+    assert "All environments · [tool.splent.features] (2)" in result.output
+    assert "Dev only · [tool.splent.features_dev] (1)" in result.output
+    assert "Prod only · [tool.splent.features_prod] (1)" in result.output
     assert "    - splent-io/splent_feature_mailhog" in result.output
     assert "Total: 3 features" in result.output
 

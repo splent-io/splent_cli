@@ -1,5 +1,5 @@
 """
-product:console — Interactive Python REPL with the Flask app loaded.
+product:console, Interactive Python REPL with the Flask app loaded.
 
 Drops into an IPython or standard Python shell with the app context,
 database session, and all feature models auto-imported.
@@ -46,9 +46,9 @@ def product_console():
 
     \b
     Auto-imports:
-      app     — the Flask application
-      db      — SQLAlchemy instance
-      Models  — all db.Model subclasses (User, Note, UserProfile, ...)
+      app, the Flask application
+      db, SQLAlchemy instance
+      Models, all db.Model subclasses (User, Note, UserProfile, ...)
 
     \b
     Examples:
@@ -89,7 +89,7 @@ def product_console():
         service_names = ", ".join(sorted(services.keys())) if services else "(none)"
 
         banner = (
-            f"\n\033[1m🐍 SPLENT console — {product}\033[0m\n"
+            f"\n\033[1m🐍 SPLENT console · {product}\033[0m\n"
             f"   app, db loaded.\n"
             f"   Models:   {model_names}\n"
             f"   Services: {service_names}\n"

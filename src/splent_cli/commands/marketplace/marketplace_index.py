@@ -1,5 +1,5 @@
 """
-marketplace:index — Build the marketplace index from the real sources.
+marketplace:index, Build the marketplace index from the real sources.
 
 The index is a regenerable cache: every entry derives from a feature's
 [tool.splent.contract] (read at its latest released tag on the forge, or from

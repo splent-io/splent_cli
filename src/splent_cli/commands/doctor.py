@@ -1,5 +1,5 @@
 """
-splent doctor — Run all diagnostic checks on the workspace.
+splent doctor, Run all diagnostic checks on the workspace.
 
 Organized in sections: environment, product, services, and credentials.
 """
@@ -223,10 +223,10 @@ def doctor(fast):
 
     \b
     Sections:
-      Environment   — Python, env vars, pyproject, Docker, infrastructure
-      Product       — product health, feature cache/symlinks, feature status
-      Services      — containers, database migrations
-      Credentials   — git forge and PyPI tokens (skipped with --fast)
+      Environment, Python, env vars, pyproject, Docker, infrastructure
+      Product, product health, feature cache/symlinks, feature status
+      Services, containers, database migrations
+      Credentials, git forge and PyPI tokens (skipped with --fast)
 
     \b
     Use --fast to skip network checks (git forge, PyPI) and database checks.

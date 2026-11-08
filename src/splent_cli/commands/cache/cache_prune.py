@@ -99,7 +99,7 @@ def cache_prune(yes):
     orphans = [e for e in entries if cache_entry_key(e) not in refs]
 
     if not orphans:
-        click.secho("✅ Nothing to prune — no orphaned entries.", fg="green")
+        click.secho("✅ Nothing to prune, no orphaned entries.", fg="green")
         return
 
     click.secho(f"Orphaned entries to remove ({len(orphans)}):", fg="yellow")

@@ -1,5 +1,5 @@
 """
-splent login — Authenticate against the SPLENT marketplace.
+splent login, Authenticate against the SPLENT marketplace.
 
 Docker-login ergonomics: prompt for e-mail and password, exchange them for an
 API token, and store that token per registry. There is deliberately NO --token

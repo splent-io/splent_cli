@@ -1,5 +1,5 @@
 """
-export:puml — Generate PlantUML diagrams of the product's feature model.
+export:puml, Generate PlantUML diagrams of the product's feature model.
 
 Two diagram modes:
   - Feature model (default): component diagram with UVL tree + contracts
@@ -344,7 +344,7 @@ def _generate_feature_puml(product_name: str, uvl_data: dict, contracts: dict) -
     """Feature model component diagram."""
     lines = [
         "@startuml",
-        f"title {_puml_text(product_name)} — Feature Model",
+        f"title {_puml_text(product_name)} · Feature Model",
         "",
         "skinparam packageStyle rectangle",
         "skinparam componentStyle rectangle",
@@ -414,7 +414,7 @@ def _generate_class_puml(
     """UML class diagram from parsed SQLAlchemy models."""
     lines = [
         "@startuml",
-        f"title {_puml_text(product_name)} — Class Diagram",
+        f"title {_puml_text(product_name)} · Class Diagram",
         "",
         "skinparam classAttributeIconSize 0",
         "skinparam defaultFontSize 11",
@@ -552,10 +552,10 @@ _DEPS_LEGEND = (
 
 
 def _generate_deps_puml(product_name: str, uvl_data: dict) -> str:
-    """Clean dependency graph — just nodes and arrows."""
+    """Clean dependency graph, just nodes and arrows."""
     lines = [
         "@startuml",
-        f"title {_puml_text(product_name)} — Feature Dependencies",
+        f"title {_puml_text(product_name)} · Feature Dependencies",
         "",
         "skinparam defaultFontSize 12",
         "skinparam shadowing false",
@@ -612,7 +612,7 @@ def _generate_deployment_puml(
     """Deployment diagram from docker-compose files."""
     lines = [
         "@startuml",
-        f"title {_puml_text(product_name)} — Deployment Diagram",
+        f"title {_puml_text(product_name)} · Deployment Diagram",
         "",
         "skinparam defaultFontSize 11",
         "skinparam shadowing false",
@@ -903,10 +903,10 @@ def export_puml(
 
     \b
     Diagram modes (default: feature model):
-      (none)       Feature model — components + UVL constraints + contracts
-      --classes    UML class diagram — models, attributes, FKs, cardinalities
-      --deps       Dependency graph — clean feature nodes + requires arrows
-      --deployment Docker deployment — containers, ports, volumes, networks
+      (none)       Feature model, components + UVL constraints + contracts
+      --classes    UML class diagram, models, attributes, FKs, cardinalities
+      --deps       Dependency graph, clean feature nodes + requires arrows
+      --deployment Docker deployment, containers, ports, volumes, networks
 
     \b
     Examples:

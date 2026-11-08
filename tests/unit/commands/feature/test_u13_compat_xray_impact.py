@@ -203,11 +203,11 @@ class TestXrayValidate:
         assert result.exit_code == 1
         assert (
             "splent_feature_refiner overrides splent_feature_base/BaseService"
-            " — NOT declared extensible" in result.output
+            ", NOT declared extensible" in result.output
         )
         assert (
             "splent_feature_refiner adds routes to splent_feature_base"
-            " — not declared extensible" in result.output
+            ", not declared extensible" in result.output
         )
         assert "2 issue(s) found" in result.output
 
@@ -243,7 +243,7 @@ class TestXrayValidate:
         result = CliRunner().invoke(feature_xray, ["--validate"])
 
         assert result.exit_code == 1
-        assert "Route '/same' — collision: splent_feature_a, splent_feature_b" in (
+        assert "Route '/same', collision: splent_feature_a, splent_feature_b" in (
             result.output
         )
 

@@ -1318,7 +1318,7 @@ def _collect_feature_assets(workspace, declared_features, docker_path, env="prod
     deploy/features/<service_name>/ directory.
 
     This ensures files needed by bind mounts (e.g. nginx templates) are
-    available in the deploy artifact — even for features that use a stock
+    available in the deploy artifact, even for features that use a stock
     image without a custom Dockerfile.
     """
     import shutil

@@ -1,5 +1,5 @@
 """
-feature:release — Release a feature: bump version, tag, publish to the git forge and PyPI, and snapshot.
+feature:release, Release a feature: bump version, tag, publish to the git forge and PyPI, and snapshot.
 """
 
 import ast
@@ -190,7 +190,7 @@ def _extract_registered_services(init_path: Path) -> list[str]:
     """Service names registered in the locator via register_service(app, "X", …).
 
     This is the authoritative provider signal: whatever is registered here is
-    exactly what other features can reach through service_proxy — including
+    exactly what other features can reach through service_proxy, including
     plain classes that extend nothing (e.g. MailService).
     """
     if not init_path.exists():
@@ -1275,7 +1275,7 @@ def _extract_service_proxies(src_dir: Path) -> tuple[set[str], set[str]]:
     so import scanning alone misses real feature dependencies.
 
     A usage wrapped in ``try:`` is the codebase idiom for a SOFT dependency
-    (the feature tolerates the service being absent — e.g. public showing
+    (the feature tolerates the service being absent, e.g. public showing
     events only when installed): those become requires.features_optional.
     Only a try whose handler catches what an absent service raises, and does
     not end by raising again, counts.

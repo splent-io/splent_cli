@@ -135,8 +135,8 @@ def db_status(check):
 
         # Cut to the column, not to 12: a hex revision is 12 characters but a
         # named one is not, and "auth0002_role" showed as "auth0002_rol".
-        db_display = db_rev[:col_rev] if db_rev else "—"
-        fs_display = fs_head[:col_rev] if fs_head else "—"
+        db_display = db_rev[:col_rev] if db_rev else "-"
+        fs_display = fs_head[:col_rev] if fs_head else "-"
 
         if db_rev and fs_head and db_rev == fs_head:
             status = click.style("✔ synced", fg="green")
@@ -154,7 +154,7 @@ def db_status(check):
             status = click.style("⚠ not applied", fg="yellow")
             issues += 1
         else:
-            status = click.style("— none", fg="bright_black")
+            status = click.style("none", fg="bright_black")
 
         click.echo(
             f"  {feat:<{col_feat}}  {db_display:<{col_rev}}  {fs_display:<{col_rev}}  {status}"

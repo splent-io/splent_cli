@@ -52,25 +52,23 @@ def check_docker():
     # 1. docker binary
     rc, out, _ = version.result()
     if rc == 0:
-        click.echo(_ok(f"Docker installed  —  {out}"))
+        click.echo(_ok(f"Docker installed, {out}"))
         ok_count += 1
     else:
-        click.echo(_fail("Docker not found — install Docker Desktop or Docker Engine"))
+        click.echo(_fail("Docker not found, install Docker Desktop or Docker Engine"))
         fail_count += 1
 
     # 2. docker compose
     rc, out, _ = compose.result()
     if rc == 0:
-        click.echo(_ok(f"Docker Compose available  —  {out}"))
+        click.echo(_ok(f"Docker Compose available, {out}"))
         ok_count += 1
     else:
         # try legacy docker-compose
         rc2, out2, _ = _run(["docker-compose", "--version"])
         if rc2 == 0:
             click.echo(
-                _warn(
-                    f"Legacy docker-compose found  —  {out2}  (upgrade to Compose V2)"
-                )
+                _warn(f"Legacy docker-compose found, {out2}  (upgrade to Compose V2)")
             )
             ok_count += 1
         else:
@@ -84,18 +82,18 @@ def check_docker():
         ok_count += 1
     else:
         msg = err.splitlines()[0] if err else "unknown error"
-        click.echo(_fail(f"Docker daemon not responding — {msg}"))
+        click.echo(_fail(f"Docker daemon not responding, {msg}"))
         fail_count += 1
 
     # 4. can list containers (basic permissions check)
     rc, out, err = ps.result()
     if rc == 0:
         n = len([line for line in out.splitlines() if line.strip()])
-        click.echo(_ok(f"Docker socket accessible  —  {n} container(s) running"))
+        click.echo(_ok(f"Docker socket accessible, {n} container(s) running"))
         ok_count += 1
     else:
         msg = err.splitlines()[0] if err else "permission denied"
-        click.echo(_fail(f"Cannot access Docker socket — {msg}"))
+        click.echo(_fail(f"Cannot access Docker socket, {msg}"))
         fail_count += 1
 
     click.echo()

@@ -283,7 +283,7 @@ def feature_inject_config(feature_ref, dry_run, force=False):
     config_path = src_dir / "config.py"
 
     click.echo()
-    click.secho(f"  feature:inject-config — {name}", bold=True)
+    click.secho(f"  feature:inject-config · {name}", bold=True)
     click.echo()
 
     # Scan

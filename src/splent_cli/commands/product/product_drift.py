@@ -79,7 +79,7 @@ def _check_group(
     click.echo()
     click.echo(
         click.style(f"  {label}", bold=True)
-        + click.style("  [SPLENT-owned — safe to update]", fg="bright_black")
+        + click.style("  [SPLENT-owned, safe to update]", fg="bright_black")
     )
     any_changed = False
     for rel_path, diff in rows:

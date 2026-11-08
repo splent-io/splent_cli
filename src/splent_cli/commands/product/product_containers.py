@@ -124,7 +124,7 @@ def _format_ports(ports) -> str:
             if p.get("PublishedPort")
         )
         return ", ".join(pairs)
-    return str(ports) if ports else "—"
+    return str(ports) if ports else "-"
 
 
 @click.command(
@@ -369,7 +369,7 @@ def product_docker(env_dev, env_prod):
                 )
             else:
                 click.echo(
-                    f"    {service:<{col_svc}} {pub:>6}  {'—':>6}  {pub:>6}  → {target}"
+                    f"    {service:<{col_svc}} {pub:>6}  {'-':>6}  {pub:>6}  → {target}"
                 )
         click.echo()
 

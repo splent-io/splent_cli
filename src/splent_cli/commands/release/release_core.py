@@ -1,5 +1,5 @@
 """
-release:cli / release:framework — Release core SPLENT packages.
+release:cli / release:framework, Release core SPLENT packages.
 
 Thin wrappers around the shared release pipeline in services/release.py.
 """

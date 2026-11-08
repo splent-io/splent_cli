@@ -2,7 +2,7 @@
 
 Every command that needs "the latest tag of a feature", "all tags", "the
 repos of an org", "a file at a ref" or "the PyPI releases of a package"
-goes through this module — previously each command carried its own copy
+goes through this module, previously each command carried its own copy
 of this logic (feature:clone, feature:install, feature:search,
 feature:versions, feature:outdated/upgrade and the release pipeline all
 diverged slightly).
@@ -270,7 +270,7 @@ def latest_semver_tag(
 ) -> str | None:
     """Highest semver tag of the repo (first page of tags), or ``None``.
 
-    Falls back to the newest tag when none parse as semver — the exact
+    Falls back to the newest tag when none parse as semver, the exact
     behavior of the historical per-command implementations. Quiet by default;
     with ``strict=True`` a failure raises instead of answering ``None``, so
     "this repo has no tags" is never invented out of "the forge did not
@@ -824,7 +824,7 @@ def pypi_version_exists(package: str, version: str, *, strict: bool = False) -> 
     Quiet by default (the historical behavior every call site relies on): any
     non-404 error counts as "exists" and a dead network counts as "does not".
     With ``strict=True`` the ambiguity is raised as a :class:`RegistryError`
-    instead — a 429 must never be reported as "already published".
+    instead, a 429 must never be reported as "already published".
     """
     url = f"https://pypi.org/pypi/{package}/{version}/json"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})

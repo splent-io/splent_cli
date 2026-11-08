@@ -249,7 +249,7 @@ def db_migrate(feature, message, empty):
                 _hand_to_directory_owner(newest)
                 click.echo(
                     click.style(
-                        f"  📝 {feat}: blank migration generated — "
+                        f"  📝 {feat}: blank migration generated, "
                         f"edit upgrade()/downgrade() and run 'splent db:upgrade'",
                         fg="cyan",
                     )

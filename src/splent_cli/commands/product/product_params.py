@@ -1,5 +1,5 @@
 """
-product:params — the parameters of the product's features, with the value
+product:params, the parameters of the product's features, with the value
 each one resolves to and the layer that decides it (01 §5.2 P8).
 
 The values are resolved as the framework resolves them at boot, from the

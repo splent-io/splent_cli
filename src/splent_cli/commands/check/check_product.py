@@ -1,5 +1,5 @@
 """
-check:product — Product-level health checks.
+check:product, Product-level health checks.
 
 Validates that the active product is correctly wired:
   1. Required env vars from feature contracts are set, and the app.config
@@ -164,7 +164,7 @@ def _check_env_vars(workspace, product_path, features, counters):
             src = "inject_config"
             status = click.style("✔", fg="green")
         else:
-            src = "—"
+            src = "-"
             status = click.style("✖ missing", fg="red")
             has_missing = True
             counters["fail"] += 1
@@ -271,7 +271,7 @@ def _check_symlinks(product_path, features, counters):
             click.echo(f"  {feat_label:<{col_feat}}  {click.style('✔', fg='green')}")
         else:
             click.echo(
-                f"  {feat_label:<{col_feat}}  {click.style('— not linked', fg='bright_black')}"
+                f"  {feat_label:<{col_feat}}  {click.style('not linked', fg='bright_black')}"
             )
 
     if broken_count:
@@ -294,7 +294,7 @@ def _check_config_overwrites(counters):
 
         app = get_app()
     except Exception:
-        click.echo(click.style("  ⚠  Could not boot app — skipping", fg="yellow"))
+        click.echo(click.style("  ⚠  Could not boot app, skipping", fg="yellow"))
         counters["warn"] += 1
         return
 
@@ -340,7 +340,7 @@ def _check_blueprints(counters):
 
         app = get_app()
     except Exception:
-        click.echo(click.style("  ⚠  Could not boot app — skipping", fg="yellow"))
+        click.echo(click.style("  ⚠  Could not boot app, skipping", fg="yellow"))
         counters["warn"] += 1
         return
 
@@ -468,7 +468,7 @@ def check_product():
     counters = {"ok": 0, "fail": 0, "warn": 0}
 
     click.echo()
-    click.secho(f"  check:product — {product}", bold=True, fg="cyan")
+    click.secho(f"  check:product · {product}", bold=True, fg="cyan")
 
     try:
         features = load_product_features(product_path, context.resolve_env())

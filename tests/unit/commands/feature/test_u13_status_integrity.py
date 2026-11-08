@@ -622,7 +622,7 @@ class TestTimeline:
 
         assert result.exit_code == 0, result.output
         out = result.output
-        assert "Feature timeline — test_product" in out
+        assert "Feature timeline · test_product" in out
         # Same second: one time label, a tree of two rows.
         assert out.count("10:00:00") == 1
         assert out.count("10:01:00") == 1

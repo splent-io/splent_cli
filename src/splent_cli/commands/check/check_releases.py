@@ -1,5 +1,5 @@
 """
-check:releases — Report forge/PyPI divergence across the workspace.
+check:releases, Report forge/PyPI divergence across the workspace.
 
 Answers, without anyone having to read a published index by hand, the two
 questions a two-channel release can go wrong in:

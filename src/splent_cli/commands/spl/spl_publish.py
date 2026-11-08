@@ -1,5 +1,5 @@
 """
-spl:publish — Publish the local UVL model of an SPL through the marketplace.
+spl:publish, Publish the local UVL model of an SPL through the marketplace.
 
     developer --(splent CLI, bearer token)--> MARKETPLACE --(one key)--> UVLHub
 
@@ -9,7 +9,7 @@ never hold a UVLHub key and never need to know UVLHub is on the other side.
 
 This command used to talk to UVLHub directly. It required the developer's own
 UVLHUB_API_KEY and, when it was missing, printed "generate one at
-{UVLHUB_URL}/developer/api-keys" — instructions for obtaining the exact
+{UVLHUB_URL}/developer/api-keys", instructions for obtaining the exact
 credential the marketplace exists to replace. The relay endpoint was live and
 validating the whole time and had no client at all, so the loop the two halves
 were built to close was never closed. Everything that used to happen here

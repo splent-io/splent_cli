@@ -40,9 +40,9 @@ def feature_impact(feature_ref):
     graph and shows:
 
     \b
-      1. Dependencies — features this one requires to work.
-      2. Dependents   — features that require this one.
-      3. Impact       — transitive set of features that would break
+      1. Dependencies, features this one requires to work.
+      2. Dependents, features that require this one.
+      3. Impact, transitive set of features that would break
                         if this feature were removed.
 
     FEATURE_REF can be a short name (auth) or full package name
@@ -67,7 +67,7 @@ def feature_impact(feature_ref):
 
     uvl = _uvl_path(product_dir, workspace)
     if not uvl or not os.path.isfile(uvl):
-        click.secho("  No UVL file found — cannot compute impact.", fg="red")
+        click.secho("  No UVL file found, cannot compute impact.", fg="red")
         raise SystemExit(1)
 
     # Normalize input: accept "auth" or "splent_feature_auth"
@@ -105,7 +105,7 @@ def feature_impact(feature_ref):
     # ── Output ────────────────────────────────────────────────────────
 
     click.echo()
-    click.secho(f"  feature:impact — {target}", bold=True)
+    click.secho(f"  feature:impact · {target}", bold=True)
     click.echo(click.style(f"  Product: {product}", fg="bright_black"))
     click.echo(click.style(f"  UVL:     {os.path.basename(uvl)}", fg="bright_black"))
 
@@ -114,7 +114,7 @@ def feature_impact(feature_ref):
     click.secho("  Depends on", bold=True)
 
     if not all_deps:
-        click.echo(click.style("    (none) — this feature is independent", fg="green"))
+        click.echo(click.style("    (none), this feature is independent", fg="green"))
     else:
         direct_set = set(direct_deps)
         for dep in all_deps:
@@ -130,7 +130,7 @@ def feature_impact(feature_ref):
     click.secho("  Depended on by", bold=True)
 
     if not all_affected:
-        click.echo(click.style("    (none) — safe to remove", fg="green"))
+        click.echo(click.style("    (none), safe to remove", fg="green"))
     else:
         direct_set = set(direct_dependents)
         for dep in all_affected:

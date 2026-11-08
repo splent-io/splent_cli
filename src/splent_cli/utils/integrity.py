@@ -2,10 +2,10 @@
 Feature integrity verification.
 
 Compares the manifest state against actual system state:
-  1. Filesystem — symlink exists and resolves
-  2. pip — package is installed, in the environment the product runs in
-  3. Database — migration revision matches head
-  4. Blueprint — registered in Flask (only if app is bootable)
+  1. Filesystem, symlink exists and resolves
+  2. pip, package is installed, in the environment the product runs in
+  3. Database, migration revision matches head
+  4. Blueprint, registered in Flask (only if app is bootable)
 
 The pip check and the pip fix act on the product's web container. The
 features of a product are installed there and nowhere else (the startup

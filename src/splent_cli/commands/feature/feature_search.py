@@ -1,5 +1,5 @@
 """
-feature:search — Find features in the marketplace index (or live on GitHub).
+feature:search, Find features in the marketplace index (or live on GitHub).
 
 With an index available (built via `marketplace:index` or fetched from
 SPLENT_INDEX_URL) the search is instant, works offline, and can filter by
@@ -120,7 +120,7 @@ def _index_search(index, origin, query, category, archetype, tag, provides, requ
         f"requires={requires}" if requires else None,
     ]
     criteria_label = " ".join(c for c in criteria if c)
-    title = "  Marketplace search" + (f" — {criteria_label}" if criteria_label else "")
+    title = "  Marketplace search" + (f" · {criteria_label}" if criteria_label else "")
     click.echo(click.style(title, bold=True))
     click.echo(click.style(f"  {'─' * 72}", fg="bright_black"))
 
@@ -133,7 +133,7 @@ def _index_search(index, origin, query, category, archetype, tag, provides, requ
 
     col_name = max(len(e["short"]) for e in results) + 2
     for e in results:
-        version = e.get("version") or e.get("project_version") or "—"
+        version = e.get("version") or e.get("project_version") or "-"
         arch = e.get("archetype") or "?"
         desc = e.get("description") or ""
         if len(desc) > 56:

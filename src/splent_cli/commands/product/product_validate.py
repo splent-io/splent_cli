@@ -277,11 +277,11 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
                 reverse_allowed = allowed_deps.get(imp, set())
                 if pkg_name in reverse_allowed:
                     violations.append(
-                        f"{short} imports {imp_short} (INVERTED — UVL says {imp_short} => {short})"
+                        f"{short} imports {imp_short} (INVERTED, UVL says {imp_short} => {short})"
                     )
                 else:
                     violations.append(
-                        f"{short} imports {imp_short} (UNDECLARED — no UVL constraint)"
+                        f"{short} imports {imp_short} (UNDECLARED, no UVL constraint)"
                     )
 
     return violations, ok_count

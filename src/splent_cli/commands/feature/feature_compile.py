@@ -540,7 +540,7 @@ def _feature_ref(name: str) -> str:
 def _find_webpack(workspace, product, org_safe, base_name, version):
     """Locate webpack.config.js for an editable feature.
 
-    Only searches workspace root — pinned features are never compiled.
+    Only searches workspace root, pinned features are never compiled.
     """
     rel_path = os.path.join(
         "src", org_safe, base_name, "assets", "js", "webpack.config.js"

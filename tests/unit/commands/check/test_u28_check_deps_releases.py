@@ -72,7 +72,7 @@ class TestCheckDepsWithoutSrc:
         assert any("auth" in line and "(no src/, skipped)" in line for line in lines), (
             result.output
         )
-        assert "profile — no cross-feature dependencies" in result.output
+        assert "profile, no cross-feature dependencies" in result.output
 
 
 class TestCheckReleasesUnknownFeature:

@@ -1,5 +1,5 @@
 """
-check:features — Validate feature cache, symlinks, pip install, and git state.
+check:features, Validate feature cache, symlinks, pip install, and git state.
 """
 
 import os

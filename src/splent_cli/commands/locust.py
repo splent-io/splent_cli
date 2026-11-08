@@ -1,4 +1,4 @@
-"""splent locust — load testing for the active product.
+"""splent locust, load testing for the active product.
 
 Locust runs inside the product's web container, which already has
 splent_framework and every installed feature importable, so no extra image is

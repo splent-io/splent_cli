@@ -1,5 +1,5 @@
 """
-product:frontend-audit — what the product's bundles ship, audited as one set.
+product:frontend-audit, what the product's bundles ship, audited as one set.
 
 Each feature with frontend/ audits its own lock when it is released (npm
 audit, services/frontend.py), but a bundle is immutable: an advisory

@@ -1,5 +1,5 @@
 """
-splent logout — Drop the stored marketplace credential.
+splent logout, Drop the stored marketplace credential.
 
 Revoking on the server is best effort (a marketplace that is down must not
 leave a token wedged on the laptop), deleting locally is guaranteed. Having

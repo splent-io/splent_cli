@@ -113,7 +113,7 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     click.echo()
 
     if dry_run:
-        click.secho("  (dry-run — no files written)", fg="bright_black")
+        click.secho("  (dry-run, no files written)", fg="bright_black")
         click.echo()
         return
 

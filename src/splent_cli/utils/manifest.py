@@ -1,5 +1,5 @@
 """
-Product feature manifest — splent.manifest.json
+Product feature manifest, splent.manifest.json
 
 Tracks the known lifecycle state of every feature attached to a product.
 Updated automatically by CLI commands (feature:add, feature:attach,

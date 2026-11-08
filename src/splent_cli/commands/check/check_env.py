@@ -1,5 +1,5 @@
 """
-check:env — Validate workspace environment variables and tool versions.
+check:env, Validate workspace environment variables and tool versions.
 """
 
 import os
@@ -86,9 +86,9 @@ def check_env():
     fw_v = _pkg_version("splent_framework")
     if cli_v and fw_v:
         if cli_v.split(".")[0] == fw_v.split(".")[0]:
-            _ok(f"CLI {cli_v} / Framework {fw_v} — compatible")
+            _ok(f"CLI {cli_v} / Framework {fw_v}, compatible")
         else:
-            _fail(f"CLI {cli_v} / Framework {fw_v} — major version mismatch")
+            _fail(f"CLI {cli_v} / Framework {fw_v}, major version mismatch")
     else:
         _fail(
             f"CLI={'?' if not cli_v else cli_v} / Framework={'?' if not fw_v else fw_v}"

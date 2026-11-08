@@ -44,7 +44,7 @@ def feature_list():
         if entries:
             click.echo(
                 click.style(
-                    f"  {label} — [tool.splent.{key}] ({len(entries)}):", bold=True
+                    f"  {label} · [tool.splent.{key}] ({len(entries)})", bold=True
                 )
             )
             for entry in entries:

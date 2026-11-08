@@ -93,7 +93,7 @@ def _render_timeline(product, product_path):
     from datetime import datetime
 
     if not manifest_exists(product_path):
-        click.secho("  No manifest found — run product:derive first.", fg="yellow")
+        click.secho("  No manifest found, run product:derive first.", fg="yellow")
         return
 
     manifest = _read_manifest_safe(product_path)
@@ -156,7 +156,7 @@ def _render_timeline(product, product_path):
 
     # Render
     click.echo()
-    click.secho(f"  Feature timeline — {product}", bold=True)
+    click.secho(f"  Feature timeline · {product}", bold=True)
     click.echo()
 
     name_col = max(len(s) for s, _ in feature_list) + 2
@@ -279,7 +279,7 @@ def feature_status(as_json, integrity, do_fix, timeline):
         return
 
     click.echo()
-    click.echo(click.style(f"  Feature status — {product}", bold=True))
+    click.echo(click.style(f"  Feature status · {product}", bold=True))
     click.echo(click.style(f"  {'─' * 66}", fg="bright_black"))
 
     if manifest_exists(product_path):
@@ -365,7 +365,7 @@ def feature_status(as_json, integrity, do_fix, timeline):
         )
 
         click.echo()
-        updated = manifest.get("updated_at", "—")
+        updated = manifest.get("updated_at", "-")
         click.echo(click.style(f"  Last updated: {updated}", fg="bright_black"))
 
         # Report stale entries
@@ -373,7 +373,7 @@ def feature_status(as_json, integrity, do_fix, timeline):
         if stale > 0:
             click.echo(
                 click.style(
-                    f"  ({stale} stale entries hidden — run 'splent product:resolve' to clean up)",
+                    f"  ({stale} stale entries hidden, run 'splent product:resolve' to clean up)",
                     fg="bright_black",
                 )
             )
@@ -465,7 +465,7 @@ def feature_status(as_json, integrity, do_fix, timeline):
     else:
         # No manifest — fallback to pyproject.toml
         click.secho(
-            "  ⚠  splent.manifest.json not found — reading pyproject.toml (all states inferred as 'declared').",
+            "  ⚠  splent.manifest.json not found, reading pyproject.toml (all states inferred as 'declared').",
             fg="yellow",
         )
         click.echo(click.style(f"  {'─' * 66}", fg="bright_black"))

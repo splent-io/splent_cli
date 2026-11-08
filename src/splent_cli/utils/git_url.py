@@ -7,21 +7,21 @@ comes from :mod:`splent_cli.utils.forge`, so the same helpers drive github.com
 
 Two related concerns live here:
 
-1. clone()  — preferred for fetching feature code into the workspace
+1. clone(), preferred for fetching feature code into the workspace
    (feature:clone, and therefore product:resolve / product:sync / feature:fork).
    Always tries SSH first and, if SSH cannot reach the repo, falls back to HTTPS
    (authenticated with the forge token if set, otherwise anonymous). The token
    never goes into the URL: it reaches git per command through
    ``forge.git_auth_env()``, so no ``.git/config`` keeps it. The SSH-vs-HTTPS decision
-   is made PER REPO from the actual clone result — NOT from a global probe.
+   is made PER REPO from the actual clone result, NOT from a global probe.
 
    Why per-repo and not a global `ssh -T git@<forge host>` probe: that probe only
    proves the user can authenticate to the forge *at all*, not that their key can
    read a specific private repo (e.g. a feature in an org they are not a member
    of). The old global probe made splent commit to SSH and then fail, instead of
-   trying HTTPS — exactly the "it worked for me, not for the room" failure mode.
+   trying HTTPS, exactly the "it worked for me, not for the room" failure mode.
 
-2. build_git_url() / _ssh_available()  — legacy single-url builder still used by
+2. build_git_url() / _ssh_available(), legacy single-url builder still used by
    the release / install / upgrade / unlock paths. Kept for compatibility.
 """
 
@@ -113,7 +113,7 @@ def _is_ref_not_found(stderr_lc: str) -> bool:
 
 
 def _is_access_or_network(stderr_lc: str) -> bool:
-    """Auth / permission / network failure — a different transport may help."""
+    """Auth / permission / network failure, a different transport may help."""
     return any(
         t in stderr_lc
         for t in (
@@ -212,11 +212,11 @@ def clone(
     """Clone <namespace>/<repo> into ``dest``, trying SSH then HTTPS.
 
     Returns ``(outcome, display_url, stderr)``:
-      * ``CLONE_SUCCESS``       — cloned; ``display_url`` is the transport used.
-      * ``CLONE_REF_NOT_FOUND`` — a transport reached the repo but ``ref`` is
+      * ``CLONE_SUCCESS``, cloned; ``display_url`` is the transport used.
+      * ``CLONE_REF_NOT_FOUND``, a transport reached the repo but ``ref`` is
                                   missing; the caller may retry with ``ref=None``
                                   to get the default branch.
-      * ``CLONE_FAILED``        — neither SSH nor HTTPS could reach the repo
+      * ``CLONE_FAILED``, neither SSH nor HTTPS could reach the repo
                                   (``stderr`` holds the last error).
     """
     last_stderr = ""

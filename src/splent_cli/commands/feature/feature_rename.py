@@ -275,8 +275,8 @@ def feature_rename(old_name, new_name, namespace):
     click.echo()
     click.echo(click.style("📊 Summary:", fg="bright_white"))
     click.echo(f"   ✏️  Modified files: {modified_files}")
-    click.echo(f"   🔗 Symlink updated: {'✅' if symlink_updated else '—'}")
-    click.echo(f"   🗂️  pyproject.toml updated: {'✅' if pyproject_updated else '—'}")
+    click.echo(f"   🔗 Symlink updated: {'✅' if symlink_updated else '-'}")
+    click.echo(f"   🗂️  pyproject.toml updated: {'✅' if pyproject_updated else '-'}")
     click.echo(f"   ⚙️  Feature was active: {'✅' if feature_is_active else '❌'}")
 
 

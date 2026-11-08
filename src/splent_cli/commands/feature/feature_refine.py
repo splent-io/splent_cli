@@ -564,7 +564,7 @@ def _scaffold_mixin(
 ):
     """Create a skeleton mixin class in the feature's models.py.
 
-    Replaces the scaffold's default db.Model with only the mixin —
+    Replaces the scaffold's default db.Model with only the mixin,
     refinement features should not declare their own tables.
     """
     ns_safe = normalize_namespace(ns)
@@ -620,7 +620,7 @@ def _scaffold_service(
     """Create a skeleton replacement service in the feature's services.py.
 
     Replaces the scaffold's default service/repository with only the
-    replacement class — refinement features override, not own.
+    replacement class, refinement features override, not own.
     """
     ns_safe = normalize_namespace(ns)
     services_path = os.path.join(

@@ -1,5 +1,5 @@
 """
-check:vendor — Find Keenthemes (Metronic) code in a product and its features.
+check:vendor, Find Keenthemes (Metronic) code in a product and its features.
 
 Metronic is Keenthemes' commercial theme, and its licence does not allow
 redistributing it, so neither a product of the line nor a feature any

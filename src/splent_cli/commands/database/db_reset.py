@@ -332,7 +332,7 @@ def _reset_everything(app, yes, product_path, product_name):
                 "⚠️  The database may now be in a PARTIAL state: some tables "
                 "may have been dropped while others remain.\n"
                 "   To recover, re-run this command once the database is "
-                "reachable again (it is safe to repeat — drops use "
+                "reachable again (it is safe to repeat, drops use "
                 "DROP TABLE IF EXISTS), or manually drop the remaining "
                 "tables / re-create the schema from migrations.",
                 fg="red",

@@ -90,7 +90,7 @@ def product_commands():
     rows = []
     for feature_short, commands in sorted(registry.items()):
         for cmd in sorted(commands, key=lambda c: c.name):
-            desc = cmd.get_short_help_str() or "—"
+            desc = cmd.get_short_help_str() or "-"
             invocation = f"feature:{feature_short} {cmd.name}"
             rows.append((feature_short, invocation, _format_flags(cmd), desc))
     if rows:
@@ -101,7 +101,7 @@ def product_commands():
         )
 
     own_rows = [
-        (product, name, _format_flags(cmd), cmd.get_short_help_str() or "—")
+        (product, name, _format_flags(cmd), cmd.get_short_help_str() or "-")
         for name, cmd in sorted(own.commands.items())
     ]
     if own_rows:

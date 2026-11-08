@@ -1,5 +1,5 @@
 """
-product:test — Run a product's tests: its features', then its own.
+product:test, Run a product's tests: its features', then its own.
 
 Works in both modes:
   - Attached: tests the active product (or override with --product).
@@ -343,7 +343,7 @@ def product_test(
         )
         raise SystemExit(1)
 
-    click.secho(f"\n🧪 product:test — {len(products)} product(s)", bold=True)
+    click.secho(f"\n🧪 product:test · {len(products)} product(s)", bold=True)
 
     failed = []
     for product in products:

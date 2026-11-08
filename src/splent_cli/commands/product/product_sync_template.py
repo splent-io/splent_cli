@@ -199,7 +199,7 @@ def product_sync_template(
     click.echo()
 
     if dry_run:
-        click.secho("  (dry-run — no files written)", fg="bright_black")
+        click.secho("  (dry-run, no files written)", fg="bright_black")
         click.echo()
         if waiting is not None:
             raise click.ClickException(waiting)

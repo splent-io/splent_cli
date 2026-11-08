@@ -498,7 +498,7 @@ def run_uvl_check(workspace: str) -> tuple[bool, str]:
 def write_csvconf_full(universe: list[str], selected: set[str]) -> str:
     """
     Write a temporary csvconf file for Flamapy configuration validation.
-    Returns the path to the temp file — caller is responsible for deletion.
+    Returns the path to the temp file, caller is responsible for deletion.
     """
     tmp = tempfile.NamedTemporaryFile(
         "w", suffix=".csvconf", delete=False, encoding="utf-8", newline=""

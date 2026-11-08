@@ -5,7 +5,7 @@ Pin all editable features to their latest cached version.
 
 After running ``feature:release`` for editable features, this command updates
 the product's pyproject.toml to reference the latest version found in
-``.splent_cache/`` — turning editable entries into pinned ones.
+``.splent_cache/``, turning editable entries into pinned ones.
 """
 
 import os
@@ -111,7 +111,7 @@ def feature_pin(dry_run):
             if not latest:
                 short = name.removeprefix("splent_feature_")
                 click.secho(
-                    f"  ⚠  {short:<20} no cached version found — skipping", fg="yellow"
+                    f"  ⚠  {short:<20} no cached version found, skipping", fg="yellow"
                 )
                 updated.append(entry)
                 continue
@@ -144,7 +144,7 @@ def feature_pin(dry_run):
     if dry_run:
         click.echo()
         click.secho(
-            f"  Dry run — {pinned_count} feature(s) would be pinned.", fg="yellow"
+            f"  Dry run, {pinned_count} feature(s) would be pinned.", fg="yellow"
         )
         click.echo()
         return

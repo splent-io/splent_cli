@@ -13,7 +13,7 @@ def _load_feature_map(product_name: str) -> dict[tuple[str, str], str]:
 
     Features are keyed by (organisation, package) so that two features only
     match when BOTH the org/user and the package coincide. The version is
-    ignored on purpose — a product on v1.2.0 and another on v1.3.0 of the same
+    ignored on purpose, a product on v1.2.0 and another on v1.3.0 of the same
     feature still share that feature. Every list counts (features,
     features_dev and features_prod), since a feature only one environment
     uses is still one the two products share.
@@ -34,7 +34,7 @@ def _load_feature_map(product_name: str) -> dict[tuple[str, str], str]:
 def _print_block(title: str, color: str, keys: list[tuple[str, str]]) -> None:
     click.secho(f"  {title} ({len(keys)})", fg=color, bold=True)
     if not keys:
-        click.secho("    —", fg="bright_black")
+        click.secho("    -", fg="bright_black")
     for org, package in keys:
         click.echo(f"    {org}/{package}")
     click.echo()
@@ -51,7 +51,7 @@ def spl_compare(product_a, product_b):
     """Compare two products in the workspace by their feature sets.
 
     Reports the features they SHARE and the features SPECIFIC to each one.
-    Matching is done by organisation/package — two features are "the same"
+    Matching is done by organisation/package, two features are "the same"
     only when both the org (or user) and the package name coincide.
 
     \b

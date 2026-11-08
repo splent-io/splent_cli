@@ -235,7 +235,7 @@ def build_remote_features(
 
     ``extra_repos`` are explicit ``org/repo`` references (third-party features
     living outside the indexed orgs). Returns ``(entries, problems)`` where
-    problems are human-readable strings for repos that could not be indexed —
+    problems are human-readable strings for repos that could not be indexed,
     the index build NEVER fails silently. A requested org that does not
     answer raises :class:`IndexSourceMissing` before anything is indexed.
     """
@@ -290,7 +290,7 @@ def build_remote_features(
         ordered = registry.semver_sorted(tags)
         version = ordered[0] if ordered else (tags[0] if tags else None)
         if not version:
-            problems.append(f"{ref}: no released tags — skipped (release it first)")
+            problems.append(f"{ref}: no released tags, skipped (release it first)")
             continue
 
         pyproject_text = registry.fetch_file(
@@ -372,7 +372,7 @@ def compute_used_by(entries: list[dict]) -> None:
 
 
 def compute_collisions(entries: list[dict]) -> list[dict]:
-    """Features providing the same route/service/model — they cannot coexist
+    """Features providing the same route/service/model, they cannot coexist
     in one product unless an SPL alternative group makes them exclusive."""
     collisions = []
     for kind in ("routes", "services", "models"):

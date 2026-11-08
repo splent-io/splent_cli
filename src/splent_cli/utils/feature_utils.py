@@ -391,7 +391,7 @@ def read_feature_list(data: dict, key: str = "features") -> list[str]:
     """Return a single feature list from a parsed pyproject dict (no env merge).
 
     Unlike read_features_from_data(), this never merges the base list with an
-    env-specific one — callers that edit one list need to see it in isolation.
+    env-specific one, callers that edit one list need to see it in isolation.
     """
     return _read_list(data, key)
 

@@ -1,5 +1,5 @@
 """
-spl:remove-feature — Take a feature out of an SPL, with its constraints.
+spl:remove-feature, Take a feature out of an SPL, with its constraints.
 
 The counterpart of spl:add-feature. A model outlives the reasons it was
 written: a feature is planned and declared before it is built, or it is

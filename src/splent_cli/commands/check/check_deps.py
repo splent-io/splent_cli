@@ -1,5 +1,5 @@
 """
-check:deps — Validate that feature code imports respect UVL dependency constraints.
+check:deps, Validate that feature code imports respect UVL dependency constraints.
 
 Cross-checks:
   - UVL constraints (A => B means A depends on B, so A may import from B)
@@ -158,7 +158,7 @@ def _scan_feature_imports(
 ) -> tuple[set[str], set[str]]:
     """Scan a feature's source code and templates for cross-feature dependencies.
 
-    Returns (python_imports, template_deps) — both sets of package names.
+    Returns (python_imports, template_deps), both sets of package names.
     """
     with keeping_imports():
         return _scan_feature_imports_kept(feature_path, feature_name, all_packages)
@@ -381,7 +381,7 @@ def check_deps():
             click.echo(
                 click.style("  [✔] ", fg="green")
                 + click.style(f"{short}", bold=True)
-                + " — no cross-feature dependencies"
+                + ", no cross-feature dependencies"
             )
             ok += 1
             continue
@@ -419,7 +419,7 @@ def check_deps():
                         + click.style(f"{short}", bold=True)
                         + f" {source} {imp_short}"
                         + click.style(
-                            f"  INVERTED — UVL says {imp_short} => {short}, not the reverse",
+                            f"  INVERTED, UVL says {imp_short} => {short}, not the reverse",
                             fg="red",
                         )
                     )
@@ -429,7 +429,7 @@ def check_deps():
                         + click.style(f"{short}", bold=True)
                         + f" {source} {imp_short}"
                         + click.style(
-                            f"  UNDECLARED — no UVL constraint between {short} and {imp_short}",
+                            f"  UNDECLARED, no UVL constraint between {short} and {imp_short}",
                             fg="red",
                         )
                     )

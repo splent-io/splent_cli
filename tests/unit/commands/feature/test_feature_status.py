@@ -78,7 +78,7 @@ class TestFeatureStatusWithManifest:
         ):
             result = runner.invoke(feature_status, [])
         assert result.exit_code == 0
-        assert "Feature status — test_product" in result.output
+        assert "Feature status · test_product" in result.output
         assert "splent_io/splent_feature_auth@v1.1.1" in result.output
 
     def test_shows_feature_name(self, runner, workspace):

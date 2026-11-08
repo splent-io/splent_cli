@@ -1,5 +1,5 @@
 """
-splent whoami — Show who this machine is on the SPLENT marketplace.
+splent whoami, Show who this machine is on the SPLENT marketplace.
 
 Prints the registry, the identity behind the token, its scopes, its expiry and
 WHERE the token came from (the credential file or an environment variable).

@@ -159,7 +159,7 @@ def get_app_module():
     global _module_cache
     if not module_name:
         raise RuntimeError(
-            "❌ No SPLENT_APP defined — cannot import application module."
+            "❌ No SPLENT_APP defined, cannot import application module."
         )
     if _module_cache:
         return _module_cache

@@ -121,7 +121,7 @@ def feature_drift(feature_identifier, verbose):
     click.echo()
     click.echo(
         click.style(
-            "  scaffold files  [SPLENT-owned — safe to update]",
+            "  scaffold files  [SPLENT-owned, safe to update]",
             bold=True,
         )
     )

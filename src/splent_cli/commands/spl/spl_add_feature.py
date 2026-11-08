@@ -1,5 +1,5 @@
 """
-spl:add-feature — Add a feature to an SPL with auto-detected dependency constraints.
+spl:add-feature, Add a feature to an SPL with auto-detected dependency constraints.
 """
 
 import os

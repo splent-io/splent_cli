@@ -1,5 +1,5 @@
 """
-product:configure — Interactive SPL feature configurator.
+product:configure, Interactive SPL feature configurator.
 
 Reads the UVL of the product's SPL model (working copy or cache), builds an abstract SPL model,
 presents an interactive prompt respecting all UVL group semantics
@@ -68,11 +68,11 @@ class SPLGroup:
     """A group relationship owned by a parent feature (UVL Fig. 5).
 
     Group types and their formal cardinality (UVL Table 1):
-        mandatory   — [1..1], single child:  s(p(f),C) = s(f,C)
-        optional    — [0..1], single child:  s(p(f),C) >= s(f,C)
-        alternative — <1..1> over N children: Σs(f,C) = 1
-        or          — <1..N> over N children: Σs(f,C) >= 1
-        cardinality — <n..m> over N children: n <= Σs(f,C) <= m
+        mandatory, [1..1], single child:  s(p(f),C) = s(f,C)
+        optional, [0..1], single child:  s(p(f),C) >= s(f,C)
+        alternative, <1..1> over N children: Σs(f,C) = 1
+        or, <1..N> over N children: Σs(f,C) >= 1
+        cardinality, <n..m> over N children: n <= Σs(f,C) <= m
     """
 
     group_type: str  # "mandatory"|"optional"|"alternative"|"or"|"cardinality"
@@ -92,7 +92,7 @@ class SPLConstraint:
 
 @dataclass
 class SPLModel:
-    """Full SPL model — the only abstraction the configurator depends on."""
+    """Full SPL model, the only abstraction the configurator depends on."""
 
     root_name: str
     features: dict[str, SPLFeature] = field(default_factory=dict)
@@ -702,9 +702,9 @@ def _configure_subtree(
     """Recursively walk the feature tree and prompt for selections.
 
     Processing order per feature:
-      Phase 1 — mandatory groups: recurse into children (already selected)
-      Phase 2 — selection groups (alternative/or/cardinality): prompt + recurse
-      Phase 3 — optional groups: prompt, recurse if selected
+      Phase 1, mandatory groups: recurse into children (already selected)
+      Phase 2, selection groups (alternative/or/cardinality): prompt + recurse
+      Phase 3, optional groups: prompt, recurse if selected
     """
     feat = model.features.get(name)
     if not feat:

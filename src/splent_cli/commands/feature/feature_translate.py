@@ -1,5 +1,5 @@
 """
-feature:translate — Extract and compile translations for a feature.
+feature:translate, Extract and compile translations for a feature.
 
 Wraps pybabel extract/init/compile with SPLENT conventions:
 - Extracts from the feature's src/ directory (Python + Jinja2)
@@ -142,7 +142,7 @@ def _extract_feature(feature_root, src_dir, translations_dir, name):
     if ok:
         click.echo(f"  {name}: extracted to {os.path.basename(pot_file)}")
     else:
-        click.secho(f"  {name}: extract failed — {output}", fg="red")
+        click.secho(f"  {name}: extract failed, {output}", fg="red")
     return ok
 
 
@@ -150,7 +150,7 @@ def _init_locale(feature_root, translations_dir, locale, name):
     """Initialize a new locale for a feature."""
     pot_file = os.path.join(translations_dir, "messages.pot")
     if not os.path.isfile(pot_file):
-        click.secho(f"  {name}: no .pot file — run --extract first", fg="yellow")
+        click.secho(f"  {name}: no .pot file, run --extract first", fg="yellow")
         return False
 
     locale_dir = os.path.join(translations_dir, locale)
@@ -171,7 +171,7 @@ def _init_locale(feature_root, translations_dir, locale, name):
     if ok:
         click.echo(f"  {name}: {locale} {action}")
     else:
-        click.secho(f"  {name}: {locale} failed — {output}", fg="red")
+        click.secho(f"  {name}: {locale} failed, {output}", fg="red")
     return ok
 
 
@@ -196,7 +196,7 @@ def _compile_feature(feature_root, translations_dir, name):
     if ok:
         click.echo(f"  {name}: compiled")
     else:
-        click.secho(f"  {name}: compile failed — {output}", fg="red")
+        click.secho(f"  {name}: compile failed, {output}", fg="red")
     return ok
 
 

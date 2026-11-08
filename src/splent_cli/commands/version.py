@@ -20,7 +20,7 @@ def _pkg_version(name: str) -> str | None:
 
 
 def _pyproject_version(pyproject_path: str) -> str | None:
-    """Read version directly from a pyproject.toml — always up to date."""
+    """Read version directly from a pyproject.toml, always up to date."""
     if not os.path.exists(pyproject_path):
         return None
     try:
@@ -103,7 +103,7 @@ def version(as_json: bool) -> None:
     Displays a complete version snapshot of the SPLENT workspace:
     CLI, framework, Python, active product, declared features and their cache status.
 
-    A short fingerprint is computed from all versions combined — identical fingerprints
+    A short fingerprint is computed from all versions combined, identical fingerprints
     mean identical workspace states.
     """
     workspace = str(context.workspace())

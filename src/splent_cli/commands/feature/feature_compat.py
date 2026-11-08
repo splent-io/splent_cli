@@ -1,5 +1,5 @@
 """
-splent feature:compat — Compare two features and report compatibility issues.
+splent feature:compat, Compare two features and report compatibility issues.
 
 Usage:
   splent feature:compat splent_feature_auth splent_feature_profile
@@ -201,7 +201,7 @@ def _analyse_pair(
                 "field": "hooks",
                 "values": [slot],
                 "features": [label_a, label_b],
-                "message": f"Hook slot '{slot}' has callbacks in both — both will run.",
+                "message": f"Hook slot '{slot}' has callbacks in both, both will run.",
             }
         )
 
@@ -415,7 +415,7 @@ def _analyse_all(labeled_contracts: list[tuple[str, dict]]) -> list[dict]:
                     "field": "hooks",
                     "values": [slot],
                     "features": sorted(labels),
-                    "message": f"Hook '{slot}' has {len(labels)} contributors — both will run.",
+                    "message": f"Hook '{slot}' has {len(labels)} contributors, both will run.",
                 }
             )
 
@@ -838,7 +838,7 @@ def feature_compat(feature_ref_a, feature_ref_b, as_json, min_severity):
         return
 
     click.echo()
-    click.echo(click.style(f"  Compatibility — {label_a}  vs  {label_b}", bold=True))
+    click.echo(click.style(f"  Compatibility · {label_a}  vs  {label_b}", bold=True))
     click.echo(click.style(f"  {'─' * 70}", fg="bright_black"))
 
     if contract_a["description"]:

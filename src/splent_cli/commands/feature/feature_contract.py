@@ -406,7 +406,7 @@ def feature_contract(feature_ref, write, inject_config):
     pyproject_path = cache_path / "pyproject.toml"
 
     click.echo()
-    click.echo(click.style(f"  feature:contract — {name}", bold=True))
+    click.echo(click.style(f"  feature:contract, {name}", bold=True))
     click.echo(click.style(f"  {'─' * 60}", fg="bright_black"))
 
     # Infer contract from source
@@ -497,7 +497,7 @@ def feature_contract(feature_ref, write, inject_config):
 
     if not write:
         click.echo(
-            click.style("  Dry-run — ", fg="yellow")
+            click.style("  Dry-run, ", fg="yellow")
             + "run with "
             + click.style("--write", bold=True)
             + " to update pyproject.toml."
@@ -713,7 +713,7 @@ def _check_config_py(feature_path, ns, name, inferred, inject=None):
     if not config_path.exists():
         click.echo()
         click.secho(
-            f"  ⚠  config.py not found — {len(env_vars)} env var(s) detected but not injected into app.config.",
+            f"  ⚠  config.py not found, {len(env_vars)} env var(s) detected but not injected into app.config.",
             fg="yellow",
         )
         if _wants_inject_config(

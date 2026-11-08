@@ -1,10 +1,10 @@
 """
-feature:info — Show a feature's contract card without cloning anything.
+feature:info, Show a feature's contract card without cloning anything.
 
 Data comes from the marketplace index (built with `marketplace:index` or
 fetched from SPLENT_INDEX_URL). When no index is available, falls back to
 reading the feature's pyproject.toml straight from GitHub at its latest
-released tag — always the real contract, never a hand-maintained copy.
+released tag, always the real contract, never a hand-maintained copy.
 """
 
 import json
@@ -188,7 +188,7 @@ def feature_info(feature_ref, refresh, as_json):
             label = f"published (latest {pypi.get('latest')})"
             color = "green" if pypi.get("has_current") else "yellow"
             if not pypi.get("has_current"):
-                label += " — current tag not on PyPI yet"
+                label += ", current tag not on PyPI yet"
             click.echo(f"  {'pypi':<14}" + click.style(label, fg=color))
         else:
             click.echo(

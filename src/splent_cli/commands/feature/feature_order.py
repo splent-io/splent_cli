@@ -189,7 +189,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
     if reverse_feature is not None:
         if not uvl or not os.path.isfile(uvl):
             click.secho(
-                "❌ No UVL file found — cannot compute reverse dependencies.", fg="red"
+                "❌ No UVL file found, cannot compute reverse dependencies.", fg="red"
             )
             raise SystemExit(1)
 
@@ -217,7 +217,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         affected = _closure(pkg_target, reverse_map, declared_pkgs)
 
         click.echo()
-        click.secho(f"  Reverse dependencies — {product}", bold=True)
+        click.secho(f"  Reverse dependencies · {product}", bold=True)
         click.echo(click.style(f"  UVL: {os.path.basename(uvl)}", fg="bright_black"))
         click.echo()
 
@@ -273,7 +273,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         )
     else:
         uvl_note = click.style(
-            "  No UVL found — preserving pyproject.toml order", fg="yellow"
+            "  No UVL found, preserving pyproject.toml order", fg="yellow"
         )
 
     def _format_feature(row: dict) -> str:
@@ -288,7 +288,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
     sep_w = col_w + 12
 
     click.echo()
-    click.echo(click.style(f"  Feature load order — {product}", bold=True))
+    click.echo(click.style(f"  Feature load order · {product}", bold=True))
     click.echo(click.style(f"  {'─' * sep_w}", fg="bright_black"))
     click.echo(f"  {'#':<4} {'Feature':<{col_w}} Requires")
     click.echo(click.style(f"  {'─' * sep_w}", fg="bright_black"))
@@ -299,7 +299,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         requires_label = (
             ", ".join(row["requires"])
             if row["requires"]
-            else click.style("—", fg="bright_black")
+            else click.style("-", fg="bright_black")
         )
         click.echo(f"  {pos} {feature_label:<{col_w}} {requires_label}")
 

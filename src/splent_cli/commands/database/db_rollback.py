@@ -188,7 +188,7 @@ def db_rollback(feature, steps, to_base, cascade):
 
     if not mdir or not os.path.isdir(mdir):
         click.secho(
-            f"  ℹ️  Feature '{feature}' has no migrations — nothing to roll back.",
+            f"  ℹ️  Feature '{feature}' has no migrations, nothing to roll back.",
             fg="yellow",
         )
         return
@@ -337,7 +337,7 @@ def db_rollback(feature, steps, to_base, cascade):
             ]
             if migration_files:
                 click.secho(
-                    "  ⚠️  Deleting migration files is IRREVERSIBLE — the "
+                    "  ⚠️  Deleting migration files is IRREVERSIBLE, the "
                     "files cannot be recovered and the feature will need new "
                     "migrations to be re-applied.",
                     fg="yellow",

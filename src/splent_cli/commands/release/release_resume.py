@@ -1,5 +1,5 @@
 """
-release:resume — Finish a release that reached one channel and not the other.
+release:resume, Finish a release that reached one channel and not the other.
 
 A gate lowers the odds of a mid-flight failure, it does not remove them. When a
 channel refuses after another one has accepted, the version is stuck: re-running

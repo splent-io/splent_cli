@@ -1,5 +1,5 @@
 """
-feature:xray — Show the refinement map for the active product.
+feature:xray, Show the refinement map for the active product.
 """
 
 import os
@@ -227,7 +227,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
 
     # Display
     click.echo()
-    click.echo(click.style(f"  Feature X-Ray — {product}", bold=True))
+    click.echo(click.style(f"  Feature X-Ray · {product}", bold=True))
     click.echo()
 
     # Product layout section
@@ -373,7 +373,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     if quiet_features and not feature_ref:
         names = ", ".join(quiet_features)
         click.secho(
-            f"  {names} — no active refinements",
+            f"  {names}, no active refinements",
             fg="bright_black",
         )
         click.echo()
@@ -417,7 +417,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
             ok += 1
         else:
             click.secho(
-                f"  ❌ Service '{svc}' — collision: {', '.join(features_list)}",
+                f"  ❌ Service '{svc}', collision: {', '.join(features_list)}",
                 fg="red",
             )
             fail += 1
@@ -433,7 +433,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     model_collisions = {m: fs for m, fs in all_models.items() if len(fs) > 1}
     for model, features_list in model_collisions.items():
         click.secho(
-            f"  ❌ Model '{model}' — collision: {', '.join(features_list)}",
+            f"  ❌ Model '{model}', collision: {', '.join(features_list)}",
             fg="red",
         )
         fail += 1
@@ -449,7 +449,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     route_collisions = {r: fs for r, fs in all_routes.items() if len(fs) > 1}
     for route, features_list in route_collisions.items():
         click.secho(
-            f"  ❌ Route '{route}' — collision: {', '.join(features_list)}",
+            f"  ❌ Route '{route}', collision: {', '.join(features_list)}",
             fg="red",
         )
         fail += 1
@@ -465,7 +465,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     bp_collisions = {b: fs for b, fs in all_bps.items() if len(fs) > 1}
     for bp, features_list in bp_collisions.items():
         click.secho(
-            f"  ❌ Blueprint '{bp}' — collision: {', '.join(features_list)}",
+            f"  ❌ Blueprint '{bp}', collision: {', '.join(features_list)}",
             fg="red",
         )
         fail += 1
@@ -484,7 +484,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
             cmd_collisions.setdefault(f"{name}:{c}", []).append(name)
     for cmd, features_list in cmd_collisions.items():
         click.secho(
-            f"  ❌ Command '{cmd}' — duplicated within feature",
+            f"  ❌ Command '{cmd}', duplicated within feature",
             fg="red",
         )
         fail += 1
@@ -500,7 +500,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     sig_collisions = {s: fs for s, fs in all_signals.items() if len(fs) > 1}
     for sig, features_list in sig_collisions.items():
         click.secho(
-            f"  ❌ Signal '{sig}' — collision: {', '.join(features_list)}", fg="red"
+            f"  ❌ Signal '{sig}', collision: {', '.join(features_list)}", fg="red"
         )
         fail += 1
     if not sig_collisions:
@@ -536,7 +536,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
             if o["category"] == "route":
                 if not base_ext.get("routes", False):
                     click.secho(
-                        f"  ❌ {o['refiner']} adds routes to {base_name} — not declared extensible",
+                        f"  ❌ {o['refiner']} adds routes to {base_name}, not declared extensible",
                         fg="red",
                     )
                     fail += 1
@@ -546,7 +546,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
                 ok += 1
             else:
                 click.secho(
-                    f"  ❌ {o['refiner']} overrides {base_name}/{o['target']} — NOT declared extensible",
+                    f"  ❌ {o['refiner']} overrides {base_name}/{o['target']}, NOT declared extensible",
                     fg="red",
                 )
                 fail += 1

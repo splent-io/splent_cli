@@ -1,5 +1,5 @@
 """
-product:ui-audit — look at every page of the product in a real browser.
+product:ui-audit, look at every page of the product in a real browser.
 
 The checks live in services/ui_audit.py and the page itself, in
 templates/ui_audit/measure.js. This is what runs them: in the product's web

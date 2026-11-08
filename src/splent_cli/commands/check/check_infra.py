@@ -1,5 +1,5 @@
 """
-check:infra — Validate Docker infrastructure declarations (ports, services, containers, networks).
+check:infra, Validate Docker infrastructure declarations (ports, services, containers, networks).
 """
 
 import os
