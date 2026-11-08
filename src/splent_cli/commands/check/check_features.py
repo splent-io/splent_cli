@@ -9,8 +9,12 @@ import importlib.metadata
 import click
 import tomllib
 
-from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace, read_features_from_data
+from splent_cli.services import context, remote
+from splent_cli.utils.feature_utils import (
+    entry_host,
+    parse_feature_entry,
+    read_features_from_data,
+)
 from splent_cli.utils.lifecycle import state_rank
 from splent_cli.utils.manifest import feature_key, get_feature_state
 
@@ -74,20 +78,23 @@ def check_features():
         click.echo()
         return
 
+    sources = remote.check_sources(data)
+    if sources:
+        click.echo(click.style("  Sources", bold=True))
+        for problem in sources:
+            _fail(problem)
+
     cache_root = os.path.join(workspace, ".splent_cache", "features")
     features_dir = os.path.join(product_path, "features")
 
     for entry in features:
-        # Parse entry
-        if "/" in entry:
-            org_raw, rest = entry.split("/", 1)
-            org_safe = normalize_namespace(org_raw)
-        else:
-            org_safe = "splent_io"
-            rest = entry
-
-        name, _, version = rest.partition("@")
+        # A host in front says where the code lives; the cache and the
+        # symlink are keyed by namespace and repository alone.
+        org_safe, name, version = parse_feature_entry(entry)
+        host = entry_host(entry)
         label = f"{org_safe}/{name}@{version}" if version else f"{org_safe}/{name}"
+        if host:
+            label = f"{host}/{label}"
         dir_name = f"{name}@{version}" if version else name
 
         click.echo(click.style(f"  {label}", bold=True))

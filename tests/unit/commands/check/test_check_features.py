@@ -339,3 +339,66 @@ class TestCheckFeaturesGitState:
         result = runner.invoke(check_features)
         assert "Git clean" not in result.output
         assert "Not a git repo" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# Where features come from
+# ---------------------------------------------------------------------------
+
+
+def _write_splent(product_workspace, body):
+    (product_workspace / "test_app" / "pyproject.toml").write_text(
+        '[project]\nname = "test_app"\nversion = "1.0.0"\n[tool.splent]\n' + body
+    )
+
+
+class TestCheckFeaturesSources:
+    def test_a_feature_from_another_host_is_found_in_the_cache(
+        self, runner, product_workspace
+    ):
+        target = _make_feature_cache(product_workspace, "acme", "notes", "v1.0.0")
+        _make_feature_symlink(product_workspace, "acme", "notes", "v1.0.0", target)
+        _write_splent(
+            product_workspace, 'features = ["github.com/acme/notes@v1.0.0"]\n'
+        )
+        result = runner.invoke(check_features)
+        assert "github.com/acme/notes@v1.0.0" in result.output
+        assert "Found in cache" in result.output
+        assert "Symlink OK" in result.output
+        assert "github_com" not in result.output
+
+    def test_one_repository_from_two_hosts_fails(self, runner, product_workspace):
+        _write_splent(
+            product_workspace,
+            'features = ["github.com/acme/notes@v1.0.0"]\n'
+            'features_dev = ["gitlab.com/acme/notes@v1.0.0"]\n',
+        )
+        result = runner.invoke(check_features)
+        assert result.exit_code == 1
+        assert "declared from two hosts" in result.output
+
+    def test_the_same_host_twice_is_fine(self, runner, product_workspace):
+        _write_splent(
+            product_workspace,
+            'features = ["github.com/acme/notes@v1.0.0"]\n'
+            'features_prod = ["github.com/acme/notes@v1.1.0"]\n',
+        )
+        result = runner.invoke(check_features)
+        assert "two hosts" not in result.output
+
+    def test_an_unusable_forges_entry_fails(self, runner, product_workspace):
+        _write_splent(
+            product_workspace,
+            'features = ["auth@v1.0.0"]\n'
+            '[tool.splent.forges."git.acme.org"]\nkind = "gitea"\ncolour = "red"\n',
+        )
+        result = runner.invoke(check_features)
+        assert result.exit_code == 1
+        assert "git.acme.org" in result.output
+        assert "unknown keys" in result.output
+
+    def test_an_unreadable_reference_fails(self, runner, product_workspace):
+        _write_splent(product_workspace, 'features = ["acme/notes/extra@v1.0.0"]\n')
+        result = runner.invoke(check_features)
+        assert result.exit_code == 1
+        assert "is not a feature reference" in result.output
