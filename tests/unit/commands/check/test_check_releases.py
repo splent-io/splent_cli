@@ -165,7 +165,7 @@ def _run(args=None, *, tags=None, pypi=None, releases=None, repo="org/repo"):
     tags = tags if tags is not None else {}
     pypi = pypi if pypi is not None else {}
 
-    def _list_tags(org, name, token=None, quiet=True):
+    def _list_tags(org, name, token=None, limit=None, quiet=True):
         value = tags.get(name, [])
         if isinstance(value, Exception):
             raise value

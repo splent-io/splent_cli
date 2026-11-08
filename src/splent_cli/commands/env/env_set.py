@@ -2,8 +2,7 @@ import re
 
 import click
 import splent_cli
-from splent_cli.services import context
-from splent_cli.utils import forge
+from splent_cli.services import context, remote
 from splent_cli.utils.io_utils import atomic_write
 
 
@@ -126,33 +125,42 @@ def remind_source():
 # -------------------------
 
 
-def set_github_interactive():
-    """Ask for the forge user and token and store them under the variables
-    this forge reads (SPLENT_FORGE_* on git.splent.io, GITHUB_* on github.com)."""
-    host = forge.host()
+def _pick_account(host: str | None) -> remote.Account:
+    """The account to configure: *host*'s, the only one, or the one chosen."""
+    if host:
+        return remote.account_for_host(host)
+    accounts = remote.accounts()
+    if len(accounts) == 1:
+        return accounts[0]
+    hosts = [a.host for a in accounts]
+    chosen = click.prompt(
+        "Which host", type=click.Choice(hosts), default=hosts[0], show_choices=True
+    )
+    return accounts[hosts.index(chosen)]
+
+
+def set_forge_interactive(host: str | None = None):
+    """Ask for the user and token of one host and store them under the
+    variables that host reads."""
+    acct = _pick_account(host)
+    host = acct.host
     user = click.prompt(f"{host} username", type=str)
     token = click.prompt(f"{host} access token", hide_input=True)
 
     user = _validate_env_value(user, f"{host} username")
     token = _validate_env_value(token, f"{host} token")
 
-    # forge.token() and forge.user() read SPLENT_FORGE_* before GITHUB_*, so
-    # on github.com a pair left from another forge would keep shadowing the
-    # credentials written here.
-    shadowing = ()
-    if forge.is_github():
-        shadowing = ("SPLENT_FORGE_USER", "SPLENT_FORGE_TOKEN")
-    removed = update_env(
-        {forge.user_env_name(): user, forge.token_env_name(): token},
-        remove=shadowing,
-    )
+    # A value left in a variable read first would keep the old credentials
+    # in use, so it goes.
+    shadowing = acct.shadowing_vars
+    removed = update_env({acct.user_var: user, acct.token_var: token}, remove=shadowing)
 
     click.secho(f"✔ {host} configuration updated.", fg="green")
     if removed:
         click.secho(
             f"Removed {' and '.join(removed)} from .env. On {host} "
-            f"{'they' if len(removed) > 1 else 'it'} would take precedence over {forge.user_env_name()} and "
-            f"{forge.token_env_name()} and keep the old credentials in use.",
+            f"{'they' if len(removed) > 1 else 'it'} would take precedence over "
+            f"{acct.user_var} and {acct.token_var} and keep the old credentials in use.",
             fg="yellow",
         )
     # SHELL_ENV is the environment before load_dotenv, so a value that only
@@ -218,16 +226,26 @@ def env_set_group(ctx, wizard):
 # -------------------------
 
 
+_HOST_OPTION = click.option(
+    "--host",
+    default=None,
+    metavar="HOST",
+    help="The host to configure. Asked when the product uses more than one.",
+)
+
+
 @env_set_group.command("forge")
-def env_set_forge():
-    """Set the git forge user and token."""
-    set_github_interactive()
+@_HOST_OPTION
+def env_set_forge(host):
+    """Set the user and token of a host features live on."""
+    set_forge_interactive(host)
 
 
 @env_set_group.command("github", hidden=True)
-def env_set_github():
+@_HOST_OPTION
+def env_set_forge_alias(host):
     """Alias of `env:set forge`."""
-    set_github_interactive()
+    set_forge_interactive(host)
 
 
 @env_set_group.command("pypi")
@@ -255,7 +273,7 @@ def run_wizard():
         choice = click.prompt("Choose an option", type=int)
 
         if choice == 1:
-            set_github_interactive()
+            set_forge_interactive()
         elif choice == 2:
             set_pypi_interactive()
         elif choice == 3:

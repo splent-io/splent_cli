@@ -26,9 +26,8 @@ import subprocess
 
 import click
 
-from splent_cli.services import context, registry, release_gate
+from splent_cli.services import context, registry, release_gate, remote
 from splent_cli.services.release import extract_repo, read_project_name
-from splent_cli.utils import forge
 
 
 CORE_PACKAGES = ("splent_cli", "splent_framework")
@@ -141,6 +140,13 @@ def discover_packages(
 # ── Command ───────────────────────────────────────────────────────────
 
 
+def _token_hint(tokenless: dict[str, str]) -> None:
+    for var in tokenless:
+        click.secho(f"  Set {var} to avoid rate limits on this command.", fg="yellow")
+    if tokenless:
+        click.echo()
+
+
 @click.command(
     "check:releases",
     short_help="Report forge/PyPI divergence for every package in the workspace.",
@@ -169,7 +175,8 @@ def discover_packages(
 def check_releases(only, include_core, include_products, divergent_only):
     """Compare git tags against PyPI releases for the whole workspace."""
     workspace = str(context.workspace())
-    token = forge.token()
+    # The variable of each host asked without a token, for the closing hint.
+    tokenless: dict[str, str] = {}
 
     packages = discover_packages(
         workspace,
@@ -237,10 +244,13 @@ def check_releases(only, include_core, include_products, divergent_only):
 
         org, repo_name = repo.split("/", 1)
         wants_pypi = release_gate.PYPI in channels
-        wants_github = release_gate.FORGE in channels
+        wants_forge = release_gate.FORGE in channels
+        hosted = remote.lookup(org, repo_name)
+        if not hosted.account.token:
+            tokenless[hosted.account.token_var] = hosted.host
 
         try:
-            tags = registry.list_semver_tags(org, repo_name, token, quiet=False)
+            tags = hosted.versions(quiet=False)
         except registry.RegistryError as e:
             reason = _reason(e, "the forge")
             unanswered.append((name, reason))
@@ -258,9 +268,9 @@ def check_releases(only, include_core, include_products, divergent_only):
             continue
 
         release_tags = None
-        if wants_github and tags:
+        if wants_forge and tags:
             try:
-                release_tags = registry.list_release_tags(org, repo_name, token)
+                release_tags = hosted.released_tags()
             except registry.RegistryError as e:
                 reason = _reason(e, "the forge") + " when listing releases"
                 unanswered.append((name, reason))
@@ -332,12 +342,7 @@ def check_releases(only, include_core, include_products, divergent_only):
                 fg="bright_black",
             )
         click.echo()
-        if not token:
-            click.secho(
-                f"  Set {forge.token_env_name()} to avoid rate limits on this command.",
-                fg="yellow",
-            )
-            click.echo()
+        _token_hint(tokenless)
         return
 
     if tag_not_on_pypi:
@@ -397,12 +402,7 @@ def check_releases(only, include_core, include_products, divergent_only):
         )
         click.echo()
 
-    if not token:
-        click.secho(
-            f"  Set {forge.token_env_name()} to avoid rate limits on this command.",
-            fg="yellow",
-        )
-        click.echo()
+    _token_hint(tokenless)
 
     raise SystemExit(1)
 

@@ -36,9 +36,12 @@ MAX_PAGES = 70
 # Pages of one shape (one route) look alike: one speaks for the rest.
 PER_SHAPE = 1
 # Never opened: what a GET changes, downloads, and what is not a page.
+# "/<provider>/login" and "/<provider>/authorize" hand the browser to an
+# identity provider, whatever its name. The product's own "/login" is a page.
 SKIP = re.compile(
     r"/(files|static|api|hubfiles|media/file|lang|logout|flasgger_static|splent/ui)(/|$)"
-    r"|/download|/delete|/withdraw|/orcid/|/github/"
+    r"|/download|/delete|/withdraw"
+    r"|^/[\w-]+/(login|authorize)(/|$|\?)"
     r"|\.(zip|csv|json|xml|uvl|png|svg|pdf|jpg|jpeg|gif|webp)($|\?)"
 )
 USER_AGENT = (

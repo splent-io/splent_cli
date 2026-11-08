@@ -16,8 +16,7 @@ from pathlib import Path
 import click
 import tomllib
 
-from splent_cli.services import context, marketplace, spl_store
-from splent_cli.utils import forge
+from splent_cli.services import context, marketplace, remote, spl_store
 from splent_cli.utils.feature_requirements import requirement_names
 
 
@@ -78,33 +77,12 @@ def _exists_remotely(org: str | None, package: str) -> bool:
     if not org:
         return True
 
-    import urllib.error
-    import urllib.request
-
-    # The UVL writes the org the way the forge spells it ("splent-io"), which
+    # The UVL writes the org the way the host spells it ("splent-io"), which
     # is not the way the filesystem does ("splent_io"), so it is used verbatim.
-    #
-    # GitHub keeps the anonymous HEAD against the web URL it has always used.
-    # A self-hosted forge is far likelier to keep its repositories private, and
-    # a private repository answers 404 to a stranger, which would read here as
-    # a feature nobody ever wrote. When such a forge gives us a token we ask
-    # its API instead, with GET because Gitea-compatible routes are registered
-    # for GET alone and answer a HEAD with 405.
-    token = None if forge.is_github() else forge.token()
-    if token:
-        request = urllib.request.Request(
-            f"{forge.api_base()}/repos/{org}/{package}",
-            headers={"Accept": "application/json", "User-Agent": "splent-cli"},
-        )
-        # Never forwarded on a redirect, which would hand it to another host.
-        request.add_unredirected_header("Authorization", f"token {token}")
-    else:
-        request = urllib.request.Request(forge.web_url(org, package), method="HEAD")
+    # A private repository answers 404 to a stranger, so the account's token
+    # goes along when there is one.
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.status < 400
-    except urllib.error.HTTPError as e:
-        return e.code != 404
+        return remote.lookup(org, package).exists()
     except Exception:
         return True
 
@@ -248,7 +226,7 @@ def check_contracts(spl_name):
             click.secho(
                 f"  ✗ {short} is offered by the model but does not exist: "
                 f"{meta.get('org')}/{meta['package']} is not in this workspace, "
-                f"not in the cache and not on {forge.host()}",
+                f"not in the cache and not on {remote.lookup(meta['org'], meta['package']).host}",
                 fg="red",
             )
             click.echo(

@@ -1,7 +1,7 @@
 """
-Tests for the check:github command.
+Tests for check:forge and its hidden alias check:github.
 
-All HTTP calls are mocked — no real GitHub API needed.
+All HTTP calls are mocked, no real host is contacted.
 """
 
 import json
@@ -10,7 +10,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
-from splent_cli.commands.check.check_github import check_github
+from splent_cli.commands.check.check_github import check_forge_alias as check_github
 
 
 @pytest.fixture
@@ -98,7 +98,13 @@ class TestSuccessfulAuth:
         monkeypatch.setenv("GITHUB_USER", "testuser")
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
 
-        with patch("urllib.request.urlopen", return_value=_mock_response("testuser")):
+        limits = {"limit": 5000, "remaining": 4999, "reset": 0}
+        with (
+            patch("urllib.request.urlopen", return_value=_mock_response("testuser")),
+            patch(
+                "splent_cli.services.registry.github_rate_limit", return_value=limits
+            ),
+        ):
             result = runner.invoke(check_github, [])
         assert "Plan: free" in result.output
         assert "Rate limit: 4999/5000 remaining" in result.output
@@ -235,6 +241,63 @@ class TestCheckForge:
         from splent_cli.commands.check import check_github as mod
 
         names = {c.name: c for c in mod.cli_commands}
+        assert mod.check_forge_alias.name == "check:github"
         assert set(names) == {"check:forge", "check:github"}
         assert names["check:github"].hidden
         assert not names["check:forge"].hidden
+
+
+# ---------------------------------------------------------------------------
+# Every host the product uses
+# ---------------------------------------------------------------------------
+
+
+class TestEveryAccount:
+    def _account(self, host, *, default, token="t" * 40, user="alice"):
+        acct = MagicMock()
+        acct.host = acct.name = host
+        acct.is_default = default
+        acct.token, acct.user = token, user
+        acct.token_var = f"TOKEN_{host.split('.')[0].upper()}"
+        acct.user_var = f"USER_{host.split('.')[0].upper()}"
+        acct.write_scope = "write:repository"
+        acct.whoami.return_value = {"login": user or "alice"}
+        acct.rate_limit.return_value = None
+        return acct
+
+    def test_checks_each_host(self, runner):
+        from splent_cli.commands.check.check_github import check_forge
+
+        a = self._account("git.splent.io", default=True)
+        b = self._account("git.other.org", default=False)
+        with patch("splent_cli.services.remote.accounts", return_value=[a, b]):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0, result.output
+        assert "Credentials for git.splent.io OK." in result.output
+        assert "Credentials for git.other.org OK." in result.output
+        a.whoami.assert_called_once()
+        b.whoami.assert_called_once()
+
+    def test_another_host_without_a_token_only_warns(self, runner):
+        from splent_cli.commands.check.check_github import check_forge
+
+        a = self._account("git.splent.io", default=True)
+        b = self._account("git.other.org", default=False, token=None)
+        with patch("splent_cli.services.remote.accounts", return_value=[a, b]):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0, result.output
+        assert "TOKEN_GIT not set, git.other.org is read anonymously" in result.output
+        b.whoami.assert_not_called()
+
+    def test_a_failing_second_host_fails_the_check(self, runner):
+        from splent_cli.commands.check.check_github import check_forge
+        from splent_cli.services import remote
+
+        a = self._account("git.splent.io", default=True)
+        b = self._account("git.other.org", default=False)
+        b.whoami.side_effect = remote.RemoteError("Unauthorized", status=401)
+        with patch("splent_cli.services.remote.accounts", return_value=[a, b]):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 1
+        assert "Credentials for git.splent.io OK." in result.output
+        assert "Token invalid or expired" in result.output

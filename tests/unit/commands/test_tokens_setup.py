@@ -34,3 +34,19 @@ def test_points_at_check_forge_and_not_at_source_env(monkeypatch):
     assert "check:github" not in out
     # The CLI loads .env itself; telling the reader to source it was noise.
     assert "source .env" not in out
+
+
+def test_every_host_the_product_uses_gets_its_own_steps(monkeypatch):
+    from splent_cli.services import remote
+
+    monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+    monkeypatch.setattr(
+        remote,
+        "accounts",
+        lambda: [remote.account(), remote.account_for_host("gitlab.com")],
+    )
+    out = CliRunner().invoke(tokens).output
+    assert "SPLENT_FORGE_TOKEN=" in out
+    assert "GITLAB_TOKEN=glpat-" in out
+    assert "https://gitlab.com/-/user_settings/personal_access_tokens" in out
+    assert "Enable scopes api, write_registry" in out

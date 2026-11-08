@@ -238,8 +238,8 @@ class TestExistsRemotely:
         with patch("urllib.request.urlopen", side_effect=_http_error(403)):
             assert _exists_remotely("splent-io", "splent_feature_x") is True
 
-    def test_github_uses_an_anonymous_head_on_the_web_url(self, monkeypatch):
-        monkeypatch.setenv("GITHUB_TOKEN", "never-sent")
+    def test_github_asks_the_api_with_the_account_token(self, monkeypatch):
+        monkeypatch.setenv("GITHUB_TOKEN", "gh-token-value")
         seen = []
 
         def fake_urlopen(req, timeout=None):
@@ -248,8 +248,21 @@ class TestExistsRemotely:
 
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
             assert _exists_remotely("splent-io", "splent_feature_x") is False
-        assert seen[0].get_method() == "HEAD"
-        assert seen[0].full_url == "https://github.com/splent-io/splent_feature_x"
+        req = seen[0]
+        assert req.get_method() == "GET"
+        assert req.full_url == "https://api.github.com/repos/splent-io/splent_feature_x"
+        assert "gh-token-value" in req.unredirected_hdrs["Authorization"]
+        assert "Authorization" not in req.headers
+
+    def test_without_a_token_the_question_is_anonymous(self, monkeypatch):
+        seen = []
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req)
+            raise _http_error(404)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            assert _exists_remotely("splent-io", "splent_feature_x") is False
         assert seen[0].get_header("Authorization") is None
 
     def test_exists_remotely_uses_the_api_with_the_token_on_forgejo(self, monkeypatch):

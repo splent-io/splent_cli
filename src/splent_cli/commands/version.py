@@ -5,7 +5,11 @@ import tomllib
 import click
 
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import load_product_features, normalize_namespace
+from splent_cli.utils.feature_utils import (
+    load_product_features,
+    local_ref,
+    normalize_namespace,
+)
 from splent_cli.utils.running_version import installed_version
 
 
@@ -57,6 +61,7 @@ def _product_version(app_path: str) -> str | None:
 
 def _feature_location(workspace: str, ref: str) -> str:
     """Return 'cache', 'workspace', or 'missing'."""
+    ref = local_ref(ref)
     if "/" in ref:
         ns, rest = ref.split("/", 1)
     else:
@@ -86,6 +91,7 @@ def _fingerprint(parts: list) -> str:
 
 def _parse_feature_ref(ref: str) -> tuple:
     """Returns (display_name, version_or_None)."""
+    ref = local_ref(ref)
     base = ref.split("/", 1)[1] if "/" in ref else ref
     if "@" in base:
         name, version = base.split("@", 1)

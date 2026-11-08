@@ -1,11 +1,31 @@
 import click
 
-from splent_cli.utils import forge
+from splent_cli.services import remote
+
+
+def _forge_section(acct: remote.Account) -> None:
+    click.echo()
+    click.secho(f"  {acct.token_var}", fg="cyan", bold=True)
+    if acct.is_default:
+        click.echo("  Used by: feature:release, feature:versions, feature:upgrade,")
+        click.echo("           feature:search, check:forge")
+    else:
+        click.echo(f"  Used to read private features on {acct.name}")
+    click.echo()
+    click.echo("  How to get it:")
+    click.echo(f"    1. Open {acct.token_page}")
+    click.echo("    2. Generate a new token")
+    click.echo(f"    3. Enable scopes {', '.join(acct.token_scopes)}")
+    click.echo("    4. Copy the token (shown only once)")
+    click.echo()
+    click.secho("  Add to your .env:", fg="bright_black")
+    click.echo(f"    {acct.user_var}=<your {acct.host} username>")
+    click.echo(f"    {acct.token_var}={acct.token_example}")
 
 
 @click.command(
     "tokens:setup",
-    short_help="Print setup instructions for the git forge and PyPI tokens.",
+    short_help="Print setup instructions for the forge and PyPI tokens.",
 )
 def tokens():
     """
@@ -17,44 +37,9 @@ def tokens():
     click.echo(click.style(f"  {'─' * 56}", fg="bright_black"))
 
     # ── Forge ─────────────────────────────────────────────────────────
-    # The variable to set, the settings path and the scopes all depend on the
-    # forge this workspace points at, so the section is written from forge
-    # instead of from a github.com literal.
-    click.echo()
-    click.secho(f"  {forge.token_env_name()}", fg="cyan", bold=True)
-    click.echo("  Used by: feature:release, feature:versions, feature:upgrade,")
-    click.echo("           feature:search, check:forge")
-    click.echo()
-    click.echo("  How to get it:")
-    if forge.is_github():
-        click.echo("    1. Go to github.com → Settings → Developer settings")
-        click.echo("       → Personal access tokens → Tokens (classic)")
-        click.echo("    2. Generate new token (classic)")
-        click.echo("    3. Enable scope: repo  (full control of private repos)")
-        click.echo("    4. Copy the token (shown only once)")
-        click.echo()
-        click.secho("  Add to your .env:", fg="bright_black")
-        click.echo("    GITHUB_USER=<your github.com username>")
-        click.echo(f"    {forge.token_env_name()}=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxx")
-    else:
-        # Forgejo and Gitea keep tokens under Applications, and their scopes are
-        # per resource instead of GitHub's single 'repo'. Releasing a feature
-        # writes to a repository and, for an org-owned one, to the org itself.
-        click.echo(f"    1. Go to {forge.host()} → Settings → Applications")
-        click.echo("       → Access Tokens")
-        click.echo("    2. Generate new token")
-        click.echo(
-            "    3. Enable scopes: write:repository, write:organization and "
-            "write:package (product images go to the forge registry)"
-        )
-        click.echo("    4. Copy the token (shown only once)")
-        click.echo()
-        click.secho("  Add to your .env:", fg="bright_black")
-        # check:forge refuses to go on without it, whatever the forge.
-        click.echo(f"    {forge.user_env_name()}=<your {forge.host()} username>")
-        click.echo(
-            f"    {forge.token_env_name()}=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-        )
+    # One section per host the features live on, each with its own variables.
+    for acct in remote.accounts():
+        _forge_section(acct)
 
     # ── PyPI ──────────────────────────────────────────────────────────
     click.echo()

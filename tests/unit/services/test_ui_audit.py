@@ -148,13 +148,19 @@ class TestWhatToOpen:
             "http://app/account/delete",
             "http://app/file.zip",
             "http://app/static/a.css",
+            "http://app/orcid/login",
+            "http://app/orcid/authorize?code=x",
+            "http://app/some-provider/login?next=/team",
         ],
     )
     def test_never_opened(self, url):
         assert ui_audit.skipped(url)
 
-    def test_a_page_is_opened(self):
-        assert not ui_audit.skipped("http://app/team")
+    @pytest.mark.parametrize(
+        "url", ["http://app/team", "http://app/login", "http://app/team/login-help"]
+    )
+    def test_a_page_is_opened(self, url):
+        assert not ui_audit.skipped(url)
 
     def test_the_product_can_add_to_what_is_not_opened(self):
         assert ui_audit.skipped("http://app/flamapy/check", ["/flamapy"])

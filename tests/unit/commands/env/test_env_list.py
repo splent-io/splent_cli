@@ -96,7 +96,7 @@ class TestBasicOutput:
         result = runner.invoke(env_list, [])
         assert result.exit_code == 0
         assert "SPLENT" in result.output  # category header
-        assert "GitHub" in result.output  # category header
+        assert "Forge credentials" in result.output  # category header
         assert "Database" in result.output  # category header
 
 

@@ -7,9 +7,8 @@ import sys
 
 import click
 
-from splent_cli.services import context
+from splent_cli.services import context, remote
 from splent_cli.services.release_gate import pypi_credentials
-from splent_cli.utils import forge
 from splent_cli.utils.running_version import installed_version
 
 
@@ -94,12 +93,13 @@ def check_env():
             f"CLI={'?' if not cli_v else cli_v} / Framework={'?' if not fw_v else fw_v}"
         )
 
-    # Credentials. The forge token is named after the forge in use: asking for
-    # GITHUB_TOKEN on a git.splent.io workspace sent people to the wrong place.
-    if forge.token():
-        _ok(f"{forge.token_env_name()} set ({forge.host()})")
-    else:
-        _warn(f"{forge.token_env_name()} not set ({forge.host()})")
+    # Credentials, one token per host the features live on, each named by
+    # the variable that host reads.
+    for acct in remote.accounts():
+        if acct.token:
+            _ok(f"{acct.token_var} set ({acct.host})")
+        else:
+            _warn(f"{acct.token_var} not set ({acct.host})")
 
     # Same resolution as check:pypi and the release pipeline, so the two
     # commands never disagree about whether a token is configured.

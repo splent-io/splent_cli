@@ -3,12 +3,12 @@ from dotenv import dotenv_values
 from pathlib import Path
 
 import splent_cli
-from splent_cli.services import context
+from splent_cli.services import context, remote
 from splent_cli.utils.redact import redact
 
 _CATEGORIES = [
+    (remote.is_credential_var, "Forge credentials"),
     ("SPLENT_", "SPLENT"),
-    ("GITHUB_", "GitHub"),
     ("PYPI_", "PyPI"),
     ("DB_", "Database"),
     ("REDIS_", "Redis"),
@@ -21,8 +21,9 @@ _CATEGORIES = [
 def _categorise(keys: list[str]) -> dict[str, list[str]]:
     buckets: dict[str, list[str]] = {}
     assigned: set[str] = set()
-    for prefix, label in _CATEGORIES:
-        group = [k for k in keys if k.startswith(prefix)]
+    for match, label in _CATEGORIES:
+        test = match if callable(match) else (lambda k, p=match: k.startswith(p))
+        group = [k for k in keys if k not in assigned and test(k)]
         if group:
             buckets[label] = group
             assigned.update(group)

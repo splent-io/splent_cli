@@ -178,7 +178,7 @@ class TestUnreadableAnswers:
         assert result.exception is None or isinstance(result.exception, SystemExit)
         assert "Traceback" not in result.output
         assert "[✖]" in result.output
-        assert "https://git.example.org/api/v1/user" in result.output
+        assert "https://git.example.org/api/v1" in result.output
 
     def test_html_page(self, runner, forgejo):
         result = self._invoke(
