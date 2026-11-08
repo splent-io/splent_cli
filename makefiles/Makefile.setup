@@ -101,13 +101,13 @@ _confirm-rebuild:
 		echo "⚠️  setup-rebuild is DESTRUCTIVE:"; \
 		echo "     • docker compose down -v   → deletes this stack's volumes"; \
 		echo "     • docker image prune -a -f → deletes ALL unused images on this machine"; \
-		echo "                                  (not just SPLENT — affects other projects)"; \
+		echo "                                  (not just SPLENT, affects other projects)"; \
 		printf "   Continue? [y/N] "; \
 		read ans; \
-		case "$$ans" in [yY]|[yY][eE][sS]) ;; *) echo "❌ Aborted — nothing was changed."; exit 1 ;; esac; \
+		case "$$ans" in [yY]|[yY][eE][sS]) ;; *) echo "❌ Aborted, nothing was changed."; exit 1 ;; esac; \
 	fi
 
-setup-rebuild: _confirm-rebuild env-prepare ## Tear down, rebuild images from scratch, re-enter (DESTRUCTIVE — asks first)
+setup-rebuild: _confirm-rebuild env-prepare ## Tear down, rebuild images from scratch, re-enter (DESTRUCTIVE, asks first)
 	@bash scripts/preflight_cli.sh
 	@echo "🧹 Stopping existing containers..."
 	@$(SPLENT_DOCKER_COMPOSE) down -v --remove-orphans || true
