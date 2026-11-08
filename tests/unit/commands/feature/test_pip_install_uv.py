@@ -31,6 +31,11 @@ def uv(monkeypatch):
         state.runs.append(cmd)
         step = cmd[2]
         if step == "compile":
+            state.constraints = [
+                open(cmd[i + 1]).read()
+                for i, arg in enumerate(cmd)
+                if arg == "--constraints"
+            ]
             out = cmd[cmd.index("-o") + 1]
             state.seeded = open(out).read()
             with open(out, "w") as fh:
@@ -71,7 +76,7 @@ def test_the_product_overrides_and_pip_constraints_bind_it(
         "python-sat>=1.8.dev19\n"
     )
     lock = tmp_path / "constraints.txt"
-    lock.write_text("python-sat==1.9.dev21\n")
+    lock.write_text("flask==3.1.2\npython-sat==0.1.8.dev17\n")
     empty = tmp_path / "empty.txt"
     empty.write_text("")
     monkeypatch.setenv("PIP_CONSTRAINT", f"{lock} {empty}")
@@ -84,7 +89,22 @@ def test_the_product_overrides_and_pip_constraints_bind_it(
         product / "docker" / "requirements.overrides"
     )
     assert compile_cmd.count("--constraints") == 1
+    assert uv.constraints == ["flask==3.1.2\n"]
+
+
+def test_without_overrides_the_constraints_go_as_they_are(
+    product, uv, tmp_path, monkeypatch
+):
+    lock = tmp_path / "constraints.txt"
+    lock.write_text("python-sat==0.1.8.dev17\n")
+    monkeypatch.setenv("PIP_CONSTRAINT", str(lock))
+    uv.resolution = "python-sat==0.1.8.dev17\n"
+
+    module._uv_install_many("uv", ["splent_feature_uvl==2.0.0"])
+
+    compile_cmd = uv.runs[0]
     assert compile_cmd[compile_cmd.index("--constraints") + 1] == str(lock)
+    assert "--overrides" not in compile_cmd
 
 
 def test_pip_user_installs_into_the_user_site(product, uv, monkeypatch, tmp_path):

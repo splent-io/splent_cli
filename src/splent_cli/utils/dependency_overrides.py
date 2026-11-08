@@ -47,6 +47,16 @@ def declared_overrides(pyproject_path: str) -> list[str]:
     return [str(e).strip() for e in entries if str(e).strip()]
 
 
+def read_overrides(path: str) -> list[str]:
+    """The entries of a docker/requirements.overrides, or [] without one."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
 def _name(requirement: str) -> str:
     from packaging.requirements import InvalidRequirement, Requirement
     from packaging.utils import canonicalize_name
@@ -105,6 +115,31 @@ def product_overrides(
         )
         per_feature.append((clean, declared_overrides(pyproject)))
     return merge_overrides(declared_overrides(product_pyproject), per_feature)
+
+
+def without_overridden(text: str, overrides: Sequence[str]) -> str:
+    """``text``, a constraints file, without the lines of the packages
+    ``overrides`` replaces.
+
+    uv applies an override to requirements but not to constraints, so a lock
+    written before the override, still pinning python-sat==0.1.8.dev17, left
+    no solution. The override is the newer decision and wins.
+    """
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
+    replaced = {_name(entry) for entry in overrides}
+    kept = []
+    for line in text.splitlines(keepends=True):
+        bare = line.split("#", 1)[0].strip()
+        if bare and not bare.startswith("-"):
+            try:
+                if canonicalize_name(Requirement(bare).name) in replaced:
+                    continue
+            except InvalidRequirement:
+                pass
+        kept.append(line)
+    return "".join(kept)
 
 
 def overrides_text(overrides: Sequence[str]) -> str:

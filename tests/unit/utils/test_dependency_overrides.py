@@ -81,3 +81,18 @@ def test_main_reports_a_conflict(tmp_path, capsys):
 
     assert overrides.main([str(product), str(one), str(two)]) == 1
     assert "python-sat" in capsys.readouterr().err
+
+
+def test_an_overridden_package_leaves_the_constraints():
+    lock = "# pinned\nflask==3.1.2\npython_sat==0.1.8.dev17  # old\n-e ./x\n"
+    assert (
+        overrides.without_overridden(lock, ["python-sat>=1.8.dev19"])
+        == "# pinned\nflask==3.1.2\n-e ./x\n"
+    )
+
+
+def test_the_overrides_file_is_read_back(tmp_path):
+    path = tmp_path / "requirements.overrides"
+    path.write_text("# comment\npython-sat>=1.8.dev19\n\n")
+    assert overrides.read_overrides(str(path)) == ["python-sat>=1.8.dev19"]
+    assert overrides.read_overrides(str(tmp_path / "missing")) == []

@@ -65,6 +65,7 @@ import tomllib
 
 from splent_cli.services import context
 from splent_cli.utils import forge
+from splent_cli.utils.dependency_overrides import read_overrides, without_overridden
 from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.git_url import https_url, namespace_spellings
 from splent_cli.utils.proc import run
@@ -368,10 +369,18 @@ def _uv_install_many(uv: str, specs: list[str]) -> tuple[bool, str]:
             "--quiet",
             *_uv_index_args(),
         ]
-        for constraint in os.getenv("PIP_CONSTRAINT", "").split():
-            if os.path.isfile(constraint) and os.path.getsize(constraint):
-                compile_cmd += ["--constraints", constraint]
         overrides = _product_overrides()
+        entries = read_overrides(overrides) if overrides else []
+        for n, constraint in enumerate(os.getenv("PIP_CONSTRAINT", "").split()):
+            if not (os.path.isfile(constraint) and os.path.getsize(constraint)):
+                continue
+            if entries:
+                with open(constraint, encoding="utf-8") as fh:
+                    kept = without_overridden(fh.read(), entries)
+                constraint = os.path.join(tmp, f"constraints{n}.txt")
+                with open(constraint, "w", encoding="utf-8") as fh:
+                    fh.write(kept)
+            compile_cmd += ["--constraints", constraint]
         if overrides:
             compile_cmd += ["--overrides", overrides]
         ok, tail = _stream(compile_cmd)
