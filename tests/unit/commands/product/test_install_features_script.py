@@ -37,7 +37,7 @@ def run_script(tmp_path):
     if shutil.which("bash") is None:
         pytest.skip("bash not available")
 
-    def run(features, failing=()):
+    def run(features, failing=(), uv=None, overrides=None):
         ws = tmp_path / "workspace"
         product = ws / "test_app"
         feats = "".join(f'"{f}", ' for f in features)
@@ -48,6 +48,11 @@ def run_script(tmp_path):
         for f in features:
             (product / "features" / "splent_io" / f.split("/", 1)[1]).mkdir(
                 parents=True
+            )
+        for f, entries in (overrides or {}).items():
+            body = ", ".join(f'"{e}"' for e in entries)
+            (product / "features" / "splent_io" / f / "pyproject.toml").write_text(
+                f'[project]\nname = "{f}"\n[tool.uv]\noverride-dependencies = [{body}]\n'
             )
 
         text = (
@@ -64,6 +69,9 @@ def run_script(tmp_path):
         pip = bin_dir / "pip"
         pip.write_text(STUB_PIP)
         pip.chmod(0o755)
+        if uv is not None:
+            (bin_dir / "uv").write_text(uv)
+            (bin_dir / "uv").chmod(0o755)
         # python3 parses the pyproject; the manifest update it also runs is
         # best effort and may fail here without affecting the result.
         (bin_dir / "python3").symlink_to(sys.executable)
@@ -106,3 +114,32 @@ def test_a_failing_feature_is_named_and_the_others_still_install(run_script):
     )
     assert "FAIL: error installing splent-io/splent_feature_auth" not in (result.stdout)
     assert "2 installed, 0 already up to date." in result.stdout
+
+
+STUB_UV = """#!/bin/bash
+echo "$*" >> "$PIP_LOG"
+while [ $# -gt 0 ]; do
+    [ "$1" = "--overrides" ] && cat "$2" >> "$PIP_LOG"
+    shift
+done
+exit 0
+"""
+
+
+def test_uv_applies_the_overrides_of_the_features(run_script):
+    result, calls = run_script(
+        FEATURES[:2],
+        uv=STUB_UV,
+        overrides={"splent_feature_auth@v1.0.0": ["python-sat>=1.8.dev19"]},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert calls[0].startswith("pip install --system --overrides ")
+    assert calls[1] == "python-sat>=1.8.dev19"
+
+
+def test_uv_goes_without_overrides_when_none_are_declared(run_script):
+    result, calls = run_script(FEATURES[:2], uv=STUB_UV)
+
+    assert result.returncode == 0, result.stderr
+    assert len(calls) == 1 and "--overrides" not in calls[0]

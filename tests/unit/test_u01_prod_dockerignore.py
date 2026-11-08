@@ -311,11 +311,13 @@ class TestNothingFromOutsideTheProduct:
             for ln in self._instructions()
             if ln.startswith("COPY ") and "--from=" not in ln
         ]
-        # The lock and pyproject.toml are copied ahead of the rest, each to
-        # its own layer, so a commit that changes neither reinstalls nothing.
+        # The lock, the overrides and pyproject.toml are copied ahead of the
+        # rest, each to its own layer, so a commit that changes none of them
+        # reinstalls nothing.
         assert copies == [
-            "COPY docker/requirements.loc[k] /tmp/lock/",
+            "COPY docker/requirements.loc[k] docker/requirements.override[s] /tmp/lock/",
             "COPY pyproject.toml /tmp/pyproject.toml",
+            "COPY docker/requirements.override[s] probe_app/docker/",
             "COPY . probe_app/",
         ]
 

@@ -169,17 +169,35 @@ PY
 # once instead of once per feature; if that fails, they are installed one by
 # one so the failing feature is named. uv does it in a fraction of pip's time
 # (it runs on every container the product gets); an image built before it
-# shipped uv, or anything uv refuses, goes to pip as before.
+# shipped uv, or anything uv refuses, goes to pip as before. uv also applies
+# the dependency overrides of the product and of the features it installs
+# (their [tool.uv] override-dependencies, see
+# splent_cli.utils.dependency_overrides); pip has none to apply.
+overrides_file=""
+collect_overrides() {
+    overrides_file="$(mktemp)"
+    if ! python3 -m splent_cli.utils.dependency_overrides \
+            "/workspace/{{ product_name }}" "${install_paths[@]}" > "$overrides_file"; then
+        echo "    WARN: the dependency overrides could not be merged, installing without them"
+        : > "$overrides_file"
+    fi
+}
+
 pip_install() {
     if command -v uv >/dev/null 2>&1; then
-        uv pip install --system --no-build-isolation "$@" >/dev/null 2>&1 && return 0
-        uv pip install --system "$@" >/dev/null 2>&1 && return 0
+        local uv_overrides=()
+        if [ -s "$overrides_file" ]; then
+            uv_overrides=(--overrides "$overrides_file")
+        fi
+        uv pip install --system "${uv_overrides[@]}" --no-build-isolation "$@" >/dev/null 2>&1 && return 0
+        uv pip install --system "${uv_overrides[@]}" "$@" >/dev/null 2>&1 && return 0
     fi
     pip install --root-user-action=ignore --no-build-isolation "$@" >/dev/null 2>&1 \
         || pip install --root-user-action=ignore "$@" >/dev/null 2>&1
 }
 
 if [ "$pending" -gt 0 ]; then
+    collect_overrides
     editable_args=()
     for path in "${install_paths[@]}"; do
         editable_args+=(-e "$path")
@@ -215,4 +233,5 @@ if [ -n "$owner" ] && [ "$(id -u)" = 0 ] && [ "${owner%%:*}" != 0 ]; then
     done
 fi
 
+[ -n "$overrides_file" ] && rm -f "$overrides_file"
 echo "    $installed installed, $skipped already up to date."

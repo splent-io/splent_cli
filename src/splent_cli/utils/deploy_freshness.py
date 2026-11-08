@@ -40,6 +40,7 @@ CHECKED_PATHS = (
     "splent.contracts.json",
     "docker/spl",
     "docker/frontend.lock.json",
+    "docker/requirements.overrides",
 )
 
 

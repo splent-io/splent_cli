@@ -10,6 +10,11 @@ from splent_cli.services import context, compose, deploy_bundle
 from splent_cli.services.preflight import run_preflight
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.running_version import cli_version
+from splent_cli.utils.dependency_overrides import (
+    OVERRIDES_FILE,
+    product_overrides,
+    write_overrides,
+)
 from splent_cli.utils.io_utils import (
     atomic_write,
     env_line,
@@ -57,6 +62,7 @@ LEGACY_REQUIREMENTS_FILE = "requirements.prod.txt"
 # Dockerfile applies it as a constraint on every pip install, so two builds of
 # one commit install the same set. Versioned in docker/.
 LOCK_FILE = "requirements.lock"
+OVERRIDES_REL = f"docker/{OVERRIDES_FILE}"
 # What the features' bundles are and ship, which the image verifies the
 # installed ones against (splent_cli.utils.frontend_check). Versioned in
 # docker/ too.
@@ -1497,7 +1503,9 @@ def write_deploy_artifacts(
       image installs from PyPI;
     * ``splent.contracts.json`` and ``docker/spl/``, the refinement metadata
       and the UVL model the image reads;
-    * ``docker/frontend.lock.json``, the bundles the image verifies.
+    * ``docker/frontend.lock.json``, the bundles the image verifies;
+    * ``docker/requirements.overrides``, the dependency overrides of the
+      product and its features (see :mod:`splent_cli.utils.dependency_overrides`).
 
     All of them are versioned with the product. product:build and
     product:release both go through here, so a release commits exactly what
@@ -1791,6 +1799,17 @@ def write_deploy_artifacts(
         )
     ensure_lock(docker_path)
     written.append(f"docker/{LOCK_FILE}")
+    overrides = product_overrides(workspace, product, declared_features)
+    overrides_changed = write_overrides(product_path, overrides)
+    if overrides or (overrides_changed and _tracked(product_path, OVERRIDES_REL)):
+        # A removed file is staged too, when git had it.
+        written.append(OVERRIDES_REL)
+    if overrides_changed:
+        click.echo(
+            f"✅ Overrides in {OVERRIDES_REL}: {', '.join(overrides)}"
+            if overrides
+            else f"  removed  {OVERRIDES_REL}, nothing overrides a dependency"
+        )
     unpublished = unpublished_runtime_pins(workspace) if runtime_pins else []
     if unpublished:
         click.secho(
@@ -1828,6 +1847,21 @@ def write_deploy_artifacts(
         required=required,
         paths=written,
     )
+
+
+def _tracked(product_path: str, rel: str) -> bool:
+    """Whether git tracks ``rel`` in the product's repository."""
+    try:
+        return (
+            subprocess.run(
+                ["git", "ls-files", "--error-unmatch", "--", rel],
+                capture_output=True,
+                cwd=product_path,
+            ).returncode
+            == 0
+        )
+    except OSError:
+        return False
 
 
 def _warn_ignored(product_path: str, paths: Sequence[str]) -> None:
