@@ -30,7 +30,7 @@ def uvlhub_base_url() -> str:
 
 def _require_flamapy():
     try:
-        import flamapy  # noqa: F401
+        import flamapy.core  # noqa: F401
     except ImportError:
         raise click.ClickException(
             "flamapy is not installed. Install it with: pip install splent_cli[uvl]"

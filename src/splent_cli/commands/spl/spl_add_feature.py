@@ -38,7 +38,7 @@ def _parsed_features(uvl_path: str) -> set[str] | None:
     model the parser rejects, which is what every product derivation runs.
     """
     try:
-        import flamapy  # noqa: F401
+        import flamapy.core  # noqa: F401
     except ImportError:
         return None
     from splent_cli.commands.uvl.uvl_utils import list_all_features_from_uvl
