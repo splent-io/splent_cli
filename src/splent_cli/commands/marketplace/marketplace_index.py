@@ -163,7 +163,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             raise SystemExit(1)
 
     if local:
-        spls = marketplace.build_spls(workspace)
+        spls = marketplace.build_spls(workspace, features)
         marketplace_url = None
     else:
         try:
@@ -176,7 +176,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             click.secho(f"  ❌ Could not read the SPL lines. {e}", fg="red")
             click.secho("  Index NOT written.", fg="red")
             raise SystemExit(1)
-        spls = marketplace.build_published_spls(workspace, lines)
+        spls = marketplace.build_published_spls(workspace, lines, features)
 
     index = marketplace.assemble_index(
         features,

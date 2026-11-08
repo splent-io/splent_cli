@@ -24,9 +24,14 @@ SPLENT's own forge), and ``repository`` with its link and metadata.
 
 Feature entries carry the full contract (provides / requires / extensible /
 docker), the settings the feature declares under ``[tool.splent.config]``
-(``config``), the derived archetype, presentation metadata (description,
+(``config``) and their schema (``schema``), the derived archetype, presentation metadata (description,
 category, tags), distribution state (latest tag, PyPI presence) and the
 computed reverse dependencies (``used_by``).
+
+SPL entries carry the pointer to the published model (``uvl``) and the
+model itself (``model``): its features, groups and constraints, its UVL
+text and the default of each parameter node, so a configurator can solve
+it (spl_model).
 """
 
 import json
@@ -176,6 +181,17 @@ def index_requires(requires) -> dict:
     return out
 
 
+def schema_declarations(repo: str, data: dict) -> dict:
+    """The feature's [tool.splent.config_schema], each key as the framework
+    writes it to JSON (Param.as_dict, secrets without their default). An
+    entry the framework refuses is left out, as product:validate reports it."""
+    from splent_framework.params.schema import read_pyproject
+
+    return {
+        key: param.as_dict() for key, param in read_pyproject(repo, data).params.items()
+    }
+
+
 def feature_entry_from_pyproject(
     pyproject_text: str,
     *,
@@ -219,6 +235,7 @@ def feature_entry_from_pyproject(
         "requires": index_requires(contract.get("requires", {})),
         "extensible": contract.get("extensible", {}),
         "config": config_declarations(pyproject_text, data),
+        "schema": schema_declarations(repo, data),
         "docker": contract.get("docker") or None,
         "refinement": splent.get("refinement") or None,
         "cli_version": splent.get("cli_version"),
@@ -502,7 +519,55 @@ def parse_uvl_structure(uvl_text: str) -> dict:
     }
 
 
-def _spl_entry(pin, uvl_path: str | None) -> dict:
+def index_params(features: list[dict]) -> dict:
+    """The parameters the indexed features declare, by key, read back from
+    each entry's ``schema``."""
+    from splent_framework.params.schema import parse_schema
+
+    params = {}
+    for entry in features or []:
+        schema = entry.get("schema")
+        if not isinstance(schema, dict) or not schema:
+            continue
+        for key, param in parse_schema(entry.get("repo") or "", schema).params.items():
+            params.setdefault(key, param)
+    return params
+
+
+def spl_model(uvl_text: str, uvl_path: str, features: list[dict] | None = None) -> dict:
+    """The model an SPL entry carries.
+
+    The structure parse_uvl_structure reads, plus what a configurator needs
+    to reason over the model itself: the UVL text (``uvl``) and what each
+    parameter node is by default (``parameters``, uvl_params.defaults, with
+    the schemas of ``features``). With the model solved, a feature is
+    ``mandatory`` when every configuration has it (a core feature) and a
+    group is ``required`` when its owner is. A model the solver cannot read
+    keeps the structural reading, with a warning.
+    """
+    model = parse_uvl_structure(uvl_text)
+    model["uvl"] = uvl_text
+    model["parameters"] = []
+    for group in model["alternative_groups"]:
+        group["required"] = False
+    try:
+        from splent_cli.commands.uvl.uvl_utils import flama_model, read_model_tree
+        from splent_cli.utils.uvl_params import defaults
+
+        core = set(flama_model(uvl_path).core_features() or [])
+        tree = read_model_tree(uvl_path)
+        model["parameters"] = defaults(tree, index_params(features))
+    except Exception as e:  # noqa: BLE001 - best-effort indexing
+        click.secho(f"  could not solve the model {uvl_path}: {e}", fg="yellow")
+        return model
+    for name, feature in model["features"].items():
+        feature["presence"] = "mandatory" if name in core else "optional"
+    for group in model["alternative_groups"]:
+        group["required"] = group["owner"] in core
+    return model
+
+
+def _spl_entry(pin, uvl_path: str | None, features: list[dict] | None = None) -> dict:
     """One index entry: the pointer to the model plus its parsed structure."""
     entry = {
         "name": pin.name,
@@ -518,9 +583,10 @@ def _spl_entry(pin, uvl_path: str | None) -> dict:
     }
     if uvl_path:
         try:
-            entry["model"] = parse_uvl_structure(Path(uvl_path).read_text())
+            text = Path(uvl_path).read_text()
         except OSError:
-            pass
+            return entry
+        entry["model"] = spl_model(text, uvl_path, features)
     return entry
 
 
@@ -535,7 +601,7 @@ def _fetch_best_effort(workspace: str, pin) -> str | None:
         return None
 
 
-def build_spls(workspace: str) -> list[dict]:
+def build_spls(workspace: str, features: list[dict] | None = None) -> list[dict]:
     """Index every SPL model the workspace knows: pointer + parsed structure.
 
     This is the --local view. The models come from the working copies, the
@@ -552,7 +618,7 @@ def build_spls(workspace: str) -> list[dict]:
         uvl_path = spl_store.find_uvl(workspace, name, version=pin.version, doi=pin.doi)
         if not uvl_path and pin.fetchable:
             uvl_path = _fetch_best_effort(workspace, pin)
-        spls.append(_spl_entry(pin, uvl_path))
+        spls.append(_spl_entry(pin, uvl_path, features))
     return spls
 
 
@@ -591,7 +657,9 @@ def published_pin(line: dict):
     )
 
 
-def build_published_spls(workspace: str, lines: list[dict]) -> list[dict]:
+def build_published_spls(
+    workspace: str, lines: list[dict], features: list[dict] | None = None
+) -> list[dict]:
     """Index the SPL lines the marketplace publishes.
 
     An SPL is published through the marketplace (``spl:publish``), so its
@@ -606,7 +674,9 @@ def build_published_spls(workspace: str, lines: list[dict]) -> list[dict]:
     # The version reaches the index entry but not the fetch: the cache path
     # is keyed on it, and a network-supplied value never chooses a path.
     return [
-        _spl_entry(pin, _fetch_best_effort(workspace, replace(pin, version=None)))
+        _spl_entry(
+            pin, _fetch_best_effort(workspace, replace(pin, version=None)), features
+        )
         for pin in sorted(pins, key=lambda p: p.name)
     ]
 

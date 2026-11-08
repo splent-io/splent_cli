@@ -220,6 +220,106 @@ class TestUvlParser:
         assert ["session_redis", "redis"] in model["constraints"]
 
 
+SOLVED_UVL = """features
+\tdemo
+\t\tmandatory
+\t\t\ttheme {org 'splent-io', package 'splent_feature_theme'}
+\t\t\tsession
+\t\t\t\talternative
+\t\t\t\t\tsession_filesystem {org 'splent-io', package 'splent_feature_session_filesystem'}
+\t\t\t\t\tsession_redis {org 'splent-io', package 'splent_feature_session_redis'}
+\t\toptional
+\t\t\tredis {org 'splent-io', package 'splent_feature_redis'}
+\t\t\tcaptcha {org 'splent-io', package 'splent_feature_captcha'}
+\t\t\t\tmandatory
+\t\t\t\t\tcaptcha_check {org 'splent-io', package 'splent_feature_captcha_check'}
+\t\t\t\toptional
+\t\t\t\t\tcaptcha_on_signup {param 'CAPTCHA_PROTECTED_FORMS', value 'signup'}
+\t\t\t\t\tcaptcha_on_login {param 'CAPTCHA_PROTECTED_FORMS', value 'login'}
+constraints
+\tsession_redis => redis
+"""
+
+CAPTCHA_PYPROJECT = """\
+[project]
+name = "splent_feature_captcha"
+version = "1.0.0"
+
+[tool.splent.config]
+CAPTCHA_PROTECTED_FORMS = ["signup"]
+CAPTCHA_SECRET = ""
+
+[tool.splent.config_schema]
+CAPTCHA_PROTECTED_FORMS = { type = "list", choices = ["signup", "login"], bind = "derivation", uvl = true }
+CAPTCHA_SECRET = { type = "secret" }
+"""
+
+
+class TestSchemaAndSolvedModel:
+    def _captcha(self):
+        return marketplace.feature_entry_from_pyproject(
+            CAPTCHA_PYPROJECT,
+            org="splent-io",
+            repo="splent_feature_captcha",
+            source="workspace",
+            version=None,
+        )
+
+    def test_entry_carries_the_schema_without_secret_defaults(self):
+        schema = self._captcha()["schema"]
+        forms = schema["CAPTCHA_PROTECTED_FORMS"]
+        assert forms["type"] == "list"
+        assert forms["choices"] == ["signup", "login"]
+        assert forms["default"] == ["signup"]
+        assert forms["uvl"] is True
+        assert "default" not in schema["CAPTCHA_SECRET"]
+
+    def _model(self, tmp_path, features=()):
+        path = tmp_path / "demo.uvl"
+        path.write_text(SOLVED_UVL)
+        return marketplace.spl_model(SOLVED_UVL, str(path), list(features))
+
+    def test_presence_is_core_membership(self, tmp_path):
+        feats = self._model(tmp_path)["features"]
+        assert feats["theme"]["presence"] == "mandatory"
+        # Mandatory under an optional parent is not in every product.
+        assert feats["captcha_check"]["presence"] == "optional"
+        assert feats["session_redis"]["presence"] == "optional"
+
+    def test_group_required_follows_its_owner(self, tmp_path):
+        groups = self._model(tmp_path)["alternative_groups"]
+        assert [(g["owner"], g["required"]) for g in groups] == [("session", True)]
+
+    def test_model_carries_its_text_and_parameter_defaults(self, tmp_path):
+        model = self._model(tmp_path, [self._captcha()])
+        assert model["uvl"] == SOLVED_UVL
+        by_node = {p["node"]: p for p in model["parameters"]}
+        assert by_node["captcha_on_signup"]["default"] is True
+        assert by_node["captcha_on_signup"]["feature"] == "captcha"
+        assert by_node["captcha_on_login"]["default"] is False
+        assert by_node["captcha_on_login"]["says"] == (
+            "CAPTCHA_PROTECTED_FORMS includes login"
+        )
+
+    def test_a_parameter_no_feature_declares_selects_nothing(self, tmp_path):
+        by_node = {p["node"]: p for p in self._model(tmp_path)["parameters"]}
+        assert by_node["captcha_on_signup"] == {
+            "node": "captcha_on_signup",
+            "key": "CAPTCHA_PROTECTED_FORMS",
+            "feature": "",
+            "default": False,
+            "says": "CAPTCHA_PROTECTED_FORMS = signup",
+        }
+
+    def test_an_unreadable_model_keeps_the_structural_reading(self, tmp_path, capsys):
+        path = tmp_path / "broken.uvl"
+        path.write_text("not a model")
+        model = marketplace.spl_model(SOLVED_UVL, str(path), [])
+        assert model["features"]["captcha_check"]["presence"] == "mandatory"
+        assert model["parameters"] == []
+        assert "could not solve the model" in capsys.readouterr().out
+
+
 SPL_METADATA = """\
 [spl]
 name = "demo_spl"

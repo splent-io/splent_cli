@@ -172,6 +172,48 @@ def parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
     return selection(tree, params, config if isinstance(config, dict) else {})
 
 
+def defaults(tree, params: dict) -> list[dict]:
+    """What each parameter node of the model is when nothing is configured.
+
+    The marketplace configurator reasons over the model before a product
+    exists, so its parameters hold their defaults. One entry per node a
+    value selects (not the ones that hold the choices, which follow their
+    children): ``node``, ``key``, ``feature`` (the model's node of the
+    feature that declares the parameter, "" when none does), ``default``
+    (whether the default selects it once that feature is in) and ``says``
+    (what a product sets to select it).
+    """
+    nodes = parameter_nodes(tree)
+    names = {node.name for node in nodes}
+    holders = {
+        tree.parents.get(node.name)
+        for node in nodes
+        if node.value is not None and tree.parents.get(node.name) in names
+    }
+    by_short = {
+        short_name(tree.package(name)): name
+        for name in tree.attributes
+        if tree.package(name)
+    }
+    chosen = selection(tree, params, {})
+    out = []
+    for node in nodes:
+        if node.package or node.name in holders:
+            continue
+        param = params.get(node.key)
+        declared = param is not None and param.uvl
+        out.append(
+            {
+                "node": node.name,
+                "key": node.key,
+                "feature": by_short.get(param.short, "") if declared else "",
+                "default": node.name in chosen,
+                "says": wanted(node, param),
+            }
+        )
+    return out
+
+
 def wanted(node: ParamNode, param=None) -> str:
     """What a product sets in [tool.splent.config] to select ``node``:
     ``CAPTCHA_PROTECTED_FORMS includes signup``, ``HUB_HOME_ORDER = rated``,
