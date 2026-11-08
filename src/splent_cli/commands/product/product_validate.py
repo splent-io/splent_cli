@@ -915,7 +915,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
     if run_config:
         click.echo(
             click.style("  1. Configuration", bold=True)
-            + click.style("  (UVL — splent product:validate --only config)  ", dim=True)
+            + click.style("  (UVL, splent product:validate --only config)  ", dim=True)
         )
 
         sat_error = None
@@ -971,7 +971,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
         click.echo(
             click.style("  2. Compatibility", bold=True)
             + click.style(
-                "  (contracts — splent product:validate --only compat)  ", dim=True
+                "  (contracts, splent product:validate --only compat)  ", dim=True
             )
         )
 
@@ -1016,7 +1016,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
         click.echo(
             click.style("  3. Dependencies", bold=True)
             + click.style(
-                "  (imports — splent product:validate --only deps)  ", dim=True
+                "  (imports, splent product:validate --only deps)  ", dim=True
             )
         )
 
