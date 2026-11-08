@@ -184,7 +184,7 @@ class TestInfoOverIndex:
         monkeypatch.delenv("SPLENT_INDEX_URL", raising=False)
         monkeypatch.setattr(
             "splent_cli.services.registry.latest_semver_tag",
-            lambda org, repo, token=None: "v0.2.0",
+            lambda org, repo, token=None, **kw: "v0.2.0",
         )
         monkeypatch.setattr(
             "splent_cli.services.registry.fetch_file",

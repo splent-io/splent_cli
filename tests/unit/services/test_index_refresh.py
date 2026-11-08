@@ -10,6 +10,7 @@ into a failed command.
 """
 
 import urllib.error
+import urllib.request
 
 import pytest
 
@@ -34,22 +35,23 @@ def test_it_posts_to_the_workflow_dispatch_endpoint(monkeypatch):
     def fake_urlopen(request, timeout=None):
         seen["url"] = request.full_url
         seen["method"] = request.method
-        seen["auth"] = request.headers.get("Authorization")
+        seen["auth"] = request.get_header("Authorization")
         return _Response(204)
 
-    monkeypatch.setattr(index_refresh.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     assert index_refresh.request_rebuild(quiet=True) is True
     assert seen["url"].endswith("/actions/workflows/build-index.yml/dispatches")
     assert seen["method"] == "POST"
-    assert seen["auth"] == "Bearer t"
+    assert seen["auth"] == "token t"
+    assert seen["url"].startswith("https://api.github.com/repos/splent-io/")
 
 
 def test_without_a_token_it_does_nothing_and_says_so(monkeypatch):
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     called = []
     monkeypatch.setattr(
-        index_refresh.urllib.request,
+        urllib.request,
         "urlopen",
         lambda *a, **k: called.append(1),
     )
@@ -65,7 +67,7 @@ def test_a_refusal_never_raises(monkeypatch, code):
     def fake_urlopen(request, timeout=None):
         raise urllib.error.HTTPError(request.full_url, code, "no", {}, None)
 
-    monkeypatch.setattr(index_refresh.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     assert index_refresh.request_rebuild(quiet=True) is False
 
 
@@ -75,14 +77,32 @@ def test_a_network_failure_never_raises(monkeypatch):
     def fake_urlopen(request, timeout=None):
         raise OSError("offline")
 
-    monkeypatch.setattr(index_refresh.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     assert index_refresh.request_rebuild(quiet=True) is False
 
 
 def test_the_target_repository_can_be_pointed_elsewhere(monkeypatch):
     """A private org runs its own index, so the target is configurable."""
     monkeypatch.setattr(index_refresh, "INDEX_REPO", "acme/their_index")
-    assert "acme/their_index" in index_refresh._api_url()
+    assert index_refresh._repository().path == "acme/their_index"
+
+
+def test_an_index_on_another_host_uses_that_hosts_token(monkeypatch):
+    """The index repository's own host decides the endpoint and the token."""
+    monkeypatch.setenv("GITHUB_TOKEN", "github-token")
+    monkeypatch.setenv("SPLENT_TOKEN_git_example_org", "example-token")
+    monkeypatch.setattr(index_refresh, "INDEX_REPO", "git.example.org/acme/idx")
+    seen = {}
+
+    def fake_urlopen(request, timeout=None):
+        seen["url"] = request.full_url
+        seen["auth"] = request.get_header("Authorization")
+        return _Response(204)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert index_refresh.request_rebuild(quiet=True) is True
+    assert seen["url"].startswith("https://git.example.org/api/v1/repos/acme/idx/")
+    assert seen["auth"] == "token example-token"
 
 
 class TestOnTheDefaultForge:
@@ -100,7 +120,7 @@ class TestOnTheDefaultForge:
 
     def test_without_a_token_it_names_the_forge_token(self, monkeypatch, capsys):
         monkeypatch.setattr(
-            index_refresh.urllib.request,
+            urllib.request,
             "urlopen",
             lambda *a, **k: pytest.fail("no token means no request"),
         )
@@ -118,10 +138,10 @@ class TestOnTheDefaultForge:
 
         def fake_urlopen(request, timeout=None):
             seen["url"] = request.full_url
-            seen["auth"] = request.headers.get("Authorization")
+            seen["auth"] = request.get_header("Authorization")
             return _Response(204)
 
-        monkeypatch.setattr(index_refresh.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
         assert index_refresh.request_rebuild(quiet=True) is True
         assert seen["url"].startswith("https://git.splent.io/api/v1/repos/")
         assert seen["auth"] == "token t"

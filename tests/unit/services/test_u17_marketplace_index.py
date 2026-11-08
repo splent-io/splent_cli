@@ -104,9 +104,7 @@ class TestMissingOrg:
         )
 
         with pytest.raises(marketplace.IndexSourceMissing) as exc:
-            marketplace.build_remote_features(
-                ["splent-io", "splent_io"], [], token=None
-            )
+            marketplace.build_remote_features(["splent-io", "splent_io"], [])
 
         assert exc.value.orgs == ["splent_io"]
         assert "splent_io" in str(exc.value)

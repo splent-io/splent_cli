@@ -594,9 +594,7 @@ class TestBuildRemoteFeatures:
             files={"splent_feature_auth": CONTRACT_TOML},
             pypi={"splent_feature_auth": ["1.0.0"]},
         )
-        entries, problems = marketplace.build_remote_features(
-            ["splent-io"], [], token=None
-        )
+        entries, problems = marketplace.build_remote_features(["splent-io"], [])
         assert [e["repo"] for e in entries] == ["splent_feature_auth"]
         assert entries[0]["version"] == "v1.0.0"
         assert entries[0]["pypi"]["published"] is True
@@ -615,7 +613,7 @@ class TestBuildRemoteFeatures:
             files={"splent_feature_auth": released},
         )
         entries, _ = marketplace.build_remote_features(
-            ["splent-io"], [], token=None, check_pypi=False
+            ["splent-io"], [], check_pypi=False
         )
         assert entries[0]["config"] == [
             {
@@ -641,4 +639,61 @@ class TestBuildRemoteFeatures:
         import pytest
 
         with pytest.raises(registry.RegistryError):
-            marketplace.build_remote_features(["splent-io"], [], token=None)
+            marketplace.build_remote_features(["splent-io"], [])
+
+    def test_each_entry_says_where_it_lives(self, monkeypatch, tmp_path):
+        """With features on several hosts, the index names each one's origin.
+
+        ``ref`` drops the host only on SPLENT's own forge, the way Terraform
+        writes ``hashicorp/aws`` for its public registry, so the install
+        command it feeds works for anyone.
+        """
+        from splent_cli.services import registry
+        from splent_cli.utils import forge
+
+        monkeypatch.setattr(forge, "_product_pyproject", lambda: None)
+        monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
+        repos = [{"name": "splent_feature_auth", "html_url": "u", "archived": False}]
+        self._wire(
+            monkeypatch,
+            repos=repos,
+            tags={
+                "splent_feature_auth": ["v1.0.0"],
+                "splent_feature_notes": ["v0.2.0"],
+            },
+            files={
+                "splent_feature_auth": CONTRACT_TOML,
+                "splent_feature_notes": CONTRACT_TOML,
+            },
+        )
+        monkeypatch.setattr(
+            registry,
+            "fetch_repo",
+            lambda org, repo, token=None: {"html_url": f"https://x/{org}/{repo}"},
+        )
+        entries, problems = marketplace.build_remote_features(
+            ["splent-io"],
+            ["github.com/drorg/splent_feature_notes"],
+            check_pypi=False,
+        )
+        assert not problems
+        by_repo = {e["repo"]: e for e in entries}
+        auth, notes = by_repo["splent_feature_auth"], by_repo["splent_feature_notes"]
+        assert (auth["host"], auth["ref"]) == (
+            "git.splent.io",
+            "splent-io/splent_feature_auth",
+        )
+        assert (notes["host"], notes["ref"]) == (
+            "github.com",
+            "github.com/drorg/splent_feature_notes",
+        )
+        assert notes["source"] == "forge"
+        assert notes["repository"]["url"] == "https://x/drorg/splent_feature_notes"
+
+    def test_a_bad_reference_is_a_problem_not_a_crash(self, monkeypatch):
+        self._wire(monkeypatch, repos=[], tags={}, files={})
+        entries, problems = marketplace.build_remote_features(
+            [], ["notahost/a/b"], check_pypi=False
+        )
+        assert entries == []
+        assert problems and problems[0].startswith("notahost/a/b")

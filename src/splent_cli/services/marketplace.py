@@ -18,6 +18,10 @@ Layout of the index document (schema 1)::
       "collisions": [ {"kind": "route", "item": "/x", "features": [...]}, ... ]
     }
 
+Each feature entry says where it lives: ``host`` and ``ref``, the reference
+to install it by (``github.com/acme/splent_feature_x``, or ``ns/repo`` on
+SPLENT's own forge), and ``repository`` with its link and metadata.
+
 Feature entries carry the full contract (provides / requires / extensible /
 docker), the settings the feature declares under ``[tool.splent.config]``
 (``config``), the derived archetype, presentation metadata (description,
@@ -179,12 +183,15 @@ def feature_entry_from_pyproject(
     repo: str,
     source: str,
     version: str | None,
-    github: dict | None = None,
+    repository: dict | None = None,
+    host: str | None = None,
+    ref: str | None = None,
 ) -> dict:
     """Build one index entry from a feature's pyproject.toml contents.
 
-    ``source`` is ``"github"`` (contract read at a released tag) or
-    ``"workspace"`` (editable feature scanned locally).
+    ``source`` is ``"forge"`` (contract read at a released tag on the host
+    the feature lives on) or ``"workspace"`` (editable feature scanned
+    locally). ``host`` and ``ref`` say where it lives and how to install it.
     """
     data = tomllib.loads(pyproject_text)
     project = data.get("project", {})
@@ -198,6 +205,8 @@ def feature_entry_from_pyproject(
         "id": f"{org}/{repo}",
         "org": org,
         "repo": repo,
+        "host": host,
+        "ref": ref or f"{org}/{repo}",
         "short": short,
         "version": version,
         "project_version": project.get("version"),
@@ -218,7 +227,7 @@ def feature_entry_from_pyproject(
         "source": source,
         "used_by": [],
         "pypi": None,
-        "github": github,
+        "repository": repository,
     }
     return entry
 
@@ -227,75 +236,80 @@ def build_remote_features(
     orgs: list[str],
     extra_repos: list[str],
     *,
-    token: str | None,
     check_pypi: bool = True,
     progress=None,
 ) -> tuple[list[dict], list[str]]:
     """Index every ``splent_feature_*`` repo reachable from the sources.
 
-    ``extra_repos`` are explicit ``org/repo`` references (third-party features
-    living outside the indexed orgs). Returns ``(entries, problems)`` where
+    ``orgs`` are organizations (``acme`` on the default forge, or
+    ``github.com/acme``) and ``extra_repos`` feature references
+    (``acme/splent_feature_x``, ``gitlab.com/acme/splent_feature_x``) for
+    third-party features outside them. Returns ``(entries, problems)`` where
     problems are human-readable strings for repos that could not be indexed,
     the index build NEVER fails silently. A requested org that does not
     answer raises :class:`IndexSourceMissing` before anything is indexed.
     """
-    from splent_cli.services import registry
+    from splent_cli.services import registry, remote
 
     def _note(msg: str):
         if progress:
             progress(msg)
 
-    targets: list[tuple[str, dict | None]] = []
+    targets: list[tuple[str, remote.Repository, dict | None]] = []
     problems: list[str] = []
 
-    org_repos: list[tuple[str, list[dict]]] = []
+    org_repos: list[tuple[remote.Namespace, list[dict]]] = []
     missing: list[str] = []
     for org in orgs:
-        repos = registry.list_org_repos(org, token)
+        ns = remote.namespace(org)
+        repos = ns.repositories()
         if repos is None:
             missing.append(org)
             continue
-        org_repos.append((org, repos))
+        org_repos.append((ns, repos))
     if missing:
         raise IndexSourceMissing(missing)
 
-    for org, repos in org_repos:
+    for ns, repos in org_repos:
         for r in repos:
             name = r.get("name", "")
             if name.startswith(FEATURE_PREFIX) and not r.get("archived"):
-                targets.append((f"{org}/{name}", r))
+                repo = ns.repository(name)
+                targets.append((repo.ref, repo, r))
 
     for ref in extra_repos:
-        targets.append((ref, None))
+        try:
+            repo = remote.lookup(ref)
+        except remote.BadReference as e:
+            problems.append(f"{ref}: {e}")
+            continue
+        targets.append((repo.ref, repo, None))
 
     entries: list[dict] = []
     seen: set[str] = set()
-    for ref, repo_meta in targets:
+    for ref, repo, repo_meta in targets:
         if ref in seen:
             continue
         seen.add(ref)
-        org, _, repo = ref.partition("/")
         _note(f"indexing {ref}")
 
         if repo_meta is None:
-            repo_meta = registry.fetch_repo(org, repo, token)
+            repo_meta = repo.info()
             if repo_meta is None:
                 problems.append(f"{ref}: repo not found")
                 continue
 
         # Resolve the version loudly: a rate limit here must abort the build
-        # (propagating RegistryError) instead of masquerading as "no released
+        # (propagating the error) instead of masquerading as "no released
         # tags" and silently producing a truncated index.
-        tags = registry.list_tags(org, repo, token, max_pages=1)
+        tags = repo.tags(max_pages=1)
         ordered = registry.semver_sorted(tags)
         version = ordered[0] if ordered else (tags[0] if tags else None)
         if not version:
             problems.append(f"{ref}: no released tags, skipped (release it first)")
             continue
 
-        pyproject_text = registry.fetch_file(
-            org, repo, "pyproject.toml", ref=version, token=token
-        )
+        pyproject_text = repo.read_file("pyproject.toml", version)
         if pyproject_text is None:
             problems.append(f"{ref}@{version}: pyproject.toml not found at tag")
             continue
@@ -303,12 +317,14 @@ def build_remote_features(
         try:
             entry = feature_entry_from_pyproject(
                 pyproject_text,
-                org=org,
-                repo=repo,
-                source="github",
+                org=repo.namespace,
+                repo=repo.name,
+                source="forge",
                 version=version,
-                github={
-                    "url": repo_meta.get("html_url"),
+                host=repo.host,
+                ref=ref,
+                repository={
+                    "url": repo_meta.get("html_url") or repo.web_url,
                     "description": repo_meta.get("description"),
                     "pushed_at": repo_meta.get("pushed_at"),
                     "stars": repo_meta.get("stargazers_count", 0),
@@ -320,7 +336,7 @@ def build_remote_features(
             continue
 
         if check_pypi:
-            pypi = registry.pypi_versions(repo)
+            pypi = registry.pypi_versions(repo.name)
             entry["pypi"] = {
                 "published": bool(pypi),
                 "latest": pypi[0] if pypi else None,
@@ -690,9 +706,9 @@ def find_feature(index: dict, ref: str) -> dict | None:
     The org matches in either spelling, so ``splent_io/...`` as written in a
     product's pyproject finds the ``splent-io`` entry of the index.
     """
-    from splent_cli.utils.feature_utils import normalize_namespace
+    from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
-    ref = ref.strip()
+    ref = local_ref(ref.strip())
     ref_short = ref.split("/")[-1].split("@")[0].removeprefix(FEATURE_PREFIX)
     has_org = "/" in ref
     org = normalize_namespace(ref.split("/", 1)[0]) if has_org else None

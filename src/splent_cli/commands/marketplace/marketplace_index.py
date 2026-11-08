@@ -15,9 +15,8 @@ from pathlib import Path
 
 import click
 
-from splent_cli.services import context, marketplace, marketplace_api, registry
+from splent_cli.services import context, marketplace, marketplace_api, registry, remote
 from splent_cli.services.marketplace_url import InvalidRegistryURL, resolve_registry
-from splent_cli.utils import forge
 from splent_cli.utils.io_utils import load_toml
 
 
@@ -43,13 +42,15 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     "--org",
     "orgs",
     multiple=True,
-    help="Forge organisation to index (repeatable). Default: splent-io.",
+    help="Organisation to index, as acme or host/acme (repeatable). "
+    "Default: splent-io.",
 )
 @click.option(
     "--repo",
     "repos",
     multiple=True,
-    help="Extra org/repo to index explicitly (repeatable, for third-party features).",
+    help="Extra feature to index, as org/repo or host/org/repo (repeatable, "
+    "for third-party features).",
 )
 @click.option(
     "--registry",
@@ -93,10 +94,10 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
       splent marketplace:index                     # index splent-io from the forge
       splent marketplace:index --local             # index the workspace
       splent marketplace:index --org my-org --repo other-org/splent_feature_x
+      splent marketplace:index --org github.com/acme --repo gitlab.com/b/splent_feature_y
       splent marketplace:index --registry registry.toml --output ./index.json
     """
     workspace = str(context.workspace())
-    token = registry.github_token()
 
     org_list = list(orgs)
     repo_list = list(repos)
@@ -117,14 +118,13 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     else:
         if not org_list:
             org_list = [os.getenv("SPLENT_DEFAULT_ORG", "splent-io")]
-        click.echo(f"  source   {forge.host()}: {', '.join(org_list)}")
+        located = []
+        for org in org_list:
+            ns = remote.namespace(org)
+            located.append(f"{ns.host}/{ns.name}")
+        click.echo(f"  source   {', '.join(located)}")
         if repo_list:
             click.echo(f"  extra    {', '.join(repo_list)}")
-        if not token:
-            click.secho(
-                f"  💡 No {forge.token_env_name()} set. Rate limits may apply.",
-                fg="yellow",
-            )
 
         def _progress(msg: str):
             click.echo(click.style(f"  index    {msg}", dim=True))
@@ -133,33 +133,30 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             features, problems = marketplace.build_remote_features(
                 org_list,
                 repo_list,
-                token=token,
                 check_pypi=not no_pypi,
                 progress=_progress,
             )
+        except remote.BadReference as e:
+            click.secho(f"  {e}", fg="red")
+            click.secho("  Index NOT written.", fg="red")
+            raise SystemExit(1)
         except registry.RegistryError as e:
             # Abort BEFORE writing anything: a partial build must never
-            # overwrite a good index.
+            # overwrite a good index. A forge error already says which host
+            # failed and which variable would fix it; PyPI errors land here too.
             if e.rate_limited:
-                click.secho("  ❌ Forge API rate limit exceeded.", fg="red")
+                click.secho("  API rate limit exceeded.", fg="red")
             elif e.status == 403:
-                click.secho("  ❌ Forge API access forbidden (HTTP 403).", fg="red")
-            else:
-                click.secho(f"  ❌ {e}.", fg="red")
-            if not token:
-                click.secho(
-                    f"  💡 Set {forge.token_env_name()} to raise your rate limit "
-                    "and access private repos.",
-                    fg="yellow",
-                )
+                click.secho("  API access forbidden (HTTP 403).", fg="red")
+            click.secho(f"  {e}", fg="red")
             click.secho("  Index NOT written.", fg="red")
             raise SystemExit(1)
         except marketplace.IndexSourceMissing as e:
             # Same rule: an index without a whole org is a truncated catalog
             # and must never replace a good one. A typo fails here loudly.
-            click.secho(f"  ❌ {e}.", fg="red")
+            click.secho(f"  {e}.", fg="red")
             click.secho(
-                "  Check the org name and that your token can see it.",
+                "  Check the org name and that your token for its host can see it.",
                 fg="yellow",
             )
             click.secho("  Index NOT written.", fg="red")
