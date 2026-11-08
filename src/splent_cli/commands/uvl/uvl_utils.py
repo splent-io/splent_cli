@@ -132,21 +132,76 @@ def read_feature_model(uvl_path: str):
 
 
 def flama_model(uvl_path: str):
-    """flamapy's FLAMAFeatureModel for the model at UVL_PATH, its model read
-    by read_feature_model."""
-    return _flama_class()(uvl_path)
-
-
-@functools.cache
-def _flama_class():
+    """The analyses the CLI runs on the model at UVL_PATH, its model read by
+    read_feature_model."""
     _require_flamapy()
-    from flamapy.interfaces.python.flamapy_feature_model import FLAMAFeatureModel
+    return FeatureModelAnalysis(uvl_path)
 
-    class _ReadOnce(FLAMAFeatureModel):
-        def _read(self, model_path):
-            return read_feature_model(model_path)
 
-    return _ReadOnce
+class FeatureModelAnalysis:
+    """flamapy's SAT and BDD operations on one feature model.
+
+    flamapy's own facade lives in the ``flamapy`` package, which installs
+    every solver plugin (z3 among them, about 30 MB). These are the
+    operations the CLI uses, run through flamapy-fw with the sat and bdd
+    plugins only. Each backend model is built once, on first use. As with
+    flamapy's facade, an operation flamapy refuses returns None.
+    """
+
+    def __init__(self, uvl_path: str):
+        self.discover = _discover_metamodels()
+        self.fm_model = read_feature_model(uvl_path)
+        self._backends: dict = {}
+
+    def _backend(self, extension: str):
+        if extension not in self._backends:
+            self._backends[extension] = self.discover.use_transformation_m2m(
+                self.fm_model, extension
+            )
+        return self._backends[extension]
+
+    def _run(self, extension: str, operation: str, configuration=None):
+        from flamapy.core.exceptions import FlamaException
+
+        try:
+            model = self._backend(extension)
+            op = self.discover.get_operation(model, operation)
+            if configuration is not None:
+                op.set_configuration(configuration)
+            op.execute(model)
+            return op.get_result()
+        except FlamaException:
+            return None
+
+    def core_features(self):
+        return self._run("pysat", "PySATCoreFeatures")
+
+    def dead_features(self):
+        return self._run("pysat", "PySATDeadFeatures")
+
+    def configurations_number(self, with_sat: bool = False):
+        if with_sat:
+            return self._run("pysat", "PySATConfigurationsNumber")
+        return self._run("bdd", "BDDConfigurationsNumber")
+
+    def configurations(self, with_sat: bool = False):
+        if with_sat:
+            return self._run("pysat", "PySATConfigurations")
+        return self._run("bdd", "BDDConfigurations")
+
+    def satisfiable_configuration(
+        self, configuration_path: str, full_configuration: bool = False
+    ):
+        from flamapy.core.exceptions import FlamaException
+
+        try:
+            configuration = self.discover.use_transformation_t2m(
+                configuration_path, "configuration"
+            )
+        except FlamaException:
+            return None
+        configuration.is_full = bool(full_configuration)
+        return self._run("pysat", "PySATSatisfiableConfiguration", configuration)
 
 
 def read_splent_app(workspace: str) -> str:

@@ -25,8 +25,16 @@ def parses(monkeypatch, tmp_path):
     real = uvl_utils._discover_metamodels
 
     def counting():
-        calls.append(1)
-        return real()
+        discover = real()
+        transform = discover.use_transformation_t2m
+
+        def parse(path, dst):
+            if dst == "fm":
+                calls.append(path)
+            return transform(path, dst)
+
+        discover.use_transformation_t2m = parse
+        return discover
 
     monkeypatch.setattr(uvl_utils, "_discover_metamodels", counting)
     return calls

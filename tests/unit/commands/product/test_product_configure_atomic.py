@@ -15,7 +15,7 @@ boundary so no network / pip / flamapy / filesystem-catalog is needed:
   * ``_load_spl_model``      → returns a hand-built ``SPLModel``;
   * ``_configure_subtree``   → no-op (no prompting during the walk);
   * ``propagate``            → identity (selected stays as-is);
-  * flamapy validation imports (``_require_flamapy``, ``FLAMAFeatureModel``,
+  * flamapy validation imports (``_require_flamapy``, ``flama_model``,
     ``list_all_features_from_uvl``, ``write_csvconf_full``) are patched on
     ``splent_cli.commands.uvl.uvl_utils`` because the command imports them
     locally at call time;
