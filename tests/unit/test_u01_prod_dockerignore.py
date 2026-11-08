@@ -340,12 +340,18 @@ class TestALeanReproducibleImage:
         froms = [
             ln.split()[1] for ln in self._text().splitlines() if ln.startswith("FROM ")
         ]
-        assert froms == [
-            "python:3.13-trixie",
-            "python:3.13-trixie",
+        assert [f.split("@")[0] for f in froms] == [
+            "python:3.13.18-trixie",
+            "python:3.13.18-trixie",
             "deps",
-            "python:3.13-slim-trixie",
+            "python:3.13.18-slim-trixie",
         ]
+
+    def test_every_base_image_is_pinned_by_digest(self):
+        froms = [
+            ln.split()[1] for ln in self._text().splitlines() if ln.startswith("FROM ")
+        ]
+        assert all("@sha256:" in f for f in froms if f != "deps")
 
     def test_node_comes_from_the_official_image_not_a_fetched_script(self):
         text = self._text()

@@ -128,7 +128,7 @@ def _runtime_stage():
     text = render_template(
         "product/product_Dockerfile.prod.j2", product_ctx("probe_app")
     )
-    return text.split("FROM python:3.13-slim", 1)[1]
+    return text.split("FROM python:3.13.18-slim", 1)[1]
 
 
 def test_the_runtime_stage_installs_mariadb_client():

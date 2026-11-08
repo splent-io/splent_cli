@@ -404,7 +404,7 @@ class TestTheImage:
         text = render_template(
             "product/product_Dockerfile.prod.j2", product_ctx("probe_app")
         )
-        builder, runtime = text.split("FROM python:3.13-slim", 1)
+        builder, runtime = text.split("FROM python:3.13.18-slim", 1)
         assert "probe_app/docker/spl" in builder
         # The runtime stage takes all of /workspace from the builder.
         assert (
