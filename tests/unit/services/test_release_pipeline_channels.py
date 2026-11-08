@@ -864,6 +864,22 @@ class TestSemverWizardSources:
         assert "v0.2.1" in result.output
         assert "v0.0.1" not in result.output
 
+    def test_the_remedy_goes_on_its_own_line(self, tmp_path):
+        from splent_cli.services import remote
+
+        err = remote.RemoteError(
+            "org/repo does not exist or this token cannot see it",
+            status=404,
+            hint="Set SPLENT_FORGE_TOKEN to read private repositories.",
+        )
+        result = self._run(
+            tmp_path, remote={"side_effect": err}, local="v0.2.0", declared="0.2.0"
+        )
+        assert "(org/repo does not exist or this token cannot see it)." in result.output
+        assert "\n  Set SPLENT_FORGE_TOKEN to read private repositories.\n" in (
+            result.output
+        )
+
     def test_the_highest_source_wins(self, tmp_path):
         result = self._run(
             tmp_path,

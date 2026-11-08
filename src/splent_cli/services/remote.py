@@ -58,7 +58,12 @@ class RemoteError(registry.RegistryError):
         self.hint = hint
 
     def __str__(self) -> str:
-        return f"{self.message} {self.hint}".strip()
+        if not self.hint:
+            return self.message
+        message = self.message.rstrip()
+        if message and message[-1] not in ".!?":
+            message += "."
+        return f"{message} {self.hint}".strip()
 
 
 #: A reference that names no host it can read, or a bad forges table.

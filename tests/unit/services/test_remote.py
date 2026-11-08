@@ -200,3 +200,16 @@ def test_git_env_and_redact_cover_every_host(product, monkeypatch):
     env = remote.git_env({})
     assert int(env["GIT_CONFIG_COUNT"]) >= 2
     assert remote.redact("s1 s2") == "*** ***"
+
+
+class TestRemoteErrorText:
+    def test_message_and_hint_read_as_two_sentences(self):
+        e = remote.RemoteError("it cannot see it", hint="Set X to read it.")
+        assert str(e) == "it cannot see it. Set X to read it."
+
+    def test_a_message_that_ends_a_sentence_keeps_its_stop(self):
+        e = remote.RemoteError("Not found.", hint="Set X.")
+        assert str(e) == "Not found. Set X."
+
+    def test_without_a_hint_the_message_is_unchanged(self):
+        assert str(remote.RemoteError("it failed")) == "it failed"

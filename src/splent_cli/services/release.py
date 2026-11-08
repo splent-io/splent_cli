@@ -1129,10 +1129,13 @@ def read_current_version(
 
     remote = None
     remote_failed = None
+    remote_hint = ""
     try:
         remote = fetch_latest_tag(org, repo_name, strict=True)
     except registry.RegistryError as e:
-        remote_failed = str(e)
+        # The reason goes in brackets and the remedy on a line of its own.
+        remote_failed = getattr(e, "message", None) or str(e)
+        remote_hint = getattr(e, "hint", "")
 
     local = local_latest_tag(path) if path else None
     declared = (
@@ -1146,6 +1149,8 @@ def read_current_version(
             f"({remote_failed}).",
             fg="yellow",
         )
+        if remote_hint:
+            click.secho(f"  {remote_hint}", fg="yellow")
         if current:
             click.secho(
                 f"  Using the highest version this clone knows about, {current}. "
