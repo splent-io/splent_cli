@@ -116,7 +116,7 @@ def set_var(key: str, value: str):
 
 
 def remind_source():
-    click.secho("\n💡 Remember to reload environment variables:", fg="blue")
+    click.secho("\nRemember to reload environment variables:", fg="blue")
     click.secho("   source .env\n")
 
 
