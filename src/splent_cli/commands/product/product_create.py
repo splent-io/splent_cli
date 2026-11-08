@@ -1,4 +1,5 @@
 import keyword
+from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 import os
 import re
 from pathlib import Path
@@ -275,6 +276,7 @@ def make_product(name, spl_name, spl_doi, features_file, force, no_select):
         # database alone.
         **ci_test_context(None, name, {}),
         "ruff_version": CI_RUFF_VERSION,
+        "cli_overrides": CLI_OVERRIDES,
         # Production persistence. These switch on the named-volume mounts in
         # the prod compose template so uploads survive redeploys. Products
         # scaffolded before these variables existed render without them and

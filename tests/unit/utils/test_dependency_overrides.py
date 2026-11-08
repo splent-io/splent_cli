@@ -200,3 +200,10 @@ def test_the_overrides_of_an_env_come_from_its_features(tmp_path):
         "python-sat>=1.8.dev19"
     ]
     assert overrides.overrides_for_env(str(workspace), "shop", "prod") == []
+
+
+def test_the_cli_overrides_are_those_of_its_pyproject():
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
+    assert list(overrides.CLI_OVERRIDES) == overrides.declared_overrides(str(pyproject))

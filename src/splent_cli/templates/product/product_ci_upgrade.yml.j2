@@ -38,8 +38,15 @@ jobs:
         with:
           python-version: "3.13"
 
+      # uv applies the overrides the CLI declares, which pip has no way to:
+      # flamapy-sat pins a python-sat with no wheel for Python 3.13, and pip
+      # compiled it for two minutes. The later steps find uv too.
       - name: Install the SPLENT CLI
-        run: pip install --quiet --upgrade "splent_cli[uvl]" splent_framework
+        run: |
+          pip install --quiet uv
+          overrides="$(mktemp)"
+          printf '%s\n' {% for entry in cli_overrides %}'{{ entry|safe }}' {% endfor %}> "$overrides"
+          uv pip install --system --quiet --upgrade --overrides "$overrides" "splent_cli[uvl]" splent_framework
 
       - name: Upgrade the pinned features
         run: |

@@ -192,6 +192,23 @@ def test_product_create_renders_the_workflows_with_the_forge_and_the_schedule(
     assert validate["jobs"]["validate"]["env"]["SPLENT_FORGE_HOST"]
 
 
+@pytest.mark.parametrize("template", [VALIDATE, UPGRADE])
+def test_the_cli_is_installed_by_uv_with_its_overrides(template, tmp_path):
+    """pip cannot override flamapy-sat's python-sat pin and compiled it for
+    two minutes on every run."""
+    import subprocess
+
+    _, runs = _steps(_workflow(template))
+    install = next(run for run in runs if "splent_cli[uvl]" in run)
+    assert "uv pip install --system" in install and "--overrides" in install
+
+    write = next(line for line in install.splitlines() if "printf" in line)
+    out = tmp_path / "overrides"
+    script = write.replace('"$overrides"', str(out))
+    subprocess.run(["sh", "-c", script], check=True)
+    assert out.read_text() == "python-sat>=1.8.dev19\n"
+
+
 def test_the_upgrade_pull_request_targets_the_default_branch():
     """A product on master got a pull request against a main it does not have."""
     from pathlib import Path
@@ -278,8 +295,9 @@ class TestLintAndTests:
     def test_validate_is_untouched_and_comes_first(self, product_workspace):
         jobs = self._jobs(product_workspace)
         assert list(jobs) == ["validate", "lint", "test"]
-        assert [s.get("run") for s in jobs["validate"]["steps"] if "run" in s][:4] == [
-            'pip install --quiet --upgrade "splent_cli[uvl]" splent_framework',
+        runs = [s.get("run") for s in jobs["validate"]["steps"] if "run" in s]
+        assert '"splent_cli[uvl]"' in runs[0]
+        assert runs[1:4] == [
             "splent product:resolve --prod --strict",
             "splent product:validate",
             "splent product:build --no-image",

@@ -3,6 +3,7 @@ Shared utilities for template drift detection and sync (product:drift,
 product:sync-template, feature:drift, feature:sync-template).
 """
 
+from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 import difflib
 import hashlib
 import os
@@ -148,6 +149,7 @@ def product_ctx(product_name: str) -> dict:
         "upgrade_schedule": upgrade_schedule,
         **ci_context,
         "ruff_version": CI_RUFF_VERSION,
+        "cli_overrides": CLI_OVERRIDES,
         # Production persistence context, mirroring product:create. The prod
         # compose template is not drift-synced, but keeping both contexts in
         # step means any template renders the same from either path.

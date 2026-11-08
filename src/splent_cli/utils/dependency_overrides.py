@@ -31,6 +31,11 @@ import click
 # Next to docker/requirements.lock, and versioned with it.
 OVERRIDES_FILE = "requirements.overrides"
 
+# The CLI's own [tool.uv] override-dependencies, for its uvl extra. A wheel
+# does not carry them, so the CI workflows that install the CLI from PyPI
+# render them from here. A test keeps the two in step.
+CLI_OVERRIDES = ("python-sat>=1.8.dev19",)
+
 
 def overrides_path(product_path: str) -> str:
     return os.path.join(product_path, "docker", OVERRIDES_FILE)
