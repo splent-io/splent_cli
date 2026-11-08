@@ -564,3 +564,35 @@ class TestSections:
         assert result.exit_code == 1
         assert "[FAIL] feat_a/redis publishes host port 6379 literally." in out
         assert "${FEAT_A_HOST_PORT}" in out
+
+
+class TestImages:
+    """A tag the publisher can move makes two builds of one commit differ."""
+
+    def test_a_floating_image_warns_and_a_pinned_one_passes(
+        self, tmp_path, monkeypatch, runner
+    ):
+        prod = _make_product(tmp_path, monkeypatch)
+        (prod / "docker" / "docker-compose.yml").write_text(
+            "services:\n"
+            "  web:\n"
+            "    image: ${SPLENT_IMAGE:-test_app:latest}\n"
+            "  db:\n"
+            "    image: mariadb:11.4.13@sha256:" + "a" * 64 + "\n"
+            "  hub:\n"
+            "    image: selenium/hub:latest\n"
+        )
+        result = _invoke(runner, _section_run({}))
+        out = result.stdout
+        assert result.exit_code == 0
+        assert "[WARN] test_app/hub: selenium/hub:latest (latest)" in out
+        assert "test_app/web" not in out
+        assert "test_app/db" not in out
+
+    def test_everything_pinned_says_so(self, tmp_path, monkeypatch, runner):
+        prod = _make_product(tmp_path, monkeypatch)
+        (prod / "docker" / "docker-compose.yml").write_text(
+            "services:\n  db:\n    image: redis:7.4.12@sha256:" + "b" * 64 + "\n"
+        )
+        result = _invoke(runner, _section_run({}))
+        assert "[OK] Every image is pinned by digest" in result.stdout

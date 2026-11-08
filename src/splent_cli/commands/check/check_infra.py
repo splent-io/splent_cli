@@ -11,6 +11,7 @@ import click
 import yaml
 
 from splent_cli.services import context, compose
+from splent_cli.utils import image_pins
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import load_toml
 
@@ -606,6 +607,24 @@ def check_infra():
         _not_checked()
     elif build_count == 0:
         _ok("No custom builds (all services use pre-built images)")
+
+    # --- Pinned images ---
+    # Read from the files as written: interpolation turns the product's own
+    # ${SPLENT_IMAGE:-name:latest} into a floating tag it is not.
+    click.echo()
+    click.echo(click.style("  Images", bold=True))
+    floating: list[str] = []
+    for label, cf in compose_files:
+        raw = _raw(cf)
+        if raw:
+            floating.extend(
+                f"{label}/{finding}"
+                for finding in image_pins.compose_findings(raw, os.path.dirname(cf))
+            )
+    for finding in floating:
+        _warn(f"{finding}, pin it by version and digest so every build is the same")
+    if not floating:
+        _ok("Every image is pinned by digest")
 
     # --- Check 5: Healthcheck coverage ---
     click.echo()
