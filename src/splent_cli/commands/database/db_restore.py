@@ -7,7 +7,7 @@ import zlib
 
 import click
 from datetime import datetime
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 
 from splent_cli.services import context
 from splent_cli.utils import db_client
@@ -70,7 +70,7 @@ def db_restore(filename, yes):
     Example:
         splent db:restore dump_20250101_120000.sql
     """
-    load_dotenv()
+    load_workspace_env()
 
     if not os.path.exists(filename):
         click.secho(f"❌ File not found: {filename}", fg="red")

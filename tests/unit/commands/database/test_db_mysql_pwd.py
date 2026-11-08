@@ -126,7 +126,7 @@ class TestDbConsole:
         monkeypatch.delenv("MARIADB_DATABASE")
         rec = Recorder()
 
-        with patch.object(console_mod, "load_dotenv"):
+        with patch.object(console_mod, "load_workspace_env"):
             result = self._invoke(rec)
 
         assert result.exit_code == 1

@@ -1,5 +1,5 @@
 import click
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 import os
 
 from splent_cli.services import context
@@ -14,7 +14,7 @@ from splent_cli.utils.proc import run, require_tool
 )
 @context.requires_product
 def db_console():
-    load_dotenv()
+    load_workspace_env()
 
     mariadb_hostname = os.getenv("MARIADB_HOSTNAME")
     mariadb_user = os.getenv("MARIADB_USER")

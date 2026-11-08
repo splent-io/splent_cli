@@ -4,7 +4,8 @@ import logging
 import os
 
 import click
-from dotenv import load_dotenv
+
+from splent_framework.utils.workspace_env import load_workspace_env
 
 from splent_cli.services import context
 from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
@@ -13,7 +14,7 @@ from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
 # Nothing exported is replaced, so a SPLENT_APP given to one command beats
 # the selection in the file (context.active_app has the whole rule).
-load_dotenv()
+load_workspace_env()
 
 
 @contextlib.contextmanager

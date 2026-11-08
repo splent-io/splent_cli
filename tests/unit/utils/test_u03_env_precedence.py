@@ -136,8 +136,8 @@ def test_end_to_end_through_the_real_import_chain(tmp_path):
     (docker / ".env.deploy").write_text("SECRET_KEY=s\n")
     script = textwrap.dedent(
         f"""
-        import dotenv.main
-        dotenv.main.find_dotenv = lambda *a, **k: {str(ws_env)!r}
+        from splent_framework.utils import workspace_env
+        workspace_env.find_dotenv = lambda *a, **k: {str(ws_env)!r}
         import os
         import splent_cli.cli
         from splent_cli.utils import dynamic_imports
@@ -185,3 +185,31 @@ def test_get_app_module_never_runs_pip(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="Failed to import module"):
         dynamic_imports.get_app_module()
     assert calls == []
+
+
+def test_a_workspace_without_env_reads_no_other_workspace_env(tmp_path):
+    """WORKING_DIR names the workspace. In the CLI's container the search for
+    a .env used to climb from the CLI's own folder to /workspace/.env and
+    select that workspace's product for a workspace somewhere else."""
+    script = textwrap.dedent(
+        """
+        import os
+        import splent_cli.cli
+        from splent_cli.utils import dynamic_imports
+        print(repr(os.environ.get("SPLENT_APP")))
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp_path),
+            "WORKING_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stdout.split()[-1] == "None"

@@ -104,8 +104,8 @@ def test_the_snapshot_is_taken_before_any_env_file_is_loaded(tmp_path):
     env_file.write_text("U03_CHILD_ONLY=from_file\nU03_EXPORTED=same\n")
     script = textwrap.dedent(
         f"""
-        import dotenv.main
-        dotenv.main.find_dotenv = lambda *a, **k: {str(env_file)!r}
+        from splent_framework.utils import workspace_env
+        workspace_env.find_dotenv = lambda *a, **k: {str(env_file)!r}
         import os, sys
         from splent_cli.cli import cli
         assert os.environ.get("U03_CHILD_ONLY") == "from_file", "not loaded"

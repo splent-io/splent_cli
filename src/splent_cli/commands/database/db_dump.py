@@ -1,5 +1,5 @@
 import click
-from dotenv import load_dotenv
+from splent_framework.utils.workspace_env import load_workspace_env
 import gzip
 import os
 import re
@@ -79,7 +79,7 @@ def _prune_old_dumps(directory, kept_basename, retention):
 )
 @context.requires_product
 def db_dump(filename, gzip_output, retention):
-    load_dotenv()
+    load_workspace_env()
 
     mariadb_hostname = os.getenv("MARIADB_HOSTNAME")
     mariadb_user = os.getenv("MARIADB_USER")

@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 import splent_cli
 from splent_framework.utils.path_utils import PathUtils
+from splent_framework.utils.workspace_env import load_workspace_env
 
 # Precedence: shell environment > product .env > workspace .env.
 #
@@ -21,14 +22,14 @@ from splent_framework.utils.path_utils import PathUtils
 # is read is kept, wherever it came from.
 _HOST_KEYS = ("WORKING_DIR", "SPLENT_APP", "SPLENT_HOST_PROJECT_DIR")
 
-load_dotenv()
+load_workspace_env()
 
 _app_instance = None
 _app_failure: BaseException | None = None
 _module_cache = None
 
 # The product of context.active_app, read where the framework reads it: the
-# app is built for the one in the environment, which load_dotenv() above has
+# app is built for the one in the environment, which load_workspace_env() above has
 # just filled from the workspace .env unless the process already had one.
 module_name = os.getenv("SPLENT_APP")
 dotenv_path = None
