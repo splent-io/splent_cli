@@ -373,7 +373,7 @@ def feature_xray(feature_ref, filter_cat, validate, full):
     if quiet_features and not feature_ref:
         names = ", ".join(quiet_features)
         click.secho(
-            f"  {names}, no active refinements",
+            f"  No active refinements for {names}",
             fg="bright_black",
         )
         click.echo()
