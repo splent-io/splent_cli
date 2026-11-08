@@ -269,6 +269,24 @@ def forge_env_is_clean(monkeypatch):
         "SPLENT_FORGE_USER",
     ):
         monkeypatch.delenv(name, raising=False)
+    # Per-host and vendor credentials (SPLENT_TOKEN_<host>, GITHUB_TOKEN...)
+    # would otherwise authenticate a test against whatever the shell holds.
+    import os
+
+    from splent_cli.utils import forge
+
+    for name in list(os.environ):
+        if name.startswith((forge.TOKEN_PREFIX, forge.USER_PREFIX)) or name in (
+            "GITHUB_TOKEN",
+            "GH_TOKEN",
+            "GITLAB_TOKEN",
+            "GITHUB_USER",
+            "GITLAB_USER",
+        ):
+            monkeypatch.delenv(name, raising=False)
+    # Origins noted by an earlier test, and product state cached from it.
+    monkeypatch.setattr(forge, "_noted", {})
+    monkeypatch.setattr(forge, "_cache", {})
     # The suite was written against github.com and most tests assert its URL
     # shapes. Pinning it here keeps them meaningful now that the default is
     # git.splent.io; tests of the default clear it themselves.

@@ -223,7 +223,7 @@ class TestCloneNeverPersistsTheToken:
         from splent_cli.commands.feature import feature_release
 
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", SECRET)
-        monkeypatch.setattr(git_url, "_ssh_available", lambda: False)
+        monkeypatch.setattr(git_url, "_ssh_available", lambda *a: False)
         calls = []
 
         def fake_run(cmd, **kwargs):
@@ -245,7 +245,7 @@ class TestCloneNeverPersistsTheToken:
 class TestBuildGitUrlMessage:
     def test_says_the_token_is_sent_per_command(self, monkeypatch, capsys):
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", SECRET)
-        monkeypatch.setattr(git_url, "_ssh_available", lambda: False)
+        monkeypatch.setattr(git_url, "_ssh_available", lambda *a: False)
         real, display = git_url.build_git_url("splent-io", "x")
         out = capsys.readouterr().out
         assert real == display == "https://github.com/splent-io/x.git"

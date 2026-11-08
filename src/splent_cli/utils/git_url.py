@@ -42,7 +42,7 @@ from splent_cli.utils.proc import CommandTimeout, run
 
 
 def ssh_url(namespace: str, repo: str) -> str:
-    """SSH clone URL for the configured forge."""
+    """SSH clone URL on the forge serving *namespace*/*repo*."""
     return forge.ssh_url(namespace, repo)
 
 
@@ -330,14 +330,17 @@ def scrub_remote_credentials(repo_path: str, remote: str = "origin") -> bool:
 # Legacy single-url builder (release / install / upgrade / unlock)
 # ---------------------------------------------------------------------------
 
-# Cache the SSH probe for the lifetime of the process: the probe spawns
-# `ssh -T git@<forge host>` (up to ~10s when offline) and can otherwise run on
-# every git op. None = not yet probed.
-_ssh_available_cache: bool | None = None
+# Cache the SSH probe for the lifetime of the process, per SSH endpoint: the
+# probe spawns `ssh -T git@<host>` (up to ~10s when offline) and can otherwise
+# run on every git op. None = nothing probed yet.
+_ssh_available_cache: dict[tuple[str, int | None], bool] | None = None
 
 
-def _ssh_available() -> bool:
-    """Check if SSH access to the forge works (key loaded, agent running).
+def _ssh_available(f: "forge.Forge | None" = None) -> bool:
+    """Check if SSH access to forge *f* works (key loaded, agent running).
+
+    *f* defaults to the default forge. A product mixing forges probes each
+    SSH endpoint once.
 
     NOTE: this only proves the user can authenticate to the forge at all, not
     that they can read a specific private repo. For fetching features prefer
@@ -346,8 +349,12 @@ def _ssh_available() -> bool:
     meaningful fallback.
     """
     global _ssh_available_cache
-    if _ssh_available_cache is not None:
-        return _ssh_available_cache
+    f = f or forge.default()
+    endpoint = (f.ssh_host, f.ssh_port)
+    if _ssh_available_cache is None:
+        _ssh_available_cache = {}
+    if endpoint in _ssh_available_cache:
+        return _ssh_available_cache[endpoint]
 
     cmd = [
         "ssh",
@@ -357,12 +364,12 @@ def _ssh_available() -> bool:
         "-o",
         "ConnectTimeout=5",
     ]
-    port = forge.ssh_port()
+    port = f.ssh_port
     if port is not None:
         # A forge on a non-default port answers nowhere else: without -p the
         # probe always fails and every caller silently degrades to HTTPS.
         cmd += ["-p", str(port)]
-    cmd.append(f"git@{forge.ssh_host()}")
+    cmd.append(f"git@{f.ssh_host}")
 
     try:
         result = subprocess.run(
@@ -374,11 +381,12 @@ def _ssh_available() -> bool:
         # GitHub greets on stderr, Gitea-compatible forges may greet on either
         # stream, and both spell the same marker in their banner.
         banner = f"{result.stderr or ''} {result.stdout or ''}".lower()
-        _ssh_available_cache = "successfully authenticated" in banner
+        available = "successfully authenticated" in banner
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        _ssh_available_cache = False
+        available = False
 
-    return _ssh_available_cache
+    _ssh_available_cache[endpoint] = available
+    return available
 
 
 def build_git_url(namespace: str, repo: str) -> tuple[str, str]:
@@ -390,19 +398,20 @@ def build_git_url(namespace: str, repo: str) -> tuple[str, str]:
     Prefer ``clone()`` for fetching feature code; this is kept for callers that
     need a single URL string (release/install/upgrade/unlock).
     """
-    if _ssh_available():
+    f = forge.of(namespace, repo)
+    if _ssh_available(f):
         url = ssh_url(namespace, repo)
         return url, url
 
-    if forge.token():
+    if f.token():
         click.secho(
-            "  SSH not available, using HTTPS authenticated with the forge token.",
+            f"  SSH not available, using HTTPS authenticated with the {f.label} token.",
             fg="yellow",
         )
         return https_url(namespace, repo)
 
     click.secho(
-        f"  SSH not available and no {forge.token_env_name()} found, "
+        f"  SSH not available and no {f.token_env_name()} found, "
         "using HTTPS (read-only).",
         fg="yellow",
     )

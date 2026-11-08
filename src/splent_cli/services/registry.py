@@ -7,11 +7,13 @@ of this logic (feature:clone, feature:install, feature:search,
 feature:versions, feature:outdated/upgrade and the release pipeline all
 diverged slightly).
 
-Which forge is asked comes from :mod:`splent_cli.utils.forge`: github.com by
-default, a self-hosted Forgejo when the workspace is configured for one. The
-two APIs are close enough to share every call site, so only the places where
-they genuinely differ (vendor media types, the tag-ref payload, the page size)
-branch on :func:`forge.is_github`.
+Which forge is asked comes from :mod:`splent_cli.utils.forge`, per
+repository: a feature referenced as ``github.com/acme/repo`` is looked up on
+GitHub, one on ``gitlab.com`` on GitLab, a short reference on the product's or
+the workspace's default forge. Every function that names a repository takes
+``org, repo`` and resolves the forge from them; the endpoints and payloads
+that differ between GitHub, GitLab and Gitea-compatible forges live on
+:class:`forge.Forge`.
 
 Helpers are quiet where the historical call sites were quiet (return
 ``None`` / ``[]`` on failure) and raise :class:`RegistryError` where the
@@ -32,9 +34,8 @@ from splent_cli.utils import forge
 
 USER_AGENT = "splent-cli"
 
-# Page size for every listing. GitHub honours 100; a Gitea-compatible forge
-# silently clamps the request at 50, so asking for more would make a full page
-# look like the last one and drop everything after it.
+# Page sizes, kept for callers that import them. The size a listing asks for
+# comes from the forge it talks to (Forge.page_size).
 GITHUB_PAGE_SIZE = 100
 FORGE_PAGE_SIZE = 50
 
@@ -57,36 +58,48 @@ class RegistryError(Exception):
         self.rate_limited = rate_limited
 
 
-def github_token() -> str | None:
-    """The token for the configured forge, whichever host that is."""
-    return forge.token()
+def github_token(namespace: str | None = None, repo: str | None = None) -> str | None:
+    """The token for the forge serving *namespace*/*repo* (default forge without)."""
+    return forge.of(namespace, repo).token()
 
 
-def rate_limit_hint(token: str | None) -> str:
+def rate_limit_hint(
+    token: str | None, namespace: str | None = None, repo: str | None = None
+) -> str:
     """Actionable hint appended to rate-limit / forbidden errors."""
     if token:
         return ""
-    return f" Set {forge.token_env_name()} to raise the limit and access private repos."
+    name = forge.of(namespace, repo).token_env_name()
+    return f" Set {name} to raise the limit and access private repos."
 
 
-def _github_headers(token: str | None, *, raw: bool = False) -> dict:
-    """Headers for one forge API request.
+def _scoped_token(f: "forge.Forge", token: str | None) -> str | None:
+    """The token to send to forge *f*.
 
-    GitHub's vendor media types and its API version pin mean nothing to a
-    Gitea-compatible forge, which answers plain JSON and serves raw bytes with
-    no special Accept, so they go out only when the forge is GitHub.
+    Callers written for one forge pass its token along. A token that belongs
+    to another known forge is never sent to this one: *f*'s own token goes out
+    instead, so a feature on GitHub never receives the token of the default
+    forge. ``None`` stays anonymous, and any other explicit token is the
+    caller's choice and is kept.
     """
-    if raw and forge.wants_raw_media_type():
-        accept = "application/vnd.github.raw+json"
-    elif forge.is_github():
-        accept = "application/vnd.github+json"
-    else:
-        accept = "application/json"
-    headers = {"Accept": accept, "User-Agent": USER_AGENT}
-    if forge.is_github():
-        headers["X-GitHub-Api-Version"] = "2022-11-28"
-    if token:
-        headers["Authorization"] = f"token {token}"
+    if token is None:
+        return None
+    own = f.token()
+    if token == own:
+        return token
+    others = [g for g in [forge.default(), *forge.known()] if g.host != f.host]
+    if any(g.token() == token for g in others):
+        return own
+    return token
+
+
+def _github_headers(
+    token: str | None, *, raw: bool = False, f: "forge.Forge | None" = None
+) -> dict:
+    """Headers for one API request to forge *f* (default forge without)."""
+    f = f or forge.default()
+    headers = f.api_headers(token, raw=raw)
+    headers["User-Agent"] = USER_AGENT
     return headers
 
 
@@ -111,7 +124,9 @@ def _forge_request(url: str, headers: dict, **kwargs) -> urllib.request.Request:
     return req
 
 
-def _request(url: str, headers: dict, timeout: int = 10) -> bytes | None:
+def _request(
+    url: str, headers: dict, timeout: int = 10, label: str | None = None
+) -> bytes | None:
     """GET *url*. Returns the body, ``None`` on 404, raises RegistryError otherwise."""
     req = _forge_request(url, headers)
     try:
@@ -123,7 +138,7 @@ def _request(url: str, headers: dict, timeout: int = 10) -> bytes | None:
         remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
         rate_limited = e.code == 429 or (e.code == 403 and remaining == "0")
         raise RegistryError(
-            f"{forge.host()} API error (HTTP {e.code})",
+            f"{label or urllib.parse.urlsplit(url).hostname} API error (HTTP {e.code})",
             status=e.code,
             rate_limited=rate_limited,
         )
@@ -133,29 +148,49 @@ def _request(url: str, headers: dict, timeout: int = 10) -> bytes | None:
         raise RegistryError("Network error: request timed out")
 
 
-def github_json(url: str, token: str | None = None, timeout: int = 10):
-    """GET a forge API URL as parsed JSON. ``None`` on 404, RegistryError on failure."""
-    body = _request(url, _github_headers(token), timeout)
+def _forge_for_url(url: str) -> "forge.Forge":
+    """The known forge whose API *url* belongs to, else the default one."""
+    for f in [forge.default(), *forge.known()]:
+        if url.startswith(f.api.rstrip("/") + "/"):
+            return f
+    return forge.default()
+
+
+def github_json(
+    url: str,
+    token: str | None = None,
+    timeout: int = 10,
+    *,
+    f: "forge.Forge | None" = None,
+):
+    """GET a forge API URL as parsed JSON. ``None`` on 404, RegistryError on failure.
+
+    The forge is *f*, or the known forge whose API the URL is on.
+    """
+    f = f or _forge_for_url(url)
+    token = _scoped_token(f, token)
+    body = _request(url, _github_headers(token, f=f), timeout, label=f.label)
     if body is None:
         return None
     return json.loads(body.decode())
 
 
-def _page_size() -> int:
-    """How many items to ask for per page on the configured forge."""
-    return GITHUB_PAGE_SIZE if forge.is_github() else FORGE_PAGE_SIZE
+def _page_size(f: "forge.Forge | None" = None) -> int:
+    """How many items to ask for per page on forge *f*."""
+    return (f or forge.default()).page_size
 
 
-def _paged(url: str, page: int) -> str:
-    """*url* with the pagination query this forge understands.
+def _paged(url: str, page: int, f: "forge.Forge | None" = None) -> str:
+    """*url* with the pagination query forge *f* understands.
 
-    GitHub spells the page size ``per_page``, a Gitea-compatible forge spells
-    it ``limit``, and neither answer can be trusted to carry a Link header. So
-    every listing loops until a page comes back shorter than what it asked for.
+    GitHub and GitLab spell the page size ``per_page``, a Gitea-compatible
+    forge spells it ``limit``, and no answer can be trusted to carry a Link
+    header. So every listing loops until a page comes back shorter than what
+    it asked for.
     """
+    f = f or forge.default()
     separator = "&" if "?" in url else "?"
-    key = "per_page" if forge.is_github() else "limit"
-    return f"{url}{separator}{key}={_page_size()}&page={page}"
+    return f"{url}{separator}{f.page_param}={f.page_size}&page={page}"
 
 
 # ── Repos ─────────────────────────────────────────────────────────────
@@ -163,26 +198,33 @@ def _paged(url: str, page: int) -> str:
 
 def list_org_repos(org: str, token: str | None = None) -> list[dict] | None:
     """All public/accessible repos of *org* (paginated). ``None`` if the org 404s."""
+    f = forge.of(org)
     repos: list[dict] = []
-    size = _page_size()
+    size = _page_size(f)
     page = 1
     while True:
-        url = _paged(f"{forge.api_base()}/orgs/{org}/repos", page)
-        batch = github_json(url, token)
+        url = _paged(f.org_repos_url(org), page, f)
+        batch = github_json(url, token, f=f)
         if batch is None:
             return None if page == 1 else repos
         if not batch:
             break
-        repos.extend(batch)
+        repos.extend(f.normalize_repo(item) for item in batch)
         if len(batch) < size:
             break
         page += 1
     return repos
 
 
-def fetch_repo(org: str, repo: str, token: str | None = None) -> dict | None:
-    """Repo metadata (description, html_url, pushed_at, archived…). ``None`` on 404."""
-    return github_json(f"{forge.api_base()}/repos/{org}/{repo}", token)
+def fetch_repo(
+    org: str, repo: str, token: str | None = None, *, f: "forge.Forge | None" = None
+) -> dict | None:
+    """Repo metadata (description, html_url, pushed_at, archived…). ``None`` on 404.
+
+    On forge *f* when given, else the one serving *org*/*repo*.
+    """
+    f = f or forge.of(org, repo)
+    return f.normalize_repo(github_json(f.repo_api(org, repo), token, f=f))
 
 
 def fetch_file(
@@ -192,12 +234,14 @@ def fetch_file(
 
     ``None`` when the file, ref or repo does not exist.
     """
-    url = forge.raw_file_url(org, repo, ref or "", path)
+    f = forge.of(org, repo)
+    url = f.raw_file_url(org, repo, ref or "", path)
     if not ref:
-        # No ref means the default branch, which both forges spell as an
-        # absent query parameter rather than an empty one.
+        # No ref means the default branch, which GitHub and Gitea spell as an
+        # absent query parameter rather than an empty one (GitLab says HEAD).
         url = url.removesuffix("?ref=")
-    body = _request(url, _github_headers(token, raw=True))
+    token = _scoped_token(f, token)
+    body = _request(url, _github_headers(token, raw=True, f=f), label=f.label)
     if body is None:
         return None
     return body.decode("utf-8", errors="replace")
@@ -216,11 +260,12 @@ def list_tags(
     answered and has no tags, which is a different fact from "no answer" and
     must never collapse into it.
     """
+    f = forge.of(org, repo)
     tags: list[str] = []
-    size = _page_size()
+    size = _page_size(f)
     for page in range(1, max_pages + 1):
-        url = _paged(f"{forge.api_base()}/repos/{org}/{repo}/tags", page)
-        batch = github_json(url, token)
+        url = _paged(f.tags_url(org, repo), page, f)
+        batch = github_json(url, token, f=f)
         if batch is None:
             if page == 1:
                 raise RegistryError(
@@ -276,11 +321,12 @@ def latest_semver_tag(
     "this repo has no tags" is never invented out of "the forge did not
     answer".
     """
+    f = forge.of(org, repo)
     if token is None:
-        token = github_token()
+        token = f.token()
     try:
-        url = _paged(f"{forge.api_base()}/repos/{org}/{repo}/tags", 1)
-        batch = github_json(url, token)
+        url = _paged(f.tags_url(org, repo), 1, f)
+        batch = github_json(url, token, f=f)
     except RegistryError:
         if strict:
             raise
@@ -301,12 +347,25 @@ def latest_semver_tag(
 # ── Forge: identity, limits, refs and releases ────────────────────────
 
 
-def github_user(token: str) -> dict | None:
-    """The account behind *token*. ``None`` on 404, RegistryError on 401/403/429."""
-    return github_json(f"{forge.api_base()}/user", token)
+def github_user(
+    token: str, namespace: str | None = None, *, f: "forge.Forge | None" = None
+) -> dict | None:
+    """The account behind *token* on forge *f* (the one serving *namespace*).
+
+    ``None`` on 404, RegistryError on 401/403/429. The token is sent as given:
+    the question is precisely whether this forge accepts it.
+    """
+    f = f or forge.of(namespace)
+    body = _request(f.user_url(), _github_headers(token, f=f), label=f.label)
+    return None if body is None else json.loads(body.decode())
 
 
-def github_rate_limit(token: str | None = None) -> dict | None:
+def github_rate_limit(
+    token: str | None = None,
+    namespace: str | None = None,
+    *,
+    f: "forge.Forge | None" = None,
+) -> dict | None:
     """Core rate-limit budget as ``{"limit", "remaining", "reset"}``.
 
     ``reset`` is the UNIX epoch second at which the window rolls over, which is
@@ -315,7 +374,10 @@ def github_rate_limit(token: str | None = None) -> dict | None:
     not answer with a recognizable payload, which is also the answer from a
     Gitea-compatible forge: it rate limits nothing and serves no such endpoint.
     """
-    data = github_json(f"{forge.api_base()}/rate_limit", token)
+    f = f or forge.of(namespace)
+    if f.is_gitlab:
+        return None
+    data = github_json(f"{f.api}/rate_limit", token, f=f)
     if not data:
         return None
     core = (data.get("resources") or {}).get("core") or data.get("rate") or {}
@@ -328,9 +390,48 @@ def github_rate_limit(token: str | None = None) -> dict | None:
     }
 
 
+def create_fork(org: str, repo: str, token: str, *, timeout: int = 30) -> dict | None:
+    """Fork *org*/*repo* into the token's account. The new repository, or ``None``.
+
+    Raises RegistryError when the forge refuses (HTTP 403, 409, 429...).
+    """
+    f = forge.of(org, repo)
+    # GitHub copies every branch only when asked; the other forges do it anyway.
+    fields = {"default_branch_only": False} if f.is_github else {}
+    req = _forge_request(
+        f.fork_url(org, repo),
+        {
+            **_github_headers(_scoped_token(f, token), f=f),
+            "Content-Type": "application/json",
+        },
+        data=json.dumps(fields).encode(),
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:
+        remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
+        raise RegistryError(
+            f"{f.label} refused the fork (HTTP {e.code})",
+            status=e.code,
+            rate_limited=e.code == 429 or (e.code == 403 and remaining == "0"),
+        )
+    except urllib.error.URLError as e:
+        raise RegistryError(f"Network error: {e.reason}")
+    except TimeoutError:
+        raise RegistryError("Network error: request timed out")
+    data = json.loads(body.decode()) if body else None
+    return f.normalize_repo(data) if data else None
+
+
 def github_tag_exists(org: str, repo: str, tag: str, token: str | None = None) -> bool:
     """Whether ``refs/tags/<tag>`` exists on the remote."""
-    data = github_json(forge.tag_ref_url(org, repo, tag), token)
+    f = forge.of(org, repo)
+    data = github_json(f.tag_ref_url(org, repo, tag), token, f=f)
+    if f.is_gitlab:
+        # GitLab answers the tag itself, by name, or 404.
+        return isinstance(data, dict) and data.get("name") == tag
     wanted = f"refs/tags/{tag}"
     # A list is the normal answer on Forgejo and what GitHub sends when the ref
     # is only a prefix match, so an exact ref anywhere in it is the tag.
@@ -341,12 +442,17 @@ def github_tag_exists(org: str, repo: str, tag: str, token: str | None = None) -
 
 
 def github_release_by_tag(
-    org: str, repo: str, tag: str, token: str | None = None
+    org: str,
+    repo: str,
+    tag: str,
+    token: str | None = None,
+    *,
+    f: "forge.Forge | None" = None,
 ) -> dict | None:
     """The release published for *tag*, or ``None`` when there is none."""
-    return github_json(
-        f"{forge.api_base()}/repos/{org}/{repo}/releases/tags/{tag}", token
-    )
+    f = f or forge.of(org, repo)
+    data = github_json(f.release_by_tag_url(org, repo, tag), token, f=f)
+    return f.normalize_release(data)
 
 
 def list_release_tags(
@@ -359,11 +465,12 @@ def list_release_tags(
     a repository that does not exist), because "no releases" and "no answer"
     are different facts.
     """
+    f = forge.of(org, repo)
     names: set[str] = set()
-    size = _page_size()
+    size = _page_size(f)
     for page in range(1, max_pages + 1):
-        url = _paged(f"{forge.api_base()}/repos/{org}/{repo}/releases", page)
-        batch = github_json(url, token)
+        url = _paged(f.releases_url(org, repo), page, f)
+        batch = github_json(url, token, f=f)
         if batch is None:
             if page == 1:
                 raise RegistryError(
@@ -402,10 +509,10 @@ def github_create_release(
     draft: bool = False,
     prerelease: bool = False,
     timeout: int = 30,
-    api_base: str | None = None,
     generate_notes: bool = False,
+    f: "forge.Forge | None" = None,
 ) -> ReleaseResult:
-    """Create a release for *tag* on the configured forge, or at *api_base*.
+    """Create a release for *tag* on the forge serving *org*/*repo*.
 
     Returns the outcome instead of raising for HTTP failures, so the caller can
     tell "already there" (idempotent rerun) from "refused" (a divergence, since
@@ -414,21 +521,20 @@ def github_create_release(
 
     ``generate_notes`` asks GitHub to append what changed since the last release
     to *body*. Only GitHub knows it.
+
+    The forge is *f* when given, else the one serving *org*/*repo*.
     """
-    fields = {
-        "tag_name": tag,
-        "name": name,
-        "body": body,
-        "draft": draft,
-        "prerelease": prerelease,
-    }
-    if generate_notes:
+    f = f or forge.of(org, repo)
+    fields = f.release_payload(
+        tag=tag, name=name, body=body, draft=draft, prerelease=prerelease
+    )
+    if generate_notes and f.is_github:
         fields["generate_release_notes"] = True
     payload = json.dumps(fields).encode()
-    headers = _github_headers(token)
+    headers = _github_headers(_scoped_token(f, token), f=f)
     headers["Content-Type"] = "application/json"
     req = _forge_request(
-        f"{api_base or forge.api_base()}/repos/{org}/{repo}/releases",
+        f.releases_url(org, repo),
         data=payload,
         headers=headers,
         method="POST",
@@ -440,9 +546,8 @@ def github_create_release(
                 data = json.loads(resp.read().decode())
             except (ValueError, UnicodeDecodeError):
                 data = {}
-            return ReleaseResult(
-                status=status, created=True, url=(data or {}).get("html_url")
-            )
+            data = f.normalize_release(data) or {}
+            return ReleaseResult(status=status, created=True, url=data.get("html_url"))
     except urllib.error.HTTPError as e:
         try:
             detail = (e.read() or b"").decode("utf-8", errors="replace")
@@ -450,9 +555,9 @@ def github_create_release(
             detail = ""
         remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
         already_exists = e.code == 422 and "already_exists" in detail
-        if not forge.is_github():
-            # Forgejo refuses a duplicate release with a plain 409 instead of
-            # GitHub's 422 validation payload, and a rerun must still be quiet.
+        if not f.is_github:
+            # Forgejo and GitLab refuse a duplicate release with a plain 409
+            # instead of GitHub's 422 payload, and a rerun must still be quiet.
             already_exists = already_exists or e.code == 409
         return ReleaseResult(
             status=e.code,
@@ -461,6 +566,44 @@ def github_create_release(
             detail=detail[:300].strip(),
         )
     except (urllib.error.URLError, TimeoutError) as e:
+        raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
+
+
+def dispatch_workflow(
+    org: str,
+    repo: str,
+    workflow: str,
+    *,
+    ref: str,
+    token: str,
+    timeout: int = 15,
+) -> int:
+    """Ask the forge serving *org*/*repo* to run *workflow* on *ref*.
+
+    Returns the HTTP status of an accepted request. Raises
+    :class:`RegistryError` when the forge refuses, cannot be reached, or has
+    no such endpoint (GitLab runs pipelines, not workflow files).
+    """
+    f = forge.of(org, repo)
+    if f.is_gitlab:
+        raise RegistryError(f"{f.label} cannot be asked to run a workflow file")
+    url = f"{f.repo_api(org, repo)}/actions/workflows/{workflow}/dispatches"
+    headers = _github_headers(_scoped_token(f, token), f=f)
+    headers["Content-Type"] = "application/json"
+    req = _forge_request(
+        url, headers, data=json.dumps({"ref": ref}).encode(), method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return _status_of(resp, 204)
+    except urllib.error.HTTPError as e:
+        remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
+        raise RegistryError(
+            f"{f.label} API error (HTTP {e.code})",
+            status=e.code,
+            rate_limited=e.code == 429 or (e.code == 403 and remaining == "0"),
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
 
 

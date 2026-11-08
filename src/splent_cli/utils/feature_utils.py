@@ -323,6 +323,66 @@ def normalize_namespace(ns: str) -> str:
     return ns.replace("-", "_").replace(".", "_")
 
 
+def local_ref(entry: str, *, note: bool = False) -> str:
+    """*entry* without the host it may start with, Go-style.
+
+    ``github.com/acme/splent_feature_x@v1`` is ``acme/splent_feature_x@v1``;
+    anything without a host comes back as is. Never raises: a malformed
+    reference is returned untouched for the caller's own validation. With
+    ``note``, the host is remembered as that feature's forge.
+    """
+    from splent_cli.utils import forge
+
+    try:
+        return forge.note_source(entry) if note else forge.split_source(entry)[1]
+    except forge.ForgeConfigError:
+        return entry
+
+
+def entry_host(entry: str) -> str | None:
+    """The host *entry* names, or ``None`` when it comes from the default forge."""
+    from splent_cli.utils import forge
+
+    return forge.source_host(entry)
+
+
+def split_ref(entry: str, *, note: bool = False) -> tuple[str | None, str]:
+    """``(host, local)`` for *entry*; ``host`` is ``None`` for the default forge.
+
+    Unlike :func:`local_ref` it refuses a malformed reference, raising
+    ``remote.BadReference`` (a ``ValueError``). With ``note``, the host is
+    remembered as that feature's forge.
+    """
+    from splent_cli.utils import forge
+
+    host = forge.split_source(entry)[0]
+    local = forge.note_source(entry) if note else forge.split_source(entry)[1]
+    return host, local
+
+
+def with_host(host: str | None, local: str) -> str:
+    """*local* written with *host* in front, or as is when *host* is ``None``."""
+    from splent_cli.utils import forge
+
+    return forge.join_source(host, local)
+
+
+def namespace_spellings(namespace: str) -> list[str]:
+    """*namespace* as written, then its hosting spelling (``splent_io``, ``splent-io``)."""
+    from splent_cli.utils import git_url
+
+    return git_url.namespace_spellings(namespace)
+
+
+def with_version(entry: str, version: str | None) -> str:
+    """*entry* pinned to *version* (or unpinned with ``None``), host kept."""
+    from splent_cli.utils import forge
+
+    host = entry_host(entry)
+    base = local_ref(entry).partition("@")[0]
+    return forge.join_source(host, f"{base}@{version}" if version else base)
+
+
 def parse_feature_entry(entry: str) -> tuple[str, str, str | None]:
     """Parse a feature entry from pyproject.toml into (namespace_safe, name, version | None).
 
@@ -332,8 +392,13 @@ def parse_feature_entry(entry: str) -> tuple[str, str, str | None]:
         splent-io/splent_feature_auth         →  ("splent_io", "splent_feature_auth", None)
         splent_feature_auth@v1.2.7            →  ("splent_io", "splent_feature_auth", "v1.2.7")
         splent_feature_auth                   →  ("splent_io", "splent_feature_auth", None)
+        github.com/acme/splent_feature_x@v1   →  ("acme", "splent_feature_x", "v1")
+
+    A host in front says which forge the feature comes from; it is noted for
+    :mod:`splent_cli.utils.forge` and left out of the answer, because nothing
+    local depends on it.
     """
-    base, _, version = entry.partition("@")
+    base, _, version = local_ref(entry, note=True).partition("@")
     if "/" in base:
         ns_raw, name = base.split("/", 1)
     else:
