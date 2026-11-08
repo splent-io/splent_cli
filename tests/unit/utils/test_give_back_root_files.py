@@ -6,6 +6,7 @@ update time stamp of directory ... egg-info". The workspace's .release.sh
 chowned them before every release.
 """
 
+import os
 import subprocess
 
 from splent_cli.services import release
@@ -13,6 +14,10 @@ from splent_cli.utils import io_utils
 
 
 def _package(tmp_path):
+    if os.geteuid() == 0:
+        # Run as root, tmp_path is root's too, and a tree root owns is left
+        # alone: give it the owner a workspace has outside a container.
+        os.chown(tmp_path, 1000, 1000)
     package = tmp_path / "splent_feature_demo"
     (package / "src" / "demo.egg-info").mkdir(parents=True)
     (package / "src" / "demo.egg-info" / "PKG-INFO").write_text("x")

@@ -37,7 +37,10 @@ def git_identity(tmp_path_factory, monkeypatch):
 
     def use(config: str):
         path = home / "gitconfig"
-        path.write_text(config)
+        # Run as root in the CLI's container, the CLI gives the new tree to
+        # the workspace's owner, and git refuses a repository someone else
+        # owns unless told otherwise, as that container's own config does.
+        path.write_text("[safe]\n\tdirectory = *\n" + config)
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(path))
         monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
         for var in _IDENTITY_VARS:

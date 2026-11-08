@@ -10,9 +10,13 @@ def _as(monkeypatch, tmp_path, euid, owner_is_root=False):
     # Set first, so the variable the function sets goes again after the test.
     monkeypatch.setenv("PYTHONPYCACHEPREFIX", "")
     monkeypatch.delenv("PYTHONPYCACHEPREFIX")
-    monkeypatch.setattr(splent_cli._os, "geteuid", lambda: euid)
     workspace = tmp_path / "ws"
     workspace.mkdir()
+    if splent_cli._os.geteuid() == 0:
+        # Run as root, tmp_path is root's too: give it the owner the
+        # workspace has outside a container.
+        splent_cli._os.chown(workspace, 1000, 1000)
+    monkeypatch.setattr(splent_cli._os, "geteuid", lambda: euid)
     monkeypatch.setenv("WORKING_DIR", str(workspace))
     if owner_is_root:
         real_stat = splent_cli._os.stat
