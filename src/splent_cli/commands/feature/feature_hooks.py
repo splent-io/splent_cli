@@ -121,7 +121,7 @@ def feature_hooks(feature_ref, as_json):
     label = f"{name}@{version}" if version else name
 
     click.echo()
-    click.echo(click.style(f"  Template hooks, {label}", bold=True))
+    click.echo(click.style(f"  Template hooks · {label}", bold=True))
     click.echo(click.style(f"  {'─' * 60}", fg="bright_black"))
 
     if not hooks:

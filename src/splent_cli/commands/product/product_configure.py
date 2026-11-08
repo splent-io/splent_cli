@@ -525,7 +525,7 @@ def _prompt_alternative(
 
     if not available_indices:
         raise click.ClickException(
-            "All alternatives blocked by constraints \u2014 unsatisfiable."
+            "All alternatives blocked by constraints, unsatisfiable."
         )
 
     while True:
@@ -582,14 +582,14 @@ def _prompt_or(
         for ch in group.children:
             if ch not in excluded:
                 click.secho(
-                    f"{indent}At least one required \u2014 selecting {ch}",
+                    f"{indent}At least one required, selecting {ch}",
                     fg="yellow",
                 )
                 chosen.append(ch)
                 break
         if not chosen:
             raise click.ClickException(
-                "All or-group members blocked by constraints \u2014 unsatisfiable."
+                "All or-group members blocked by constraints, unsatisfiable."
             )
     return chosen
 
@@ -715,7 +715,7 @@ def _configure_subtree(
     if feat.card_max > 1:
         click.secho(
             f"{prefix}Note: {name} has feature cardinality "
-            f"[{feat.card_min}..{feat.card_max}] \u2014 "
+            f"[{feat.card_min}..{feat.card_max}], "
             f"clone semantics (Section 5.2) are not yet implemented; "
             f"treating as single instance.",
             fg="yellow",
@@ -1017,7 +1017,7 @@ def product_configure():
 
     # ── Header ──────────────────────────────────────────────
     click.echo()
-    click.secho(f"  SPL Configurator \u2014 {spl_name}", bold=True)
+    click.secho(f"  SPL Configurator · {spl_name}", bold=True)
     click.echo(click.style(f"  {'\u2500' * 55}", fg="bright_black"))
     click.echo()
 

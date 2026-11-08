@@ -406,7 +406,7 @@ def feature_contract(feature_ref, write, inject_config):
     pyproject_path = cache_path / "pyproject.toml"
 
     click.echo()
-    click.echo(click.style(f"  feature:contract, {name}", bold=True))
+    click.echo(click.style(f"  feature:contract · {name}", bold=True))
     click.echo(click.style(f"  {'─' * 60}", fg="bright_black"))
 
     # Infer contract from source

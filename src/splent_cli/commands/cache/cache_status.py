@@ -53,7 +53,7 @@ def cache_status():
 
     total = sum(len(v) for v in grouped.values())
     click.secho(
-        f"Feature cache, {len(grouped)} feature(s), {total} total entries:\n",
+        f"Feature cache · {len(grouped)} feature(s), {total} total entries:\n",
         fg="cyan",
     )
 
