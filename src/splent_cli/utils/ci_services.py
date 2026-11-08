@@ -150,10 +150,15 @@ def image_kind(image: str) -> str:
 def on_docker_hub(image: str) -> str:
     """*image* as the test job pulls it: from Docker Hub when
     :data:`DOCKER_HUB_IMAGES` names the same image there
-    (``elasticsearch:8.18.4``), else as the feature's compose file has it."""
+    (``elasticsearch:8.18.4``), else as the feature's compose file has it.
+
+    A digest names bytes in the registry it came from, and Docker Hub's copy
+    has another, so the job pulls Docker Hub's image by its tag alone."""
     repository, sep, tag = image.partition(":")
     hub = DOCKER_HUB_IMAGES.get(repository.lower())
-    return f"{hub}{sep}{tag}" if hub else image
+    if not hub:
+        return image
+    return f"{hub}{sep}{tag.split('@', 1)[0]}"
 
 
 def _ci_settings(data: dict) -> dict:

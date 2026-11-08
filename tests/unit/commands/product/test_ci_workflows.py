@@ -684,6 +684,29 @@ class TestTheFeaturesServers:
         }
         assert "_cluster/health" in es["options"]
 
+    def test_a_pinned_server_keeps_its_digest_unless_it_changes_registry(self, ws):
+        redis = ws / "splent_feature_redis" / "docker" / "docker-compose.yml"
+        redis.write_text(
+            REDIS_COMPOSE.replace("redis:7.4", "redis:7.4.12@sha256:" + "a" * 64)
+        )
+        es = (
+            ws
+            / ".splent_cache/features/splent_io/splent_feature_elasticsearch@v0.1.2"
+            / "docker/docker-compose.dev.yml"
+        )
+        es.write_text(ES_DEV_COMPOSE.replace("8.18.4", "8.18.4@sha256:" + "b" * 64))
+        self._product(ws, self.BASE)
+
+        services = yaml.safe_load(self._render())["jobs"]["test"]["services"]
+
+        assert services["splent_feature_redis"]["image"] == (
+            "redis:7.4.12@sha256:" + "a" * 64
+        )
+        # docker.elastic.co's digest names nothing on Docker Hub.
+        assert services["splent_feature_elasticsearch"]["image"] == (
+            "elasticsearch:8.18.4"
+        )
+
     def test_the_job_gets_the_urls_the_features_read(self, ws):
         self._product(ws, self.BASE)
 
