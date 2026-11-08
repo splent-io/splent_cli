@@ -146,6 +146,113 @@ def overrides_text(overrides: Sequence[str]) -> str:
     return "".join(f"{entry}\n" for entry in overrides)
 
 
+def overrides_for_env(workspace: str, product: str, env: str | None) -> list[str]:
+    """The overrides of ``product`` and the features it declares for ``env``.
+
+    Two features that disagree are reported and no override is applied, so
+    the install that asked still runs, as pip would have run it.
+    """
+    from splent_cli.utils.feature_utils import read_features_from_data
+
+    try:
+        with open(os.path.join(workspace, product, "pyproject.toml"), "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    try:
+        return product_overrides(workspace, product, read_features_from_data(data, env))
+    except click.ClickException as exc:
+        click.secho(f"    {exc.message} Installing without overrides.", fg="yellow")
+        return []
+
+
+# $1 is the path to install, the rest is the pip command to fall back on; the
+# overrides arrive on stdin. Without setuptools in the image the first uv run
+# fails and the second builds in isolation, as the development install does.
+_CONTAINER_INSTALL = """\
+f="$(mktemp)" || exit 1
+cat > "$f"
+p="$1"; shift
+if command -v uv >/dev/null 2>&1 && {
+    uv pip install --system -q --overrides "$f" --no-build-isolation -e "$p" ||
+    uv pip install --system -q --overrides "$f" -e "$p"
+}; then rc=0; else "$@"; rc=$?; fi
+rm -f "$f"
+exit "$rc"
+"""
+
+
+def container_install(
+    container_id: str, pip_cmd: Sequence[str], target: str, overrides: Sequence[str]
+) -> tuple[list[str], str | None]:
+    """The argv, and its stdin, that installs ``target`` editable in a
+    running container.
+
+    ``pip_cmd`` is the pip command that installs it. With no overrides it
+    runs as it is. With some, uv installs with them when the image has it,
+    since pip would hold to a dependency's pin and undo the override, and
+    ``pip_cmd`` runs only when uv is missing or refuses.
+    """
+    if not overrides:
+        return ["docker", "exec", container_id, *pip_cmd], None
+    return [
+        "docker",
+        "exec",
+        "-i",
+        container_id,
+        "sh",
+        "-c",
+        _CONTAINER_INSTALL,
+        "sh",
+        target,
+        *pip_cmd,
+    ], overrides_text(overrides)
+
+
+def local_install(
+    pip_cmd: Sequence[str],
+    target: str,
+    overrides: Sequence[str],
+    *,
+    run=None,
+    **run_kwargs,
+):
+    """Install ``target`` editable into this interpreter: with uv and the
+    overrides when there are any and uv is on PATH, else with ``pip_cmd``.
+    ``run`` is the caller's runner, splent_cli.utils.proc.run by default."""
+    import shutil
+    import tempfile
+
+    if run is None:
+        from splent_cli.utils.proc import run
+
+    uv = shutil.which("uv") if overrides else None
+    if uv:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".overrides", encoding="utf-8"
+        ) as fh:
+            fh.write(overrides_text(overrides))
+            fh.flush()
+            result = run(
+                [
+                    uv,
+                    "pip",
+                    "install",
+                    "--python",
+                    sys.executable,
+                    "-q",
+                    "--overrides",
+                    fh.name,
+                    "-e",
+                    target,
+                ],
+                **run_kwargs,
+            )
+        if result.returncode == 0:
+            return result
+    return run(list(pip_cmd), **run_kwargs)
+
+
 def write_overrides(product_path: str, overrides: Sequence[str]) -> bool:
     """Keep docker/requirements.overrides at ``overrides``, absent when there
     are none. Returns whether the file changed."""

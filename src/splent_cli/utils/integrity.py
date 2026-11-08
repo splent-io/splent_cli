@@ -385,13 +385,33 @@ def _fix_pip(product_path, workspace, ns_safe, name, version, pip_env, fixed):
             click.secho(f"    ✖ {source} is outside the workspace.", fg="red")
             return
         target = posixpath.join(CONTAINER_WORKSPACE, *rel.split(os.sep))
-        cmd = ["docker", "exec", pip_env["id"], *pip_args, target]
-    else:
-        cmd = [sys.executable, "-m", *pip_args, source]
 
+    from splent_cli.utils.dependency_overrides import (
+        container_install,
+        local_install,
+        overrides_for_env,
+    )
+
+    overrides = overrides_for_env(
+        workspace, os.path.basename(product_path), pip_env.get("env")
+    )
     click.echo(f"    Fixing pip → installing {name}...")
     try:
-        result = run(cmd, check=False, capture=True, timeout=600)
+        if kind == "container":
+            cmd, stdin = container_install(
+                pip_env["id"], [*pip_args, target], target, overrides
+            )
+            result = run(cmd, check=False, capture=True, timeout=600, input=stdin)
+        else:
+            result = local_install(
+                [sys.executable, "-m", *pip_args, source],
+                source,
+                overrides,
+                run=run,
+                check=False,
+                capture=True,
+                timeout=600,
+            )
     except click.ClickException as e:
         # A timeout or docker gone mid-run fails this fix, not the others.
         click.secho(f"    ✖ pip install failed, {e.message}", fg="red")

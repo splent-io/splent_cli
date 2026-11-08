@@ -149,12 +149,18 @@ def _detect_changes(container_id, workspace, product, env):
     return to_install
 
 
-def _install_features(container_id, to_install, workspace, product):
+def _install_features(container_id, to_install, workspace, product, env=None):
     """Install changed features in the container.
 
     Returns the number of features that failed to install so the caller can
     decide whether to abort instead of silently restarting on a bad state.
     """
+    from splent_cli.utils.dependency_overrides import (
+        container_install,
+        overrides_for_env,
+    )
+
+    overrides = overrides_for_env(workspace, product, env)
     failed = 0
     for name, path_or_entry, editable in to_install:
         short = name.replace("splent_feature_", "")
@@ -179,20 +185,13 @@ def _install_features(container_id, to_install, workspace, product):
             )
             install_target = link_path
 
-        result = run(
-            [
-                "docker",
-                "exec",
-                container_id,
-                "pip",
-                "install",
-                "-e",
-                install_target,
-                "-q",
-            ],
-            check=False,
-            capture=True,
+        cmd, stdin = container_install(
+            container_id,
+            ["pip", "install", "-e", install_target, "-q"],
+            install_target,
+            overrides,
         )
+        result = run(cmd, check=False, capture=True, input=stdin)
         if result.returncode != 0:
             failed += 1
             detail = (result.stderr or result.stdout or "").strip()
@@ -489,7 +488,9 @@ def product_restart(env_dev, env_prod, full):
                 click.style("  detected ", dim=True)
                 + f"{len(to_install)} feature(s) to install"
             )
-            failed = _install_features(container_id, to_install, workspace, product)
+            failed = _install_features(
+                container_id, to_install, workspace, product, env
+            )
             click.echo()
             if failed:
                 click.secho(

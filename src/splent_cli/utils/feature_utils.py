@@ -58,11 +58,18 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
         "-e",
         install_path,
     ]
-    result = run(
-        ["docker", "exec", container_id, *pip_cmd],
-        check=False,
-        capture=True,
+    from splent_cli.utils.dependency_overrides import (
+        container_install,
+        overrides_for_env,
     )
+
+    cmd, stdin = container_install(
+        container_id,
+        pip_cmd,
+        install_path,
+        overrides_for_env(os.path.dirname(product_path), product, env),
+    )
+    result = run(cmd, check=False, capture=True, input=stdin)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         msg = f"    pip install of '{name}' failed in web container (exit {result.returncode})."
