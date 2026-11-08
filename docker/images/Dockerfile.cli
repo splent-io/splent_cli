@@ -39,8 +39,15 @@ RUN apt-get update && \
         fonts-dejavu \
         librsvg2-bin && \
     mkdir -p /opt/plantuml && \
-    curl -fsSL -o /opt/plantuml/plantuml.jar \
-        https://github.com/plantuml/plantuml/releases/download/v1.2024.8/plantuml-1.2024.8.jar && \
+    for url in \
+        https://repo1.maven.org/maven2/net/sourceforge/plantuml/plantuml/1.2024.8/plantuml-1.2024.8.jar \
+        https://github.com/plantuml/plantuml/releases/download/v1.2024.8/plantuml-1.2024.8.jar; do \
+        curl -fsSL --retry 3 --retry-all-errors -o /opt/plantuml/plantuml.jar "$url" && \
+        echo "2e1f42a9879cd25236b5725ca7db25cb9996e8e37a0a1440b2eb559f259c54aa  /opt/plantuml/plantuml.jar" \
+            | sha256sum -c - && break; \
+        rm -f /opt/plantuml/plantuml.jar; \
+    done && \
+    test -s /opt/plantuml/plantuml.jar && \
     printf '#!/bin/sh\njava -jar /opt/plantuml/plantuml.jar "$@"\n' > /usr/local/bin/plantuml && \
     chmod +x /usr/local/bin/plantuml && \
     rm -rf /var/lib/apt/lists/*
