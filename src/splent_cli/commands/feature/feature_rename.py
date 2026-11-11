@@ -1,21 +1,47 @@
+"""feature:rename, rename an editable feature that has not been published.
+
+The editable copy lives at the workspace root (``/workspace/splent_feature_x``)
+and every product that uses it links to it from ``features/<ns>/``. A rename
+touches the folder, every file and folder whose name carries the feature's
+name, every spelling of that name inside the files (``splent_feature_x``,
+``x_bp``, ``XService``, ``SplentFeatureXBehavior``, ``X_PATH``...) and the
+entries and links of every product in the workspace.
+
+Everything is read and computed first; a failure while applying puts the
+feature back exactly as it was.
+"""
+
 import os
+import re
 import shutil
 import stat
+import subprocess
+
 import click
-from splent_cli.services import context, remote
-from splent_cli.utils.io_utils import load_toml
-from splent_cli.utils.toml_edit import write_toml
+
+from splent_cli.services import context
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.feature_utils import (
-    normalize_namespace,
-    read_features_from_data,
+    FEATURE_LIST_KEYS,
+    editable_feature_dir,
+    editable_feature_dirs,
+    entry_matches_feature,
+    get_normalize_feature_name_in_splent_format,
+    read_feature_list,
     write_features_to_data,
 )
-from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.toml_edit import write_toml
+
+PREFIX = "splent_feature_"
+NAME_RE = re.compile(r"^splent_feature_[a-z][a-z0-9_]*$")
+
+# Never walked: version control, installed dependencies and caches.
+SKIPPED_DIRS = {".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"}
 
 
 def _ensure_writable(path):
-    """Best-effort: make a file user-writable so an in-place rewrite of a
-    read-only cache file does not fail with PermissionError."""
+    """Best-effort: make a file user-writable before rewriting it."""
     try:
         mode = os.stat(path).st_mode
         os.chmod(path, mode | stat.S_IWUSR)
@@ -23,259 +49,337 @@ def _ensure_writable(path):
         pass
 
 
+def _pascal(s: str) -> str:
+    return "".join(word.capitalize() for word in s.split("_"))
+
+
+def name_spellings(long_name: str) -> list[tuple[str, str]]:
+    """``(regex, key)`` for every way the scaffold spells a feature's name.
+
+    Longest first, so one pass over a text never rewrites a spelling twice.
+    The boundaries keep a name from matching inside a longer word:
+    ``splent_feature_notes`` does not touch ``splent_feature_notes_admin``,
+    while the short name may carry a suffix (``notes_bp``) and the class name
+    a capitalised one (``NotesService``).
+    """
+    short = long_name[len(PREFIX) :]
+    lo, up = "A-Za-z0-9", "A-Z0-9"
+    return [
+        (rf"(?<![{lo}_])" + re.escape(long_name) + rf"(?![{lo}_])", "long"),
+        (
+            rf"(?<![{lo}_-])"
+            + re.escape(long_name.replace("_", "-"))
+            + rf"(?![{lo}_-])",
+            "dist",
+        ),
+        (
+            rf"(?<![{lo}])"
+            + re.escape("SplentFeature" + _pascal(short))
+            + r"(?![a-z0-9])",
+            "long_pascal",
+        ),
+        (rf"(?<![{lo}])" + re.escape(long_name.upper()) + rf"(?![{up}])", "long_upper"),
+        (rf"(?<![{lo}_])" + re.escape(short) + rf"(?![{lo}])", "short"),
+        (rf"(?<![{lo}])" + re.escape(_pascal(short)) + r"(?![a-z0-9])", "pascal"),
+        (rf"(?<![{lo}_])" + re.escape(short.upper()) + rf"(?![{up}])", "upper"),
+    ]
+
+
+def _spelled(long_name: str) -> dict[str, str]:
+    short = long_name[len(PREFIX) :]
+    return {
+        "long": long_name,
+        "dist": long_name.replace("_", "-"),
+        "long_pascal": "SplentFeature" + _pascal(short),
+        "long_upper": long_name.upper(),
+        "short": short,
+        "pascal": _pascal(short),
+        "upper": short.upper(),
+    }
+
+
+def make_renamer(old: str, new: str):
+    """A function that rewrites every spelling of *old* in a text as *new*."""
+    patterns = name_spellings(old)
+    keys = [key for _, key in patterns]
+    regex = re.compile("|".join(f"({p})" for p, _ in patterns))
+    target = _spelled(new)
+
+    def rename(text: str) -> str:
+        return regex.sub(lambda m: target[keys[m.lastindex - 1]], text)
+
+    return rename
+
+
+def _git(path: str, *args: str) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "-C", path, *args], capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip()
+
+
+def published_reason(path: str) -> str | None:
+    """Why the feature at *path* can no longer be renamed here, or None.
+
+    A local repository is fine. One with a remote or a tag has been shared
+    or released, and its name already lives on a forge, on PyPI or in
+    someone's pyproject.toml.
+    """
+    if not os.path.exists(os.path.join(path, ".git")):
+        return None
+    if _git(path, "remote"):
+        return "it has a git remote, so it is already published"
+    if _git(path, "tag", "--list"):
+        return "it has release tags"
+    return None
+
+
+def _plan(feature_dir: str, rename):
+    """Every rewrite and every path rename, computed without touching anything.
+
+    Returns ``(rewrites, moves)``: ``rewrites`` as ``(path, old, new)``
+    contents, ``moves`` as ``(old path, new path)`` deepest first, so each
+    move happens while its parent still has its old name.
+    """
+    rewrites, moves = [], []
+    for root, dirs, files in os.walk(feature_dir):
+        dirs[:] = sorted(
+            d for d in dirs if d not in SKIPPED_DIRS and not d.endswith(".egg-info")
+        )
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            if os.path.islink(path):
+                continue
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            if b"\0" in raw:
+                continue  # binary: images, compiled catalogues
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError as e:
+                raise click.ClickException(
+                    f"Cannot rename: {path} could not be read as UTF-8 text ({e}). "
+                    "Nothing was changed."
+                )
+            new_content = rename(content)
+            if new_content != content:
+                rewrites.append((path, content, new_content))
+        for name in dirs + files:
+            new_name = rename(name)
+            if new_name != name:
+                moves.append((os.path.join(root, name), os.path.join(root, new_name)))
+    moves.sort(key=lambda m: m[0].count(os.sep), reverse=True)
+    return rewrites, moves
+
+
+def _apply(feature_dir: str, new_dir: str, rewrites, moves) -> None:
+    """Write, move, then rename the folder; undo everything on failure."""
+    written, moved = [], []
+    try:
+        for path, content, new_content in rewrites:
+            _ensure_writable(path)
+            written.append((path, content))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(new_content)
+        for src, dst in moves + [(feature_dir, new_dir)]:
+            if os.path.lexists(dst):
+                raise OSError(f"{dst} already exists")
+            os.rename(src, dst)
+            moved.append((src, dst))
+    except Exception as e:
+        problems = []
+        for src, dst in reversed(moved):
+            try:
+                os.rename(dst, src)
+            except OSError as rb:
+                problems.append(f"{dst}: {rb}")
+        for path, content in reversed(written):
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            except OSError as rb:
+                problems.append(f"{path}: {rb}")
+        if problems:
+            raise click.ClickException(
+                f"Rename failed ({e}) and could not be fully undone. Fix by hand:\n"
+                + "".join(f"  {p}\n" for p in problems)
+            )
+        raise click.ClickException(f"Rename failed ({e}). Nothing was changed.")
+
+
+def _drop_stale_egg_info(feature_dir: str, old: str) -> None:
+    """The old name's egg-info would keep advertising a package that is gone."""
+    for root in (feature_dir, os.path.join(feature_dir, "src")):
+        stale = os.path.join(root, f"{old}.egg-info")
+        if os.path.isdir(stale):
+            shutil.rmtree(stale, ignore_errors=True)
+
+
+def _renamed_entry(entry: str, old: str, new: str) -> str:
+    head, sep, tail = entry.rpartition("/")
+    return head + sep + new + tail[len(old) :]
+
+
+def _update_products(workspace: str, ns: str, old: str, new: str, new_dir: str):
+    """Rewrite every product's entries and links. Returns ``[(product, what)]``."""
+    changed = []
+    for product in sorted(os.listdir(workspace)):
+        product_dir = os.path.join(workspace, product)
+        pyproject = os.path.join(product_dir, "pyproject.toml")
+        if product.startswith((".", PREFIX)) or not os.path.isfile(pyproject):
+            continue
+        try:
+            data = load_toml(pyproject, what="pyproject.toml")
+        except click.ClickException:
+            continue
+        touched = False
+        for key in FEATURE_LIST_KEYS:
+            entries = read_feature_list(data, key)
+            updated = [
+                _renamed_entry(e, old, new) if entry_matches_feature(e, old, ns) else e
+                for e in entries
+            ]
+            if updated != entries:
+                write_features_to_data(data, updated, key=key)
+                touched = True
+        if touched:
+            try:
+                write_toml(pyproject, data)
+                changed.append((product, "pyproject.toml"))
+            except Exception as e:
+                msg = e.format_message() if isinstance(e, click.ClickException) else e
+                click.secho(
+                    f"  Could not update {product}/pyproject.toml ({msg}). "
+                    f"Rename the entry {old} to {new} by hand.",
+                    fg="yellow",
+                )
+        links = os.path.join(product_dir, "features", ns)
+        old_link = os.path.join(links, old)
+        if os.path.islink(old_link):
+            os.unlink(old_link)
+            new_link = os.path.join(links, new)
+            if not os.path.lexists(new_link):
+                os.symlink(os.path.relpath(new_dir, links), new_link)
+            changed.append((product, f"features/{ns}/{new}"))
+    return changed
+
+
+def _still_mentioned(workspace: str, old: str, skip: str) -> list[str]:
+    """Files outside the feature that still name it: other features' contracts, UVL models."""
+    pattern = re.compile(name_spellings(old)[0][0])
+    hits = []
+    for _, _, path in editable_feature_dirs(workspace):
+        if path == skip:
+            continue
+        candidate = os.path.join(path, "pyproject.toml")
+        try:
+            with open(candidate, encoding="utf-8") as fh:
+                if pattern.search(fh.read()):
+                    hits.append(candidate)
+        except (OSError, UnicodeDecodeError):
+            pass
+    for product in sorted(os.listdir(workspace)):
+        product_dir = os.path.join(workspace, product)
+        if product.startswith(".") or not os.path.isdir(product_dir):
+            continue
+        for root, dirs, files in os.walk(product_dir):
+            dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS and d != "features"]
+            for name in files:
+                if name.endswith(".uvl"):
+                    candidate = os.path.join(root, name)
+                    try:
+                        with open(candidate, encoding="utf-8") as fh:
+                            if pattern.search(fh.read()):
+                                hits.append(candidate)
+                    except (OSError, UnicodeDecodeError):
+                        pass
+    return hits
+
+
+def _split(ref: str) -> tuple[str | None, str]:
+    ns, _, name = ref.rpartition("/")
+    return (ns or None), get_normalize_feature_name_in_splent_format(name)
+
+
 @click.command(
     "feature:rename",
-    short_help="Rename a local feature (non-versioned, non-remote only).",
+    short_help="Rename an editable feature that has not been published.",
 )
 @click.argument("old_name")
 @click.argument("new_name")
 @click.option(
-    "--namespace",
-    "-n",
-    help="Namespace (defaults to SPLENT_FORGE_USER or 'splent-io').",
+    "--namespace", "-n", help="The feature's namespace, when two share the name."
 )
-@context.requires_product
 @keeps_ci_workflows
 def feature_rename(old_name, new_name, namespace):
-    """
-    Safe rename for local, non-versioned, non-remote features.
-    - Validates namespace and cache existence
-    - Renames folder and src structure
-    - Updates pyproject + symlink ONLY if feature is active
-    - Prints final summary
-    """
+    """Rename an editable feature and update every product that uses it.
 
-    # -----------------------------
-    # Namespace resolution
-    # -----------------------------
-    org = namespace or remote.account().user or "splent-io"
-    org_safe = normalize_namespace(org)
+    \b
+    splent feature:rename splent_feature_notepad splent_feature_notes
+    splent feature:rename notepad notes
+    """
+    if "@" in old_name or "@" in new_name:
+        raise click.ClickException(
+            "A versioned feature cannot be renamed. Drop the @version."
+        )
+    ns_arg, old = _split(old_name)
+    _, new = _split(new_name)
+    namespace = namespace or ns_arg
+
+    if not NAME_RE.match(new):
+        raise click.ClickException(
+            f"'{new}' is not a valid feature name. Use lowercase letters, digits "
+            "and underscores, starting with a letter."
+        )
+    if old == new:
+        raise click.ClickException("The new name is the same as the old one.")
 
     workspace = str(context.workspace())
-    cache_root = os.path.join(workspace, ".splent_cache", "features", org_safe)
-    old_dir = os.path.join(cache_root, old_name)
-    new_dir = os.path.join(cache_root, new_name)
-
-    # -----------------------------
-    # Validations
-    # -----------------------------
-    if not os.path.exists(old_dir):
-        click.echo(
-            click.style(
-                f"❌ Feature '{old_name}' not found in namespace '{org_safe}'.",
-                fg="red",
-            )
+    feature_dir = editable_feature_dir(workspace, old, namespace)
+    if feature_dir is None:
+        where = f" in namespace '{namespace}'" if namespace else ""
+        raise click.ClickException(
+            f"No editable feature '{old}'{where} at the workspace root. "
+            "Only a feature you are developing can be renamed."
         )
-        raise SystemExit(1)
+    ns = next(n for n, _, p in editable_feature_dirs(workspace) if p == feature_dir)
 
-    if os.path.exists(new_dir):
-        click.echo(
-            click.style(
-                f"⚠️  A feature named '{new_name}' already exists in '{org_safe}'.",
-                fg="yellow",
-            )
+    new_dir = os.path.join(workspace, new)
+    if os.path.lexists(new_dir):
+        raise click.ClickException(f"{new_dir} already exists. Pick another name.")
+
+    reason = published_reason(feature_dir)
+    if reason:
+        raise click.ClickException(
+            f"'{old}' cannot be renamed, {reason}. Create the feature again "
+            "under the new name instead."
         )
-        raise SystemExit(1)
 
-    if "@" in old_name or "@" in new_name:
-        click.echo(
-            click.style("❌ Versioned features cannot be renamed manually.", fg="red")
-        )
-        raise SystemExit(1)
+    rename = make_renamer(old, new)
+    rewrites, moves = _plan(feature_dir, rename)
+    _apply(feature_dir, new_dir, rewrites, moves)
+    _drop_stale_egg_info(new_dir, old)
 
-    if os.path.exists(os.path.join(old_dir, ".git")):
-        click.echo(
-            click.style(
-                "❌ Feature is linked to a Git repository; cannot rename.", fg="red"
-            )
-        )
-        raise SystemExit(1)
+    products = _update_products(workspace, ns, old, new, new_dir)
+    leftovers = _still_mentioned(workspace, old, new_dir)
 
-    # -----------------------------
-    # Context
-    # -----------------------------
-    # Optional: the active product's pyproject.toml is updated when there is one.
-    splent_app = context.active_app()
-    pyproject_path = None
-    features_list = []
-    feature_is_active = False
-
-    if splent_app:
-        pyproject_path = os.path.join(workspace, splent_app, "pyproject.toml")
-        if os.path.exists(pyproject_path):
-            try:
-                data = load_toml(pyproject_path, what="pyproject.toml")
-                features_list = read_features_from_data(data)
-                if old_name in features_list:
-                    feature_is_active = True
-            except click.ClickException as e:
-                click.echo(
-                    click.style(
-                        f"⚠️  Could not read pyproject.toml: {e.format_message()}",
-                        fg="yellow",
-                    )
-                )
-
-    # -----------------------------
-    # Rename in cache
-    # -----------------------------
+    click.secho(f"  Renamed {old} to {new}", fg="green")
     click.echo(
-        f"🚚 Renaming feature '{old_name}' → '{new_name}' in namespace '{org_safe}'..."
+        f"  {len(rewrites)} files rewritten, {len(moves)} files or folders renamed"
     )
-
-    # Pass 1, before touching anything: read every file to rewrite and
-    # compute its new content. A file that cannot be read (not UTF-8, no
-    # permission) stops the rename here, with nothing changed.
-    old_pkg_rel = os.path.join("src", org_safe, old_name)
-    new_pkg_rel = os.path.join("src", org_safe, new_name)
-    rewrites = []  # (relative path inside the feature, old content, new content)
-    for root, _, files in os.walk(old_dir):
-        for file in sorted(files):
-            if not file.endswith((".py", ".html", ".toml", ".js")):
-                continue
-            path = os.path.join(root, file)
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    content = f.read()
-            except (UnicodeDecodeError, OSError) as e:
-                click.echo(
-                    click.style(
-                        f"❌ Cannot rename: {path} could not be read as UTF-8 "
-                        f"text ({e}). Nothing was changed.",
-                        fg="red",
-                    )
-                )
-                raise SystemExit(1)
-            new_content = content.replace(
-                f"{org_safe}.{old_name}", f"{org_safe}.{new_name}"
-            )
-            new_content = new_content.replace(
-                f"templates/{old_name}/", f"templates/{new_name}/"
-            )
-            if new_content != content:
-                rewrites.append((os.path.relpath(path, old_dir), content, new_content))
-
-    def _after_src_rename(rel):
-        """Where a file of the old tree lives once src/<ns>/<old> is renamed."""
-        if rel == old_pkg_rel or rel.startswith(old_pkg_rel + os.sep):
-            return new_pkg_rel + rel[len(old_pkg_rel) :]
-        return rel
-
-    # Pass 2: apply. The folder move, the src rename and the rewrites form
-    # one unit: if any step fails, every step already done is undone, in
-    # reverse order, so the feature is left exactly as it was.
-    moved = False
-    src_renamed = False
-    written = []  # (absolute path, original content)
-    old_src = os.path.join(new_dir, old_pkg_rel)
-    new_src = os.path.join(new_dir, new_pkg_rel)
-    try:
-        shutil.move(old_dir, new_dir)
-        moved = True
-
-        if os.path.exists(old_src):
-            os.rename(old_src, new_src)
-            src_renamed = True
-
-        # -----------------------------
-        # Update imports & templates
-        # -----------------------------
-        for rel, content, new_content in rewrites:
-            path = os.path.join(new_dir, _after_src_rename(rel) if src_renamed else rel)
-            # Cache files may be read-only; make writable before rewrite.
-            _ensure_writable(path)
-            written.append((path, content))
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(new_content)
-        modified_files = len(written)
-    except Exception as e:
-        rollback_errors = []
-        for path, content in reversed(written):
-            try:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(content)
-            except OSError as rb:
-                rollback_errors.append(f"{path}: {rb}")
-        if src_renamed:
-            try:
-                os.rename(new_src, old_src)
-            except OSError as rb:
-                rollback_errors.append(f"{new_src}: {rb}")
-        if moved:
-            try:
-                shutil.move(new_dir, old_dir)
-            except Exception as rb:
-                rollback_errors.append(f"{new_dir}: {rb}")
-
-        if not moved:
-            click.echo(click.style(f"❌ Rename failed: {e}", fg="red"))
-        elif rollback_errors:
-            click.echo(
-                click.style(
-                    f"❌ Rename failed ({e}) and rollback failed.\n"
-                    "   Manual cleanup needed:\n"
-                    + "".join(f"     {err}\n" for err in rollback_errors)
-                    + f"   The feature should be back at '{old_dir}' with "
-                    f"src/{org_safe}/{old_name}.",
-                    fg="red",
-                )
-            )
-        else:
-            click.echo(
-                click.style(
-                    f"❌ Rename failed ({e}); rolled back to '{old_name}'.",
-                    fg="red",
-                )
-            )
-        raise SystemExit(1)
-
-    # -----------------------------
-    # Update symlink + pyproject if active
-    # -----------------------------
-    symlink_updated = False
-    pyproject_updated = False
-
-    if feature_is_active and splent_app and pyproject_path:
-        product_features_dir = os.path.join(workspace, splent_app, "features", org_safe)
-        old_link = os.path.join(product_features_dir, old_name)
-        new_link = os.path.join(product_features_dir, new_name)
-
-        # Update symlink
-        if os.path.islink(old_link):
-            os.unlink(old_link)
-            rel_target = os.path.relpath(new_dir, product_features_dir)
-            os.symlink(rel_target, new_link)
-            symlink_updated = True
-
-        # Update pyproject
-        updated_features = [new_name if f == old_name else f for f in features_list]
-        try:
-            data = load_toml(pyproject_path, what="pyproject.toml")
-            write_features_to_data(data, updated_features)
-            write_toml(pyproject_path, data)
-            pyproject_updated = True
-        except Exception as e:
-            msg = e.format_message() if isinstance(e, click.ClickException) else e
-            click.echo(
-                click.style(f"⚠️  Could not update pyproject.toml: {msg}", fg="yellow")
-            )
-
-    # -----------------------------
-    # Summary
-    # -----------------------------
-    click.echo()
-    click.echo(click.style("✅ Rename complete!", fg="green"))
-    click.echo(click.style(f"📦 New path: {new_dir}", fg="blue"))
-    click.echo(click.style(f"🏷️  Namespace: {org_safe}", fg="bright_black"))
-    if splent_app:
-        click.echo(click.style(f"🧩 Product: {splent_app}", fg="bright_black"))
-
-    click.echo()
-    click.echo(click.style("📊 Summary:", fg="bright_white"))
-    click.echo(f"   ✏️  Modified files: {modified_files}")
-    click.echo(f"   🔗 Symlink updated: {'✅' if symlink_updated else '-'}")
-    click.echo(f"   🗂️  pyproject.toml updated: {'✅' if pyproject_updated else '-'}")
-    click.echo(f"   ⚙️  Feature was active: {'✅' if feature_is_active else '❌'}")
+    for product, what in products:
+        click.echo(f"  {product}: {what}")
+    if leftovers:
+        click.secho("  Still naming the old feature, edit them by hand", fg="yellow")
+        for path in leftovers:
+            click.echo(f"    {os.path.relpath(path, workspace)}")
+    if products:
+        click.echo(
+            "  Run splent product:derive so the running product picks up the new name."
+        )
 
 
 cli_command = feature_rename

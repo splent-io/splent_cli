@@ -193,20 +193,20 @@ class TestFeatureCommands:
     def test_feature_rename(self, runner, product_workspace):
         from splent_cli.commands.feature.feature_rename import feature_rename
 
-        root = product_workspace / ".splent_cache" / "features" / "splent_io"
-        pkg = root / "notepad" / "src" / "splent_io" / "notepad"
+        root = product_workspace / "splent_feature_notepad"
+        pkg = root / "src" / "splent_io" / "splent_feature_notepad"
         pkg.mkdir(parents=True)
         (pkg / "__init__.py").write_text("")
-        (root / "notepad" / "pyproject.toml").write_text(
-            '[project]\nname = "notepad"\n'
+        (root / "pyproject.toml").write_text(
+            '[project]\nname = "splent_feature_notepad"\n'
         )
-        path = _product(product_workspace, "notepad")
+        path = _product(product_workspace, "splent_io/splent_feature_notepad")
 
         result = runner.invoke(feature_rename, ["notepad", "notes"])
 
         assert result.exit_code == 0, result.output
         splent = _check(path)
-        assert splent["features"] == [f"splent_io/{AUTH}@v1.0.0", "notes"]
+        assert splent["features"] == [f"splent_io/{AUTH}@v1.0.0", f"splent_io/{NOTES}"]
 
 
 UVL = """features
