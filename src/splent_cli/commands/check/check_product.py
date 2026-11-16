@@ -17,6 +17,7 @@ import tomllib
 import click
 
 from splent_cli.services import context
+from splent_cli.utils.workspace_entities import package_of
 from splent_cli.utils.feature_utils import (
     load_product_features,
     parse_feature_entry,
@@ -390,14 +391,14 @@ def _favicon_line(static: str) -> str | None:
     return None
 
 
-def _broken_static_links(product_path: str, product: str) -> list[tuple]:
+def _broken_static_links(product_path: str) -> list[tuple]:
     """(template, line number, line, filename) for each link to a missing file.
 
     Only the product's own templates and the app's static folder, which is
     what url_for('static', ...) serves. A feature's templates link their
     blueprint's static folder and ship with the feature.
     """
-    package = os.path.join(product_path, "src", product)
+    package = os.path.join(product_path, "src", package_of(product_path))
     templates = os.path.join(package, "templates")
     static = os.path.join(package, "static")
     broken = []
@@ -429,13 +430,14 @@ def _check_static_links(product_path, product, counters):
     click.secho("  Static links", bold=True, fg="cyan")
     click.echo()
 
-    broken = _broken_static_links(product_path, product)
+    broken = _broken_static_links(product_path)
     if not broken:
         click.echo("  All static links in the product templates resolve.")
         counters["ok"] += 1
         return
 
-    favicon_line = _favicon_line(os.path.join(product_path, "src", product, "static"))
+    package = package_of(product_path)
+    favicon_line = _favicon_line(os.path.join(product_path, "src", package, "static"))
     for rel, number, line, filename in broken:
         click.echo(
             click.style("  ⚠  ", fg="yellow")
@@ -445,7 +447,7 @@ def _check_static_links(product_path, product, counters):
             click.echo(f"     Replace that line with {favicon_line}")
         else:
             click.echo(
-                f"     Add the file under src/{product}/static or point the link "
+                f"     Add the file under src/{package}/static or point the link "
                 "at a file that exists there."
             )
     counters["warn"] += len(broken)

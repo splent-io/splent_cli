@@ -8,6 +8,7 @@ import re
 import tomllib
 
 from splent_cli.utils.proc import run
+from splent_cli.utils.workspace_entities import package_of
 
 
 def hot_reinstall(product_path: str, install_path: str, name: str):
@@ -83,7 +84,7 @@ def hot_reinstall(product_path: str, install_path: str, name: str):
     _give_back_to_workspace_owner(container_id, install_path)
 
     # Touch the app's __init__.py to trigger watchmedo auto-restart
-    init_py = f"/workspace/{product}/src/{product}/__init__.py"
+    init_py = f"/workspace/{product}/src/{package_of(product_path)}/__init__.py"
     touch = run(
         ["docker", "exec", container_id, "touch", init_py],
         check=False,
@@ -240,7 +241,7 @@ def hot_uninstall(product_path: str, name: str):
         raise SystemExit(1)
 
     # Touch the app's __init__.py to trigger watchmedo auto-restart
-    init_py = f"/workspace/{product}/src/{product}/__init__.py"
+    init_py = f"/workspace/{product}/src/{package_of(product_path)}/__init__.py"
     touch = run(
         ["docker", "exec", container_id, "touch", init_py],
         check=False,

@@ -59,6 +59,7 @@ from pathlib import Path
 from splent_cli.services import compose, frontend
 from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.npm_semver import is_range, satisfies
+from splent_cli.utils.workspace_entities import package_of
 
 ERROR = "error"
 WARNING = "warning"
@@ -483,7 +484,7 @@ def origins_loaded(sources) -> dict[str, list[str]]:
 
 
 def _product_sources(product_dir: str):
-    product = os.path.basename(os.path.normpath(product_dir))
+    product = package_of(product_dir)
     templates = Path(product_dir, "src", product, "templates")
     for path in sorted(templates.rglob("*.html")):
         try:

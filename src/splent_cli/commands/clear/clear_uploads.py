@@ -6,6 +6,7 @@ import click
 
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context
+from splent_cli.utils.workspace_entities import package_of
 
 
 class UploadsDirError(Exception):
@@ -119,6 +120,8 @@ def resolve_uploads_dir(app=None) -> str:
     product_dir = os.path.realpath(PathUtils.get_app_base_dir())
     if not os.path.isdir(product_dir):
         raise UploadsDirError(f"Product directory not found: {product_dir}")
+    # What Python imports and Flask names the app after, not the folder.
+    product = package_of(product_dir)
 
     configured = _configured_dir(app)
     if configured:

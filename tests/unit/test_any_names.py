@@ -188,3 +188,70 @@ def test_workspace_status_reads_as_a_table(sailors):
     assert "Popeye_App" in result.output
     assert "POPEYE editable" in result.output
     assert "POPEYE v1.2.0" in result.output
+
+
+def test_the_package_is_the_product_name_not_its_folder(sailors):
+    assert entities.package_of(sailors / "POPEYE") == "Popeye_App"
+    # A folder with no product in it is reported by its own name.
+    assert entities.package_of(sailors / "LINE") == "LINE"
+
+
+def test_db_seed_imports_the_seeders_of_the_package(sailors, monkeypatch):
+    from splent_cli.commands.database import db_seed
+
+    monkeypatch.setenv("SPLENT_APP", "Popeye_App")
+    monkeypatch.setenv("SPLENT_APP_DIR", "POPEYE")
+    imported = []
+    monkeypatch.setattr(
+        db_seed, "_load_seeders", lambda module, *a, **k: imported.append(module) or []
+    )
+
+    db_seed._product_seeders([])
+
+    assert imported == ["Popeye_App.seeders"]
+
+
+@pytest.mark.parametrize("module", ["POPEYE", "Popeye_App"])
+def test_db_seed_takes_the_product_by_its_folder_or_its_name(
+    sailors, monkeypatch, module
+):
+    from splent_cli.commands.database import db_seed
+
+    monkeypatch.setenv("SPLENT_APP", "Popeye_App")
+    monkeypatch.setenv("SPLENT_APP_DIR", "POPEYE")
+    seeder = type("PopeyeSeeder", (), {})
+    monkeypatch.setattr(db_seed, "_product_seeders", lambda errors: [seeder])
+    monkeypatch.setattr(
+        db_seed, "get_features_from_pyproject", lambda: ["acme/brutus@v1.2.0"]
+    )
+    monkeypatch.setattr(db_seed, "_resolve_feature_order", lambda f: list(f))
+
+    assert db_seed.get_installed_seeders(module) == ([seeder], [])
+
+
+def test_check_product_reads_the_templates_of_the_package(sailors):
+    from splent_cli.commands.check.check_product import _broken_static_links
+
+    templates = sailors / "POPEYE" / "src" / "Popeye_App" / "templates"
+    templates.mkdir()
+    (templates / "base.html").write_text(
+        "<img src=\"{{ url_for('static', filename='gone.png') }}\">\n"
+    )
+
+    broken = _broken_static_links(str(sailors / "POPEYE"))
+
+    assert [(rel, filename) for rel, _, _, filename in broken] == [
+        ("templates/base.html", "gone.png")
+    ]
+
+
+def test_the_frontend_check_reads_the_templates_of_the_package(sailors):
+    from splent_cli.utils.frontend_check import _product_sources
+
+    templates = sailors / "POPEYE" / "src" / "Popeye_App" / "templates"
+    templates.mkdir()
+    (templates / "base.html").write_text("<p>hi</p>\n")
+
+    paths = [path for path, _, _ in _product_sources(str(sailors / "POPEYE"))]
+
+    assert paths == ["src/Popeye_App/templates/base.html"]

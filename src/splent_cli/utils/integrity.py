@@ -26,6 +26,7 @@ from packaging.version import InvalidVersion, Version
 from splent_cli.services import compose
 from splent_cli.utils.proc import run
 from splent_cli.services import web_container
+from splent_cli.utils.workspace_entities import package_of
 
 NOT_INSTALLED = "not pip-installed"
 OTHER_VERSION = "other version"
@@ -442,7 +443,8 @@ def _fix_pip(product_path, workspace, ns_safe, name, version, pip_env, fixed):
                         "exec",
                         pip_env["id"],
                         "touch",
-                        f"{CONTAINER_WORKSPACE}/{product}/src/{product}/__init__.py",
+                        f"{CONTAINER_WORKSPACE}/{product}/src/"
+                        f"{package_of(product_path)}/__init__.py",
                     ],
                     check=False,
                     capture=True,

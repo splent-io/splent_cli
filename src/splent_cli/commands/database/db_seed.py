@@ -113,7 +113,7 @@ def _product_seeders(errors):
     They are always loaded, also when a single module is seeded, because
     their ``replaces`` decide which feature seeders may run at all.
     """
-    product = context.active_app()
+    product = context.product_name()
     if not product:
         return []
     return _load_seeders(f"{product}.seeders", errors, label="product seeders")
@@ -155,7 +155,7 @@ def get_installed_seeders(specific_module=None):
     )
 
     targets = _module_names(specific_module) if specific_module else None
-    if targets and context.active_app() in targets:
+    if targets and targets & {context.active_app(), context.product_name()}:
         return product_seeders, errors
 
     seeders = []

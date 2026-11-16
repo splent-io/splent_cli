@@ -210,6 +210,17 @@ def product_at(path: str | os.PathLike) -> Product | None:
     return entity_at(path).product
 
 
+def package_of(product_dir: str | os.PathLike) -> str:
+    """The package of the product checked out at *product_dir*: the folder
+    under ``src/`` that Python imports, its ``[project].name``.
+
+    The folder's own name when it holds no product, so a caller can still
+    report what it looked for.
+    """
+    product = product_at(product_dir)
+    return product.name if product else os.path.basename(os.path.normpath(product_dir))
+
+
 def find_product(workspace: str | os.PathLike, ref: str) -> Product | None:
     """The product whose folder, or else whose name, is *ref*."""
     if not ref or "/" in ref or "\\" in ref or ref in (".", ".."):
