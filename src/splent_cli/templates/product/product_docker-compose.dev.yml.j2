@@ -41,6 +41,8 @@ services:
     depends_on:
       {{ product_docker }}_db:
         condition: service_healthy
+      {{ product_docker }}_db_test:
+        condition: service_healthy
     networks:
       - {{ network_name }}
     command: [ "tail", "-f", "/dev/null" ]
@@ -61,6 +63,34 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+      start_interval: 1s
+    networks:
+      - {{ network_name }}
+
+  # The tests' own database server. Its data lives in memory and it does
+  # not wait for the disk on every commit: tests need neither, and a suite
+  # whose workers all reset tables between tests was waiting on fsync most
+  # of its time. Development's database above keeps its durability.
+  {{ product_docker }}_db_test:
+    image: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
+    container_name: {{ product_docker }}_db_test
+    env_file:
+      - /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/docker/.env
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-doublewrite=0
+      - --sync-binlog=0
+      - --skip-log-bin
+      - --max-connections=500
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -u$${MARIADB_USER} -p$${MARIADB_PASSWORD} -e 'SELECT 1'"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
       start_interval: 1s
     networks:
       - {{ network_name }}

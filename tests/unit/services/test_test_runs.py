@@ -283,3 +283,19 @@ def test_a_missing_interpreter_fails_that_run(tmp_path):
             units, ["app_test"], lambda u: ["pytest"], lambda *a: out.append(a[3])
         )
     assert codes == [1] and "no pytest" in out[0]
+
+
+def test_worker_databases_go_to_the_tests_own_server_when_there_is_one():
+    fake, _conn, _executed = _fake_server()
+    with patch.dict(sys.modules, {"pymysql": fake}):
+        test_runs.prepare_worker_databases(_env(MARIADB_TEST_HOSTNAME="db_test"), 2)
+
+    assert fake.connect.call_args.kwargs["host"] == "db_test"
+
+
+def test_without_it_they_go_to_the_development_server():
+    fake, _conn, _executed = _fake_server()
+    with patch.dict(sys.modules, {"pymysql": fake}):
+        test_runs.prepare_worker_databases(_env(), 2)
+
+    assert fake.connect.call_args.kwargs["host"] == "db"

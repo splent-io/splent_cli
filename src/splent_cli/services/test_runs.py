@@ -132,7 +132,10 @@ def prepare_worker_databases(env: dict, workers: int) -> tuple[list[str], str]:
         import pymysql
 
         conn = pymysql.connect(
-            host=env.get("MARIADB_HOSTNAME") or "localhost",
+            # The tests' own server when the product has one.
+            host=env.get("MARIADB_TEST_HOSTNAME")
+            or env.get("MARIADB_HOSTNAME")
+            or "localhost",
             port=int(env.get("MARIADB_PORT") or 3306),
             user="root",
             password=env["MARIADB_ROOT_PASSWORD"],

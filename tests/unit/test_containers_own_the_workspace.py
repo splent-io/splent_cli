@@ -106,3 +106,40 @@ def test_the_reloader_excludes_no_pattern_it_watches():
     script = _render("product_05_0_start_app_dev.sh.j2")
     exclude = script.split('EXCLUDE="', 1)[1].split('"', 1)[0].split(":")
     assert not {"*.py", "*.pyc", "*.zip"} & set(exclude)
+
+
+# ── The tests' own database server ───────────────────────────────────
+
+
+def test_the_tests_have_a_database_server_in_memory():
+    compose = yaml.safe_load(_render("product_docker-compose.dev.yml.j2"))
+    db_test = compose["services"][f"{APP}_db_test"]
+
+    assert db_test["tmpfs"] == ["/var/lib/mysql"]
+    flags = db_test["command"]
+    assert "--innodb-flush-log-at-trx-commit=0" in flags
+    assert "--skip-log-bin" in flags
+    # development's server keeps its data on a volume, durable
+    assert "tmpfs" not in compose["services"][f"{APP}_db"]
+    web = compose["services"][f"{APP}_web"]
+    assert web["depends_on"][f"{APP}_db_test"]["condition"] == "service_healthy"
+
+
+def test_the_product_env_names_the_tests_server():
+    env = _render("product_.env.dev.example.j2")
+
+    assert f"MARIADB_TEST_HOSTNAME={APP}_db_test" in env
+
+
+def test_the_test_database_is_created_on_the_tests_server():
+    script = _render("product_02_1_db_create_db_test.sh.j2")
+
+    assert 'TEST_HOST="${MARIADB_TEST_HOSTNAME:-$MARIADB_HOSTNAME}"' in script
+    assert 'mariadb -h "$TEST_HOST"' in script
+    assert '-h "$MARIADB_HOSTNAME"' not in script
+
+
+def test_the_neutral_app_hands_the_tests_server_on():
+    from splent_cli.services import neutral_app
+
+    assert "MARIADB_TEST_HOSTNAME" in neutral_app.DATABASE_KEYS
