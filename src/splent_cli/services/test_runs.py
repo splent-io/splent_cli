@@ -23,7 +23,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-MAX_AUTO_JOBS = 4
+#: The most runs started at once without being asked. Each run is one
+#: pytest with the app built and a test database of its own, so the machine,
+#: not the suite, sets the limit: every CPU but two, which stay for the
+#: database and the containers.
+MAX_AUTO_JOBS = 12
 JOBS_VARIABLE = "SPLENT_TEST_JOBS"
 WORKER_VARIABLE = "SPLENT_TEST_WORKER"
 
@@ -47,11 +51,11 @@ class Unit:
 
 
 def default_jobs() -> int:
-    """SPLENT_TEST_JOBS, or half the CPUs up to MAX_AUTO_JOBS."""
+    """SPLENT_TEST_JOBS, or every CPU but two, up to MAX_AUTO_JOBS."""
     raw = os.environ.get(JOBS_VARIABLE, "").strip()
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
-    return max(1, min(MAX_AUTO_JOBS, (os.cpu_count() or 2) // 2))
+    return max(1, min(MAX_AUTO_JOBS, (os.cpu_count() or 1) - 2))
 
 
 def test_files(level_dir: Path) -> list[Path]:

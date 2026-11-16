@@ -37,8 +37,10 @@ def test_an_unusable_variable_falls_back_to_the_cpus(monkeypatch, raw):
     assert test_runs.default_jobs() == test_runs.MAX_AUTO_JOBS
 
 
-@pytest.mark.parametrize("cpus, jobs", [(None, 1), (1, 1), (2, 1), (4, 2), (64, 4)])
-def test_half_the_cpus_up_to_the_cap(monkeypatch, cpus, jobs):
+@pytest.mark.parametrize(
+    "cpus, jobs", [(None, 1), (1, 1), (2, 1), (4, 2), (8, 6), (14, 12), (64, 12)]
+)
+def test_every_cpu_but_two_up_to_the_cap(monkeypatch, cpus, jobs):
     monkeypatch.delenv(test_runs.JOBS_VARIABLE, raising=False)
     monkeypatch.setattr(test_runs.os, "cpu_count", lambda: cpus)
     assert test_runs.default_jobs() == jobs

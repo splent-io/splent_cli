@@ -1376,7 +1376,7 @@ def _pytest_workers() -> list[str]:
     """pytest-xdist arguments, when this interpreter has it.
 
     The suite then runs on as many processes as feature:test uses workers
-    (SPLENT_TEST_JOBS, or half the CPUs up to four). Without xdist, or with
+    (SPLENT_TEST_JOBS, or every CPU but two, up to twelve). Without xdist, or with
     one job, it runs in one process as before.
     """
     if importlib.util.find_spec("xdist") is None:

@@ -99,7 +99,7 @@ def own_test_files(product_path) -> list[Path]:
     return sorted(path for path in found if path.is_file())
 
 
-def _run_product_tests(product, workspace, levels, verbose, jobs=None):
+def _run_product_tests(product, workspace, levels, verbose, jobs=None, ui=True):
     """Run a product's tests, its features' then its own. Returns the exit code."""
     product_path = os.path.join(workspace, product)
 
@@ -157,7 +157,7 @@ def _run_product_tests(product, workspace, levels, verbose, jobs=None):
         rc = run(cmd, check=False, env=env_vars).returncode or rc
 
     # The look of its pages, when the product asks for it and its stack is up.
-    if ui_audit.declared(product_path):
+    if ui and ui_audit.declared(product_path):
         cmd = [sys.executable, "-m", "splent_cli", "product:ui-audit", "--if-up"]
         rc = run(cmd, check=False, env=env_vars).returncode or rc
     return rc
@@ -259,7 +259,14 @@ def _run_own_tests(product, verbose) -> None:
     type=click.IntRange(min=1),
     default=None,
     help="Test runs at a time (see feature:test). Default SPLENT_TEST_JOBS, "
-    "or half the CPUs up to 4.",
+    "or every CPU but two, up to 12.",
+)
+@click.option(
+    "--no-ui-audit",
+    "no_ui_audit",
+    is_flag=True,
+    help="Leave out product:ui-audit, which a full run makes when the product "
+    "declares [tool.splent.ui_audit].",
 )
 @click.option(
     "--own-tests",
@@ -276,6 +283,7 @@ def product_test(
     level_functional,
     verbose,
     jobs,
+    no_ui_audit,
     own_tests,
 ):
     """Run the tests of one or more products: every feature's, then its own.
@@ -347,7 +355,9 @@ def product_test(
 
     failed = []
     for product in products:
-        rc = _run_product_tests(product, workspace, levels, verbose, jobs)
+        rc = _run_product_tests(
+            product, workspace, levels, verbose, jobs, ui=not no_ui_audit
+        )
         if rc != 0:
             failed.append(product)
 
