@@ -29,7 +29,7 @@ def _feature(root, name=NAME, files=None):
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (feature / "pyproject.toml").write_text(
-        f'[project]\nname = "{name}"\nversion = "1.0.0"\n'
+        f'[project]\nname = "{name}"\nversion = "1.0.0"\n[tool.splent.contract]\n'
     )
     for relative, text in (files or {}).items():
         path = package / relative

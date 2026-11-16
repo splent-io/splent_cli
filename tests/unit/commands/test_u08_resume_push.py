@@ -43,11 +43,15 @@ def repo(tmp_path, monkeypatch, git_env):
     _git(tmp_path, "init", "--bare", "-b", "main", str(origin))
 
     feature = tmp_path / "splent_feature_demo"
-    feature.mkdir()
+    (feature / "src" / "splent_io" / "splent_feature_demo").mkdir(parents=True)
+    (feature / "src" / "splent_io" / "splent_feature_demo" / "__init__.py").write_text(
+        ""
+    )
     _git(feature, "init", "-b", "main")
     _git(feature, "remote", "add", "origin", str(origin))
     (feature / "pyproject.toml").write_text(
         '[project]\nname = "splent_feature_demo"\nversion = "0.2.0"\n'
+        "[tool.splent.contract]\n"
     )
     _git(feature, "add", "-A")
     _git(feature, "commit", "-m", "A")
@@ -55,6 +59,7 @@ def repo(tmp_path, monkeypatch, git_env):
 
     (feature / "pyproject.toml").write_text(
         '[project]\nname = "splent_feature_demo"\nversion = "0.2.1"\n'
+        "[tool.splent.contract]\n"
     )
     _git(feature, "commit", "-am", "B release")
     return {
@@ -165,10 +170,11 @@ class TestOnlyTheTaggedCommitReachesMain:
 
 class TestDivergedMainStopsTheForgeHalf:
     @pytest.fixture
-    def diverged(self, repo, tmp_path):
-        """Someone else pushed to main after the release commit was made."""
-        other = tmp_path / "other"
-        _git(tmp_path, "clone", str(repo["origin"]), str(other))
+    def diverged(self, repo, tmp_path_factory):
+        """Someone else pushed to main after the release commit was made,
+        from a clone of their own, outside this workspace."""
+        other = tmp_path_factory.mktemp("someone_else") / "other"
+        _git(repo["origin"], "clone", str(repo["origin"]), str(other))
         (other / "other.txt").write_text("x\n")
         _git(other, "add", "-A")
         _git(other, "commit", "-m", "X from someone else")

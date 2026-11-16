@@ -1336,8 +1336,9 @@ def _declaring_product(feature_name: str) -> str | None:
 def _test_feature(feature_name: str, neutral: bool = False) -> bool:
     """A feature's tests, as the release gate runs them. True if they pass.
 
-    feature:test runs them in the active product's app, or in a neutral app
-    when the product does not declare the feature (the framework, the
+    feature:test runs them in the active product's app, with the feature
+    loaded from the working copy being released, or in a neutral app when
+    the product does not declare the feature (the framework, the
     feature, the releases of what it requires, the default configuration;
     services/neutral_app.py).
 
@@ -1348,15 +1349,19 @@ def _test_feature(feature_name: str, neutral: bool = False) -> bool:
     use; the product still learns that the release breaks it.
     """
     command = [sys.executable, "-m", "splent_cli", "feature:test", feature_name]
+    # In a product that declares it, feature:test tests the version the
+    # product pins. What is released is the working copy, so that is what
+    # the product loads here. The neutral app tests the working copy anyway.
+    product = _declaring_product(feature_name)
+    in_product = [*command, "--with", feature_name] if product else command
     if not neutral:
-        return run(command, check=False).returncode == 0
+        return run(in_product, check=False).returncode == 0
     if run([*command, "--neutral"], check=False).returncode != 0:
         return False
-    product = _declaring_product(feature_name)
     if product is None:
         return True
     click.echo(f"  checks   tests in {product} too, as a check that does not block...")
-    if run(command, check=False).returncode == 0:
+    if run(in_product, check=False).returncode == 0:
         click.secho(f"  checks   tests in {product} OK", fg="green")
     else:
         click.secho(

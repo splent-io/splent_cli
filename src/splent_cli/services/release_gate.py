@@ -261,6 +261,10 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
 # ── Credentials, resolved exactly once ────────────────────────────────
 
 
+PYPI_TOKEN_PREFIX = "pypi-"
+PYPI_TOKEN_USERNAME = "__token__"
+
+
 def pypi_credentials() -> tuple[str | None, str | None]:
     """The PyPI credentials the upload will actually use.
 
@@ -268,10 +272,16 @@ def pypi_credentials() -> tuple[str | None, str | None]:
     and nothing else. ``PYPI_USERNAME`` / ``PYPI_PASSWORD`` are accepted here as
     a convenience, and :func:`splent_cli.services.release.twine_env` puts the
     resolved values under the names twine reads, so the gate can never verify
-    one credential while the upload runs with another.
+    one credential while the upload runs with another. With an API token
+    (``pypi-...``) the username is ``__token__``, whatever is set.
     """
     username = os.getenv("TWINE_USERNAME") or os.getenv("PYPI_USERNAME") or None
     password = os.getenv("TWINE_PASSWORD") or os.getenv("PYPI_PASSWORD") or None
+    if password and password.startswith(PYPI_TOKEN_PREFIX):
+        # PyPI takes an API token with the username __token__ and no other,
+        # so a token needs no username, and an account name next to one is
+        # what PyPI would refuse.
+        username = PYPI_TOKEN_USERNAME
     return username, password
 
 

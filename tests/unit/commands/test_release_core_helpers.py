@@ -28,10 +28,17 @@ class TestValidateReleaseEnv:
     def test_exits_when_twine_username_missing(self, monkeypatch):
         monkeypatch.delenv("TWINE_USERNAME", raising=False)
         monkeypatch.delenv("PYPI_USERNAME", raising=False)
-        monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
+        monkeypatch.setenv("TWINE_PASSWORD", "a-password")
         with pytest.raises(SystemExit) as exc:
             validate_release_env()
         assert exc.value.code == 1
+
+    def test_an_api_token_needs_no_username(self, monkeypatch):
+        monkeypatch.delenv("TWINE_USERNAME", raising=False)
+        monkeypatch.delenv("PYPI_USERNAME", raising=False)
+        monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_abc")
+        validate_release_env()  # must not raise
 
     def test_exits_when_twine_password_missing(self, monkeypatch):
         monkeypatch.setenv("TWINE_USERNAME", "__token__")
@@ -159,3 +166,32 @@ class TestExtractRepo:
     def test_unknown_url_raises_system_exit(self):
         with pytest.raises(SystemExit):
             extract_repo("not-a-valid-git-url")
+
+
+class TestPypiCredentials:
+    """PyPI takes an API token with the username __token__ and no other."""
+
+    def test_a_token_is_sent_as_token(self, monkeypatch):
+        from splent_cli.services.release_gate import pypi_credentials
+
+        monkeypatch.delenv("TWINE_USERNAME", raising=False)
+        monkeypatch.delenv("PYPI_USERNAME", raising=False)
+        monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
+
+        assert pypi_credentials() == ("__token__", "pypi-abc")
+
+    def test_an_account_name_next_to_a_token_is_replaced(self, monkeypatch):
+        from splent_cli.services.release_gate import pypi_credentials
+
+        monkeypatch.setenv("TWINE_USERNAME", "someone")
+        monkeypatch.setenv("TWINE_PASSWORD", "pypi-abc")
+
+        assert pypi_credentials() == ("__token__", "pypi-abc")
+
+    def test_a_password_keeps_its_username(self, monkeypatch):
+        from splent_cli.services.release_gate import pypi_credentials
+
+        monkeypatch.setenv("TWINE_USERNAME", "someone")
+        monkeypatch.setenv("TWINE_PASSWORD", "secret")
+
+        assert pypi_credentials() == ("someone", "secret")

@@ -217,9 +217,24 @@ class TestTheFeatureGateInANeutralApp:
 
     def test_without_neutral_the_gate_is_one_run(self):
         calls, run = self._runs(0)
-        with patch.object(release, "run", side_effect=run):
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value=None),
+        ):
             assert release._test_entity("feature", "ns/splent_feature_x", "/x")
         assert calls == [["feature:test", "splent_feature_x"]]
+
+    def test_the_product_tests_the_working_copy_being_released(self):
+        """Not the version it pins: that one is released already."""
+        calls, run = self._runs(0)
+        with (
+            patch.object(release, "run", side_effect=run),
+            patch.object(release, "_declaring_product", return_value="shop"),
+        ):
+            assert release._test_entity("feature", "ns/splent_feature_x", "/x")
+        assert calls == [
+            ["feature:test", "splent_feature_x", "--with", "splent_feature_x"]
+        ]
 
     def test_neutral_gates_on_the_neutral_app_then_checks_the_product(self, capsys):
         calls, run = self._runs(0, 0)
@@ -232,7 +247,7 @@ class TestTheFeatureGateInANeutralApp:
             )
         assert calls == [
             ["feature:test", "splent_feature_x", "--neutral"],
-            ["feature:test", "splent_feature_x"],
+            ["feature:test", "splent_feature_x", "--with", "splent_feature_x"],
         ]
         assert "tests in shop OK" in capsys.readouterr().out
 

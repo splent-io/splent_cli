@@ -29,9 +29,10 @@ def feature_ws(tmp_path, monkeypatch):
     """A workspace holding one editable feature at version 0.2.1."""
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     feature = tmp_path / "splent_feature_demo"
-    feature.mkdir()
+    (feature / "src" / "splent_io" / "splent_feature_demo").mkdir(parents=True)
     (feature / "pyproject.toml").write_text(
         '[project]\nname = "splent_feature_demo"\nversion = "0.2.1"\n'
+        "[tool.splent.contract]\n"
     )
     return tmp_path
 

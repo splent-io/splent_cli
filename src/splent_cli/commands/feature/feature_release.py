@@ -69,8 +69,51 @@ def _inside(path: str, root: str) -> bool:
     return os.path.commonpath([os.path.realpath(path), real_root]) == real_root
 
 
+def _within_workspace(path: str, workspace: str) -> str:
+    if not _inside(path, workspace):
+        raise SystemExit(
+            f"  error: {path} resolves to {os.path.realpath(path)},\n"
+            "  which is outside the workspace. Only features inside it can be released."
+        )
+    return path
+
+
+def _the_linked_copy(copies, workspace: str, name: str) -> list:
+    """Of several working copies of a feature, the one the active product
+    links, or none."""
+    product = context.active_app(workspace)
+    if not product:
+        return []
+    for found_ns, path in copies:
+        link = os.path.join(workspace, product, "features", found_ns, name)
+        if os.path.realpath(link) == os.path.realpath(path):
+            return [(found_ns, path)]
+    return []
+
+
+def _ambiguous(copies, name: str):
+    folders = "\n".join(f"    {path}" for _, path in copies)
+    raise SystemExit(
+        f"  error: the workspace holds {len(copies)} working copies of {name}:\n"
+        f"{folders}\n"
+        "  and the active product links none of them, so which one to release\n"
+        "  is not clear. Remove the copies you do not mean to release, or select\n"
+        "  the product that uses the one you do."
+    )
+
+
 def resolve_feature_path(feature_ref: str, workspace: str):
-    """Locate the editable feature directory at workspace root."""
+    """The working copy of the feature *feature_ref* names, at the workspace
+    root: ``(path, namespace, name)``.
+
+    Found by what it holds, never by its folder's name: the folder whose
+    pyproject has a ``[tool.splent.contract]`` and whose package is the
+    feature, whatever the folder is called. A short name (``orcid``) stands
+    for the feature called that, else for ``splent_feature_orcid``. The
+    namespace is the one the reference gives, else the working copy's. Of
+    several working copies, the one the active product links; when it links
+    none, nothing is guessed.
+    """
     try:
         ns, name, ver_in_ref = parse_feature_ref(feature_ref)
     except ValueError:
@@ -85,28 +128,37 @@ def resolve_feature_path(feature_ref: str, workspace: str):
             f"  Use: {ns}/{name}"
         )
 
-    cache_base = os.path.join(
-        workspace, ".splent_cache", "features", normalize_namespace(ns)
+    from splent_cli.utils.feature_utils import (
+        editable_feature_dirs,
+        get_normalize_feature_name_in_splent_format,
     )
-    for candidate in (
-        os.path.join(workspace, name),
-        os.path.join(cache_base, name),
-    ):
-        if not os.path.exists(candidate):
-            continue
-        if not _inside(candidate, workspace):
-            raise SystemExit(
-                f"  error: {candidate} resolves to {os.path.realpath(candidate)},\n"
-                "  which is outside the workspace. Only features inside it can be released."
-            )
-        return candidate, ns, name
 
-    root_dir = os.path.join(workspace, name)
+    name = get_normalize_feature_name_in_splent_format(name)
+    explicit_ns = "/" in local_ref(feature_ref)
+    wanted = normalize_namespace(ns) if explicit_ns else None
+    copies = [
+        (found_ns, path)
+        for found_ns, leaf, path in editable_feature_dirs(workspace)
+        if leaf == name and wanted in (None, found_ns)
+    ]
+    if len(copies) > 1:
+        copies = _the_linked_copy(copies, workspace, name) or _ambiguous(copies, name)
+    if copies:
+        found_ns, path = copies[0]
+        return _within_workspace(path, workspace), ns if explicit_ns else found_ns, name
+
+    cached = os.path.join(
+        workspace, ".splent_cache", "features", normalize_namespace(ns), name
+    )
+    if os.path.exists(cached):
+        return _within_workspace(cached, workspace), ns, name
 
     raise SystemExit(
-        f"  error: editable feature not found at:\n"
-        f"    {root_dir}\n\n"
-        f"  Create it with: splent feature:create {ns}/{name}"
+        f"  error: no working copy of {ns}/{name} in {workspace}.\n"
+        "  A working copy is a folder at the workspace root whose pyproject.toml\n"
+        "  has a [tool.splent.contract] and whose package is that feature.\n\n"
+        "  Clone it with:  splent workspace:sync\n"
+        f"  or create it:   splent feature:create {ns}/{name}"
     )
 
 
@@ -3266,7 +3318,10 @@ def feature_release(
         neutral=neutral,
     )
 
-    attach_cmd = f"splent feature:attach {feature_ref} {tag}"
+    # The feature the release resolved, never the short name typed: attach
+    # clones namespace/name from the forge.
+    released = f"{namespace}/{feature_name}"
+    attach_cmd = f"splent feature:attach {released} {tag}"
 
     if release_gate.FORGE not in channels:
         # feature:attach clones the tag from the forge, and this tag never
@@ -3321,7 +3376,7 @@ def feature_release(
     if attach:
         click.echo("  attach   linking to product...")
         ctx = click.get_current_context()
-        ctx.invoke(feature_attach, feature_identifier=feature_ref, version=tag)
+        ctx.invoke(feature_attach, feature_identifier=released, version=tag)
 
 
 def _refuse_breaking_params(feature_path, feature_name, tag) -> None:

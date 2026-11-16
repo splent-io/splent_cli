@@ -200,7 +200,7 @@ def _release_ws(tmp_path, monkeypatch, *, webpack=True, tracked=()):
         (assets / "js").mkdir()
         (assets / "js" / "webpack.config.js").write_text("module.exports = {};\n")
     (feat / "pyproject.toml").write_text(
-        f'[project]\nname = "{FEATURE}"\nversion = "0.0.1"\n'
+        f'[project]\nname = "{FEATURE}"\nversion = "0.0.1"\n[tool.splent.contract]\n'
     )
     (feat / ".gitignore").write_text("src/*/*/assets/dist/\n")
     for name in tracked:

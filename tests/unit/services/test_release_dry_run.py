@@ -41,6 +41,8 @@ dependencies = []
 
 [tool.splent]
 cli_version = "1.25.0"
+
+[tool.splent.contract]
 """
 
 

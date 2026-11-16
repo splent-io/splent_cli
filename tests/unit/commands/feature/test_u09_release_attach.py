@@ -26,9 +26,9 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "test_app")
     (tmp_path / "test_app").mkdir()
     feat = tmp_path / FEATURE
-    feat.mkdir()
+    (feat / "src" / "splent_io" / FEATURE).mkdir(parents=True)
     (feat / "pyproject.toml").write_text(
-        f'[project]\nname = "{FEATURE}"\nversion = "0.0.1"\n'
+        f'[project]\nname = "{FEATURE}"\nversion = "0.0.1"\n[tool.splent.contract]\n'
     )
     return tmp_path
 
@@ -87,7 +87,7 @@ class TestAttachOffer:
         assert result.exit_code == 0, result.output + result.stderr
         assert "Aborted" not in result.output + result.stderr
         assert calls["attach"] == []
-        assert f"splent feature:attach {FEATURE} v1.0.0" in result.output
+        assert f"splent feature:attach splent_io/{FEATURE} v1.0.0" in result.output
 
     def test_terminal_prompt_defaults_to_yes_and_attaches_the_v_tag(
         self, calls, monkeypatch
@@ -98,7 +98,7 @@ class TestAttachOffer:
 
         assert result.exit_code == 0, result.output + result.stderr
         assert f"Attach {FEATURE}@v1.0.0 to test_app?" in result.output
-        assert calls["attach"] == [(FEATURE, "v1.0.0")]
+        assert calls["attach"] == [(f"splent_io/{FEATURE}", "v1.0.0")]
 
     def test_terminal_prompt_declined_attaches_nothing(self, calls, monkeypatch):
         monkeypatch.setattr(fr, "_interactive", lambda: True)
@@ -113,7 +113,15 @@ class TestAttachOffer:
 
         assert result.exit_code == 0, result.output + result.stderr
         assert "Attach " not in result.output
-        assert calls["attach"] == [(FEATURE, "v1.0.0")]
+        assert calls["attach"] == [(f"splent_io/{FEATURE}", "v1.0.0")]
+
+    def test_a_short_name_attaches_the_feature_it_resolved_to(self, calls):
+        """Not the name typed: attach clones namespace/name from the forge,
+        and there is no repository called notes."""
+        result = _invoke(["notes", "1.0.0", "--attach"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert calls["attach"] == [(f"splent_io/{FEATURE}", "v1.0.0")]
 
 
 class TestForgeOff:
@@ -133,7 +141,7 @@ class TestForgeOff:
         assert calls["attach"] == []
         assert "Attach " not in result.output
         assert f"splent release:resume {FEATURE}" in result.output
-        assert f"splent feature:attach {FEATURE} v1.0.0" in result.output
+        assert f"splent feature:attach splent_io/{FEATURE} v1.0.0" in result.output
 
     def test_no_forge_with_attach_flag_warns_and_does_not_attach(self, calls):
         result = _invoke([FEATURE, "v1.0.0", "--no-forge", "--attach"])
@@ -150,6 +158,7 @@ class TestForgeOff:
         monkeypatch.setattr(fr, "_interactive", lambda: True)
         (ws / FEATURE / "pyproject.toml").write_text(
             f'[project]\nname = "{FEATURE}"\nversion = "0.0.1"\n'
+            "[tool.splent.contract]\n"
             '[tool.splent.release]\nchannels = ["pypi"]\n'
         )
 

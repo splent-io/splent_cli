@@ -527,9 +527,10 @@ class TestResumeBudget:
 
         monkeypatch.setenv("WORKING_DIR", str(tmp_path))
         feature = tmp_path / "splent_feature_new"
-        feature.mkdir()
+        (feature / "src" / "splent_io" / "splent_feature_new").mkdir(parents=True)
         (feature / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_new"\nversion = "0.1.0"\n'
+            "[tool.splent.contract]\n"
         )
         _write(ledger, [], blocked_until=NOW + 10 * 3600)
         report = release_gate.GateReport(
