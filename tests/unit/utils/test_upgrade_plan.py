@@ -621,7 +621,9 @@ class TestFeatureMigrations:
     ):
         self._no_network(monkeypatch)
         root = _feature_dir(tmp_path / "splent_feature_auth", {"i.py": INITIAL})
-        (root / "pyproject.toml").write_text('[project]\nname = "x"\n')
+        (root / "pyproject.toml").write_text(
+            '[project]\nname = "x"\n\n[tool.splent.contract]\n'
+        )
 
         found = up.feature_migrations(
             AUTH_FEATURE, None, workspace=tmp_path, cache_root=tmp_path / "cache"
@@ -836,3 +838,56 @@ class TestMixedPins:
         assert reqs.excluded["splent_feature_x"] == (
             "is pinned at v1.0.0 in features and editable in features_dev"
         )
+
+
+class TestFeatureAtAVersion:
+    TEXT = """\
+[project]
+name = "splent_feature_dataset"
+dependencies = ["splent_framework>=1.30.0", "qrcode==7.4.2"]
+
+[tool.splent.contract.requires]
+features = ["auth>=1.23.0", "icons"]
+features_optional = ["hubfile>=0.5.0", "not a valid entry >= x"]
+"""
+
+    def test_runtime_dependencies_are_the_project_dependencies(self):
+        assert up.runtime_dependencies(self.TEXT) == [
+            "splent_framework>=1.30.0",
+            "qrcode==7.4.2",
+        ]
+
+    def test_contract_requirements_carry_their_specifiers(self):
+        found = up.contract_requirements(self.TEXT)
+
+        assert [(r.name, r.specifier) for r in found] == [
+            ("auth", ">=1.23.0"),
+            ("icons", ""),
+            ("hubfile", ">=0.5.0"),
+        ]
+
+    def test_a_pyproject_that_does_not_parse_is_a_lookup_failure(self):
+        with pytest.raises(up.LookupFailed):
+            up.runtime_dependencies("[project\n")
+
+    def test_inline_features_give_pip_their_dependencies_instead(self):
+        feature = up.DeclaredFeature(
+            name="splent_feature_dataset",
+            ns_fs="splent_io",
+            version="v0.17.0",
+            dist="splent_feature_dataset",
+            entries=(("features", "splent_io/splent_feature_dataset@v0.17.0"),),
+        )
+
+        reqs = up.build_requirements(
+            [feature],
+            targets=set(),
+            releases={},
+            framework="splent_framework",
+            cli_version="1.0.0",
+            inline={"splent_feature_dataset": ["qrcode==7.4.2"]},
+        )
+
+        assert reqs.lines == ["qrcode==7.4.2", "splent_framework", "splent_cli==1.0.0"]
+        assert reqs.checked == ["splent_feature_dataset"]
+        assert reqs.excluded == {}

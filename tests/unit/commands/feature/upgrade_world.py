@@ -96,7 +96,9 @@ def editable_dir(workspace, name: str, scripts: dict[str, str] | None = None):
     root = workspace / name
     package = root / "src" / "splent_io" / name
     package.mkdir(parents=True, exist_ok=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     if scripts:
         versions = package / "migrations" / "versions"
         versions.mkdir(parents=True, exist_ok=True)
@@ -116,11 +118,12 @@ def install(monkeypatch, workspace, versions: dict[str, list[str]]):
     )
     forge_tags: dict[str, str | None] = {}
 
-    def latest(org, repo):
-        if repo in forge_tags:
-            return forge_tags[repo]
-        known = index.versions.get(repo)
-        return f"v{max(known, key=Version)}" if known else None
+    def versions(org, repo):
+        """Newest first: the forge override on top of what PyPI serves."""
+        known = {f"v{v}" for v in index.versions.get(repo) or []}
+        if repo in forge_tags and forge_tags[repo]:
+            known.add(forge_tags[repo])
+        return sorted(known, key=lambda t: Version(t.lstrip("v")), reverse=True)
 
     validated: list[bool] = []
     world = SimpleNamespace(
@@ -131,25 +134,47 @@ def install(monkeypatch, workspace, versions: dict[str, list[str]]):
         validation_result=True,
     )
 
-    def validate():
-        validated.append(True)
-        return world.validation_result
+    def validate(product, text):
+        validated.append(text)
+        if world.validation_result is True:
+            return True, []
+        if callable(world.validation_result):
+            return world.validation_result(text)
+        return False, ["❌ the product does not validate"]
 
-    monkeypatch.setattr(module, "_latest_remote_version", latest)
+    monkeypatch.setattr(module, "_remote_versions", versions)
     monkeypatch.setattr(upgrade_plan, "pypi_releases", index.releases)
     monkeypatch.setattr(upgrade_plan, "run", index.pip)
-    monkeypatch.setattr(module, "_validate_product", validate)
+    monkeypatch.setattr(module, "_validate_candidate", validate)
 
     def no_network(url):
         raise AssertionError(f"tried to download {url}")
 
     monkeypatch.setattr(upgrade_plan, "download", no_network)
-    monkeypatch.setattr(
-        upgrade_plan,
-        "pypi_file_url",
-        lambda dist,
-        version: f"https://files.example/{canonicalize_name(dist)}-{version}.whl",
-    )
+
+    def file_url(dist, version):
+        """What PyPI serves: nothing for a version only the forge has."""
+        served = index.versions.get(dist) or index.versions.get(
+            str(canonicalize_name(dist)).replace("-", "_")
+        )
+        if served is not None and version not in served:
+            return None
+        return f"https://files.example/{canonicalize_name(dist)}-{version}.whl"
+
+    monkeypatch.setattr(upgrade_plan, "pypi_file_url", file_url)
+
+    from splent_cli.services import remote
+
+    class Unreachable:
+        """The forge, out of reach: what is not cached cannot be read."""
+
+        def read_file(self, path, rev=None):
+            raise remote.RemoteError("the forge is out of reach in tests")
+
+        def clone(self, dest, rev=None, depth=1):
+            return remote.CLONE_FAILED, "", "the forge is out of reach in tests"
+
+    monkeypatch.setattr(remote, "lookup", lambda *a, **k: Unreachable())
     return world
 
 

@@ -276,6 +276,8 @@ class Requirements:
 
     lines: list[str] = field(default_factory=list)
     excluded: dict[str, str] = field(default_factory=dict)
+    #: Every feature pip checks, by its package or by its dependencies.
+    checked: list[str] = field(default_factory=list)
 
 
 def build_requirements(
@@ -285,6 +287,7 @@ def build_requirements(
     releases: dict[str, list[str] | None],
     framework: str,
     cli_version: str | None,
+    inline: dict[str, list[str]] | None = None,
 ) -> Requirements:
     """What to ask pip so it answers with the newest set that installs together.
 
@@ -294,11 +297,21 @@ def build_requirements(
     PyPI serves, because that is what the production image installs.
     ``releases`` holds what :func:`pypi_releases` answered per feature; a
     feature missing from it could not be checked.
+
+    ``inline`` maps a feature to the dependencies of the version chosen for
+    it, read from its tag on the forge. pip gets those lines instead of the
+    package, so a version PyPI does not serve is checked all the same: the
+    package adds nothing to the resolution but its dependencies.
     """
     reqs = Requirements()
+    inline = inline or {}
     for feature in features:
         if feature.mixed_pins:
             reqs.excluded[feature.name] = feature.describe_mixed_pins()
+            continue
+        if feature.name in inline:
+            reqs.lines.extend(inline[feature.name])
+            reqs.checked.append(feature.name)
             continue
         if feature.name not in targets and feature.version is None:
             reqs.excluded[feature.name] = "is editable"
@@ -320,8 +333,10 @@ def build_requirements(
         if feature.name in targets:
             if pinned is None:
                 reqs.lines.append(feature.dist)
+                reqs.checked.append(feature.name)
             elif any(_version(v) >= pinned for v in available):
                 reqs.lines.append(f"{feature.dist}>={current}")
+                reqs.checked.append(feature.name)
             else:
                 reqs.excluded[feature.name] = (
                     f"has nothing on PyPI at or above {feature.version}"
@@ -329,6 +344,7 @@ def build_requirements(
             continue
         if any(_version(v) == pinned for v in available):
             reqs.lines.append(f"{feature.dist}=={current}")
+            reqs.checked.append(feature.name)
         else:
             reqs.excluded[feature.name] = f"is not on PyPI at {feature.version}"
     reqs.lines.append(framework)
@@ -421,6 +437,90 @@ def resolve_with_pip(
         except (OSError, ValueError) as e:
             raise PipFailed(f"pip finished, and its report could not be read ({e}).")
     return parse_pip_report(report)
+
+
+# ── A feature at one version ──────────────────────────────────────────
+
+
+def feature_pyproject(
+    feature: DeclaredFeature,
+    tag: str | None,
+    *,
+    workspace: str | os.PathLike,
+    cache_root: str | os.PathLike,
+) -> str:
+    """The pyproject.toml of *feature* at *tag*; None means its editable copy.
+
+    Read from the cache when the version is there, otherwise from the tag on
+    the forge. Raises :class:`LookupFailed` when no source answers.
+    """
+    if tag is None:
+        path = editable_feature_dir(workspace, feature.name, feature.ns_fs)
+        if not path:
+            raise LookupFailed(
+                f"the editable copy of {feature.name} is not in the workspace"
+            )
+        return Path(path, "pyproject.toml").read_text(encoding="utf-8")
+    snapshot = Path(cache_root) / feature.ns_fs / f"{feature.name}@{tag}"
+    if (snapshot / "pyproject.toml").is_file():
+        return (snapshot / "pyproject.toml").read_text(encoding="utf-8")
+    from splent_cli.services import remote
+
+    try:
+        text = remote.lookup(feature.ns_forge, feature.name).read_file(
+            "pyproject.toml", rev=tag
+        )
+    except remote.RemoteError as e:
+        raise LookupFailed(f"{feature.name} {tag} could not be read ({e})") from e
+    if text is None:
+        raise LookupFailed(f"{feature.name} has no pyproject.toml at {tag}")
+    return text
+
+
+def _parsed(text: str, what: str) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise LookupFailed(f"the pyproject.toml of {what} does not parse ({e})")
+
+
+def runtime_dependencies(text: str, what: str = "the feature") -> list[str]:
+    """The ``[project] dependencies`` of a feature's pyproject, as pip lines."""
+    deps = (_parsed(text, what).get("project") or {}).get("dependencies") or []
+    lines = []
+    for line in deps:
+        if not isinstance(line, str):
+            continue
+        try:
+            Requirement(line)
+        except InvalidRequirement:
+            raise LookupFailed(f"{what} declares a dependency pip cannot read: {line}")
+        lines.append(line)
+    return lines
+
+
+def contract_requirements(text: str, what: str = "the feature") -> list:
+    """The other features the contract requires, with their specifiers.
+
+    From ``requires.features`` and ``requires.features_optional``: an
+    optional requirement binds only when the product has that feature, which
+    is the only case a caller checks.
+    """
+    from splent_cli.utils.feature_requirements import parse_requirement
+
+    contract = ((_parsed(text, what).get("tool") or {}).get("splent") or {}).get(
+        "contract"
+    ) or {}
+    requires = contract.get("requires") or {}
+    found = []
+    for key in ("features", "features_optional"):
+        for entry in requires.get(key) or []:
+            try:
+                requirement = parse_requirement(entry)
+            except ValueError:
+                continue
+            found.append(requirement)
+    return found
 
 
 # ── Migrations ────────────────────────────────────────────────────────

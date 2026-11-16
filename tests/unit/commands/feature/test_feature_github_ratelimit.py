@@ -305,8 +305,8 @@ class TestHappyPath:
         runner = CliRunner(mix_stderr=False)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(
-                "splent_cli.commands.feature.feature_upgrade._latest_remote_version",
-                lambda *a, **k: "v1.0.0",
+                "splent_cli.commands.feature.feature_upgrade._remote_versions",
+                lambda *a, **k: ["v1.0.0"],
             )
             result = runner.invoke(feature_upgrade, [])
 

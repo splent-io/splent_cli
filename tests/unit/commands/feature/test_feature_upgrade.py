@@ -166,13 +166,29 @@ class TestPlan:
         assert "Nothing was changed." in result.output
         assert _pyproject(world.ws) == before
 
-    def test_a_forge_tag_pypi_does_not_serve_is_reported(self, runner, world):
-        """The production image needs PyPI or the git fallback, so the plan
-        offers the newest version PyPI serves and says why."""
+    def test_a_forge_tag_pypi_does_not_serve_is_planned(self, runner, world):
+        """Development installs tags and a production build falls back to the
+        tag, so the newest tag is the target, checked through its dependencies."""
+        _write(world.ws)
+        world.forge[AUTH] = "v1.19.0"
+        version_dir(
+            world.ws,
+            AUTH,
+            "v1.19.0",
+            {"990210b54b52_auth.py": INITIAL, "auth0002_role.py": ROLE},
+        )
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "v1.19.0 is not on PyPI" in result.output
+        assert "v1.6.2   v1.19.0" in result.output
+
+    def test_pypi_only_offers_what_pypi_serves_and_says_why(self, runner, world):
         _write(world.ws)
         world.forge[AUTH] = "v1.19.0"
 
-        result = runner.invoke(feature_upgrade, ["--dry-run"])
+        result = runner.invoke(feature_upgrade, ["--dry-run", "--pypi-only"])
 
         assert result.exit_code == 0, result.output
         assert "v1.19.0 is tagged on the forge and not on PyPI" in result.output
@@ -249,18 +265,43 @@ class TestApply:
         result = runner.invoke(feature_upgrade, ["--yes"])
 
         assert result.exit_code == 0, result.output
-        assert world.validated == [True]
+        # The candidate is validated once, before the product changes.
+        assert len(world.validated) == 1
+        assert "splent_feature_auth@v1.18.0" in world.validated[0]
+        assert "the whole plan validates" in result.output
         assert "splent product:derive" in result.output
         assert "splent db:upgrade" in result.output
 
-    def test_a_product_that_no_longer_validates_exits_1(self, runner, world):
-        _write(world.ws)
+    def test_a_plan_that_does_not_validate_changes_nothing(self, runner, world):
+        before = _write(world.ws, theme="v0.10.0")
         world.validation_result = False
 
         result = runner.invoke(feature_upgrade, ["--yes"])
 
         assert result.exit_code == 1
-        assert _splent(world.ws)["features"][0].endswith("@v1.18.0")
+        assert "neither does the product as it is" in result.output
+        assert _pyproject(world.ws) == before
+
+    def test_only_the_upgrade_that_breaks_validation_is_left_out(self, runner, world):
+        """Whole plan first; then one at a time, keeping what validates."""
+        _write(world.ws, theme="v0.10.0")
+
+        def validate(text):
+            if "splent_feature_auth@v1.18.0" in text:
+                return False, ["❌ [compat] auth 1.18.0 collides"]
+            return True, []
+
+        world.validation_result = validate
+
+        result = runner.invoke(feature_upgrade, ["--yes"])
+
+        assert result.exit_code == 1
+        assert "❌ [compat] auth 1.18.0 collides" in result.output
+        features = _splent(world.ws)["features"]
+        assert features[0].endswith("@v1.6.2")
+        assert features[1].endswith("@v0.12.1")
+        # whole plan, the product as it is, then each upgrade on its own
+        assert len(world.validated) == 4
 
     def test_one_feature_keeps_the_others_where_they_are(self, runner, world):
         _write(world.ws, theme="v0.10.0")
@@ -567,72 +608,44 @@ class TestEditableEntry:
 
 
 class TestValidation:
-    """After applying, the product-scoped phases of product:validate run."""
+    """The candidate pyproject goes to product:validate --pyproject."""
 
-    def _fake_validate(self, choices, fails=()):
-        import sys
+    def test_the_candidate_is_validated_in_every_phase_without_writing_it(
+        self, monkeypatch, tmp_path
+    ):
+        import subprocess
 
-        import click
+        seen = {}
 
-        ran = []
+        def fake_run(cmd, **kwargs):
+            seen["cmd"] = cmd
+            seen["env"] = kwargs["env"]
+            seen["text"] = open(cmd[-1]).read()
+            return subprocess.CompletedProcess(cmd, 0, "  ✅ all phases\n", "")
 
-        @click.command("product:validate")
-        @click.option("--only", type=click.Choice(choices), default=None)
-        def fake(only):
-            ran.append(only)
-            click.echo(f"  Validating test_app ({only})...")
-            if only in fails:
-                click.secho(f"     ❌ [{only}] something collides", fg="red")
-                sys.exit(2)
-            click.secho("     ✅ fine", fg="green")
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
-        return fake, ran
-
-    def _run(self, monkeypatch, fake):
-        import click
-
-        from splent_cli.commands.product import product_validate as pv
-
-        monkeypatch.setattr(pv, "product_validate", fake)
-        outcome = {}
-
-        @click.command()
-        def wrapper():
-            outcome["ok"] = module._validate_product()
-
-        result = CliRunner(mix_stderr=False).invoke(wrapper, [])
-        return result, outcome["ok"]
-
-    def test_config_compat_and_refinement_run_one_line_each(self, monkeypatch):
-        fake, ran = self._fake_validate(["config", "compat", "deps", "refinement"])
-
-        result, ok = self._run(monkeypatch, fake)
+        ok, problems = module._validate_candidate("test_app", "[project]\n")
 
         assert ok is True
-        assert ran == ["config", "compat", "refinement"]
-        assert "config      passed" in result.output
-        assert "refinement  passed" in result.output
-        assert "Validating test_app" not in result.output
+        assert seen["cmd"][3:5] == ["product:validate", "--pyproject"]
+        assert "--only" not in seen["cmd"]
+        assert seen["env"]["SPLENT_APP"] == "test_app"
+        assert seen["text"] == "[project]\n"
 
-    def test_a_failing_phase_shows_its_problems(self, monkeypatch):
-        fake, ran = self._fake_validate(
-            ["config", "compat", "deps", "refinement"], fails=("compat",)
-        )
+    def test_a_failing_validation_gives_its_problems(self, monkeypatch):
+        import subprocess
 
-        result, ok = self._run(monkeypatch, fake)
+        def fake_run(cmd, **kwargs):
+            out = "  Validating...\n     ❌ [deps] notes imports tags\n"
+            return subprocess.CompletedProcess(cmd, 2, out, "")
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+
+        ok, problems = module._validate_candidate("test_app", "[project]\n")
 
         assert ok is False
-        assert "compat      failed" in result.output
-        assert "❌ [compat] something collides" in result.output
-        assert ran == ["config", "compat", "refinement"]
-
-    def test_a_product_validate_without_refinement_runs_the_rest(self, monkeypatch):
-        fake, ran = self._fake_validate(["config", "compat", "deps"])
-
-        _, ok = self._run(monkeypatch, fake)
-
-        assert ok is True
-        assert ran == ["config", "compat"]
+        assert problems == ["❌ [deps] notes imports tags"]
 
 
 class TestGuards:
@@ -692,3 +705,94 @@ class TestGuards:
             "Make the pins agree, then upgrade it." in result.output
         )
         assert _pyproject(world.ws) == text
+
+
+def _cached_pyproject(ws, name, tag, extra=""):
+    """Give a cached version a pyproject with dependencies or a contract."""
+    root = ws / ".splent_cache" / "features" / "splent_io" / f"{name}@{tag}"
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "{tag.lstrip("v")}"\n{extra}'
+    )
+
+
+class TestForgeAndContracts:
+    """Tags PyPI does not serve, and the versions contracts require."""
+
+    def test_a_forge_tag_that_does_not_install_falls_back_to_one_that_does(
+        self, runner, world
+    ):
+        _write(world.ws)
+        world.forge[AUTH] = "v1.20.0"
+        for tag in ("v1.19.0", "v1.20.0"):
+            version_dir(
+                world.ws,
+                AUTH,
+                tag,
+                {"990210b54b52_auth.py": INITIAL, "auth0002_role.py": ROLE},
+            )
+        world.index.versions["qrcode"] = ["7.4.2"]
+        _cached_pyproject(world.ws, AUTH, "v1.20.0", 'dependencies = ["qrcode==9.9"]\n')
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        # v1.20.0 needs a qrcode nobody serves; v1.18.0 is the newest on PyPI.
+        assert "its newer tags do not install with the rest" not in result.output
+        assert "v1.6.2   v1.18.0" in result.output
+
+    def test_a_forge_tag_alone_that_conflicts_is_held_with_pip_s_words(
+        self, runner, world
+    ):
+        _write(world.ws)
+        del world.index.versions[AUTH]
+        world.forge[AUTH] = "v1.20.0"
+        version_dir(world.ws, AUTH, "v1.20.0")
+        _cached_pyproject(world.ws, AUTH, "v1.20.0", 'dependencies = ["qrcode==9.9"]\n')
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert "its newer tags do not install with the rest" in result.output
+        assert "No matching distribution found for qrcode==9.9" in result.output
+
+    def test_a_pin_pypi_does_not_serve_is_checked_through_its_tag(self, runner, world):
+        _write(world.ws)
+        del world.index.versions[THEME]
+        world.index.versions["nh3"] = ["0.3.0"]
+        _cached_pyproject(world.ws, THEME, "v0.12.1", 'dependencies = ["nh3>=0.3"]\n')
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "nh3>=0.3" in world.index.asked[0]
+        assert "is not on PyPI" not in result.output
+
+    def test_an_upgrade_a_contract_does_not_accept_is_held(self, runner, world):
+        """theme stays at 0.12.1 and asks for auth<1.10, so auth stays."""
+        _write(world.ws)
+        _cached_pyproject(
+            world.ws,
+            THEME,
+            "v0.12.1",
+            '[tool.splent.contract.requires]\nfeatures = ["auth<1.10"]\n',
+        )
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert "theme v0.12.1 needs auth<1.10" in result.output
+        assert "v1.6.2   v1.6.2" in result.output
+
+    def test_an_upgrade_whose_contract_needs_more_than_the_plan_is_held(
+        self, runner, world
+    ):
+        """auth 1.18.0 needs theme>=0.20, which no source has."""
+        _write(world.ws)
+        _cached_pyproject(
+            world.ws,
+            AUTH,
+            "v1.18.0",
+            '[tool.splent.contract.requires]\nfeatures = ["theme>=0.20"]\n',
+        )
+
+        result = runner.invoke(feature_upgrade, ["--dry-run"])
+
+        assert "v1.18.0 needs theme>=0.20" in result.output
