@@ -33,6 +33,8 @@ _PASSTHROUGH_ENV = (
     "PYTEST_ADDOPTS",
     "PYTHONDONTWRITEBYTECODE",
     test_runs.JOBS_VARIABLE,
+    # Where product:test-profile's plugin writes what it measured.
+    "SPLENT_TEST_PROFILE_DIR",
 )
 
 # One test run at a time in a product's container: the runs share its test
