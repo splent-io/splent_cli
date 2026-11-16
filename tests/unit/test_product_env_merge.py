@@ -153,3 +153,60 @@ class TestProductSyncRelativeSymlinks:
         assert os.path.islink(link)
         assert not os.path.isabs(os.readlink(link))
         assert link.resolve() == cache.resolve()
+
+
+class TestBrowserSessions:
+    """The product's Chrome node runs as many browsers as this machine takes."""
+
+    def test_the_merge_writes_the_sessions_of_this_machine(
+        self, product_workspace, runner, monkeypatch
+    ):
+        from splent_cli.services import ui_audit
+
+        ws = product_workspace
+        _declare(ws)
+        (ws / "test_app" / "docker" / ".env.dev.example").write_text("A=1\n")
+        monkeypatch.setattr(ui_audit, "default_sessions", lambda: 6)
+
+        result = runner.invoke(product_env, ["--merge", "--dev"])
+
+        assert result.exit_code == 0, result.output + result.stderr
+        assert (
+            "SPLENT_BROWSER_SESSIONS=6"
+            in (ws / "test_app" / "docker" / ".env").read_text()
+        )
+
+    def test_the_product_saying_how_many_wins(
+        self, product_workspace, runner, monkeypatch
+    ):
+        from splent_cli.services import ui_audit
+
+        ws = product_workspace
+        _declare(ws)
+        (ws / "test_app" / "docker" / ".env.dev.example").write_text(
+            "SPLENT_BROWSER_SESSIONS=2\n"
+        )
+        monkeypatch.setattr(ui_audit, "default_sessions", lambda: 6)
+
+        runner.invoke(product_env, ["--merge", "--dev"])
+
+        merged = (ws / "test_app" / "docker" / ".env").read_text()
+        assert "SPLENT_BROWSER_SESSIONS=2" in merged
+        assert "SPLENT_BROWSER_SESSIONS=6" not in merged
+
+    def test_production_does_not_get_it(self, product_workspace, runner, monkeypatch):
+        """The grid is part of the development stack only."""
+        from splent_cli.commands.product import product_env as module
+        from splent_cli.services import ui_audit
+
+        ws = product_workspace
+        _declare(ws)
+        (ws / "test_app" / "docker" / ".env.prod.example").write_text("A=1\n")
+        monkeypatch.setattr(ui_audit, "default_sessions", lambda: 6)
+
+        runner.invoke(module.product_env, ["--merge", "--prod"])
+
+        for written in ws.rglob(".env*"):
+            if written.name.endswith(".example"):
+                continue
+            assert "SPLENT_BROWSER_SESSIONS" not in written.read_text(), written

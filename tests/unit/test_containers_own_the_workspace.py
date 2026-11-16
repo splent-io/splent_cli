@@ -143,3 +143,11 @@ def test_the_neutral_app_hands_the_tests_server_on():
     from splent_cli.services import neutral_app
 
     assert "MARIADB_TEST_HOSTNAME" in neutral_app.DATABASE_KEYS
+
+
+def test_the_chrome_node_runs_several_browsers_for_the_ui_audit():
+    compose = yaml.safe_load(_render("product_docker-compose.dev.yml.j2"))
+    env = compose["services"][f"{APP}_selenium_chrome"]["environment"]
+
+    assert env["SE_NODE_MAX_SESSIONS"] == "${SPLENT_BROWSER_SESSIONS:-4}"
+    assert env["SE_NODE_OVERRIDE_MAX_SESSIONS"] == "true"

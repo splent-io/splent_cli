@@ -72,6 +72,9 @@ class FakeGrid:
         self.shots.append(path.name)
         path.write_bytes(b"png")
 
+    def capacity(self, browser="chrome"):
+        return getattr(self, "slots", 1)
+
 
 def _audit(tmp_path, site, config=None, **kwargs):
     grid = FakeGrid(site)
@@ -426,6 +429,30 @@ class TestCommand:
         assert result.exit_code == 1
         assert "product:up" in result.output
 
+    def test_it_uses_every_session_of_the_grid(self, monkeypatch, tmp_path):
+        grid = ThreadSafeGrid({"/": _page("/")})
+        grid.slots = 5
+        seen = {}
+        real = ui_audit.Audit.measure_visitors
+
+        def spy(audit, visitors, runs):
+            seen["sessions"] = audit.sessions
+            seen["visitors"] = [who for who, _ in visitors]
+            return real(audit, visitors, runs)
+
+        monkeypatch.setattr(ui_audit.Audit, "measure_visitors", spy)
+        result = self._run(monkeypatch, tmp_path, grid=grid)
+        assert result.exit_code == 0, result.output
+        assert seen == {"sessions": 5, "visitors": ["public", "a"]}
+        assert "5 browser session(s) at once" in result.output
+
+    def test_fewer_sessions_when_asked_never_more(self, monkeypatch, tmp_path):
+        for asked, used in (("2", 2), ("9", 5)):
+            grid = ThreadSafeGrid({"/": _page("/")})
+            grid.slots = 5
+            result = self._run(monkeypatch, tmp_path, "--sessions", asked, grid=grid)
+            assert f"{used} browser session(s) at once" in result.output
+
     def test_nothing_wrong_passes(self, monkeypatch, tmp_path):
         grid = FakeGrid({"/": _page("/")})
         result = self._run(monkeypatch, tmp_path, "--width", "390", grid=grid)
@@ -503,3 +530,301 @@ class TestIfUp:
             monkeypatch, tmp_path, "--if-up", "--width", "390", grid=grid
         )
         assert result.exit_code == 1
+
+
+# ── Several browsers at once ─────────────────────────────────────────
+
+
+class ThreadSafeGrid(FakeGrid):
+    """FakeGrid for several sessions at once: unique ids, and it counts the
+    sessions open together."""
+
+    def __init__(self, site, **kwargs):
+        import itertools
+        import threading
+
+        super().__init__(site, **kwargs)
+        self._ids = itertools.count()
+        self._lock = threading.Lock()
+        self.most_at_once = 0
+
+    def open(self, width, height):
+        with self._lock:
+            session = f"t{next(self._ids)}-{width}"
+            self.open_sessions.append(session)
+            self.most_at_once = max(self.most_at_once, len(self.open_sessions))
+        return session
+
+    def close(self, session):
+        with self._lock:
+            self.open_sessions.remove(session)
+
+    def go(self, session, url):
+        import time as real_time
+
+        with self._lock:
+            self.visited.append(url)
+            self.at[session] = url
+        real_time.sleep(0.002)  # long enough for sessions to overlap
+
+
+SITE = {
+    "/": _page("/", ["/a", "/b"]),
+    "/a": _page("/a", found={"contrast": [{"key": "p.dim", "detail": ""}]}),
+    "/b": _page("/b"),
+}
+VISITORS = [("public", None), ("ana", "ana@x.org:pw"), ("admin", "admin@x.org:pw")]
+
+
+def _run(tmp_path, grid, sessions, runs=None):
+    audit = ui_audit.Audit(
+        grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / str(sessions)
+    )
+    audit.sessions = sessions
+    audit.measure_visitors(VISITORS, runs or ui_audit.plan())
+    return audit
+
+
+def _key(record):
+    return (record["who"], record["theme"], record["width"], record.get("path"))
+
+
+def test_several_sessions_give_the_report_one_session_gives(tmp_path):
+    one = _run(tmp_path, ThreadSafeGrid(SITE), 1)
+    grid = ThreadSafeGrid(SITE)
+    many = _run(tmp_path, grid, 6)
+
+    assert [_key(r) for r in many.results] == [_key(r) for r in one.results]
+    assert ui_audit.summarize(many.results) == ui_audit.summarize(one.results)
+    assert grid.most_at_once > 1
+    assert grid.open_sessions == []
+
+
+def test_the_report_keeps_visitor_then_view_order(tmp_path):
+    audit = _run(tmp_path, ThreadSafeGrid(SITE), 6)
+    runs = ui_audit.plan()
+
+    seen = []
+    for record in audit.results:
+        step = (record["who"], record["theme"], record["width"])
+        if not seen or seen[-1] != step:
+            seen.append(step)
+    expected = [(who, theme, width) for who, _ in VISITORS for width, _, theme in runs]
+    assert seen == expected
+
+
+def test_the_view_discovery_ran_in_is_not_measured_again(tmp_path):
+    grid = ThreadSafeGrid(SITE)
+    runs = [(1440, 900, "light"), (390, 844, "light")]
+    audit = ui_audit.Audit(
+        grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / "o"
+    )
+    audit.measure_as("public", None, runs)
+
+    page_visits = [u for u in grid.visited if u != "http://app/login"]
+    # three pages discovered (and measured at 1440), then measured at 390
+    assert len(page_visits) == 3 + 3
+    assert sorted({r["width"] for r in audit.results}) == [390, 1440]
+    assert len(audit.results) == 6
+
+
+def test_a_first_view_in_dark_is_measured_after_discovery(tmp_path):
+    grid = ThreadSafeGrid(SITE)
+    audit = ui_audit.Audit(
+        grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / "o"
+    )
+    audit.measure_as("public", None, [(390, 844, "dark")])
+
+    assert [r["theme"] for r in audit.results] == ["dark"] * 3
+
+
+def test_a_visitor_that_cannot_log_in_stops_the_audit(tmp_path):
+    grid = ThreadSafeGrid(SITE, logged_in=False)
+
+    with pytest.raises(ui_audit.AuditError, match="ana@x.org"):
+        _run(tmp_path, grid, 4)
+    assert grid.open_sessions == []
+
+
+def test_the_grid_says_how_many_chrome_sessions_it_has(monkeypatch):
+    grid = ui_audit.Grid("http://grid")
+    status = {
+        "ready": True,
+        "nodes": [
+            {"slots": [{"stereotype": {"browserName": "chrome"}}] * 4},
+            {"slots": [{"stereotype": {"browserName": "firefox"}}]},
+        ],
+    }
+    monkeypatch.setattr(grid, "_call", lambda *a, **k: status)
+
+    assert grid.capacity() == 4
+    assert grid.capacity("firefox") == 1
+
+
+def test_a_grid_that_will_not_say_counts_as_one(monkeypatch):
+    grid = ui_audit.Grid("http://grid")
+
+    def fail(*a, **k):
+        raise ui_audit.GridError("down")
+
+    monkeypatch.setattr(grid, "_call", fail)
+    assert grid.capacity() == 1
+
+
+@pytest.mark.parametrize(
+    ("cpus", "available", "sessions"),
+    [(14, 32 << 30, 7), (2, 32 << 30, 1), (64, 32 << 30, 8), (16, 1 << 30, 2)],
+)
+def test_sessions_follow_the_cpus_and_the_available_memory(
+    monkeypatch, cpus, available, sessions
+):
+    monkeypatch.setattr(ui_audit.os, "cpu_count", lambda: cpus)
+    monkeypatch.setattr(ui_audit, "_available_memory", lambda: available)
+    assert ui_audit.default_sessions() == sessions
+
+
+def test_available_memory_counts_what_the_kernel_gives_back(monkeypatch, tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 100 kB\nMemFree: 10 kB\nMemAvailable: 60 kB\n")
+    real_open = open
+    monkeypatch.setattr(
+        "builtins.open",
+        lambda path, *a, **k: real_open(
+            meminfo if path == "/proc/meminfo" else path, *a, **k
+        ),
+    )
+    assert ui_audit._available_memory() == 60 * 1024
+
+
+def test_the_command_uses_the_sessions_of_the_grid_or_fewer():
+    args = command._delegated_args(
+        None, (), (), ("light", "dark"), False, False, 70, False, 3
+    )
+    assert args[-2:] == ["--sessions", "3"]
+    assert "--sessions" not in command._delegated_args(
+        None, (), (), ("light", "dark"), False, False, 70, False
+    )
+
+
+# ── Stopping: the first error, and Ctrl-C ────────────────────────────
+
+
+class GatedGrid(ThreadSafeGrid):
+    """Admin's discovery waits until ana's login has failed; only ana fails."""
+
+    def __init__(self, site):
+        import threading
+
+        super().__init__(site)
+        self.ana_failed = threading.Event()
+        self.who = {}
+        self.opened_after_failure = 0
+
+    def open(self, width, height):
+        if self.ana_failed.is_set():
+            self.opened_after_failure += 1
+        return super().open(width, height)
+
+    def close(self, session):
+        super().close(session)
+        # ana's discovery ends with its failure, right after this
+        if self.who.get(session, "").startswith("ana"):
+            self.ana_failed.set()
+
+    def run(self, session, script, *args):
+        import threading
+
+        if "HTMLFormElement" in script:
+            self.who[session] = args[0]
+            if args[0].startswith("admin"):
+                self.ana_failed.wait(5)
+                threading.Event().wait(0.05)  # for ana's failure to be raised
+            return None
+        if script == "return location.pathname":
+            if self.who.get(session, "").startswith("ana"):
+                return "/login"
+            return "/home"
+        return super().run(session, script, *args)
+
+
+@pytest.mark.parametrize("sessions", [1, 3])
+def test_after_a_failure_nothing_more_is_measured(tmp_path, sessions):
+    grid = GatedGrid(SITE)
+
+    with pytest.raises(ui_audit.AuditError, match="ana@x.org"):
+        _run(tmp_path, grid, sessions)
+
+    # No view of admin is ever started: its discovery, when it was already
+    # running, ends without queueing any.
+    admin = [s for s, who in grid.who.items() if who.startswith("admin")]
+    assert len(admin) <= 1
+    if sessions == 1:
+        # One worker: it is the one that failed, and it starts nothing more,
+        # neither admin's discovery nor the public views queued before.
+        assert grid.opened_after_failure == 0
+    assert grid.open_sessions == []
+
+
+def test_ctrl_c_stops_the_audit_without_starting_more_views(tmp_path, monkeypatch):
+    import threading
+
+    interrupted = threading.Event()
+
+    class Counting(ThreadSafeGrid):
+        opened_after = 0
+
+        def open(self, width, height):
+            if interrupted.is_set():
+                Counting.opened_after += 1
+            return super().open(width, height)
+
+    grid = Counting(SITE)
+    calls = {"n": 0}
+    real_wait = ui_audit.concurrent.futures.wait
+
+    def interrupted_wait(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            interrupted.set()
+            raise KeyboardInterrupt
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(ui_audit.concurrent.futures, "wait", interrupted_wait)
+    audit = ui_audit.Audit(
+        grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / "o"
+    )
+    audit.sessions = 2
+
+    # One visitor: the first wait ends with its discovery, which queued its
+    # views; Ctrl-C comes in the second, with those views waiting to start.
+    with pytest.raises(KeyboardInterrupt):
+        audit.measure_visitors([("public", None)], ui_audit.plan())
+
+    # no browser is opened once Ctrl-C has come, and every one is closed
+    assert Counting.opened_after == 0
+    assert grid.open_sessions == []
+
+
+def test_a_login_that_fails_in_a_view_stops_the_audit(tmp_path):
+    class FailsLater(ThreadSafeGrid):
+        def __init__(self, site):
+            super().__init__(site)
+            self.logins = 0
+
+        def run(self, session, script, *args):
+            if script == "return location.pathname":
+                with self._lock:
+                    self.logins += 1
+                    first = self.logins == 1
+                return "/home" if first else "/login"
+            return super().run(session, script, *args)
+
+    grid = FailsLater(SITE)
+    audit = ui_audit.Audit(
+        grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / "o"
+    )
+    audit.sessions = 2
+
+    with pytest.raises(ui_audit.AuditError, match="ana@x.org"):
+        audit.measure_visitors([("ana", "ana@x.org:pw")], ui_audit.plan())
+    assert grid.open_sessions == []

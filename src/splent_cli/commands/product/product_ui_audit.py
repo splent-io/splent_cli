@@ -19,7 +19,15 @@ class _CannotRun(Exception):
 
 
 def _delegated_args(
-    url, start, widths, themes, public_only, screenshots, max_pages, if_up
+    url,
+    start,
+    widths,
+    themes,
+    public_only,
+    screenshots,
+    max_pages,
+    if_up,
+    sessions=None,
 ):
     args = ["product:ui-audit"]
     if if_up:
@@ -38,6 +46,8 @@ def _delegated_args(
         args.append("--screenshots")
     if max_pages != ui_audit.MAX_PAGES:
         args += ["--max-pages", str(max_pages)]
+    if sessions:
+        args += ["--sessions", str(sessions)]
     return args
 
 
@@ -112,6 +122,12 @@ def render(results, out) -> int:
     help="Stop discovering pages after this many, per visitor.",
 )
 @click.option(
+    "--sessions",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Browsers used at once. Default: every Chrome session the grid offers.",
+)
+@click.option(
     "--if-up",
     is_flag=True,
     hidden=True,
@@ -119,7 +135,7 @@ def render(results, out) -> int:
     "(used by product:test, whose tests need neither).",
 )
 def product_ui_audit(
-    url, start, widths, theme, public_only, screenshots, max_pages, if_up
+    url, start, widths, theme, public_only, screenshots, max_pages, sessions, if_up
 ):
     """
     Look at every page of the product in a real browser.
@@ -163,11 +179,20 @@ def product_ui_audit(
                         screenshots,
                         max_pages,
                         if_up,
+                        sessions,
                     ),
                 )
             )
         audit, out = _audit_the_product(
-            product, url, start, widths, themes, public_only, screenshots, max_pages
+            product,
+            url,
+            start,
+            widths,
+            themes,
+            public_only,
+            screenshots,
+            max_pages,
+            sessions,
         )
     except _CannotRun as error:
         if not if_up:
@@ -184,7 +209,15 @@ def product_ui_audit(
 
 
 def _audit_the_product(
-    product, url, start, widths, themes, public_only, screenshots, max_pages
+    product,
+    url,
+    start,
+    widths,
+    themes,
+    public_only,
+    screenshots,
+    max_pages,
+    sessions=None,
 ):
     """Run the audit here, in the web container. Returns it and where it wrote."""
     workspace = context.workspace()
@@ -217,15 +250,26 @@ def _audit_the_product(
         log=lambda line: click.echo(line),
     )
     audit.every_screenshot = screenshots
+    # Every Chrome session the grid offers, or fewer when asked.
+    capacity = grid.capacity()
+    audit.sessions = min(sessions, capacity) if sessions else capacity
     runs = ui_audit.plan(widths, themes)
 
-    click.secho(f"\n  Auditing {base}\n", bold=True)
+    visitors = [("public", None)]
+    # A login is a test account of the development app, and only there.
+    if not url and not public_only:
+        visitors += [
+            (login.split(":", 1)[0].split("@")[0], login) for login in config.logins
+        ]
+
+    click.secho(f"\n  Auditing {base}", bold=True)
+    click.secho(
+        f"  {len(visitors)} visitor(s), {len(runs)} view(s) each, "
+        f"{audit.sessions} browser session(s) at once\n",
+        dim=True,
+    )
     try:
-        audit.measure_as("public", None, runs)
-        # A login is a test account of the development app, and only there.
-        if not url and not public_only:
-            for login in config.logins:
-                audit.measure_as(login.split(":", 1)[0].split("@")[0], login, runs)
+        audit.measure_visitors(visitors, runs)
     except ui_audit.NothingAnswers as error:
         raise _CannotRun(str(error)) from error
     finally:

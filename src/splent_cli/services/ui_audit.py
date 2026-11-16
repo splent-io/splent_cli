@@ -11,11 +11,21 @@ templates/ui_audit/measure.js, which runs in the page.
 It talks to the grid over WebDriver's plain HTTP, because the only place the
 grid can be reached from is the product's web container, and that image does
 not carry the selenium package.
+
+It uses every Chrome session the grid offers (Grid.capacity). Each visitor
+discovers its pages at the same time as the others, and as soon as it has,
+its views (a width and a theme each) go to whichever session is free. The
+discovery measures every page already, in the first view, so that view is
+kept and not measured again. The report keeps the order of a run one view
+after another, whatever order the sessions finish in.
 """
 
 import base64
+import concurrent.futures
 import json
+import os
 import re
+import threading
 import time
 import tomllib
 import urllib.error
@@ -53,6 +63,13 @@ MEASURE = Path(__file__).parent.parent / "templates" / "ui_audit" / "measure.js"
 # fetching, within this many looks.
 SETTLE_SECONDS = 0.4
 SETTLE_LOOKS = 8
+# Browser sessions an audit asks the grid for, at most, and the memory one
+# headless Chrome with one page open takes.
+MAX_SESSIONS = 8
+SESSION_MEMORY = 512 * 1024 * 1024
+# The variable the product's development compose gives its Chrome node's
+# SE_NODE_MAX_SESSIONS from (product:env writes it).
+SESSIONS_VARIABLE = "SPLENT_BROWSER_SESSIONS"
 # A development server restarts when its code changes, so a refused connection
 # is worth another try.
 GO_ATTEMPTS = 3
@@ -174,6 +191,35 @@ def plan(widths=None, themes=("light", "dark")) -> list[tuple[int, int, str]]:
     return runs
 
 
+def default_sessions() -> int:
+    """How many browser sessions this machine runs at once without strain.
+
+    One per two CPUs, as many as the free memory holds, never more than
+    MAX_SESSIONS. A session mostly waits for pages, so two share a CPU.
+    """
+    cpus = os.cpu_count() or 2
+    by_cpu = cpus // 2
+    available = _available_memory()
+    by_memory = available // SESSION_MEMORY if available else MAX_SESSIONS
+    return max(1, min(MAX_SESSIONS, by_cpu, by_memory))
+
+
+def _available_memory() -> int | None:
+    """The memory programs can still take: MemAvailable, which counts the
+    page cache the kernel gives back, unlike the free memory alone."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
 def _webdriver_message(error: urllib.error.HTTPError) -> str:
     """The first line of what WebDriver says went wrong, in place of "HTTP 500"."""
     try:
@@ -208,6 +254,20 @@ class Grid:
             return bool(self._call("GET", "/status", timeout=10).get("ready"))
         except (OSError, ValueError, AttributeError):
             return False
+
+    def capacity(self, browser: str = "chrome") -> int:
+        """How many sessions of *browser* the grid runs at once. 1 when unsure."""
+        try:
+            status = self._call("GET", "/status", timeout=10) or {}
+        except (OSError, ValueError):
+            return 1
+        slots = 0
+        for node in status.get("nodes") or []:
+            for slot in node.get("slots") or []:
+                stereotype = (slot or {}).get("stereotype") or {}
+                if stereotype.get("browserName") == browser:
+                    slots += 1
+        return max(1, slots)
 
     def open(self, width: int, height: int) -> str:
         args = [
@@ -279,6 +339,8 @@ class Audit:
         self.measure = MEASURE.read_text()
         self.results: list[dict] = []
         self.every_screenshot = False
+        #: Browser sessions used at once (product:ui-audit sets it from the grid).
+        self.sessions = 1
 
     def _options(self, theme: str) -> dict:
         return {
@@ -339,13 +401,20 @@ class Audit:
             )
         return self.grid.run(session, self.measure, self._options(theme))
 
-    def discover(self, session: str) -> list[str]:
-        """The pages to measure, one per route, walking the links from the start."""
+    def discover(self, session: str, record=None, stop=None) -> list[str]:
+        """The pages to measure, one per route, walking the links from the start.
+
+        Every page is measured on the way, in light: ``record(url, page)``
+        hears of each page kept, so the view discovery ran in need not be
+        measured again.
+        """
         queue = [self.base + start for start in self.config.start]
         seen: set[str] = set()
         shapes: dict[str, int] = {}
         pages: list[str] = []
         while queue and len(pages) < self.max_pages:
+            if stop is not None and stop.is_set():
+                break
             url = queue.pop(0)
             if url in seen:
                 continue
@@ -365,6 +434,8 @@ class Audit:
                 continue
             shapes[shape(url)] = shapes.get(shape(url), 0) + 1
             pages.append(url)
+            if record is not None:
+                record(url, page)
             for link in page["links"]:
                 link = link.split("#")[0]
                 if link not in seen and not skipped(link, self.config.skip):
@@ -381,45 +452,177 @@ class Audit:
 
     def measure_as(self, who: str, login: str | None, runs) -> None:
         """Discover what WHO sees, then measure it in every one of RUNS."""
+        self.measure_visitors([(who, login)], runs)
+
+    def measure_visitors(self, visitors, runs) -> None:
+        """Every visitor, every view, on up to ``self.sessions`` browsers at once.
+
+        *visitors* are ``(who, login)``. Each one's pages are discovered while
+        the others' are, and its views are measured as soon as its pages are
+        known. The results land in the order a run one view after another
+        gives: visitor by visitor, view by view.
+
+        The first error stops the audit, as it did one view after another:
+        nothing more is queued or started, every session at work ends its
+        page and is closed, and the error is raised. Ctrl-C does the same.
+        """
         self.out.mkdir(parents=True, exist_ok=True)
-        session = self.grid.open(*runs[0][:2])
+        buckets: dict[tuple[int, int], list[dict]] = {}
+        stop = threading.Event()
+        lock = threading.Lock()
+        futures: list[concurrent.futures.Future] = []
+        failure: list[BaseException] = []
+        workers = max(1, int(self.sessions))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+
+            def halt() -> None:
+                stop.set()
+                with lock:
+                    for future in futures:
+                        future.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
+
+            def halting(fn):
+                """FN, stopping the audit the moment it fails, in its own
+                thread: waiting for the main thread to notice left a gap in
+                which this worker took the next task from the queue."""
+
+                def run(*args):
+                    try:
+                        return fn(*args)
+                    except BaseException:
+                        halt()
+                        raise
+
+                return run
+
+            @halting
+            def discover_then_queue(index, who, login):
+                if stop.is_set():
+                    return
+                pages = self._discover_as(index, who, login, runs, buckets, stop)
+                with lock:
+                    if stop.is_set():
+                        return
+                    for number, run in enumerate(runs):
+                        if (index, number) in buckets:
+                            continue  # measured while discovering
+                        futures.append(
+                            pool.submit(
+                                halting(self._measure_view),
+                                index,
+                                number,
+                                who,
+                                login,
+                                run,
+                                pages,
+                                buckets,
+                                stop,
+                            )
+                        )
+
+            try:
+                with lock:
+                    for index, (who, login) in enumerate(visitors):
+                        futures.append(
+                            pool.submit(discover_then_queue, index, who, login)
+                        )
+                while True:
+                    with lock:
+                        known = list(futures)
+                    # What ended is looked at first: a discovery may have
+                    # failed before anything was waited for.
+                    for future in known:
+                        if future.done() and not future.cancelled():
+                            error = future.exception()
+                            if error is not None and not failure:
+                                failure.append(error)
+                                halt()
+                    pending = [f for f in known if not f.done()]
+                    if not pending:
+                        with lock:
+                            if len(futures) == len(known):
+                                break  # nothing pending, nothing new queued
+                        continue
+                    concurrent.futures.wait(
+                        pending, return_when=concurrent.futures.FIRST_COMPLETED
+                    )
+            except BaseException:  # Ctrl-C: stop everything, then say so
+                halt()
+                raise
+            finally:
+                for key in sorted(buckets):
+                    self.results.extend(buckets[key])
+        if failure:
+            raise failure[0]
+
+    def _discover_as(self, index, who, login, runs, buckets, stop=None) -> list[str]:
+        """Log in as WHO, discover its pages, and keep the first view if light."""
+        width, height, theme = runs[0]
+        first: list[dict] = []
+        session = self.grid.open(width, height)
         try:
             if login:
                 self._log_in(session, login)
             self._use_theme(session, "light")
-            pages = self.discover(session)
+            record = None
+            if theme == "light":
+
+                def record(url, page):
+                    self._record(session, who, theme, width, url, page, first)
+
+            pages = self.discover(session, record, stop)
         except OSError as error:
             raise AuditError(f"The browser failed as {who}: {error}") from error
         finally:
             self._close(session)
+        if stop is not None and stop.is_set():
+            return pages
         if not pages:
             raise NothingAnswers(
                 f"Nothing answers at {self.base}. Start the app with "
                 "splent product:run --dev"
             )
         self.log(f"     {who}: {len(pages)} pages")
-        for width, height, theme in runs:
-            session = self.grid.open(width, height)
-            try:
-                if login:
-                    self._log_in(session, login)
-                self._use_theme(session, theme)
-                for url in pages:
-                    self._measure_page(session, who, theme, width, url)
-            except OSError as error:
-                # One view lost is reported, and the others still get measured.
-                self.results.append(
-                    {
-                        "who": who,
-                        "theme": theme,
-                        "width": width,
-                        "url": f"{self.base} ({theme} at {width})",
-                        "error": str(error),
-                    }
-                )
-            finally:
-                self._close(session)
+        if theme == "light":
+            buckets[(index, 0)] = first
             self.log(f"     {who}: {theme} at {width} done")
+        return pages
+
+    def _measure_view(
+        self, index, number, who, login, run, pages, buckets, stop=None
+    ) -> None:
+        width, height, theme = run
+        if stop is not None and stop.is_set():
+            return
+        bucket: list[dict] = []
+        session = None
+        try:
+            session = self.grid.open(width, height)
+            if login:
+                self._log_in(session, login)
+            self._use_theme(session, theme)
+            for url in pages:
+                if stop is not None and stop.is_set():
+                    break
+                self._measure_page(session, who, theme, width, url, bucket)
+        except OSError as error:
+            # One view lost is reported, and the others still get measured.
+            bucket.append(
+                {
+                    "who": who,
+                    "theme": theme,
+                    "width": width,
+                    "url": f"{self.base} ({theme} at {width})",
+                    "error": str(error),
+                }
+            )
+        finally:
+            if session is not None:
+                self._close(session)
+            buckets[(index, number)] = bucket
+        self.log(f"     {who}: {theme} at {width} done")
 
     def _close(self, session: str) -> None:
         try:
@@ -427,14 +630,26 @@ class Audit:
         except OSError as error:
             self.log(f"     could not close the browser: {error}")
 
-    def _measure_page(self, session, who, theme, width, url) -> None:
-        record = {"who": who, "theme": theme, "width": width, "url": url}
+    def _measure_page(self, session, who, theme, width, url, bucket=None) -> None:
+        bucket = self.results if bucket is None else bucket
         try:
             page = self._visit(session, url, theme)
         except (OSError, ValueError) as error:
-            record["error"] = str(error)[:160]
-            self.results.append(record)
+            bucket.append(
+                {
+                    "who": who,
+                    "theme": theme,
+                    "width": width,
+                    "url": url,
+                    "error": str(error)[:160],
+                }
+            )
             return
+        self._record(session, who, theme, width, url, page, bucket)
+
+    def _record(self, session, who, theme, width, url, page, bucket) -> None:
+        """What one page measured, with its screenshot when it found something."""
+        record = {"who": who, "theme": theme, "width": width, "url": url}
         found = page["found"]
         # 401 and 403 are a start page this visitor may not see, not a fault.
         if page["status"] == 404 or page["status"] >= 500:
@@ -444,7 +659,7 @@ class Audit:
                 {"key": "the page", "detail": f"{page['overflow']}px too wide"}
             ]
         record.update(path=url[len(self.base) :], title=page["title"], found=found)
-        self.results.append(record)
+        bucket.append(record)
         if any(found.values()) or self.every_screenshot:
             self._screenshot(session, who, theme, width, url)
 

@@ -109,6 +109,10 @@ services:
       SE_EVENT_BUS_HOST: {{ product_docker }}_selenium_hub
       SE_EVENT_BUS_PUBLISH_PORT: 4442
       SE_EVENT_BUS_SUBSCRIBE_PORT: 4443
+      # Browsers at once, so the UI audit measures several views together.
+      # product:env writes the number this machine takes.
+      SE_NODE_MAX_SESSIONS: ${SPLENT_BROWSER_SESSIONS:-4}
+      SE_NODE_OVERRIDE_MAX_SESSIONS: "true"
     depends_on:
       - {{ product_docker }}_selenium_hub
     networks:

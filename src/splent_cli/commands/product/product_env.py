@@ -454,6 +454,15 @@ def product_env(generate, merge, env_name, process_all):
         # second product of the same line came up.
         merged["SPLENT_NETWORK"] = compose.network_name(product)
 
+        # How many browsers the product's Chrome node runs at once, for the
+        # UI audit: from this machine, unless the product says otherwise.
+        from splent_cli.services import ui_audit
+
+        if env_name != "prod":  # the grid is part of the development stack
+            merged.setdefault(
+                ui_audit.SESSIONS_VARIABLE, str(ui_audit.default_sessions())
+            )
+
         # Replace __PRODUCT__ placeholder with the actual product name.
         # product_build imports this module, so the helper is imported here.
         from splent_cli.commands.product.product_build import (
