@@ -36,6 +36,9 @@ def no_real_workspace(monkeypatch, tmp_path_factory):
     """
     missing = tmp_path_factory.getbasetemp() / "no-workspace"
     monkeypatch.setenv("WORKING_DIR", str(missing))
+    # The folder of the product a command selected (context.use_app) is
+    # restored with it, so no test runs with another test's product folder.
+    monkeypatch.delenv("SPLENT_APP_DIR", raising=False)
     # The command index lives in the user's cache; tests keep their own.
     cache = tmp_path_factory.getbasetemp() / "cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache))

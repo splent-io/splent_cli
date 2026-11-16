@@ -121,7 +121,9 @@ class TestAProviderRegistration:
     def test_the_service_map_knows_who_provides_it(self, tmp_path):
         src = _src(tmp_path)
         (src / "__init__.py").write_text(self.INIT)
-        (tmp_path / NAME / "pyproject.toml").write_text('[project]\nname = "x"\n')
+        (tmp_path / NAME / "pyproject.toml").write_text(
+            '[project]\nname = "x"\n\n[tool.splent.contract]\n'
+        )
         assert build_service_map(str(tmp_path))["DemoProvider"] == "demo"
 
     def test_a_provider_built_in_the_call_is_not_named(self, tmp_path):
@@ -220,7 +222,7 @@ class TestWriteWithoutATerminal:
             "import os\nKEY = os.getenv('DEMO_KEY')\n"
         )
         (tmp_path / NAME / "pyproject.toml").write_text(
-            f'[project]\nname = "{NAME}"\nversion = "0.1.0"\n'
+            f'[project]\nname = "{NAME}"\nversion = "0.1.0"\n\n[tool.splent.contract]\n'
         )
 
     def test_it_is_not_asked_and_says_how_to_run_it(self, tmp_path, monkeypatch):

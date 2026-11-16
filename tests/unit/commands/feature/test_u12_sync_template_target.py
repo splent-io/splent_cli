@@ -23,7 +23,9 @@ STALE = "# stale gitignore\n"
 def _feature(root: Path, editable: bool = True) -> Path:
     pkg = root / "src" / ORG / NAME
     pkg.mkdir(parents=True)
-    (root / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n\n[tool.splent.contract]\n'
+    )
     (root / ".gitignore").write_text(STALE)
     return root
 
@@ -116,7 +118,9 @@ def test_drift_finds_a_root_only_feature(ws):
     other = "splent_feature_notes"
     pkg = ws / other / "src" / ORG / other
     pkg.mkdir(parents=True)
-    (ws / other / "pyproject.toml").write_text('[project]\nname = "x"\n')
+    (ws / other / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n\n[tool.splent.contract]\n'
+    )
     found = fres.resolve_feature_dir(other, ws)
     assert found is not None and found[0] == ws / other
 
@@ -235,7 +239,9 @@ def test_writable_feature_dir(ws):
     cache = ws / ".splent_cache" / "features" / ORG
     (cache / NAME).mkdir(parents=True)
     (cache / f"{NAME}@v1.0.0").mkdir()
-    (ws / NAME).mkdir()
+    # A feature at the root is one by its contract, not its folder's name.
+    (ws / NAME / "src" / ORG / NAME).mkdir(parents=True)
+    (ws / NAME / "pyproject.toml").write_text("[tool.splent.contract]\n")
     assert fd.writable_feature_dir(ws / NAME, ws)
     assert fd.writable_feature_dir(cache / NAME, ws)
     assert not fd.writable_feature_dir(cache / f"{NAME}@v1.0.0", ws)

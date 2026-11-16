@@ -15,6 +15,17 @@ def sync(workspace, monkeypatch):
     """A workspace with a framework, a feature and the CLI checked out."""
     for name in ("splent_cli", "splent_framework", "splent_feature_auth"):
         (workspace / name / ".git").mkdir(parents=True)
+    # What each checkout is comes from its content.
+    for name in ("splent_cli", "splent_framework"):
+        (workspace / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\n'
+        )
+    (workspace / "splent_feature_auth" / "pyproject.toml").write_text(
+        "[tool.splent.contract]\n"
+    )
+    (
+        workspace / "splent_feature_auth" / "src" / "splent_io" / "splent_feature_auth"
+    ).mkdir(parents=True)
     calls = {"update": [], "clone": [], "orgs": []}
 
     def update_repo(path, kind, *, dry_run=False):

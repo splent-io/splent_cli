@@ -242,8 +242,11 @@ def make_product(name, spl_name, spl_doi, features_file, force, no_select):
             pass
 
     runtime_framework, runtime_cli = _runtime_versions()
+    from splent_cli.utils.workspace_entities import docker_name
+
     template_ctx = {
         "product_name": name,
+        "product_docker": docker_name(name),
         "pascal_name": pascalcase(name),
         "web_port": web_port,
         "db_port": db_port,

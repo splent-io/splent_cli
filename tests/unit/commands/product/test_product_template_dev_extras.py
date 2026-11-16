@@ -39,7 +39,7 @@ def test_a_new_product_enforces_the_content_security_policy():
 
 def test_dev_image_installs_the_dev_extra():
     dockerfile = (TEMPLATES / "product_Dockerfile.dev.j2").read_text()
-    assert '-e "./{{ product_name }}[dev]"' in dockerfile
+    assert '-e "./${SPLENT_APP_DIR}[dev]"' in dockerfile
 
 
 # ---------------------------------------------------------------------------

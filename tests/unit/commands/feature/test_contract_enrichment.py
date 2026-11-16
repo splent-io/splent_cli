@@ -117,7 +117,7 @@ class TestBuildServiceMap:
     def test_maps_services_to_shorts(self, tmp_path):
         for short, svc in (("mail", "MailService"), ("media", "MediaService")):
             root = tmp_path / f"splent_feature_{short}"
-            root.mkdir()
+            (root / "src" / "splent_io" / f"splent_feature_{short}").mkdir(parents=True)
             (root / "pyproject.toml").write_text(
                 f'[tool.splent.contract.provides]\nservices = ["{svc}"]\n'
             )
@@ -127,7 +127,7 @@ class TestBuildServiceMap:
     def test_ambiguous_services_are_dropped(self, tmp_path):
         for short in ("one", "two"):
             root = tmp_path / f"splent_feature_{short}"
-            root.mkdir()
+            (root / "src" / "splent_io" / f"splent_feature_{short}").mkdir(parents=True)
             (root / "pyproject.toml").write_text(
                 '[tool.splent.contract.provides]\nservices = ["SharedService"]\n'
             )
@@ -389,9 +389,11 @@ class TestForeignKeyInference:
         assert contract["requires_features"] == []
 
     def test_table_map_reads_the_workspace(self, tmp_path):
-        _, src = _feature(tmp_path, name="splent_feature_auth")
+        root, src = _feature(tmp_path, name="splent_feature_auth")
+        _pyproject(root, "\n[tool.splent.contract]\n")
         (src / "models.py").write_text("class User(db.Model, UserMixin):\n    pass\n")
-        _, src2 = _feature(tmp_path, name="splent_feature_profile")
+        root2, src2 = _feature(tmp_path, name="splent_feature_profile")
+        _pyproject(root2, "\n[tool.splent.contract]\n")
         (src2 / "models.py").write_text("class UserProfile(db.Model):\n    pass\n")
         assert build_table_map(str(tmp_path)) == {
             "user": "auth",

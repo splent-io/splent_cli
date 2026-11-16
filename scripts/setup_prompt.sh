@@ -48,12 +48,14 @@ enter_workspace() {
 }
 
 set_prompt() {
-  local app_path="/workspace/${SPLENT_APP}"
+  # The folder of the product: SPLENT_APP_DIR, or its name when unset.
+  local app="${SPLENT_APP_DIR:-$SPLENT_APP}"
+  local app_path="/workspace/${app}"
 
-  if [ -n "$SPLENT_APP" ] && [ -d "$app_path" ]; then
-    PS1="\[\e[1;32m\](${SPLENT_APP})\[\e[0m\] \w\$ "
-  elif [ -n "$SPLENT_APP" ] && [ ! -d "$app_path" ]; then
-    PS1="\[\e[1;33m\](${SPLENT_APP}?)\[\e[0m\] \w\$ "
+  if [ -n "$app" ] && [ -d "$app_path" ]; then
+    PS1="\[\e[1;32m\](${app})\[\e[0m\] \w\$ "
+  elif [ -n "$app" ] && [ ! -d "$app_path" ]; then
+    PS1="\[\e[1;33m\](${app}?)\[\e[0m\] \w\$ "
   else
     PS1="\[\e[90m\](detached)\[\e[0m\] \w\$ "
   fi

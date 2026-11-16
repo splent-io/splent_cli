@@ -65,10 +65,12 @@ def workspace(tmp_path, monkeypatch):
         )
         return d
 
-    _pkg("splent_feature_alpha")
-    _pkg("splent_feature_beta")
+    # What each one is comes from its pyproject, not its folder's name.
+    for feature in ("splent_feature_alpha", "splent_feature_beta"):
+        _pkg(feature, "\n[tool.splent.contract]\n")
+        (tmp_path / feature / "src" / "splent_io" / feature).mkdir(parents=True)
     _pkg("splent_cli")
-    _pkg("innosoft_app")
+    _pkg("innosoft_app", "\n[tool.splent]\nfeatures = []\n")
     (tmp_path / "not_a_package").mkdir()
     return tmp_path
 
@@ -292,6 +294,7 @@ class TestCheckReleasesCommand:
     def test_a_broken_channel_declaration_is_reported(self, workspace):
         (workspace / "splent_feature_alpha" / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_alpha"\nversion = "1.0.0"\n\n'
+            "[tool.splent.contract]\n\n"
             '[tool.splent.release]\nchannels = ["githb"]\n'
         )
         result = _run(["--feature", "alpha"], tags={"repo": ["v1.0.0"]})
@@ -306,6 +309,7 @@ class TestCheckReleasesCommand:
     def test_github_only_package_is_not_reported_as_missing_from_pypi(self, workspace):
         (workspace / "splent_feature_alpha" / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_alpha"\nversion = "1.0.0"\n\n'
+            "[tool.splent.contract]\n\n"
             '[tool.splent.release]\nchannels = ["github"]\n'
         )
         result = _run(

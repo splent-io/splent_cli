@@ -11,6 +11,7 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
+from splent_cli.services import web_container
 
 # Bounded wait for a docker probe that only reads state. Interactive and
 # streaming calls (exec -it, logs -f, compose up) are never given one.
@@ -18,8 +19,19 @@ PROBE_TIMEOUT = 30
 
 
 def project_name(name: str, env: str) -> str:
-    """Generate a safe Docker Compose project name from product/feature name and env."""
-    return f"{name}_{env}".replace("/", "_").replace("@", "_").replace(".", "_")
+    """The Compose project of a product (or of a feature stack, ``product/feature``).
+
+    The product comes in as its workspace folder and goes out as its name,
+    the way Docker takes it: Compose wants lower case letters, digits, ``_``
+    and ``-``, so a product called POPEYE runs as ``popeye_dev``.
+    """
+    from splent_cli.services import context
+    from splent_cli.utils.workspace_entities import docker_name
+
+    head, sep, rest = name.partition("/")
+    head = (context.docker_name(head) or head) if head else head
+    raw = f"{head}{sep}{rest}_{env}"
+    return docker_name(raw.replace("/", "_").replace("@", "_").replace(".", "_"))
 
 
 def feature_project_name(feature_ref: str, product: str, env: str) -> str:
@@ -163,8 +175,13 @@ def network_name(product: str) -> str:
     compose file resolves its network through ``${SPLENT_NETWORK:-...}``, so a
     product that predates this still lands on the old shared network rather
     than failing to start.
+
+    *product* may be its folder or its name: the network is named after the
+    product's name, the way Docker takes it, like its containers.
     """
-    return f"{product}_network"
+    from splent_cli.services import context
+
+    return f"{context.docker_name(product) or product}_network"
 
 
 SHARED_NETWORK = "splent_network"
@@ -627,7 +644,7 @@ def find_main_container(
     callers take their own "not running" path instead of a traceback.
     """
     product = project_name.rsplit("_", 1)[0]
-    web_services = {f"{product}_web", f"{product}_web_deploy"}
+    web_services = {web_container.name(product), web_container.name(product, "prod")}
 
     def _probe(args: list[str], **kwargs) -> str | None:
         try:

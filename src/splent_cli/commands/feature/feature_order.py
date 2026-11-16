@@ -21,6 +21,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.services import context
 from splent_cli.utils.refinement_facts import read_refines
 from splent_cli.utils.feature_utils import local_ref
@@ -200,7 +201,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
             target = target[len("splent_feature_") :]
 
         # Package name for display
-        pkg_target = f"splent_feature_{target}"
+        pkg_target = get_normalize_feature_name_in_splent_format(target)
 
         # Build declared feature set (short names)
         declared_pkgs = set()

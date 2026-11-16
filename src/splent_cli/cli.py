@@ -16,6 +16,16 @@ from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
 # the selection in the file (context.active_app has the whole rule).
 load_workspace_env()
 
+# SPLENT_APP names the product and SPLENT_APP_DIR its folder. Whatever the
+# environment or the workspace .env say, the framework this process builds
+# and every subprocess and container it starts see the two in step.
+try:
+    from splent_cli.services import context as _context
+
+    _context.export_app(_context.active_app())
+except Exception:  # never stop the CLI from starting over the selection
+    pass
+
 
 @contextlib.contextmanager
 def _quiet_unless(debug: bool):
@@ -430,6 +440,7 @@ class SPLENTCLI(click.Group):
         feat_cmds = self._app_listing()["feature"]
         own_cmds = self._app_listing()["own"]
         groups = {
+            "🗂️ Workspace": [cmd for cmd in all_cmds if cmd.startswith("workspace:")],
             "🌿 Feature Management": [
                 cmd
                 for cmd in all_cmds

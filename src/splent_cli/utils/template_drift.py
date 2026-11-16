@@ -101,7 +101,24 @@ def _forge_host() -> str:
     return remote.account().host
 
 
-def product_ctx(product_name: str) -> dict:
+def _name_of(folder: str) -> str:
+    """The name of the product checked out in *folder*: its [project].name."""
+    from pathlib import Path
+
+    from splent_cli.utils.path_utils import PathUtils
+    from splent_cli.utils.workspace_entities import product_at
+
+    workspace = PathUtils.get_working_dir()
+    product = product_at(Path(workspace) / folder) if workspace else None
+    return product.name if product else folder
+
+
+def product_ctx(product_folder: str) -> dict:
+    """What the product templates are rendered with, for the product in
+    *product_folder*. Its name comes from its pyproject, not the folder."""
+    from splent_cli.utils.workspace_entities import docker_name
+
+    product_name = _name_of(product_folder)
     offset = zlib.crc32(product_name.encode("utf-8")) % 1000
 
     # Read spl and the CI settings from product's pyproject if available
@@ -115,7 +132,7 @@ def product_ctx(product_name: str) -> dict:
         from splent_cli.utils.path_utils import PathUtils
 
         workspace = PathUtils.get_working_dir()
-        pyproject = os.path.join(workspace, product_name, "pyproject.toml")
+        pyproject = os.path.join(workspace, product_folder, "pyproject.toml")
         try:
             with open(pyproject, "rb") as f:
                 data = tomllib.load(f)
@@ -132,10 +149,12 @@ def product_ctx(product_name: str) -> dict:
     # splent_cli.utils.ci_services.
     from splent_cli.utils.ci_services import ci_test_context
 
-    ci_context = ci_test_context(workspace, product_name, data)
+    ci_context = ci_test_context(workspace, product_folder, data)
 
     return {
         "product_name": product_name,
+        # Containers, images and Compose names: Docker's rules for a name.
+        "product_docker": docker_name(product_name),
         "pascal_name": _pascalcase(product_name),
         "web_port": 5000 + offset,
         "db_port": 33060 + offset,
@@ -348,8 +367,13 @@ GROUP_LABELS = {
 }
 
 
-def resolve_product_rel(rel_tpl: str, product_name: str) -> str:
-    return rel_tpl.replace("{name}", product_name)
+def resolve_product_rel(rel_tpl: str, product_folder: str) -> str:
+    """The file a template renders to in the product of *product_folder*.
+
+    ``{name}`` is the product's name (docker/Dockerfile.<name>.dev), which
+    need not be its folder's.
+    """
+    return rel_tpl.replace("{name}", _name_of(product_folder))
 
 
 # ── Feature file groups ───────────────────────────────────────────────────────

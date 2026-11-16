@@ -122,9 +122,18 @@ def discover_packages(
             continue
         if not os.path.isfile(os.path.join(path, "pyproject.toml")):
             continue
-        is_feature = entry.startswith("splent_feature_")
-        is_core = entry in CORE_PACKAGES
-        is_product = not is_feature and not is_core
+        from splent_cli.utils.workspace_entities import (
+            FEATURE,
+            PRODUCT,
+            TOOLCHAIN,
+            entity_at,
+        )
+
+        kind = entity_at(path).kind
+        if kind not in (FEATURE, PRODUCT, TOOLCHAIN):
+            continue
+        is_core = kind == TOOLCHAIN
+        is_product = kind == PRODUCT
         if is_core and not include_core:
             continue
         if is_product and not include_products:
@@ -132,8 +141,13 @@ def discover_packages(
         found.append((entry, path))
 
     if only:
-        wanted = only if only.startswith("splent_") else f"splent_feature_{only}"
-        found = [(n, p) for n, p in found if n == wanted or n == only]
+        from splent_cli.utils.workspace_entities import entity_at
+
+        def matches(entry: str, path: str) -> bool:
+            name = entity_at(path).name
+            return only in (entry, name) or f"splent_feature_{only}" in (entry, name)
+
+        found = [(n, p) for n, p in found if matches(n, p)]
     return found
 
 

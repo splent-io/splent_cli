@@ -32,7 +32,7 @@ def _feature(root, *revisions):
     versions.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (feature / "pyproject.toml").write_text(
-        f'[project]\nname = "{NAME}"\nversion = "1.0.0"\n'
+        f'[project]\nname = "{NAME}"\nversion = "1.0.0"\n\n[tool.splent.contract]\n'
     )
     down = None
     for revision in revisions:

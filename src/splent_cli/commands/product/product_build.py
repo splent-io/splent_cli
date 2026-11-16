@@ -27,6 +27,7 @@ from splent_cli.commands.product.product_env import (
     _feature_pyproject,
     _is_port_var,
 )
+from splent_cli.services import web_container
 
 
 # ── User-tunable env vars ─────────────────────────────────────────────────────
@@ -274,7 +275,8 @@ def port_offset(product: str) -> int:
     products sharing a feature default do not fight over the same port."""
     import zlib
 
-    return zlib.crc32(product.encode("utf-8")) % 1000
+    name = context.product_name(product) or product
+    return zlib.crc32(name.encode("utf-8")) % 1000
 
 
 @dataclass
@@ -552,7 +554,7 @@ def unpublished_runtime_pins(workspace: str) -> list[str]:
 
 def production_dockerfile(product: str, docker_path: str) -> str:
     """Path of the product's production Dockerfile, docker/Dockerfile.<product>.prod."""
-    return os.path.join(docker_path, f"Dockerfile.{product}.prod")
+    return os.path.join(docker_path, f"Dockerfile.{context.product_name(product)}.prod")
 
 
 # What a production Dockerfile from an older CLI does that this one cannot
@@ -917,7 +919,7 @@ def resolve_product_placeholders(value: str, product: str, *, prod: bool) -> str
     if "__PRODUCT__" not in value:
         return value
     if prod:
-        value = value.replace("__PRODUCT___web", f"{product}_web_deploy")
+        value = value.replace("__PRODUCT___web", web_container.name(product, "prod"))
     return value.replace("__PRODUCT__", product)
 
 
@@ -944,7 +946,11 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
             _apply_restart_policy(svc_def)
 
     web_name = next(
-        (n for n in (f"{product}_web_deploy", f"{product}_web") if n in services),
+        (
+            n
+            for n in (web_container.name(product, "prod"), web_container.name(product))
+            if n in services
+        ),
         None,
     )
     if web_name and isinstance(services[web_name], dict):
@@ -957,7 +963,7 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
         # The local build, unless deploy/.env names a registry image. Only the
         # plain local name is rewritten: an image the product chose on purpose
         # is left alone.
-        if services[web_name].get("image") == f"{product}:latest":
+        if services[web_name].get("image") == f"{context.docker_name(product)}:latest":
             services[web_name]["image"] = local_or_registry_image(product)
 
     db_name = next(
@@ -1968,7 +1974,7 @@ def product_build(no_image, skip_preflight):
             f"  The following features are declared without a version:\n"
             f"    {names}\n\n"
             f"  The production image installs features with pip, from PyPI, in\n"
-            f"  the Dockerfile.{product}.prod builder stage. Without a version\n"
+            f"  the Dockerfile.{context.product_name(product)}.prod builder stage. Without a version\n"
             f"  the requirement is a bare package name, so pip installs whatever\n"
             f"  PyPI already has under that name and NOT your local checkout.\n"
             f"  If the name was never published, that step fails; if it was, the\n"
@@ -2015,7 +2021,10 @@ def product_build(no_image, skip_preflight):
                     product,
                     workspace,
                     docker_path,
-                    [f"{product}:{bundle.version}", f"{product}:latest"],
+                    [
+                        f"{context.docker_name(product)}:{bundle.version}",
+                        f"{context.docker_name(product)}:latest",
+                    ],
                     stage_model=False,
                     fresh_lock=True,
                 )

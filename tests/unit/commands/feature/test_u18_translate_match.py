@@ -164,7 +164,9 @@ def test_translate_ref_with_no_features_declared_exits_1(product_workspace):
 def _working_copy(workspace, name, namespace="splent_io"):
     root = workspace / name
     (root / "src" / namespace / name / "templates").mkdir(parents=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     return root
 
 

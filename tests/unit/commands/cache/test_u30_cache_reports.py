@@ -35,7 +35,9 @@ def _root_feature(workspace, namespace, name, *, pyproject=True, package=True):
     root = workspace / name
     root.mkdir()
     if pyproject:
-        (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+        (root / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+        )
     if package:
         (root / "src" / namespace / name).mkdir(parents=True)
     return root
@@ -270,10 +272,18 @@ class TestStatusWorkspaceRootFeatures:
         result = runner.invoke(cache_status, [])
         assert "empty" in result.output.lower()
 
-    def test_non_feature_dir_is_ignored(self, runner, workspace):
-        _root_feature(workspace, "splent_io", "my_app")
+    def test_a_folder_without_a_contract_is_not_a_feature(self, runner, workspace):
+        """What a folder is comes from its pyproject, never from its name."""
+        root = _root_feature(workspace, "splent_io", "splent_feature_looks_like_one")
+        (root / "pyproject.toml").write_text('[project]\nname = "x"\n')
         result = runner.invoke(cache_status, [])
         assert "empty" in result.output.lower()
+
+    def test_a_feature_in_a_folder_of_any_name_is_found(self, runner, workspace):
+        root = _root_feature(workspace, "acme", "ofelia")
+        root.rename(workspace / "OFELIA")
+        result = runner.invoke(cache_status, [])
+        assert "acme/ofelia" in result.output
 
     def test_namespace_read_from_package_layout(self, runner, workspace):
         _root_feature(workspace, "alice", "splent_feature_blog")

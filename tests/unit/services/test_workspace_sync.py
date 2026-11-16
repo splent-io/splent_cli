@@ -176,49 +176,60 @@ def test_an_unreachable_upstream_fails_without_touching_anything(world):
 
 
 def test_a_dependency_bump_of_the_toolchain_asks_for_a_reinstall(world):
-    repo = world.repo(ws.CLI_REPO, {"pyproject.toml": "[project]\n"})
-    world.push_upstream(ws.CLI_REPO, "pyproject.toml", "[project]\nname = 'x'\n")
+    cli = world.repo("the_cli", {"pyproject.toml": "[project]\nname = 'splent_cli'\n"})
+    world.push_upstream(
+        "the_cli", "pyproject.toml", "[project]\nname = 'splent_cli'\nversion = '2'\n"
+    )
     docs = world.repo("splent_docs", {"pyproject.toml": "[project]\n"})
     world.push_upstream("splent_docs", "pyproject.toml", "[project]\nname = 'y'\n")
 
     results = [
-        ws.update_repo(repo, ws.KIND_TOOLCHAIN),
-        ws.update_repo(docs, ws.KIND_TOOLCHAIN),
+        ws.update_repo(cli, ws.kind_of(cli)),
+        ws.update_repo(docs, ws.kind_of(docs)),
     ]
 
-    assert ws.needs_reinstall(results) == [ws.CLI_REPO]
+    assert ws.needs_reinstall(results) == ["the_cli"]
 
 
 # ── What a checkout is ────────────────────────────────────────────────
 
 
-def test_kinds_come_from_names_and_the_product_pyproject(tmp_path):
-    for name in ("splent_cli", "splent_feature_a", "splent_spl_cms", "app", "misc"):
-        (tmp_path / name).mkdir()
-    (tmp_path / "app" / "pyproject.toml").write_text(
-        '[tool.splent]\nfeatures = ["splent_io/splent_feature_a@v1.0.0"]\n'
-    )
-    (tmp_path / "misc" / "pyproject.toml").write_text("[project]\nname = 'misc'\n")
+def _write(path, name, text):
+    (path / name).parent.mkdir(parents=True, exist_ok=True)
+    (path / name).write_text(text)
+
+
+def test_kinds_come_from_what_each_folder_holds_not_its_name(tmp_path):
+    _write(tmp_path / "POPEYE", "pyproject.toml", "[tool.splent]\nfeatures = []\n")
+    _write(tmp_path / "OFELIA", "pyproject.toml", "[tool.splent.contract]\n")
+    (tmp_path / "OFELIA" / "src" / "acme" / "ofelia").mkdir(parents=True)
+    _write(tmp_path / "LINE", "metadata.toml", '[spl]\nname = "line_spl"\n')
+    _write(tmp_path / "tools", "pyproject.toml", '[project]\nname = "splent_cli"\n')
+    # Names that used to decide it, with nothing behind them.
+    _write(tmp_path / "splent_feature_a", "pyproject.toml", "[project]\n")
+    (tmp_path / "splent_spl_cms").mkdir()
 
     kinds = {p.name: ws.kind_of(p) for p in tmp_path.iterdir()}
 
     assert kinds == {
-        "splent_cli": ws.KIND_TOOLCHAIN,
-        "splent_feature_a": ws.KIND_FEATURE,
-        "splent_spl_cms": ws.KIND_SPL,
-        "app": ws.KIND_PRODUCT,
-        "misc": ws.KIND_OTHER,
+        "POPEYE": ws.KIND_PRODUCT,
+        "OFELIA": ws.KIND_FEATURE,
+        "LINE": ws.KIND_SPL,
+        "tools": ws.KIND_TOOLCHAIN,
+        "splent_feature_a": ws.KIND_OTHER,
+        "splent_spl_cms": ws.KIND_OTHER,
     }
 
 
 def test_local_repos_lists_git_checkouts_with_the_cli_last(tmp_path):
-    for name in ("splent_cli", "splent_framework", "zeta_app", ".hidden"):
+    for name in ("a_cli", "splent_framework", "zeta_app", ".hidden"):
         (tmp_path / name / ".git").mkdir(parents=True)
+    _write(tmp_path / "a_cli", "pyproject.toml", '[project]\nname = "splent_cli"\n')
     (tmp_path / "not_a_repo").mkdir()
 
     names = [p.name for p in ws.local_repos(tmp_path)]
 
-    assert names == ["splent_framework", "zeta_app", "splent_cli"]
+    assert names == ["splent_framework", "zeta_app", "a_cli"]
 
 
 # ── What the marketplace has ──────────────────────────────────────────
@@ -245,12 +256,6 @@ def test_features_come_from_the_index_with_their_host():
     ]
 
 
-def test_a_line_may_live_in_a_repository_with_or_without_its_spl_suffix():
-    names = ws.spl_repo_names(INDEX)
-
-    assert {"splent_spl_cms", "splent_spl_labcompute"} <= names
-
-
 class FakeRepository:
     def __init__(self, files):
         self.files = files
@@ -273,20 +278,23 @@ class FakeNamespace:
         return FakeRepository(self.files.get(name, {}))
 
 
-def test_org_repos_finds_listed_lines_and_products(monkeypatch):
+def test_org_repos_reads_what_each_repository_holds(monkeypatch):
     product = '[tool.splent]\nfeatures = ["splent_io/splent_feature_auth@v1"]\n'
     namespace = FakeNamespace(
         [
-            {"name": "splent_spl_cms"},
-            {"name": "splent_spl_planner"},  # a line the index does not list
-            {"name": "splent_feature_auth"},
-            {"name": "diversolab_app"},
+            {"name": "cms_line"},  # a line the index lists, by its metadata
+            {"name": "planner_line"},  # a line the index does not list
+            {"name": "splent_feature_auth"},  # in the index: never read
+            {"name": "OFELIA"},  # a feature the index does not list
+            {"name": "POPEYE"},
             {"name": "website"},
             {"name": "old_app", "archived": True},
-            {"name": "splent_cli"},
         ],
         {
-            "diversolab_app": {"pyproject.toml": product},
+            "cms_line": {"metadata.toml": '[spl]\nname = "cms_spl"\n'},
+            "planner_line": {"metadata.toml": '[spl]\nname = "planner_spl"\n'},
+            "OFELIA": {"pyproject.toml": "[tool.splent.contract]\n"},
+            "POPEYE": {"pyproject.toml": product},
             "website": {"pyproject.toml": "[project]\nname = 'site'\n"},
             "old_app": {"pyproject.toml": product},
         },
@@ -297,11 +305,11 @@ def test_org_repos_finds_listed_lines_and_products(monkeypatch):
     found = ws.org_repos("splent-io", INDEX, problems=problems)
 
     assert [(m.name, m.kind, m.ref) for m in found] == [
-        ("splent_spl_cms", ws.KIND_SPL, "splent-io/splent_spl_cms"),
-        ("diversolab_app", ws.KIND_PRODUCT, "splent-io/diversolab_app"),
+        ("cms_line", ws.KIND_SPL, "splent-io/cms_line"),
+        ("POPEYE", ws.KIND_PRODUCT, "splent-io/POPEYE"),
     ]
-    # Neither features, nor the toolchain, nor archived repositories are read.
-    assert sorted(namespace.read) == ["diversolab_app", "website"]
+    assert "splent_feature_auth" not in namespace.read
+    assert "old_app" not in namespace.read
     assert problems == []
 
 

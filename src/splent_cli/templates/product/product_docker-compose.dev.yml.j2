@@ -1,10 +1,14 @@
 services:
 
-  {{ product_name }}_web:
+  {{ product_docker }}_web:
     build:
       context: /workspace
-      dockerfile: /workspace/{{ product_name }}/docker/Dockerfile.{{ product_name }}.dev
-    container_name: {{ product_name }}_web
+      # The folder the product is checked out in, which need not be its
+      # name: a repository called uvlhub holds the product uvlhub_splent.
+      args:
+        SPLENT_APP_DIR: ${SPLENT_APP_DIR:-{{ product_name }}}
+      dockerfile: /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/docker/Dockerfile.{{ product_name }}.dev
+    container_name: {{ product_docker }}_web
     # PID 1 is tail, which never reaps a process: every child a docker exec
     # left behind stayed a zombie until the container could fork no more.
     init: true
@@ -14,14 +18,18 @@ services:
       # created, and product:down removes it. Keeping pip's cache in a volume
       # means a restart installs them from local wheels instead of
       # downloading every dependency again.
-      - {{ product_name }}_pip_cache:/root/.cache/pip
+      - {{ product_docker }}_pip_cache:/root/.cache/pip
     env_file:
-      - /workspace/{{ product_name }}/docker/.env
+      - /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/docker/.env
     environment:
+      # The product's name, and the folder of the workspace it is in.
+      SPLENT_APP: {{ product_name }}
+      SPLENT_APP_DIR: ${SPLENT_APP_DIR:-{{ product_name }}}
+      PYTHONPATH: /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/src
       # Wire the e2e layer to the grid below. The target URL is resolved by
       # the browser, so it must name a host the browser container can reach.
-      SELENIUM_GRID_URL: http://{{ product_name }}_selenium_hub:4444
-      SELENIUM_TARGET_URL: http://{{ product_name }}_web:5000
+      SELENIUM_GRID_URL: http://{{ product_docker }}_selenium_hub:4444
+      SELENIUM_TARGET_URL: http://{{ product_docker }}_web:5000
       # Bytecode outside the working copies, whoever runs Python here: a
       # root exec left root's __pycache__ in the features' copies.
       PYTHONPYCACHEPREFIX: /tmp/splent-pycache
@@ -31,22 +39,22 @@ services:
       # 'splent locust'.
       - "{{ locust_port }}:8089"
     depends_on:
-      {{ product_name }}_db:
+      {{ product_docker }}_db:
         condition: service_healthy
     networks:
       - {{ network_name }}
     command: [ "tail", "-f", "/dev/null" ]
 
-  {{ product_name }}_db:
+  {{ product_docker }}_db:
     image: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
-    container_name: {{ product_name }}_db
+    container_name: {{ product_docker }}_db
     env_file:
-      - /workspace/{{ product_name }}/docker/.env
+      - /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/docker/.env
     command: --default-authentication-plugin=mysql_native_password
     ports:
       - "{{ db_port }}:3306"
     volumes:
-      - {{ product_name }}_db_data:/var/lib/mysql
+      - {{ product_docker }}_db_data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mariadb -u$${MARIADB_USER} -p$${MARIADB_PASSWORD} -e 'SELECT 1'"]
       interval: 5s
@@ -57,41 +65,41 @@ services:
     networks:
       - {{ network_name }}
 
-  {{ product_name }}_selenium_hub:
+  {{ product_docker }}_selenium_hub:
     image: selenium/hub:4.52.0-20261101@sha256:454867753dae49cdaeaccc398bc648e9817ba29178b459cf004bd84fb60d6e93
-    container_name: {{ product_name }}_selenium_hub
+    container_name: {{ product_docker }}_selenium_hub
     networks:
       - {{ network_name }}
 
-  {{ product_name }}_selenium_chrome:
+  {{ product_docker }}_selenium_chrome:
     image: selenium/node-chrome:4.52.0-20261101@sha256:faf10f796364a535fdb4e5aa5101c9300482788ccc0935258fc76f92f21b4196
-    container_name: {{ product_name }}_selenium_chrome
+    container_name: {{ product_docker }}_selenium_chrome
     shm_size: 2gb
     environment:
-      SE_EVENT_BUS_HOST: {{ product_name }}_selenium_hub
+      SE_EVENT_BUS_HOST: {{ product_docker }}_selenium_hub
       SE_EVENT_BUS_PUBLISH_PORT: 4442
       SE_EVENT_BUS_SUBSCRIBE_PORT: 4443
     depends_on:
-      - {{ product_name }}_selenium_hub
+      - {{ product_docker }}_selenium_hub
     networks:
       - {{ network_name }}
 
-  {{ product_name }}_selenium_firefox:
+  {{ product_docker }}_selenium_firefox:
     image: selenium/node-firefox:4.52.0-20261101@sha256:78ff2af4e0a66bb253d7a49c365937b50dae3a4211534d3fa4db6d66e19b6f22
-    container_name: {{ product_name }}_selenium_firefox
+    container_name: {{ product_docker }}_selenium_firefox
     shm_size: 2gb
     environment:
-      SE_EVENT_BUS_HOST: {{ product_name }}_selenium_hub
+      SE_EVENT_BUS_HOST: {{ product_docker }}_selenium_hub
       SE_EVENT_BUS_PUBLISH_PORT: 4442
       SE_EVENT_BUS_SUBSCRIBE_PORT: 4443
     depends_on:
-      - {{ product_name }}_selenium_hub
+      - {{ product_docker }}_selenium_hub
     networks:
       - {{ network_name }}
 
 volumes:
-  {{ product_name }}_db_data:
-  {{ product_name }}_pip_cache:
+  {{ product_docker }}_db_data:
+  {{ product_docker }}_pip_cache:
 
 networks:
   {{ network_name }}:

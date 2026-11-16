@@ -36,7 +36,7 @@ def _feature(root, version="1.0.0"):
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("")
     (root / "pyproject.toml").write_text(
-        f'[project]\nname = "{NAME}"\nversion = "{version}"\n'
+        f'[project]\nname = "{NAME}"\nversion = "{version}"\n\n[tool.splent.contract]\n'
     )
     return root
 

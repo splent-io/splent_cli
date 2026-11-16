@@ -416,7 +416,7 @@ def product_derive(mode, skip_validate):
         click.echo("  deploy   starting production containers")
         # The image the build just made, not the one deploy/.env names: a
         # derive rehearses what this workspace has, before any release.
-        step(product_deploy, down=False, image=f"{product}:latest")
+        step(product_deploy, down=False, image=f"{context.docker_name(product)}:latest")
 
     click.echo()
     click.secho(f"  {product} ({mode}) derived successfully.", fg="green")

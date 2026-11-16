@@ -16,6 +16,7 @@ from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
     normalize_namespace,
 )
+from splent_cli.services import web_container
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def _web_container_by_label(product: str, env: str) -> str | None:
             f"label=com.docker.compose.project={project}",
         ]
     )
-    web_services = {f"{product}_web", f"{product}_web_deploy"}
+    web_services = {web_container.name(product), web_container.name(product, "prod")}
     for cid in (listed or "").split():
         service = _docker(["docker", "inspect", "-f", _SERVICE_FORMAT, cid]) or ""
         if service.strip() in web_services:

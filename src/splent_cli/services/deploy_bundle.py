@@ -37,6 +37,8 @@ import copy
 import os
 
 from splent_cli.services import compose
+from splent_cli.services import web_container
+from splent_cli.services import context
 
 BUNDLE_DIR = "deploy"
 COMPOSE_FILE = "docker-compose.yml"
@@ -136,7 +138,7 @@ def network_name(product: str) -> str:
 
 
 def web_service(product: str) -> str:
-    return f"{product}_web_deploy"
+    return web_container.name(product, "prod")
 
 
 # ── Making the merged compose file self-contained ─────────────────────────────
@@ -328,7 +330,7 @@ def _default_images(product: str) -> set:
     """How a product's compose files name the image product:build makes."""
     return {
         "",
-        f"{product}:latest",
+        f"{context.docker_name(product)}:latest",
         "${SPLENT_IMAGE:-" + product + ":latest}",
     }
 
@@ -390,7 +392,7 @@ def local_build(product: str) -> dict:
 
     return {
         "context": "..",
-        "dockerfile": f"docker/Dockerfile.{product}.prod",
+        "dockerfile": f"docker/Dockerfile.{context.product_name(product)}.prod",
         "args": remote.image_build_args(),
     }
 

@@ -35,11 +35,13 @@ def test_dev_image_copies_only_what_pip_needs(product_workspace):
     dockerfile = (
         product_workspace / "test_app/docker/Dockerfile.test_app.dev"
     ).read_text()
-    assert "COPY test_app/ test_app/" not in dockerfile
+    assert "COPY ${SPLENT_APP_DIR}/ ${SPLENT_APP_DIR}/" not in dockerfile
     assert "COPY splent_cli/ splent_cli/" not in dockerfile
     # Not even src/: the bytecode caches Python writes there changed it.
     assert "/src/ " not in dockerfile
-    assert "COPY test_app/pyproject.toml" in dockerfile
+    # The product's folder is a build argument: it need not be its name.
+    assert "ARG SPLENT_APP_DIR=test_app" in dockerfile
+    assert "COPY ${SPLENT_APP_DIR}/pyproject.toml" in dockerfile
     # System layers come before anything copied from the workspace.
     assert dockerfile.index("nodesource") < dockerfile.index("COPY ")
 

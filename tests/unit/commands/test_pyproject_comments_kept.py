@@ -198,7 +198,7 @@ class TestFeatureCommands:
         pkg.mkdir(parents=True)
         (pkg / "__init__.py").write_text("")
         (root / "pyproject.toml").write_text(
-            '[project]\nname = "splent_feature_notepad"\n'
+            '[project]\nname = "splent_feature_notepad"\n\n[tool.splent.contract]\n'
         )
         path = _product(product_workspace, "splent_io/splent_feature_notepad")
 

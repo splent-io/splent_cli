@@ -15,6 +15,7 @@ import re
 
 import click
 
+from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.services import context
 from splent_framework.utils.pyproject_reader import PyprojectReader
 
@@ -249,9 +250,7 @@ def _optional_features(feature_path: str) -> set[str]:
     for entry in requires.get("features_optional") or []:
         name = re.split(r"[<>=!~\s]", str(entry), maxsplit=1)[0]
         if name:
-            names.add(
-                name if name.startswith("splent_feature_") else f"splent_feature_{name}"
-            )
+            names.add(get_normalize_feature_name_in_splent_format(name))
     return names
 
 

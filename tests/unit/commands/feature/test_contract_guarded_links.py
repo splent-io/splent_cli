@@ -131,6 +131,8 @@ def test_a_template_that_does_not_parse_is_skipped(tmp_path):
 def test_the_blueprint_map_names_the_features_in_reach(tmp_path):
     for name in ("splent_feature_notes", "splent_feature_shop"):
         (tmp_path / name / "src" / "splent_io" / name).mkdir(parents=True)
-        (tmp_path / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+        (tmp_path / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+        )
 
     assert build_blueprint_map(str(tmp_path)) == {"notes": "notes", "shop": "shop"}

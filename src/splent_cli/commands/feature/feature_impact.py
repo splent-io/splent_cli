@@ -11,6 +11,7 @@ import os
 
 import click
 
+from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_order import (
     _uvl_path,
@@ -74,7 +75,7 @@ def feature_impact(feature_ref):
     target = feature_ref
     if target.startswith("splent_feature_"):
         target = target[len("splent_feature_") :]
-    pkg_target = f"splent_feature_{target}"
+    pkg_target = get_normalize_feature_name_in_splent_format(target)
 
     # Build declared feature set
     declared_pkgs = set()

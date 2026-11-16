@@ -757,6 +757,7 @@ def write_app(directory: Path, members: list[Member]) -> Path:
     env = setup_jinja_env()
     context = {
         "product_name": APP_NAME,
+        "product_docker": APP_NAME,
         "pascal_name": pascalcase(APP_NAME),
         "cli_version": _CLI_VERSION,
         "spl_name": "",

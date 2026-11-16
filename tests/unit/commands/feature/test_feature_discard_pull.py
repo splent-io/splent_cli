@@ -25,7 +25,9 @@ def runner():
 def _editable_copy(workspace, name=FEATURE, namespace="splent_io"):
     root = workspace / name
     (root / "src" / namespace / name).mkdir(parents=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     return root
 
 

@@ -1753,13 +1753,13 @@ def build_service_map(
 def _feature_dirs_in_reach(workspace: str) -> list[Path]:
     """Every feature in reach: the editable copies at the workspace root
     and the release snapshots in ``.splent_cache``."""
+    from splent_cli.utils.workspace_entities import editable_features
+
     ws = Path(workspace)
-    dirs = [*ws.glob("splent_feature_*"), *ws.glob(".splent_cache/features/*/*")]
-    return [
-        d
-        for d in dirs
-        if d.name.split("@", 1)[0].startswith("splent_feature_") and d.is_dir()
-    ]
+    editable = [f.path for f in editable_features(ws)]
+    # The cache holds features only, whatever they are called.
+    cached = [d for d in ws.glob(".splent_cache/features/*/*") if d.is_dir()]
+    return [*editable, *cached]
 
 
 def _feature_facts(feature_dir: Path) -> dict:
@@ -1767,7 +1767,11 @@ def _feature_facts(feature_dir: Path) -> dict:
     slots its templates and code open, the config keys it sets and the
     parameters it declares, the services it registers, the signals it
     defines and the tables its models declare."""
-    dir_name = feature_dir.name.split("@", 1)[0]
+    from splent_cli.utils.workspace_entities import entity_at
+
+    # The feature's name is its package's, whatever its folder is called.
+    found = entity_at(feature_dir).feature
+    dir_name = found.name if found else feature_dir.name.split("@", 1)[0]
     short = dir_name.removeprefix("splent_feature_")
     data = _pyproject_data(feature_dir / "pyproject.toml")
     contract = data.get("tool", {}).get("splent", {}).get("contract", {})
@@ -1799,10 +1803,8 @@ def _feature_facts(feature_dir: Path) -> dict:
 
     tables = []
     for models_path in sorted(feature_dir.glob("src/*/*/models.py")):
-        name = models_path.parent.name
-        if name.startswith("splent_feature_"):
-            owner = name.removeprefix("splent_feature_")
-            tables += [[owner, table] for table in sorted(_model_tables(models_path))]
+        owner = models_path.parent.name.removeprefix("splent_feature_")
+        tables += [[owner, table] for table in sorted(_model_tables(models_path))]
 
     return {
         "short": short,

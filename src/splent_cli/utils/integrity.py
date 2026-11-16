@@ -25,6 +25,7 @@ from packaging.version import InvalidVersion, Version
 
 from splent_cli.services import compose
 from splent_cli.utils.proc import run
+from splent_cli.services import web_container
 
 NOT_INSTALLED = "not pip-installed"
 OTHER_VERSION = "other version"
@@ -98,7 +99,7 @@ def resolve_pip_env(product: str, product_path: str, env: str) -> dict:
 
     from splent_cli.commands.product import product_shell
 
-    name = f"{product}_web_deploy" if env == "prod" else f"{product}_web"
+    name = web_container.name(product, "prod" if env == "prod" else "dev")
     cid = None
     compose_file = compose.resolve_file(product_path, env)
     if compose_file:
@@ -108,7 +109,7 @@ def resolve_pip_env(product: str, product_path: str, env: str) -> dict:
             os.path.join(product_path, "docker"),
         )
     if not cid and env == "prod":
-        cid = product_shell._running_container(f"{product}_web_deploy")
+        cid = product_shell._running_container(web_container.name(product, "prod"))
     if not cid:
         return {
             "kind": "unavailable",

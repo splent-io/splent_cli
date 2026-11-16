@@ -30,7 +30,9 @@ def writable_feature_dir(path: Path, workspace: Path) -> bool:
         cache = (workspace / ".splent_cache" / "features").resolve()
     except (OSError, RuntimeError):
         return False
-    if real.parent == ws and real.name.startswith("splent_feature_"):
+    from splent_cli.utils.workspace_entities import FEATURE, entity_at
+
+    if real.parent == ws and entity_at(real).kind == FEATURE:
         rel_parts = (real.name,)
     elif real.is_relative_to(cache) and len(real.relative_to(cache).parts) == 2:
         rel_parts = real.relative_to(cache).parts  # <namespace>/<feature>

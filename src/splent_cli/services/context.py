@@ -87,8 +87,80 @@ def active_app(workspace_path: str | os.PathLike | None = None) -> str | None:
     stays in one place.
     """
     if "SPLENT_APP" in os.environ:
-        return os.environ["SPLENT_APP"] or None
+        app = os.environ["SPLENT_APP"].strip() or None
+        folder = os.environ.get("SPLENT_APP_DIR", "").strip() or None
+        if app is None:
+            return None
+        return _folder_of(app, folder, workspace_path)
     return selected_app(workspace_path)
+
+
+def _folder_of(
+    app: str | None, folder: str | None, workspace_path: str | os.PathLike | None
+) -> str | None:
+    """The workspace folder of the product SPLENT_APP and SPLENT_APP_DIR name.
+
+    SPLENT_APP is the product's name, SPLENT_APP_DIR the folder it is checked
+    out in. The folder counts only when it holds that product, so an
+    override of SPLENT_APP for one command is never sent to the folder the
+    workspace selected for another product. A SPLENT_APP that is itself a
+    folder is one, as every product created before SPLENT_APP_DIR existed.
+    """
+    from splent_cli.utils.workspace_entities import find_product, product_at
+
+    root = Path(workspace_path) if workspace_path else workspace_in_reach()
+    if root is None:
+        return folder or app
+    if folder and not _is_path(folder):
+        held = product_at(root / folder)
+        if held is not None and (app is None or app in (held.name, folder)):
+            return folder
+    if app is None:
+        return folder
+    if _is_path(app) or (root / app).is_dir():
+        return app
+    found = find_product(root, app)
+    return found.folder if found else app
+
+
+def _is_path(value: str) -> bool:
+    return "/" in value or "\\" in value or value in (".", "..") or os.path.isabs(value)
+
+
+def product_name(folder: str | None = None) -> str | None:
+    """The name of the product checked out in *folder*: its [project].name.
+
+    The active product's when *folder* is None. Falls back to the folder for
+    a folder that holds no product, so callers can report it as missing.
+    """
+    from splent_cli.utils.workspace_entities import product_at
+
+    folder = folder or active_app()
+    if not folder:
+        return None
+    root = workspace_in_reach()
+    product = product_at(root / folder) if root else None
+    return product.name if product else folder
+
+
+def docker_name(folder: str | None = None) -> str | None:
+    """The active product's name as Docker takes it (lower case, no spaces)."""
+    from splent_cli.utils.workspace_entities import docker_name as _docker
+
+    name = product_name(folder)
+    return _docker(name) if name else None
+
+
+def export_app(folder: str | None) -> None:
+    """Put the product in this process's environment the way everyone reads it.
+
+    SPLENT_APP gets the name (the framework imports it, containers are named
+    after it), SPLENT_APP_DIR the folder (every path is built from it).
+    """
+    if not folder:
+        return
+    os.environ["SPLENT_APP_DIR"] = folder
+    os.environ["SPLENT_APP"] = product_name(folder) or folder
 
 
 def selected_app(workspace_path: str | os.PathLike | None = None) -> str | None:
@@ -103,7 +175,12 @@ def selected_app(workspace_path: str | os.PathLike | None = None) -> str | None:
     env_file = root / ".env" if root else None
     if env_file is None or not env_file.is_file():
         return None
-    return (dotenv_values(env_file).get("SPLENT_APP") or "").strip() or None
+    values = dotenv_values(env_file)
+    app = (values.get("SPLENT_APP") or "").strip() or None
+    folder = (values.get("SPLENT_APP_DIR") or "").strip() or None
+    if app is None and folder is None:
+        return None
+    return _folder_of(app, folder, root)
 
 
 def is_override() -> bool:
@@ -123,7 +200,9 @@ def use_app(product: str) -> None:
     and every subprocess read the product. The workspace .env, the selection
     every other command sees, is left as it is.
     """
+    os.environ.pop("SPLENT_APP_DIR", None)
     os.environ["SPLENT_APP"] = product
+    export_app(active_app())
 
 
 def is_detached() -> bool:

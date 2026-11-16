@@ -7,6 +7,7 @@ import click
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.proc import require_docker
+from splent_cli.services import web_container
 
 # Bound on one 'docker compose ps': doctor runs this command, also with
 # --fast, and a wedged daemon must not hang it.
@@ -147,7 +148,13 @@ def product_docker(env_dev, env_prod):
     if not env_dev and not env_prod:
         try:
             result = subprocess.run(
-                ["docker", "exec", f"{product}_web", "printenv", "SPLENT_ENV"],
+                [
+                    "docker",
+                    "exec",
+                    web_container.name(product),
+                    "printenv",
+                    "SPLENT_ENV",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=3,
@@ -324,7 +331,9 @@ def product_docker(env_dev, env_prod):
     # ── Port offset summary ──────────────────────────────────────────
     import zlib
 
-    port_offset = zlib.crc32(product.encode("utf-8")) % 1000
+    port_offset = (
+        zlib.crc32((context.product_name(product) or product).encode("utf-8")) % 1000
+    )
 
     # Collect all unique port mappings (published → target)
     offset_rows = []

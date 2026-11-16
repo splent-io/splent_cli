@@ -146,8 +146,7 @@ def run_tests_in_web_container(product: str, argv: list[str], env=()) -> int:
                 "exec",
                 "-i",
                 *workspace_user(name),
-                "-e",
-                f"SPLENT_APP={product}",
+                *web_container.app_env(product),
                 *passthrough,
                 name,
                 "bash",
@@ -220,7 +219,7 @@ def _is_prod_active(product: str | None = None) -> bool:
     # Check running container
     try:
         result = subprocess.run(
-            ["docker", "exec", f"{product}_web", "printenv", "SPLENT_ENV"],
+            ["docker", "exec", web_container.name(product), "printenv", "SPLENT_ENV"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -1073,7 +1072,7 @@ def _run_pytest(
     "--jobs",
     type=click.IntRange(min=1),
     help="Test runs at a time, each on its own test database. Defaults to "
-    "SPLENT_TEST_JOBS, or half the CPUs up to 4.",
+    "SPLENT_TEST_JOBS, or every CPU but two, up to 12.",
 )
 # The neutral app as the CLI container resolved it, for the run in the
 # product's container, which then fetches nothing.

@@ -23,6 +23,7 @@ from splent_cli.commands.product.product_up import _feature_plan
 from splent_cli.commands.product.product_shell import _running_container
 from splent_cli.utils import dag
 from splent_cli.utils.proc import require_docker, run
+from splent_cli.services import web_container
 
 
 # ── Feature change detection ─────────────────────────────────────────
@@ -468,7 +469,7 @@ def product_restart(env_dev, env_prod, full):
     # In prod the product usually runs as the deployment product:deploy
     # started, under its own project, as product:shell also expects.
     if not container_id and env == "prod":
-        container_id = _running_container(f"{product}_web_deploy")
+        container_id = _running_container(web_container.name(product, "prod"))
     if not container_id:
         click.secho(f"  No running container found for {product} ({env})", fg="red")
         raise SystemExit(1)

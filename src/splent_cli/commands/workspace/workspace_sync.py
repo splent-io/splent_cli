@@ -100,8 +100,8 @@ def workspace_sync(only, orgs, no_clone, no_pull, dry_run, jobs, verbose):
             (p, k) for p, k in repos if k in kinds or (not only and k == ws.KIND_OTHER)
         ]
         _section(f"Updating {len(repos)} checkout(s)")
-        cli = [(p, k) for p, k in repos if p.name == ws.CLI_REPO]
-        rest = [(p, k) for p, k in repos if p.name != ws.CLI_REPO]
+        cli = [(p, k) for p, k in repos if ws.is_cli(p)]
+        rest = [(p, k) for p, k in repos if not ws.is_cli(p)]
 
         def update(item):
             path, kind = item
@@ -178,11 +178,13 @@ def workspace_sync(only, orgs, no_clone, no_pull, dry_run, jobs, verbose):
             fg="yellow",
         )
         click.echo(
-            f"    cd {workspace / ws.CLI_REPO} && uv pip install --system "
+            f"    cd {next((workspace / r.name for r in results if ws.is_cli(workspace / r.name)), workspace / ws.CLI_PROJECT)} && uv pip install --system "
             '-e ../splent_framework -e ".[dev,uvl]"'
         )
         click.echo("  or rebuild the CLI container from the host: make setup-rebuild")
-    elif any(r.name == ws.CLI_REPO and r.outcome == ws.UPDATED for r in results):
+    elif any(
+        r.outcome == ws.UPDATED and ws.is_cli(workspace / r.name) for r in results
+    ):
         click.secho(
             "  The CLI was updated. The next splent command runs the new version.",
             fg="bright_black",

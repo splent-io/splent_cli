@@ -1,12 +1,12 @@
 services:
 
-  {{ product_name }}_web_deploy:
+  {{ product_docker }}_web_deploy:
     # The image product:build made on this host, unless SPLENT_IMAGE in
     # deploy/.env names one a release published to a registry (for example
     # the stable channel, which the autodeploy feature follows). The deploy
     # bundle product:build writes defaults to the published image.
-    image: ${SPLENT_IMAGE:-{{ product_name }}:latest}
-    container_name: {{ product_name }}_web_deploy
+    image: ${SPLENT_IMAGE:-{{ product_docker }}:latest}
+    container_name: {{ product_docker }}_web_deploy
     # Back up after a host reboot, a docker daemon restart or an OOM kill.
     # Only an explicit `docker stop` (or product:deploy --down) keeps it down.
     restart: unless-stopped
@@ -22,14 +22,14 @@ services:
       # Uploaded and generated files live inside the container and are lost
       # on every redeploy unless they are kept on named volumes. Each
       # feature keeps its own under the storage (splent_framework.storage).
-      - {{ product_name }}_web_deploy_storage:${SPLENT_STORAGE_DIR:-/workspace/{{ product_name }}/storage}
+      - {{ product_docker }}_web_deploy_storage:${SPLENT_STORAGE_DIR:-/workspace/{{ product_name }}/storage}
       # The shared folders of before, mounted while storage:migrate moves
       # what they hold into the storage at start; a later release drops them.
-{% if uploads_volume %}      - {{ product_name }}_web_deploy_uploads:/workspace/{{ product_name }}/src/{{ product_name }}/static/uploads
-{% endif %}{% if protected_uploads_dir %}      - {{ product_name }}_web_deploy_protected_uploads:${PROTECTED_UPLOADS_DIR:-{{ protected_uploads_dir }}}
-{% endif %}{% if archive_dir %}      - {{ product_name }}_web_deploy_archive:${ARCHIVE_DIR:-{{ archive_dir }}}
+{% if uploads_volume %}      - {{ product_docker }}_web_deploy_uploads:/workspace/{{ product_name }}/src/{{ product_name }}/static/uploads
+{% endif %}{% if protected_uploads_dir %}      - {{ product_docker }}_web_deploy_protected_uploads:${PROTECTED_UPLOADS_DIR:-{{ protected_uploads_dir }}}
+{% endif %}{% if archive_dir %}      - {{ product_docker }}_web_deploy_archive:${ARCHIVE_DIR:-{{ archive_dir }}}
 {% endif %}    depends_on:
-      {{ product_name }}_db_deploy:
+      {{ product_docker }}_db_deploy:
         condition: service_healthy
     networks:
       - {{ network_name }}
@@ -48,9 +48,9 @@ services:
       retries: 3
       start_period: 180s
 
-  {{ product_name }}_db_deploy:
+  {{ product_docker }}_db_deploy:
     image: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
-    container_name: {{ product_name }}_db_deploy
+    container_name: {{ product_docker }}_db_deploy
     restart: unless-stopped
     env_file:
       - ../deploy/.env
@@ -61,7 +61,7 @@ services:
       # on loopback unless SPLENT_DB_BIND_HOST in deploy/.env says otherwise.
       - "${SPLENT_DB_BIND_HOST:-127.0.0.1}:${SPLENT_DB_PORT:-{{ db_port }}}:3306"
     volumes:
-      - {{ product_name }}_db_deploy_data:/var/lib/mysql
+      - {{ product_docker }}_db_deploy_data:/var/lib/mysql
     healthcheck:
       test: ["CMD-SHELL", "mariadb -u$${MARIADB_USER} -p$${MARIADB_PASSWORD} -e 'SELECT 1'"]
       interval: 5s
@@ -72,11 +72,11 @@ services:
       - {{ network_name }}
 
 volumes:
-  {{ product_name }}_db_deploy_data:
-  {{ product_name }}_web_deploy_storage:
-{% if uploads_volume %}  {{ product_name }}_web_deploy_uploads:
-{% endif %}{% if protected_uploads_dir %}  {{ product_name }}_web_deploy_protected_uploads:
-{% endif %}{% if archive_dir %}  {{ product_name }}_web_deploy_archive:
+  {{ product_docker }}_db_deploy_data:
+  {{ product_docker }}_web_deploy_storage:
+{% if uploads_volume %}  {{ product_docker }}_web_deploy_uploads:
+{% endif %}{% if protected_uploads_dir %}  {{ product_docker }}_web_deploy_protected_uploads:
+{% endif %}{% if archive_dir %}  {{ product_docker }}_web_deploy_archive:
 {% endif %}
 networks:
   {{ network_name }}:

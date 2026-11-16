@@ -18,7 +18,9 @@ def _feature(root, short, slot):
     name = f"splent_feature_{short}"
     templates = root / "src" / "splent_io" / name / "templates"
     templates.mkdir(parents=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     (templates / "page.html").write_text(_slot(slot))
     return templates / "page.html"
 

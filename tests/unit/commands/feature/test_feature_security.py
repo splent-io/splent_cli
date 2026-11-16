@@ -21,7 +21,9 @@ def _feature(root, name=NAME, files=None):
     package = root / name / "src" / "splent_io" / name
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
-    (root / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / name / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     for relative, text in (files or {}).items():
         path = package / relative
         path.parent.mkdir(parents=True, exist_ok=True)

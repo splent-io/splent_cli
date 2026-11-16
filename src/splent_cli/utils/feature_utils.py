@@ -2,8 +2,10 @@
 # Kept here for backward compatibility with CLI commands that import from this module.
 from splent_framework.utils.feature_utils import get_features_from_pyproject  # noqa: F401
 
+import functools
 import os
 import re
+import tomllib
 
 from splent_cli.utils.proc import run
 
@@ -310,8 +312,60 @@ def require_valid_feature_ref(
 
 
 def get_normalize_feature_name_in_splent_format(name: str) -> str:
-    """Add the splent_feature_ prefix if not already present."""
-    return name if name.startswith("splent_feature_") else f"splent_feature_{name}"
+    """The feature *name* stands for: itself when a feature is called that,
+    else ``splent_feature_<name>``, the short form SPLENT's own features use.
+
+    A feature may be called anything (``ofelia``), so the prefix is only a
+    guess for a name no feature in reach has: the editable copies, the cache
+    and what the active product declares.
+    """
+    if name.startswith("splent_feature_") or name in known_feature_names():
+        return name
+    return f"splent_feature_{name}"
+
+
+def known_feature_names() -> frozenset[str]:
+    """Every feature name in reach of the workspace, for :func:`get_normalize_feature_name_in_splent_format`."""
+    root = os.getenv("WORKING_DIR", "")
+    if not root or not os.path.isdir(root):
+        return frozenset()
+    cache = os.path.join(root, ".splent_cache", "features")
+    stamps = []
+    for path in (root, cache):
+        try:
+            stamps.append(os.stat(path).st_mtime_ns)
+        except OSError:
+            stamps.append(0)
+    product = os.getenv("SPLENT_APP_DIR") or os.getenv("SPLENT_APP") or ""
+    pyproject = os.path.join(root, product, "pyproject.toml") if product else ""
+    try:
+        stamps.append(os.stat(pyproject).st_mtime_ns if pyproject else 0)
+    except OSError:
+        stamps.append(0)
+    return _known_feature_names(root, pyproject, tuple(stamps))
+
+
+@functools.lru_cache(maxsize=8)
+def _known_feature_names(root: str, pyproject: str, _stamps: tuple) -> frozenset[str]:
+    from splent_cli.utils.workspace_entities import editable_features
+
+    names = {f.name for f in editable_features(root)}
+    cache = os.path.join(root, ".splent_cache", "features")
+    if os.path.isdir(cache):
+        for ns in os.listdir(cache):
+            ns_dir = os.path.join(cache, ns)
+            if os.path.isdir(ns_dir):
+                names.update(d.split("@", 1)[0] for d in os.listdir(ns_dir))
+    if pyproject and os.path.isfile(pyproject):
+        try:
+            with open(pyproject, "rb") as f:
+                data = tomllib.load(f)
+            for key in FEATURE_LIST_KEYS:
+                for entry in read_feature_list(data, key):
+                    names.add(parse_feature_entry(entry)[1])
+        except (OSError, tomllib.TOMLDecodeError, ValueError):
+            pass
+    return frozenset(names)
 
 
 def normalize_namespace(ns: str) -> str:
@@ -414,31 +468,14 @@ FEATURE_LIST_KEYS = ("features", "features_dev", "features_prod")
 def editable_feature_dirs(workspace: str | os.PathLike) -> list[tuple[str, str, str]]:
     """The editable features at the workspace root, as ``(namespace, name, path)``.
 
-    An editable feature is a ``splent_feature_*`` directory at the root that
-    holds a ``pyproject.toml`` and a ``src/<namespace>/<name>/`` package; the
-    namespace is read from that layout, not guessed. Sorted by name.
+    A folder is a feature when its pyproject.toml has a
+    ``[tool.splent.contract]``, whatever the folder is called; its name and
+    namespace are those of its package, ``src/<namespace>/<name>/``. Sorted
+    by name.
     """
-    found: list[tuple[str, str, str]] = []
-    try:
-        entries = sorted(os.listdir(workspace))
-    except OSError:
-        return found
-    for leaf in entries:
-        path = os.path.join(workspace, leaf)
-        if not leaf.startswith("splent_feature_") or not os.path.isdir(path):
-            continue
-        if not os.path.isfile(os.path.join(path, "pyproject.toml")):
-            continue
-        src = os.path.join(path, "src")
-        if not os.path.isdir(src):
-            continue
-        for ns in sorted(os.listdir(src)):
-            if ns.startswith(("_", ".")) or "." in ns:
-                continue
-            if os.path.isdir(os.path.join(src, ns, leaf)):
-                found.append((ns, leaf, path))
-                break
-    return found
+    from splent_cli.utils.workspace_entities import editable_features
+
+    return [(f.namespace, f.name, str(f.path)) for f in editable_features(workspace)]
 
 
 def editable_feature_dir(

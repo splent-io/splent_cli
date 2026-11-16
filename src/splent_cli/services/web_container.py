@@ -33,7 +33,20 @@ def is_product_container() -> bool:
 def name(product: str, env: str = "dev") -> str:
     """The product's web container: ``<product>_web`` in development, and
     ``<product>_web_deploy`` in production, as the prod compose names it."""
-    return f"{product}_web_deploy" if env == "prod" else f"{product}_web"
+    from splent_cli.services import context
+
+    docker = context.docker_name(product) or product
+    return f"{docker}_web_deploy" if env == "prod" else f"{docker}_web"
+
+
+def app_env(product: str) -> list[str]:
+    """``docker exec`` flags that hand the product to a command in a container:
+    its name in SPLENT_APP, which the framework imports, and its folder in
+    SPLENT_APP_DIR, where every path starts."""
+    from splent_cli.services import context
+
+    name = context.product_name(product) or product
+    return ["-e", f"SPLENT_APP={name}", "-e", f"SPLENT_APP_DIR={product}"]
 
 
 def running(container: str) -> bool:
@@ -68,8 +81,7 @@ def delegate(product: str, argv: list[str], container: str | None = None) -> int
             "-i",
             *tty,
             *user,
-            "-e",
-            f"SPLENT_APP={product}",
+            *app_env(product),
             target,
             "bash",
             "-lc",

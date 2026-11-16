@@ -116,7 +116,10 @@ class TestTargets:
 
     def test_features_target_only_lints_editable_features(self, ws, ruff):
         good = _mk(ws / "splent_feature_notes")
-        (good / "pyproject.toml").write_text("[project]\nname='x'\n")
+        (good / "pyproject.toml").write_text(
+            "[project]\nname='x'\n\n[tool.splent.contract]\n"
+        )
+        (good / "src" / "splent_io" / "splent_feature_notes").mkdir(parents=True)
         _mk(ws / "splent_feature_nopyproject")
         _mk(ws / "other_dir")
         (_mk(ws / "real_target") / "pyproject.toml").write_text("")

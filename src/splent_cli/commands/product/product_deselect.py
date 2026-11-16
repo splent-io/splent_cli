@@ -16,7 +16,7 @@ def product_deselect(shell):
 
     if context.is_detached():
         if shell:
-            print("unset SPLENT_APP")
+            print("unset SPLENT_APP SPLENT_APP_DIR")
         else:
             click.echo("  Already in detached mode.")
         return
@@ -25,14 +25,18 @@ def product_deselect(shell):
     if os.path.exists(workspace_env_path):
         with open(workspace_env_path, "r") as f:
             lines = f.readlines()
-        new_lines = [line for line in lines if not line.startswith("SPLENT_APP=")]
+        new_lines = [
+            line
+            for line in lines
+            if not line.startswith(("SPLENT_APP=", "SPLENT_APP_DIR="))
+        ]
         atomic_write(workspace_env_path, "".join(new_lines))
 
     if shell:
-        print("unset SPLENT_APP")
+        print("unset SPLENT_APP SPLENT_APP_DIR")
     else:
         click.echo("  Product deselected.")
-        click.echo("  Run: unset SPLENT_APP")
+        click.echo("  Run: unset SPLENT_APP SPLENT_APP_DIR")
 
 
 cli_command = product_deselect

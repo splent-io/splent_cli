@@ -31,7 +31,7 @@ def runner():
 
 def _product(path, splent=True):
     path.mkdir(parents=True)
-    body = '[project]\nname = "x"\n'
+    body = f'[project]\nname = "{path.name}"\n'
     if splent:
         body += "[tool.splent]\nfeatures = []\n"
     (path / "pyproject.toml").write_text(body)

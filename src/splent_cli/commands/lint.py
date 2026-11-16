@@ -28,14 +28,12 @@ def _resolve_directories(targets: tuple[str, ...]) -> list[str]:
     if "features" in active:
         # Only lint editable features (workspace root).
         # Pinned features in .splent_cache are read-only — never lint them.
+        from splent_cli.utils.workspace_entities import editable_features
+
         workspace = PathUtils.get_working_dir()
-        for entry in os.scandir(workspace):
-            if (
-                entry.is_dir(follow_symlinks=False)
-                and entry.name.startswith("splent_feature_")
-                and os.path.exists(os.path.join(entry.path, "pyproject.toml"))
-            ):
-                dirs.append(entry.path)
+        for feature in editable_features(workspace):
+            if not feature.path.is_symlink():
+                dirs.append(str(feature.path))
     return [d for d in dirs if os.path.isdir(d)]
 
 

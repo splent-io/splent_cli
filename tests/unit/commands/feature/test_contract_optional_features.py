@@ -406,7 +406,9 @@ def _feature_dir(ws, short, *, signals="", template=""):
     name = f"splent_feature_{short}"
     pkg = ws / name / "src" / "splent_io" / name
     pkg.mkdir(parents=True)
-    (ws / name / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (ws / name / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     if signals:
         (pkg / "signals.py").write_text(signals)
     if template:

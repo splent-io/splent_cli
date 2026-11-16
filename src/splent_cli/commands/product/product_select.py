@@ -1,21 +1,8 @@
 import os
-import tomllib
 
 import click
-from splent_cli.commands.product.product_create import PRODUCT_NAME_RE
 from splent_cli.services import context
 from splent_cli.utils.io_utils import atomic_write
-
-
-def _is_splent_product(product_path: str) -> bool:
-    """True when *product_path* has a pyproject.toml with a [tool.splent] table."""
-    pyproject = os.path.join(product_path, "pyproject.toml")
-    try:
-        with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
-        return False
-    return isinstance(data.get("tool", {}).get("splent"), dict)
 
 
 @click.command(
@@ -30,33 +17,34 @@ def select_app(app_name, shell):
     workspace = context.workspace()
     workspace_env_path = str(workspace / ".env")
 
-    # A product is a folder of the workspace named like product:create names
-    # one. A path ('..', '/abs', 'a/b') would make every later command, the
-    # destructive ones included, act on a folder outside the workspace.
-    if not PRODUCT_NAME_RE.fullmatch(app_name):
+    # A product is a folder of the workspace, named anything, whose
+    # pyproject says it is one. A path ('..', '/abs', 'a/b') would make every
+    # later command, the destructive ones included, act on a folder outside
+    # the workspace.
+    from splent_cli.utils.workspace_entities import find_product
+
+    if "/" in app_name or "\\" in app_name or app_name in (".", ".."):
         click.echo(
-            f"Error: '{app_name}' is not a product name. Give the name of a "
-            f"product folder in {workspace} (lowercase letters, digits and "
-            "underscores).",
+            f"Error: '{app_name}' is a path. Give the folder or the name of a "
+            f"product in {workspace}.",
             err=True,
         )
         raise SystemExit(1)
 
-    product_path = str(workspace / app_name)
-
-    # Check product exists
-    if not os.path.isdir(product_path):
-        click.echo(f"Error: product '{app_name}' not found in {workspace}", err=True)
+    product = find_product(workspace, app_name)
+    if product is None:
+        if (workspace / app_name).is_dir():
+            click.echo(
+                f"Error: '{app_name}' is not a SPLENT product: its "
+                "pyproject.toml has no [tool.splent] table listing features "
+                "or naming an spl.",
+                err=True,
+            )
+        else:
+            click.echo(
+                f"Error: product '{app_name}' not found in {workspace}", err=True
+            )
         raise SystemExit(1)
-
-    if not _is_splent_product(product_path):
-        click.echo(
-            f"Error: '{app_name}' is not a SPLENT product: "
-            f"{app_name}/pyproject.toml has no [tool.splent] table.",
-            err=True,
-        )
-        raise SystemExit(1)
-
     # Ensure .env exists
     if not os.path.exists(workspace_env_path):
         from pathlib import Path
@@ -68,17 +56,23 @@ def select_app(app_name, shell):
     with open(workspace_env_path, "r") as f:
         lines = f.readlines()
 
-    found = False
+    # SPLENT_APP is the product's name, SPLENT_APP_DIR the folder it is in.
+    wanted = {"SPLENT_APP": product.name, "SPLENT_APP_DIR": product.folder}
+    written = set()
     new_lines = []
     for line in lines:
-        if line.startswith("SPLENT_APP="):
-            new_lines.append(f"SPLENT_APP={app_name}\n")
-            found = True
-        else:
-            new_lines.append(line)
-
-    if not found:
-        new_lines.append(f"SPLENT_APP={app_name}\n")
+        key = line.split("=", 1)[0].strip() if "=" in line else None
+        if key in wanted:
+            if key not in written:
+                new_lines.append(f"{key}={wanted[key]}\n")
+                written.add(key)
+            continue
+        new_lines.append(line)
+    if new_lines and not new_lines[-1].endswith("\n"):
+        new_lines[-1] += "\n"
+    for key, value in wanted.items():
+        if key not in written:
+            new_lines.append(f"{key}={value}\n")
 
     try:
         atomic_write(workspace_env_path, "".join(new_lines))
@@ -91,4 +85,5 @@ def select_app(app_name, shell):
 
     # If --shell, print commands for eval
     if shell:
-        print(f"export SPLENT_APP={app_name}")
+        print(f"export SPLENT_APP={product.name}")
+        print(f"export SPLENT_APP_DIR={product.folder}")

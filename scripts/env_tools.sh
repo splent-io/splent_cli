@@ -357,13 +357,17 @@ do_check() {
     fi
 
     # 5. SPLENT_APP (active product) -----------------------------------------
+    # SPLENT_APP is the product's name, SPLENT_APP_DIR the folder it is in
+    # (the name, when unset).
     local app; app="$(env_get SPLENT_APP)"
-    if [ -z "$app" ]; then
+    local dir; dir="$(env_get SPLENT_APP_DIR)"
+    dir="${dir:-$app}"
+    if [ -z "$app" ] && [ -z "$dir" ]; then
         ok "SPLENT_APP unset (detached mode)"
-    elif [ -d "$WORKSPACE_DIR/$app" ]; then
-        ok "SPLENT_APP = ${app}"
+    elif [ -d "$WORKSPACE_DIR/$dir" ]; then
+        ok "SPLENT_APP = ${app:-$dir}${dir:+ (folder ${dir})}"
     else
-        warn "SPLENT_APP = ${app} but '${WORKSPACE_DIR}/${app}' does not exist (dangling)."
+        warn "SPLENT_APP = ${app} but '${WORKSPACE_DIR}/${dir}' does not exist (dangling)."
         hint "Repair it with: make fix-app   (returns to detached mode)"
         WARNED=1
     fi
@@ -391,7 +395,7 @@ do_check() {
         # SPLENT_FORGE_KIND, DOCKERHUB_* and PYPI_* are optional keys the
         # tokens guide tells users to add by hand (commented in .env.example).
         # SPLENT_MARKETPLACE_TOKEN is deliberately absent: it never goes here.
-        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
+        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_APP_DIR SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
         local reported=""
         while IFS= read -r k; do
             [ -z "$k" ] && continue
@@ -475,12 +479,15 @@ do_fix_app() {
     ensure_env_file
 
     local app; app="$(env_get SPLENT_APP)"
-    if [ -z "$app" ]; then
+    local dir; dir="$(env_get SPLENT_APP_DIR)"
+    dir="${dir:-$app}"
+    if [ -z "$app" ] && [ -z "$dir" ]; then
         ok "No product selected (already detached), nothing to fix"
-    elif [ -d "$WORKSPACE_DIR/$app" ]; then
-        ok "SPLENT_APP = ${app} is valid, nothing to fix"
+    elif [ -d "$WORKSPACE_DIR/$dir" ]; then
+        ok "SPLENT_APP = ${app:-$dir} is valid, nothing to fix"
     else
         env_delete SPLENT_APP
+        env_delete SPLENT_APP_DIR
         act "Cleared dangling SPLENT_APP='${app}' → detached mode"
         hint "Re-select a product later with: splent product:select <name>"
     fi

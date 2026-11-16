@@ -38,7 +38,7 @@ def _feature(root: Path, name="splent_feature_demo", files=None):
     src = root / name / "src" / "splent_io" / name
     src.mkdir(parents=True)
     (root / name / "pyproject.toml").write_text(
-        f'[project]\nname = "{name}"\nversion = "0.1.0"\n'
+        f'[project]\nname = "{name}"\nversion = "0.1.0"\n\n[tool.splent.contract]\n'
     )
     for rel, code in (files or {}).items():
         (src / rel).write_text(textwrap.dedent(code))
@@ -446,6 +446,7 @@ class TestParamReads:
         )
         (root / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_demo"\nversion = "0.1.0"\n\n'
+            "[tool.splent.contract]\n"
             '[tool.splent.config_schema]\nDEMO_GALLERY = { type = "bool" }\n'
         )
         contract = infer_contract(
@@ -457,6 +458,7 @@ class TestParamReads:
         _feature(tmp_path, "splent_feature_media")
         (tmp_path / "splent_feature_media" / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_media"\n\n'
+            "[tool.splent.contract]\n"
             '[tool.splent.config_schema]\nMEDIA_PUBLIC_GALLERY = { type = "bool" }\n'
         )
         assert build_config_map(str(tmp_path))["MEDIA_PUBLIC_GALLERY"] == {"media"}

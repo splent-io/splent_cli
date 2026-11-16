@@ -20,7 +20,9 @@ def _working_copy(workspace, name, *, suite=False):
     root = workspace / name
     pkg = root / "src" / "splent_io" / name
     pkg.mkdir(parents=True)
-    (root / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
     if suite:
         tests = pkg / "tests" / "unit"
         tests.mkdir(parents=True)

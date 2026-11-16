@@ -18,6 +18,7 @@ from splent_cli.commands.product.product_build import (
     render_deploy_env,
 )
 from splent_cli.utils.proc import require_docker
+from splent_cli.services import web_container
 
 
 # Suffixes that mark a value nobody has to choose: a random string is the
@@ -940,7 +941,7 @@ def product_deploy(down, ci, image):
                         [
                             "docker",
                             "exec",
-                            f"{product}_web_deploy",
+                            web_container.name(product, "prod"),
                             "python3",
                             "-c",
                             WEB_HEALTH_PROBE,
@@ -981,7 +982,7 @@ def product_deploy(down, ci, image):
                     "  deployed but app may not be healthy. Check logs with:",
                     fg="yellow",
                 )
-                click.echo(f"    docker logs {product}_web_deploy")
+                click.echo(f"    docker logs {web_container.name(product, 'prod')}")
         else:
             click.secho("  done.", fg="green")
     except subprocess.CalledProcessError as e:

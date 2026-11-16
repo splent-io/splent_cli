@@ -4,6 +4,7 @@ import yaml
 import re
 from pathlib import Path
 from splent_cli.services import context
+from splent_cli.services import web_container
 
 
 # ---------------------------------------------------------
@@ -117,7 +118,7 @@ def find_app_service(app: str, compose: dict):
     """
     services = compose.get("services") or {}
 
-    for name in (f"{app}_web", f"{app}_web_deploy"):
+    for name in (web_container.name(app), web_container.name(app, "prod")):
         if name in services:
             return name, services[name]
 

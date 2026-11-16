@@ -5,6 +5,7 @@ import sys
 import click
 from splent_cli.services import compose, context
 from splent_cli.utils.proc import require_docker
+from splent_cli.services import web_container
 
 # docker exec answers 126 (cannot execute) or 127 (not found) when the image
 # has no bash. Only the interactive shell falls back to sh on them: for --cmd
@@ -73,7 +74,7 @@ def product_shell(env_dev, env_prod, service, cmd):
     # started, not as product:up --prod. It has its own project, and its web
     # container mounts nothing, so the lookup above cannot see it.
     if not container_id and env == "prod":
-        container_id = _running_container(f"{product}_web_deploy")
+        container_id = _running_container(web_container.name(product, "prod"))
 
     if not container_id:
         click.secho(f"❌ No running containers found for {product} ({env}).", fg="red")

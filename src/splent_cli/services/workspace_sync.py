@@ -14,11 +14,10 @@ Two halves, both safe to run at any time:
    ``feature:clone``, which fills the cache with a released version):
 
    * features: every entry of the marketplace index;
-   * product lines: each ``splent_spl_<name>`` repository of the
-     organisations whose ``<name>`` (or ``<name>_spl``) is a line of the
-     index;
+   * product lines: each repository of the organisations whose
+     ``metadata.toml`` holds a line the index lists;
    * products: each repository of the organisations whose
-     ``pyproject.toml`` declares ``[tool.splent] features``.
+     ``pyproject.toml`` lists features or names an spl.
 
    The index does not list products, so they are found by reading the
    organisations themselves.
@@ -40,29 +39,22 @@ from pathlib import Path
 import click
 
 from splent_cli.services import marketplace, remote
+from splent_cli.utils import workspace_entities as entities
 from splent_cli.utils.proc import CommandTimeout, run
 
-FEATURE_PREFIX = "splent_feature_"
-SPL_PREFIX = "splent_spl_"
-CLI_REPO = "splent_cli"
-FRAMEWORK_REPO = "splent_framework"
-#: The repositories that make up SPLENT itself rather than something built
-#: with it. They are updated when present and never cloned.
-TOOLCHAIN = (FRAMEWORK_REPO, "splent_docs", "splent_claude", CLI_REPO)
-#: Repositories of the organisation that are neither a feature, a line nor a
-#: product, so reading their pyproject would be a wasted request.
-NOT_PRODUCTS = frozenset({*TOOLCHAIN, "splent_index", "splent_catalog"})
+CLI_PROJECT = "splent_cli"
+FRAMEWORK_PROJECT = "splent_framework"
 
 DEFAULT_INDEX_URL = (
     "https://git.splent.io/splent-io/splent_index/raw/branch/main/index.json"
 )
 DEFAULT_ORG = "splent-io"
 
-KIND_TOOLCHAIN = "toolchain"
-KIND_FEATURE = "feature"
-KIND_SPL = "spl"
-KIND_PRODUCT = "product"
-KIND_OTHER = "other"
+KIND_TOOLCHAIN = entities.TOOLCHAIN
+KIND_FEATURE = entities.FEATURE
+KIND_SPL = entities.SPL
+KIND_PRODUCT = entities.PRODUCT
+KIND_OTHER = entities.OTHER
 KINDS = (KIND_TOOLCHAIN, KIND_FEATURE, KIND_SPL, KIND_PRODUCT)
 
 # Outcomes of updating one checkout.
@@ -113,7 +105,7 @@ class Missing:
 # ── What a checkout is ────────────────────────────────────────────────
 
 
-def _read_pyproject(text: str | None) -> dict:
+def _read_toml(text: str | None) -> dict:
     if not text:
         return {}
     try:
@@ -122,30 +114,15 @@ def _read_pyproject(text: str | None) -> dict:
         return {}
 
 
-def is_product_pyproject(data: dict) -> bool:
-    """A product's pyproject lists the features it is made of."""
-    splent = (data.get("tool") or {}).get("splent") or {}
-    return isinstance(splent, dict) and "features" in splent
-
-
 def kind_of(path: Path) -> str:
-    """Which part of the workspace the checkout at *path* is."""
-    name = path.name
-    if name in TOOLCHAIN:
-        return KIND_TOOLCHAIN
-    if name.startswith(FEATURE_PREFIX):
-        return KIND_FEATURE
-    if name.startswith(SPL_PREFIX):
-        return KIND_SPL
-    pyproject = path / "pyproject.toml"
-    if pyproject.is_file():
-        try:
-            data = _read_pyproject(pyproject.read_text(encoding="utf-8"))
-        except OSError:
-            data = {}
-        if is_product_pyproject(data):
-            return KIND_PRODUCT
-    return KIND_OTHER
+    """Which part of the workspace the checkout at *path* is, by its content."""
+    return entities.entity_at(path).kind
+
+
+def is_cli(path: Path) -> bool:
+    """Whether *path* holds the CLI's own checkout, whatever it is called."""
+    entity = entities.entity_at(path)
+    return entity.kind == KIND_TOOLCHAIN and entity.name == CLI_PROJECT
 
 
 def local_repos(workspace: Path) -> list[Path]:
@@ -155,7 +132,7 @@ def local_repos(workspace: Path) -> list[Path]:
         for d in sorted(workspace.iterdir())
         if d.is_dir() and not d.name.startswith(".") and (d / ".git").exists()
     ]
-    found.sort(key=lambda d: d.name == CLI_REPO)
+    found.sort(key=is_cli)
     return found
 
 
@@ -277,18 +254,6 @@ def load_index(workspace: Path) -> tuple[dict | None, str]:
     return None, ""
 
 
-def spl_repo_names(index: dict) -> set[str]:
-    """Repository names a product line of the index may live in."""
-    names = set()
-    for line in index.get("spls") or []:
-        name = (line or {}).get("name")
-        if not isinstance(name, str) or not name:
-            continue
-        names.add(SPL_PREFIX + name)
-        names.add(SPL_PREFIX + name.removesuffix("_spl"))
-    return names
-
-
 def features_from_index(index: dict) -> list[Missing]:
     found = []
     for entry in index.get("features") or []:
@@ -302,7 +267,13 @@ def features_from_index(index: dict) -> list[Missing]:
 def org_repos(
     org: str, index: dict | None, *, jobs: int = 8, problems: list[str]
 ) -> list[Missing]:
-    """Product lines and products of *org*, read from the organisation."""
+    """Product lines and products of *org*, read from what each repository holds.
+
+    The features come from the index; every other repository is read: a
+    pyproject.toml that lists features or names an spl is a product, a
+    metadata.toml with an ``[spl]`` table is a product line, kept when the
+    index lists that line. Nothing is decided by a repository's name.
+    """
     try:
         listing = remote.namespace(org).repositories()
     except remote.RemoteError as exc:
@@ -312,34 +283,52 @@ def org_repos(
         problems.append(f"{org}: organisation not found")
         return []
 
-    lines = spl_repo_names(index or {})
-    found: list[Missing] = []
-    candidates: list[str] = []
-    for item in listing:
-        name = (item or {}).get("name")
-        if not isinstance(name, str) or item.get("archived"):
-            continue
-        if name.startswith(SPL_PREFIX):
-            if name in lines:
-                found.append(Missing(name, KIND_SPL, f"{org}/{name}"))
-        elif not name.startswith(FEATURE_PREFIX) and name not in NOT_PRODUCTS:
-            candidates.append(name)
+    index = index or {}
+    indexed = {
+        (e or {}).get("repo")
+        for e in index.get("features") or []
+        if isinstance(e, dict)
+    }
+    lines = {(line or {}).get("name") for line in index.get("spls") or [] if line} - {
+        None
+    }
+    candidates = [
+        item["name"]
+        for item in listing
+        if isinstance((item or {}).get("name"), str)
+        and not item.get("archived")
+        and item["name"] not in indexed
+    ]
 
-    def is_product(name: str) -> bool:
+    def classify(name: str) -> str | None:
+        repository = remote.namespace(org).repository(name)
         try:
-            text = remote.namespace(org).repository(name).read_file("pyproject.toml")
+            data = _read_toml(repository.read_file("pyproject.toml"))
         except remote.RemoteError:
-            return False
-        return is_product_pyproject(_read_pyproject(text))
+            data = {}
+        if data:
+            if entities.is_feature_data(data):
+                return None  # a feature the index does not list
+            if entities.is_product_data(data):
+                return KIND_PRODUCT
+            return None
+        try:
+            meta = _read_toml(repository.read_file("metadata.toml"))
+        except remote.RemoteError:
+            return None
+        spl = meta.get("spl")
+        if isinstance(spl, dict) and spl.get("name") in lines:
+            return KIND_SPL
+        return None
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        verdicts = list(pool.map(is_product, candidates))
-    found.extend(
-        Missing(name, KIND_PRODUCT, f"{org}/{name}")
-        for name, product in zip(candidates, verdicts)
-        if product
-    )
-    return found
+        kinds = list(pool.map(classify, candidates))
+    found = [
+        Missing(name, kind, f"{org}/{name}")
+        for name, kind in zip(candidates, kinds)
+        if kind is not None
+    ]
+    return sorted(found, key=lambda m: (KINDS.index(m.kind), m.name))
 
 
 def missing_repos(
@@ -405,7 +394,7 @@ def needs_reinstall(results: Iterable[Result]) -> list[str]:
         r.name
         for r in results
         if r.outcome == UPDATED
-        and r.name in (CLI_REPO, FRAMEWORK_REPO)
+        and r.kind == KIND_TOOLCHAIN
         and "pyproject.toml" in r.changed
     ]
 

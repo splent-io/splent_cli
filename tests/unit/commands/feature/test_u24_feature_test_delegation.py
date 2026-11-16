@@ -72,18 +72,21 @@ def test_the_docker_exec_argv(monkeypatch, delegating):
         feature_test._delegate_to_web_container(argv)
 
     cmd, kwargs = calls[0]
-    assert cmd[:7] == [
+    # The product's name and its folder, which are the same here.
+    assert cmd[:9] == [
         "docker",
         "exec",
         "-i",
         "-e",
         "SPLENT_APP=app",
+        "-e",
+        "SPLENT_APP_DIR=app",
         "app_web",
         "bash",
     ]
-    assert cmd[7] == "-lc"
-    assert len(cmd) == 9
-    assert _the_command_in(cmd[8]) == [
+    assert cmd[9] == "-lc"
+    assert len(cmd) == 11
+    assert _the_command_in(cmd[10]) == [
         "splent",
         "feature:test",
         "auth",

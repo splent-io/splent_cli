@@ -70,7 +70,10 @@ def test_the_app_runs_as_the_workspaces_owner():
     assert "setpriv --reuid=" in script
     assert '"${as_owner[@]}" watchmedo auto-restart' in script
     # What root left in the product and under /tmp goes back first.
-    assert f"for path in /workspace/{APP} /workspace/uploads; do" in script
+    assert (
+        f"for path in /workspace/${{SPLENT_APP_DIR:-{APP}}} /workspace/uploads; do"
+        in script
+    )
     assert "find /tmp -mindepth 1 -maxdepth 1 -user 0" in script
 
 

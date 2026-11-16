@@ -8,7 +8,7 @@ def _make_product(path):
     """A folder product:select accepts: pyproject.toml with [tool.splent]."""
     path.mkdir()
     (path / "pyproject.toml").write_text(
-        '[project]\nname = "x"\n[tool.splent]\nfeatures = []\n'
+        f'[project]\nname = "{path.name}"\n[tool.splent]\nfeatures = []\n'
     )
 
 
@@ -39,3 +39,71 @@ class TestProductSelect:
         env_content = (workspace / ".env").read_text()
         assert "SPLENT_APP=myapp" in env_content
         assert "SPLENT_APP=otherapp" not in env_content
+
+
+class TestFolderAndName:
+    """The folder is anything; the product's name is its [project].name."""
+
+    def _popeye(self, workspace):
+        (workspace / "POPEYE").mkdir()
+        (workspace / "POPEYE" / "pyproject.toml").write_text(
+            '[project]\nname = "popeye_app"\n[tool.splent]\nfeatures = []\n'
+        )
+
+    def test_selecting_the_folder_writes_the_name_and_the_folder(self, workspace):
+        self._popeye(workspace)
+        result = CliRunner(mix_stderr=False).invoke(select_app, ["POPEYE"])
+        assert result.exit_code == 0, result.output
+        env = (workspace / ".env").read_text()
+        assert "SPLENT_APP=popeye_app\n" in env
+        assert "SPLENT_APP_DIR=POPEYE\n" in env
+
+    def test_selecting_the_name_finds_the_folder(self, workspace):
+        self._popeye(workspace)
+        (workspace / ".env").write_text("SPLENT_APP=old\nSPLENT_APP_DIR=old\n")
+        result = CliRunner(mix_stderr=False).invoke(select_app, ["popeye_app"])
+        assert result.exit_code == 0, result.output
+        env = (workspace / ".env").read_text()
+        assert env == "SPLENT_APP=popeye_app\nSPLENT_APP_DIR=POPEYE\n"
+
+    def test_the_active_product_is_the_folder_and_its_name_is_separate(
+        self, workspace, monkeypatch
+    ):
+        from splent_cli.services import context
+
+        self._popeye(workspace)
+        monkeypatch.setenv("SPLENT_APP", "popeye_app")
+        monkeypatch.setenv("SPLENT_APP_DIR", "POPEYE")
+        assert context.active_app() == "POPEYE"
+        assert context.product_name() == "popeye_app"
+        assert context.docker_name() == "popeye_app"
+
+    def test_an_override_of_the_name_wins_over_a_folder_of_another_product(
+        self, workspace, monkeypatch
+    ):
+        from splent_cli.services import context
+
+        self._popeye(workspace)
+        _make_product(workspace / "other")
+        monkeypatch.setenv("SPLENT_APP", "other")
+        monkeypatch.setenv("SPLENT_APP_DIR", "POPEYE")
+        assert context.active_app() == "other"
+
+    def test_a_name_alone_finds_its_folder(self, workspace, monkeypatch):
+        from splent_cli.services import context
+
+        self._popeye(workspace)
+        monkeypatch.setenv("SPLENT_APP", "popeye_app")
+        monkeypatch.delenv("SPLENT_APP_DIR", raising=False)
+        assert context.active_app() == "POPEYE"
+
+    def test_an_upper_case_name_is_lower_case_for_docker(self, workspace, monkeypatch):
+        from splent_cli.services import context
+
+        (workspace / "BRUTUS").mkdir()
+        (workspace / "BRUTUS" / "pyproject.toml").write_text(
+            '[project]\nname = "BRUTUS"\n[tool.splent]\nfeatures = []\n'
+        )
+        monkeypatch.setenv("SPLENT_APP", "BRUTUS")
+        assert context.product_name("BRUTUS") == "BRUTUS"
+        assert context.docker_name("BRUTUS") == "brutus"

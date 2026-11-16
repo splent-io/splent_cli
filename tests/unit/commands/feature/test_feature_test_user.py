@@ -102,9 +102,11 @@ def test_the_test_exec_runs_as_the_owner(owned, monkeypatch):
     cmd = owned.asked[-1]
     assert cmd[:4] == ["docker", "exec", "-i", "-u"]
     assert cmd[4] == "1000:1000"
-    assert cmd[cmd.index("app_web") - 2 : cmd.index("app_web")] == [
+    assert cmd[cmd.index("app_web") - 4 : cmd.index("app_web")] == [
         "-e",
         "SPLENT_APP=app",
+        "-e",
+        "SPLENT_APP_DIR=app",
     ]
 
 
