@@ -15,6 +15,7 @@ to pass with, or at the versions it had.
 import contextlib
 import io
 import re
+import signal
 from dataclasses import dataclass
 
 import click
@@ -117,10 +118,12 @@ class _Trial:
                 )
             if not ok:
                 raise click.ClickException(quiet.getvalue().strip())
-        self.applied = list(subset)
 
     def install(self, subset: list, indent: str) -> product_trial.Step | None:
         """Pin *subset*, bring the database back, install and migrate."""
+        # Unknown until every step is done: an interrupt halfway leaves a
+        # product that has to be brought back.
+        self.applied = None
         self._pin(subset)
         steps = [("database restored", ["db:restore", str(self.dump), "--yes"])]
         steps += product_trial.install_steps()
@@ -128,6 +131,7 @@ class _Trial:
             step = self._step(label, args, indent)
             if not step.ok:
                 return step
+        self.applied = list(subset)
         return None
 
     def checks(self, indent: str) -> product_trial.Step | None:
@@ -277,6 +281,10 @@ class _Trial:
         if self.applied == list(subset):
             return None
         return self.install(subset, "      ") or self.checks("      ")
+
+
+def _interrupted(signum, frame):
+    raise KeyboardInterrupt
 
 
 _FEATURE_IN_PATH = re.compile(r"splent_feature_([A-Za-z0-9_]+?)/tests/")
@@ -477,19 +485,6 @@ def product_upgrade(
         raise SystemExit(1)
     trial.applied = []
 
-    if not no_baseline:
-        # Cheap and deterministic, so first. Its tests run only when an
-        # upgrade fails some, to tell what it adds.
-        _say("    the product as it is")
-        failed_step = trial.checks("      ")
-        if failed_step:
-            _say(
-                f"  The product does not pass as it is ({failed_step.label}), so "
-                "no upgrade can be told apart. Nothing was changed.",
-                fg="red",
-            )
-            raise SystemExit(1)
-
     tries = upgrade_trial.Tries(trial.passes)
     kept: list = []
     left: list = []
@@ -503,7 +498,26 @@ def product_upgrade(
         if not ok and len(group) == 1:
             failed_in[group[0].feature.name] = candidate
 
+    # Ctrl-C and SIGTERM always stop it, even when the process that started
+    # it ignores them (a docker exec may): the step running ends with all it
+    # started, and the product is brought back.
+    previous = {
+        sig: signal.signal(sig, _interrupted) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
     try:
+        if not no_baseline:
+            # Cheap and deterministic, so first. Its tests run only when an
+            # upgrade fails some, to tell what it adds.
+            _say("    the product as it is")
+            failed_step = trial.checks("      ")
+            if failed_step:
+                _say(
+                    f"  The product does not pass as it is ({failed_step.label}), "
+                    "so no upgrade can be told apart. Nothing was changed.",
+                    fg="red",
+                )
+                raise SystemExit(1)
+
         if tries(list(valid)):
             kept = list(valid)
         elif len(valid) == 1:
@@ -557,12 +571,28 @@ def product_upgrade(
         )
         trial.snapshot.restore()
         raise SystemExit(1)
-    except (KeyboardInterrupt, product_trial.StepFailed, click.ClickException) as stop:
+    except (
+        KeyboardInterrupt,
+        product_trial.Interrupted,
+        product_trial.StepFailed,
+        click.ClickException,
+    ) as stop:
+        interrupted = isinstance(stop, (KeyboardInterrupt, product_trial.Interrupted))
         _say()
-        _say("  Stopped. Bringing the product back to how it was.", fg="yellow")
+        if isinstance(stop, product_trial.Interrupted):
+            _say(f"  {stop.step.label} was stopped by a signal.", fg="yellow")
         trial.snapshot.restore()
-        trial.applied = None
-        back = trial.install([], "      ")
+        if trial.applied == []:
+            _say("  Stopped. The product runs as it was; nothing was changed.")
+            raise SystemExit(130 if interrupted else 1)
+        _say("  Stopped. Bringing the product back to how it was.", fg="yellow")
+        # Bringing it back is not interrupted by a second signal halfway.
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            back = trial.install([], "      ")
+        except product_trial.Interrupted as again:
+            back = again.step
         if back:
             _say(
                 f"  The product could not be brought back ({back.label}). Its "
@@ -570,7 +600,10 @@ def product_upgrade(
                 f"is {dump}. Restore it with: splent db:restore {dump}",
                 fg="red",
             )
-        raise SystemExit(130 if isinstance(stop, KeyboardInterrupt) else 1)
+        raise SystemExit(130 if interrupted else 1)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
     failed: dict[str, str] = {}
     for item in left:

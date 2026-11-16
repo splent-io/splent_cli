@@ -18,6 +18,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -67,6 +68,45 @@ def run_dir(workspace: Path, product: str) -> Path:
     return path
 
 
+class Interrupted(Exception):
+    """A step was stopped by a signal, not by what it checks.
+
+    Its exit says so: killed (a negative code), or 130, 137, 143 from a
+    shell. Such a step says nothing about the upgrade, so it stops the
+    command instead of counting as a failure.
+    """
+
+    def __init__(self, step: "Step"):
+        super().__init__(step.label)
+        self.step = step
+
+
+#: Exit codes of a process a signal ended: 128 + SIGINT, SIGKILL, SIGTERM.
+KILLED = frozenset({130, 137, 143})
+#: Seconds a step's processes get to end on SIGTERM before SIGKILL.
+GRACE = 10
+
+
+def _stop_group(process: subprocess.Popen) -> None:
+    """End *process* and everything it started: its whole process group.
+
+    Killing only the child left its own children running, a feature:test
+    and the docker exec it holds open in the product's container, whose
+    tests then went on. Closing that docker exec ends them too: feature:test
+    ties the run in the container to it.
+    """
+    for sig, wait in ((signal.SIGTERM, GRACE), (signal.SIGKILL, GRACE)):
+        try:
+            os.killpg(process.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            process.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 class Runner:
     """Runs ``splent`` commands for one product, each with its own log."""
 
@@ -76,6 +116,8 @@ class Runner:
         self.count = 0
 
     def run(self, label: str, args: list[str]) -> Step:
+        """Run one step. Raises Interrupted when a signal ended it, and lets a
+        KeyboardInterrupt through after ending everything the step started."""
         self.count += 1
         slug = "".join(c if c.isalnum() else "_" for c in label).strip("_")[:60]
         log = self.directory / f"{self.count:03d}_{slug}.log"
@@ -85,23 +127,31 @@ class Runner:
         with open(log, "w", encoding="utf-8") as out:
             out.write("$ splent " + " ".join(args) + "\n\n")
             out.flush()
+            process = subprocess.Popen(
+                command,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                env=self.env,
+                cwd=self.directory,
+                start_new_session=True,
+            )
             try:
-                result = subprocess.run(
-                    command,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    env=self.env,
-                    cwd=self.directory,
-                    timeout=timeout,
-                )
-                returncode = result.returncode
+                returncode = process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
+                _stop_group(process)
                 out.write(f"\n\nTimed out after {timeout} seconds.\n")
                 returncode = None
+            except BaseException:
+                _stop_group(process)
+                out.write("\n\nInterrupted.\n")
+                raise
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         tail = [line for line in lines if line.strip()][-8:]
-        return Step(label, args, returncode == 0, returncode, log, tail, started)
+        step = Step(label, args, returncode == 0, returncode, log, tail, started)
+        if returncode is not None and (returncode < 0 or returncode in KILLED):
+            raise Interrupted(step)
+        return step
 
 
 class Snapshot:

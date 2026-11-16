@@ -293,25 +293,116 @@ def test_the_snapshot_restores_the_files_as_they_were(tmp_path):
     assert not (tmp_path / "splent.manifest.json").exists()
 
 
+class FakeProcess:
+    """A step's process: writes its output, then ends with *code*."""
+
+    pid = 4242
+
+    def __init__(self, code=0, output="", wait_raises=None):
+        self.code = code
+        self.output = output
+        self.wait_raises = wait_raises
+
+    def __call__(self, cmd, stdout, env, cwd, **kwargs):
+        self.cmd, self.env, self.kwargs = cmd, env, kwargs
+        stdout.write(self.output)
+        return self
+
+    def wait(self, timeout=None):
+        if self.wait_raises:
+            error, self.wait_raises = self.wait_raises, None
+            raise error
+        return self.code
+
+
 def test_the_runner_logs_each_command(tmp_path, monkeypatch):
     import subprocess
 
-    def fake_run(cmd, stdout, env, cwd, **kwargs):
-        stdout.write("line one\nline two\n")
-        assert env["SPLENT_APP"] == "popeye_app"
-        assert env["SPLENT_APP_DIR"] == "POPEYE"
-        assert cmd[-2:] == ["db:status", "--check"]
-        return subprocess.CompletedProcess(cmd, 3)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    process = FakeProcess(3, "line one\nline two\n")
+    monkeypatch.setattr(subprocess, "Popen", process)
     runner = product_trial.Runner(tmp_path, "popeye_app", "POPEYE")
 
     step = runner.run("migrations at head", ["db:status", "--check"])
 
     assert step.ok is False and step.returncode == 3
+    assert process.env["SPLENT_APP"] == "popeye_app"
+    assert process.env["SPLENT_APP_DIR"] == "POPEYE"
+    assert process.cmd[-2:] == ["db:status", "--check"]
+    # its own process group, so stopping it stops everything it started
+    assert process.kwargs["start_new_session"] is True
     text = step.log.read_text()
     assert text.startswith("$ splent db:status --check")
     assert step.tail[-1] == "line two"
+
+
+@pytest.mark.parametrize("code", [-15, -9, 130, 137, 143])
+def test_a_step_a_signal_ended_is_an_interruption_not_a_failure(
+    tmp_path, monkeypatch, code
+):
+    import subprocess
+
+    monkeypatch.setattr(subprocess, "Popen", FakeProcess(code))
+    runner = product_trial.Runner(tmp_path, "app", "app")
+
+    with pytest.raises(product_trial.Interrupted) as stop:
+        runner.run("tests", ["product:test"])
+
+    assert stop.value.step.returncode == code
+
+
+def test_an_interrupt_ends_the_whole_group_of_the_step(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    killed = []
+    monkeypatch.setattr(
+        subprocess, "Popen", FakeProcess(0, wait_raises=KeyboardInterrupt())
+    )
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    runner = product_trial.Runner(tmp_path, "app", "app")
+
+    with pytest.raises(KeyboardInterrupt):
+        runner.run("tests", ["product:test"])
+
+    assert killed and killed[0][0] == FakeProcess.pid
+    assert "Interrupted." in (tmp_path / "001_tests.log").read_text()
+
+
+def test_a_step_killed_during_a_try_brings_the_product_back(world):
+    def run(label, args, real=world.runner.run):
+        if args[0] == "product:test" and world.pinned:
+            log = world.dir / "killed.log"
+            log.write_text("")
+            raise product_trial.Interrupted(
+                product_trial.Step(label, args, False, -15, log)
+            )
+        return real(label, args)
+
+    world.runner.run = run
+
+    result = _run()
+
+    assert result.exit_code == 130
+    assert "tests was stopped by a signal" in result.output
+    assert "Bringing the product back" in result.output
+    assert (world.product / "pyproject.toml").read_text() == world.original
+    assert world.runner.ran[-1][0] == "product:restart"
+    assert world.runner.ran[-1][1] == ()
+
+
+def test_stopped_before_anything_changed_nothing_is_reinstalled(world):
+    def run(label, args, real=world.runner.run):
+        if args[0] == "product:validate":
+            raise KeyboardInterrupt
+        return real(label, args)
+
+    world.runner.run = run
+
+    result = _run()
+
+    assert result.exit_code == 130
+    assert "nothing was changed" in result.output
+    assert "product:restart" not in [c for c, _ in world.runner.ran]
 
 
 # ── Judged against the product as it was ─────────────────────────────
