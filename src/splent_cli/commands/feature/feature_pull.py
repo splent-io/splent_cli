@@ -1,7 +1,17 @@
-import subprocess
-import click
+"""
+feature:pull — Update the editable features at the workspace root.
+
+The features-only part of ``workspace:sync``: both fast-forward a checkout
+through ``services.workspace_sync.update_repo``, so they agree on what is safe
+to update and what is left alone.
+"""
+
 from pathlib import Path
+
+import click
+
 from splent_cli.services import context
+from splent_cli.services import workspace_sync as ws
 from splent_cli.utils.feature_utils import (
     editable_feature_dirs,
     get_normalize_feature_name_in_splent_format,
@@ -10,45 +20,42 @@ from splent_cli.utils.feature_utils import (
 )
 
 
-def _git_pull(path: Path) -> tuple:
-    """Run git pull in path. Returns (success, message)."""
-    git_dir = path / ".git"
-    if not git_dir.exists():
-        return False, "not a git repo"
-    try:
-        r = subprocess.run(
-            ["git", "-C", str(path), "pull", "--ff-only"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        output = r.stdout.strip() or r.stderr.strip()
-        return r.returncode == 0, output
-    except subprocess.TimeoutExpired:
-        return False, "timed out"
-    except FileNotFoundError:
-        return False, "git not found"
-
-
 @click.command(
     "feature:pull",
-    short_help="Git pull on one or all editable features at the workspace root.",
+    short_help="Fast-forward one or all editable features at the workspace root.",
 )
 @click.argument("feature_ref", required=False)
-@context.requires_product
-def feature_pull(feature_ref):
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Fetch and report what is behind, without fast-forwarding.",
+)
+@click.option(
+    "--jobs",
+    "-j",
+    default=8,
+    show_default=True,
+    type=click.IntRange(1, 32),
+    help="Features handled at once.",
+)
+@click.option("--verbose", "-v", is_flag=True, help="List up-to-date features too.")
+def feature_pull(feature_ref, dry_run, jobs, verbose):
     """
-    Run git pull on the editable features, the checkouts at the workspace root.
+    Fetch the editable features, the checkouts at the workspace root, and
+    fast-forward each one that is behind its upstream.
 
     \b
-    With no arguments, pulls all editable features.
-    With FEATURE_REF (e.g. splent_io/splent_feature_auth), pulls only that one.
+    With no arguments, every editable feature. With FEATURE_REF
+    (e.g. splent_io/splent_feature_auth, or just auth), only that one.
+
+    \b
+    A feature with uncommitted changes, local commits the upstream lacks,
+    a detached HEAD or no upstream is left as it is and reported. To update
+    the framework, the CLI, products and product lines too, and to clone
+    what the marketplace offers, use workspace:sync.
     """
     workspace = context.workspace()
 
-    # Editable copies live at the workspace root. This used to walk
-    # .splent_cache/features/ for directories without a version, where they
-    # were kept before, and so always found nothing.
     all_features = [
         (ns, name, Path(path)) for ns, name, path in editable_feature_dirs(workspace)
     ]
@@ -81,25 +88,32 @@ def feature_pull(feature_ref):
 
     click.secho(f"Pulling {len(targets)} editable feature(s):\n", fg="cyan")
 
-    ok = 0
-    for ns, name, path in targets:
-        success, msg = _git_pull(path)
-        label = click.style(f"{ns}/{name}", bold=True)
-        if success:
-            status = click.style("✔", fg="green")
-            ok += 1
-        else:
-            status = click.style("✖", fg="red")
-        click.echo(f"  {status}  {label}  {msg}")
+    def update(target):
+        _ns, _name, path = target
+        return ws.update_repo(path, ws.KIND_FEATURE, dry_run=dry_run)
 
-    total = len(targets)
-    click.echo()
-    click.secho(
-        f"{ok}/{total} pulled successfully.",
-        fg="green" if ok == total else "yellow",
+    results = ws.in_parallel(
+        update,
+        targets,
+        jobs=jobs,
+        on_result=lambda r: ws.echo_result(r, verbose=verbose, kind=False),
     )
 
-    if ok < total:
+    count: dict[str, int] = {}
+    for r in results:
+        count[r.outcome] = count.get(r.outcome, 0) + 1
+    skipped = sum(n for o, n in count.items() if o in ws.SKIPPED)
+    failed = count.get(ws.FAILED, 0)
+    moved = count.get(ws.WOULD_UPDATE if dry_run else ws.UPDATED, 0)
+
+    click.echo()
+    click.secho(
+        f"{moved} {'behind' if dry_run else 'updated'}, "
+        f"{count.get(ws.CURRENT, 0)} current, {skipped} skipped, {failed} failed.",
+        fg="red" if failed else ("yellow" if skipped else "green"),
+    )
+
+    if failed:
         raise SystemExit(1)
 
 

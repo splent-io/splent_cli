@@ -9,9 +9,9 @@ version, the place editable copies were kept before, and so never found one.
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.feature import feature_pull as pull_module
 from splent_cli.commands.feature.feature_discard import feature_discard
 from splent_cli.commands.feature.feature_pull import feature_pull
+from splent_cli.services import workspace_sync as ws
 
 
 FEATURE = "splent_feature_notes"
@@ -99,42 +99,85 @@ class TestDiscard:
         assert "Nothing to discard" in result.output
 
 
+def _stub_update(monkeypatch, outcome=None, detail=""):
+    """Record what feature:pull asks the shared updater to update."""
+    pulled = []
+
+    def update_repo(path, kind, *, dry_run=False):
+        pulled.append((path, kind, dry_run))
+        return ws.Result(path.name, kind, outcome or ws.UPDATED, detail, "a", "b", 1)
+
+    monkeypatch.setattr(ws, "update_repo", update_repo)
+    return pulled
+
+
 class TestPull:
     def test_it_pulls_the_copies_at_the_workspace_root(
         self, runner, product_workspace, monkeypatch
     ):
         copy = _editable_copy(product_workspace)
-        pulled = []
-        monkeypatch.setattr(
-            pull_module,
-            "_git_pull",
-            lambda path: (pulled.append(path), (True, "ok"))[1],
-        )
+        pulled = _stub_update(monkeypatch)
 
         result = runner.invoke(feature_pull, [])
 
         assert result.exit_code == 0, result.output
-        assert pulled == [copy]
+        assert pulled == [(copy, ws.KIND_FEATURE, False)]
+        assert "1 updated" in result.output
 
     def test_one_feature_by_namespace_and_name(
         self, runner, product_workspace, monkeypatch
     ):
         wanted = _editable_copy(product_workspace)
         _editable_copy(product_workspace, name="splent_feature_other")
-        pulled = []
-        monkeypatch.setattr(
-            pull_module,
-            "_git_pull",
-            lambda path: (pulled.append(path), (True, "ok"))[1],
-        )
+        pulled = _stub_update(monkeypatch)
 
         result = runner.invoke(feature_pull, [f"splent_io/{FEATURE}"])
 
         assert result.exit_code == 0, result.output
-        assert pulled == [wanted]
+        assert [p for p, _, _ in pulled] == [wanted]
 
     def test_nothing_at_the_root_says_so(self, runner, product_workspace):
         result = runner.invoke(feature_pull, [])
 
         assert result.exit_code == 0
         assert "No editable features" in result.output
+
+    def test_no_product_needs_to_be_selected(self, runner, workspace, monkeypatch):
+        copy = _editable_copy(workspace)
+        pulled = _stub_update(monkeypatch)
+
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 0, result.output
+        assert [p for p, _, _ in pulled] == [copy]
+
+    def test_dry_run_reaches_the_updater(self, runner, product_workspace, monkeypatch):
+        _editable_copy(product_workspace)
+        pulled = _stub_update(monkeypatch, ws.WOULD_UPDATE)
+
+        result = runner.invoke(feature_pull, ["--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert pulled[0][2] is True
+        assert "1 behind" in result.output
+
+    def test_a_skipped_feature_is_reported_not_failed(
+        self, runner, product_workspace, monkeypatch
+    ):
+        _editable_copy(product_workspace)
+        _stub_update(monkeypatch, ws.DIRTY, "uncommitted changes")
+
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 0
+        assert "uncommitted changes" in result.output
+        assert "1 skipped" in result.output
+
+    def test_a_failure_exits_1(self, runner, product_workspace, monkeypatch):
+        _editable_copy(product_workspace)
+        _stub_update(monkeypatch, ws.FAILED, "fetch failed: unreachable")
+
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 1
+        assert "fetch failed: unreachable" in result.output

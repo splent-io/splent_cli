@@ -517,9 +517,11 @@ class Repository:
     # ── git ───────────────────────────────────────────────────────────
 
     def clone(
-        self, dest: str, rev: str | None = None, depth: int = 1
+        self, dest: str, rev: str | None = None, depth: int | None = 1
     ) -> tuple[str, str, str]:
         """Clone into *dest* over SSH, else HTTPS with the token, never storing it.
+
+        ``depth=None`` clones the whole history.
 
         Returns ``(outcome, url, stderr)`` with outcome ``CLONE_SUCCESS``,
         ``CLONE_REF_NOT_FOUND`` (reachable, *rev* missing) or ``CLONE_FAILED``.

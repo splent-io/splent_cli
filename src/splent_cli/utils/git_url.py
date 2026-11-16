@@ -207,9 +207,11 @@ def clone(
     repo: str,
     dest: str,
     ref: str | None = None,
-    depth: int = 1,
+    depth: int | None = 1,
 ) -> tuple[str, str, str]:
     """Clone <namespace>/<repo> into ``dest``, trying SSH then HTTPS.
+
+    ``depth=None`` clones the whole history, for a checkout someone works in.
 
     Returns ``(outcome, display_url, stderr)``:
       * ``CLONE_SUCCESS``, cloned; ``display_url`` is the transport used.
@@ -239,9 +241,9 @@ def clone(
             "-c",
             "http.lowSpeedTime=30",
             "clone",
-            "--depth",
-            str(depth),
         ]
+        if depth:
+            cmd += ["--depth", str(depth)]
         if ref:
             cmd += ["--branch", ref]
         cmd += ["--quiet", real_url, dest]
