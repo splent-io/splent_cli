@@ -302,12 +302,34 @@ DECLARED = [
 ]
 
 
+def _pinned(workspace, name, version):
+    """The release the product pins, in the cache, and the product's link to it."""
+    snapshot = (
+        workspace / ".splent_cache" / "features" / "splent_io" / f"{name}@{version}"
+    )
+    (snapshot / "src" / "splent_io" / name).mkdir(parents=True)
+    links = workspace / "app" / "features" / "splent_io"
+    links.mkdir(parents=True, exist_ok=True)
+    (links / f"{name}@{version}").symlink_to(snapshot)
+    return snapshot
+
+
+def _editable(workspace, folder, name):
+    """A working copy at the root: a feature by its contract, whatever the folder."""
+    root = workspace / folder
+    (root / "src" / "splent_io" / name).mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "{name}"\n\n[tool.splent.contract]\n'
+    )
+    return root
+
+
 @pytest.fixture
 def declared(workspace, monkeypatch):
     monkeypatch.setenv("SPLENT_APP", "app")
     (workspace / "app").mkdir()
-    for name in ("splent_feature_auth", "splent_feature_notes"):
-        (workspace / name / "src").mkdir(parents=True)
+    _pinned(workspace, "splent_feature_auth", "v1.12.0")
+    _editable(workspace, "splent_feature_notes", "splent_feature_notes")
     monkeypatch.setattr(
         feature_test, "get_features_from_pyproject", lambda: list(DECLARED)
     )
@@ -411,7 +433,7 @@ def test_a_feature_missing_on_disk_is_skipped_with_a_warning(
 ):
     monkeypatch.setenv("SPLENT_APP", "app")
     (workspace / "app").mkdir()
-    (workspace / "splent_feature_notes" / "src").mkdir(parents=True)
+    _editable(workspace, "splent_feature_notes", "splent_feature_notes")
     monkeypatch.setattr(
         feature_test, "get_features_from_pyproject", lambda: list(DECLARED)
     )

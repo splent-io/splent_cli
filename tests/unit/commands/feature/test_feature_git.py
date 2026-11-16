@@ -48,13 +48,20 @@ class TestFindFeatureRoot:
         result = _find_feature_root(pkg, tmp_path, "test_app")
         assert result == cache_dir
 
-    def test_finds_bare_workspace_dir(self, tmp_path):
+    def test_finds_the_working_copy_by_what_it_holds(self, tmp_path):
+        """Its folder need not be called like the feature."""
         pkg = "splent_feature_auth"
-        bare = tmp_path / pkg
-        bare.mkdir()
+        copy = tmp_path / "AUTH"
+        (copy / "src" / "splent_io" / pkg).mkdir(parents=True)
+        (copy / "pyproject.toml").write_text("[tool.splent.contract]\n")
 
         result = _find_feature_root(pkg, tmp_path, "test_app")
-        assert result == bare
+        assert result == copy
+
+    def test_a_folder_named_like_it_is_not_enough(self, tmp_path):
+        (tmp_path / "splent_feature_auth").mkdir()
+
+        assert _find_feature_root("splent_feature_auth", tmp_path, "test_app") is None
 
     def test_returns_none_when_not_found(self, tmp_path):
         result = _find_feature_root("splent_feature_missing", tmp_path, "test_app")

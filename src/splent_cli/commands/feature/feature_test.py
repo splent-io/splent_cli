@@ -351,36 +351,43 @@ def _linked_feature_dir(workspace: Path, product: str, ref: str) -> Path | None:
 
 
 def _find_feature_root(ref: str, workspace: Path, product: str) -> Path | None:
-    """The copy of the feature REF declares whose tests run.
+    """The copy of the feature REF declares whose tests run: the one the
+    product loads.
 
-    1. Its working copy at the workspace root, the one being changed.
-    2. The copy the product links, the version it pins, which the app loads.
-    3. That version in the cache, when the product has no link to it yet.
+    1. The copy the product links: the version it pins, or the working copy
+       of an editable declaration.
+    2. That version in the cache, when the product has no link to it yet.
+    3. For an editable declaration with no link yet, its working copy at the
+       workspace root, found by what it holds, whatever its folder is called.
 
-    Never another version that happens to be in the cache: the cache keeps
-    every release any product of the workspace has used, and the one found
-    first was as likely an old one as the pinned one.
+    A pinned feature is never tested from a working copy unasked: a workspace
+    holds a working copy of every feature workspace:sync clones, and testing
+    those tested code the product does not run. ``--with`` asks for it.
+    Never another version that happens to be in the cache either: the cache
+    keeps every release any product of the workspace has used.
     """
     namespace, name, version = parse_feature_entry(ref)
-    bare = workspace / name
-    if bare.is_dir():
-        return bare
-
     link = _linked_feature_dir(workspace, product, ref)
-    if link is not None:
+    if link is not None and (version is None or link.name == f"{name}@{version}"):
         return link.resolve()
 
-    cached = (
-        workspace
-        / ".splent_cache"
-        / "features"
-        / namespace
-        / (f"{name}@{version}" if version else name)
-    )
-    if cached.is_dir():
-        return cached
+    if version:
+        cached = (
+            workspace / ".splent_cache" / "features" / namespace / f"{name}@{version}"
+        )
+        if cached.is_dir():
+            return cached
+        return None
 
-    return None
+    path = editable_feature_dir(workspace, name, namespace)
+    return Path(path) if path else None
+
+
+def _with_working_copies(feature_roots, extra_sources):
+    """FEATURE_ROOTS, with each feature ``--with`` names tested from its
+    working copy instead of the copy the product declares."""
+    working = dict(extra_sources)
+    return [(pkg, working.get(pkg, root)) for pkg, root in feature_roots]
 
 
 def _select_declared(feature_ref: str, raw_refs: list[str], product: str) -> list[str]:
@@ -460,7 +467,6 @@ def _get_feature_roots(feature_ref=None) -> list[tuple[str, Path]]:
                 )
                 continue
             result.append((pkg, root))
-            _announce_working_copy(ref, pkg, root, workspace, splent_app)
         else:
             click.secho(f"  ⚠️  {pkg} not found on disk, skipping.", fg="yellow")
     return result
@@ -514,19 +520,6 @@ def _working_copies(with_refs) -> list[tuple[str, Path]]:
             dim=True,
         )
     return copies
-
-
-def _announce_working_copy(
-    ref: str, pkg: str, root: Path, workspace: Path, product: str
-) -> None:
-    """Say so when the product pins a version but the working copy is tested."""
-    version = ref.split("@", 1)[1] if "@" in ref else ""
-    if version and root == workspace / pkg:
-        click.secho(
-            f"  {product} pins {pkg} at {version}. This run tests the working "
-            f"copy in {root.name}/ instead.",
-            dim=True,
-        )
 
 
 def _collect_test_paths(
@@ -1172,6 +1165,7 @@ def feature_test(
     # guard builds an app that could not load it anyway.
     feature_roots = _get_feature_roots(feature_ref)
     extra_sources = _working_copies(with_features)
+    feature_roots = _with_working_copies(feature_roots, extra_sources)
 
     _validate_testing_environment()
 

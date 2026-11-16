@@ -208,10 +208,13 @@ def product_test_profile(
     click.secho(f"  measurements in {directory}", dim=True)
 
     out = subprocess.DEVNULL if as_json else None
-    cmd = [sys.executable, "-m", "splent_cli", "feature:test", *features, *levels]
-    if jobs:
-        cmd += ["-j", str(jobs)]
-    subprocess.run(cmd, env=env, stdout=out, check=False)
+    # feature:test takes one feature, or all of them.
+    for feature in features or (None,):
+        cmd = [sys.executable, "-m", "splent_cli", "feature:test"]
+        cmd += ([feature] if feature else []) + levels
+        if jobs:
+            cmd += ["-j", str(jobs)]
+        subprocess.run(cmd, env=env, stdout=out, check=False)
 
     if not features and not levels and own_test_files(str(workspace / folder)):
         subprocess.run(

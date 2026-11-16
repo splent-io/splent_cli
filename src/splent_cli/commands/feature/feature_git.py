@@ -26,12 +26,11 @@ def _find_feature_root(pkg: str, workspace: Path, product: str) -> Path | None:
                 if entry.is_dir() and entry.name.split("@")[0] == pkg:
                     return entry
 
-    # 3. Bare workspace clone
-    bare = workspace / pkg
-    if bare.is_dir():
-        return bare
+    # 3. Its working copy at the workspace root, found by what it holds
+    from splent_cli.utils.feature_utils import editable_feature_dir
 
-    return None
+    path = editable_feature_dir(workspace, pkg)
+    return Path(path) if path else None
 
 
 @click.command(

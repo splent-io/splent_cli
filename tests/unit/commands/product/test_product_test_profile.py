@@ -98,3 +98,17 @@ def test_nothing_measured_is_a_failure_with_the_likely_reason(
 
     assert result.exit_code == 1
     assert "Nothing was measured" in result.output
+
+
+def test_several_features_are_one_run_each(product_workspace, monkeypatch):
+    """feature:test takes one feature, so two --feature are two runs."""
+    calls = []
+    monkeypatch.setattr(web_container, "running", lambda name: True)
+    monkeypatch.setattr(module.subprocess, "run", _fake_run(calls, PROFILE))
+
+    CliRunner(mix_stderr=False).invoke(
+        module.product_test_profile, ["--feature", "auth", "--feature", "dataset"]
+    )
+
+    runs = [cmd[cmd.index("feature:test") :] for cmd, _ in calls]
+    assert runs == [["feature:test", "auth"], ["feature:test", "dataset"]]
