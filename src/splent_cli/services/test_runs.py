@@ -15,11 +15,14 @@ SPLENT_TEST_WORKER=k, for anything else a suite needs to keep apart.
 
 from __future__ import annotations
 
+import heapq
+import json
+import math
 import os
 import queue
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -48,6 +51,8 @@ class Unit:
     env: dict
     weight: int = 0
     notes: list[str] = field(default_factory=list)
+    #: ``(n, of)`` when the feature's tests were split over several runs.
+    part: tuple[int, int] | None = None
 
 
 def default_jobs() -> int:
@@ -95,6 +100,108 @@ def share_a_run(level_dirs: list[Path]) -> bool:
             return False
         seen |= names
     return True
+
+
+# ── Spreading the work ────────────────────────────────────────────────
+
+#: A run expected to take less than this is never split: each run builds the
+#: app again, which costs seconds of its own.
+MIN_RUN_SECONDS = 15.0
+#: What a test file of each level is guessed to take, in seconds, when no
+#: run has timed it. Only how the files are spread depends on it.
+_GUESS_SECONDS = {"unit": 0.5}
+_DEFAULT_GUESS_SECONDS = 2.0
+#: Levels never split: they drive something one run uses at a time.
+_UNSPLIT_LEVELS = ("e2e", "load")
+
+
+def timing_key(path: str | os.PathLike) -> str | None:
+    """``<namespace>/<package>/tests/...``: the same file in any copy of the
+    feature, the working copy or any release in the cache."""
+    parts = Path(path).parts
+    if "tests" not in parts:
+        return None
+    i = len(parts) - 1 - parts[::-1].index("tests")
+    if i < 2:
+        return None
+    return "/".join(parts[i - 2 :])
+
+
+def load_timings(path: Path) -> dict[str, float]:
+    """The seconds per test file product:test-profile kept, by timing_key."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, float] = {}
+    for file, seconds in raw.items() if isinstance(raw, dict) else ():
+        key = timing_key(file)
+        if key and isinstance(seconds, (int, float)):
+            found[key] = float(seconds)
+    return found
+
+
+def _costs(unit: Unit, timings: dict[str, float]) -> list[tuple[Path, float]]:
+    costs = []
+    for level, level_dir in zip(unit.levels, unit.dirs):
+        guess = _GUESS_SECONDS.get(level, _DEFAULT_GUESS_SECONDS)
+        for file in test_files(level_dir):
+            costs.append((file, timings.get(timing_key(file) or "", guess)))
+    return costs
+
+
+def balance(units: list[Unit], workers: int, timings: dict[str, float]) -> list[Unit]:
+    """The runs for WORKERS workers, the long ones split by test file.
+
+    One feature with most of the tests made every other worker wait for
+    it: the suite took as long as its longest run. A run expected to take
+    much more than its share (the total over the workers) is split into
+    runs of about that share, each test file whole, the longest files
+    spread first. Every run's weight is then its expected seconds, so the
+    longest start first. A split run keeps its feature's levels together,
+    so no two of its modules can clash.
+    """
+    if workers <= 1:
+        return units
+    planned = [(u, _costs(u, timings) if u.dirs else []) for u in units]
+    total = sum(c for _, files in planned for _, c in files)
+    share = max(total / workers, MIN_RUN_SECONDS)
+    out: list[Unit] = []
+    for unit, files in planned:
+        cost = sum(c for _, c in files)
+        splittable = (
+            len(files) > 1
+            and not any(lv in _UNSPLIT_LEVELS for lv in unit.levels)
+            and cost > share * 1.25
+        )
+        if not splittable:
+            out.append(replace(unit, weight=int(cost * 1000)) if unit.dirs else unit)
+            continue
+        parts = min(len(files), math.ceil(cost / share))
+        position = {file: i for i, (file, _) in enumerate(files)}
+        bins: list[tuple[float, int]] = [(0.0, n) for n in range(parts)]
+        chosen: list[list[Path]] = [[] for _ in range(parts)]
+        spent = [0.0] * parts
+        for file, c in sorted(files, key=lambda fc: (-fc[1], str(fc[0]))):
+            _, n = heapq.heappop(bins)
+            chosen[n].append(file)
+            spent[n] += c
+            heapq.heappush(bins, (spent[n], n))
+        for n in range(parts):
+            out.append(
+                replace(
+                    unit,
+                    # In the order the whole run had: its levels in turn,
+                    # each level's files sorted. A suite can depend on it
+                    # (unit tests on a bare app before any test builds the
+                    # product's, which connects every feature's signals).
+                    dirs=sorted(chosen[n], key=position.__getitem__),
+                    weight=int(spent[n] * 1000),
+                    notes=unit.notes if n == 0 else [],
+                    part=(n + 1, parts),
+                )
+            )
+    return out
 
 
 # ── Worker databases ──────────────────────────────────────────────────

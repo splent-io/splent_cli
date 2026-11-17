@@ -901,7 +901,20 @@ def _header(unit, previous) -> None:
             click.style(lv, fg=_LEVEL_COLOR.get(lv, "white"), bold=True)
             for lv in unit.levels
         )
+        if unit.part:
+            labels += click.style(f"  part {unit.part[0]} of {unit.part[1]}", dim=True)
         click.echo(f"     {labels}")
+
+
+def _timings() -> dict[str, float]:
+    """The seconds per test file product:test-profile kept for this product."""
+    workspace = context.workspace_in_reach()
+    folder = context.active_app()
+    if not workspace or not folder:
+        return {}
+    return test_runs.load_timings(
+        workspace / ".splent_cache" / "test_timings" / f"{folder}.json"
+    )
 
 
 def _run_pytest(
@@ -936,7 +949,7 @@ def _run_pytest(
         environment,
         split=1 < jobs and features < jobs,
     )
-    runnable = [u for u in units if u.dirs]
+    runnable = test_runs.balance([u for u in units if u.dirs], jobs, _timings())
     workers = min(jobs, len(runnable))
 
     databases: list[str] = []
