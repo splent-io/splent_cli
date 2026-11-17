@@ -5,9 +5,11 @@ product:release, a product release: version bump, tag, forge, PyPI and the image
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 import click
 from splent_cli.commands.product.product_build import (
@@ -30,10 +32,12 @@ from splent_cli.services import (
     release,
     release_gate,
     release_workspace,
+    remote,
     source_mirror,
 )
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.utils.proc import run, require_docker
+from splent_cli.utils.workspace_entities import docker_name, find_product, package_of
 
 
 def _guard_all_features_pinned(product_path: str):
@@ -64,7 +68,12 @@ def _guard_all_features_pinned(product_path: str):
 
 
 def release_targets(product: str, version: str, product_path: str, org: str):
-    """The registries this release pushes the image to, from the product's pyproject."""
+    """The registries this release pushes the image to, from the product's pyproject.
+
+    The image is named after the product, its [project].name as Docker takes
+    it, never after the folder it is checked out in (uvlhub_splent, not
+    uvlhub): every release before it is filed under that name.
+    """
     try:
         registries, mirrors = image_registry.declared_registries(
             os.path.join(product_path, "pyproject.toml")
@@ -72,7 +81,56 @@ def release_targets(product: str, version: str, product_path: str, org: str):
     except image_registry.RegistryDeclarationError as e:
         click.secho(f"  error: {e}", fg="red")
         raise SystemExit(1)
-    return image_registry.image_targets(product, version, org, registries, mirrors)
+    name = docker_name(package_of(product_path))
+    return image_registry.image_targets(name, version, org, registries, mirrors)
+
+
+def _remote_host(url: str) -> str:
+    if "://" in url:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)
+    return match.group(1).lower() if match else ""
+
+
+def _refuse_a_mirror_as_origin(product_path: str) -> None:
+    """Stop when origin is the source mirror the product declares.
+
+    A release publishes to origin, the official repository, and copies to
+    the mirror. A checkout cloned from the mirror would publish the version,
+    the tag and the release to the mirror alone, and file the image under
+    the mirror's organisation, which the registry does not know.
+    """
+    try:
+        mirror = source_mirror.declared(os.path.join(product_path, "pyproject.toml"))
+    except source_mirror.MirrorDeclarationError:
+        return
+    if mirror is None:
+        return
+    url = subprocess.run(
+        ["git", "config", "--get", "remote.origin.url"],
+        capture_output=True,
+        text=True,
+        cwd=product_path,
+        check=False,
+    ).stdout.strip()
+    origin = remote.from_url(url) if url else None
+    if origin is None:
+        return
+    same = (
+        _remote_host(url) == mirror.host.lower()
+        and origin.namespace.lower() == mirror.org.lower()
+        and origin.name.removesuffix(".git").lower() == mirror.repo.lower()
+    )
+    if same:
+        raise SystemExit(
+            f"  error: origin is the product's source mirror, {mirror.web_url}, not "
+            "its official repository.\n"
+            "  A release publishes to origin and copies to the mirror, so from this "
+            "checkout it\n"
+            "  would reach the mirror alone. Point origin at the official "
+            "repository:\n"
+            "    git remote set-url origin <its address>"
+        )
 
 
 #: Docker Hub answers to these names in a client's configuration.
@@ -410,6 +468,12 @@ def product_release(
     if not product:
         click.secho("  error: no product specified and SPLENT_APP not set", fg="red")
         raise SystemExit(1)
+    # --product may name the product or its folder; the folder holds it, the
+    # name is what its releases are called (uvlhub_splent, in uvlhub/).
+    found = find_product(context.workspace(), product)
+    if found is not None:
+        product = found.folder
+    name = found.name if found is not None else product
 
     product_path = str(context.workspace() / product)
     docker_dir = os.path.join(product_path, "docker")
@@ -427,6 +491,7 @@ def product_release(
 
     _guard_all_features_pinned(product_path)
     _guard_deployable(str(context.workspace()), product, product_path)
+    _refuse_a_mirror_as_origin(product_path)
     mirror = None if no_mirror else _declared_source_mirror(product_path)
 
     # Determine org/repo for the semver wizard
@@ -489,7 +554,7 @@ def product_release(
             )
 
     release.run_release_pipeline(
-        product,
+        name,
         product_path,
         version,
         kind="product",

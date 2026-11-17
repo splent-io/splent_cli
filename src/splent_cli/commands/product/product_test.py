@@ -99,6 +99,14 @@ def own_test_files(product_path) -> list[Path]:
     return sorted(path for path in found if path.is_file())
 
 
+def _folder_of(workspace: str, product: str) -> str:
+    """The folder of the product *product* names, by its folder or its name."""
+    from splent_cli.utils.workspace_entities import find_product
+
+    found = find_product(workspace, product)
+    return found.folder if found is not None else product
+
+
 def _run_product_tests(product, workspace, levels, verbose, jobs=None, ui=True):
     """Run a product's tests, its features' then its own. Returns the exit code."""
     product_path = os.path.join(workspace, product)
@@ -324,6 +332,9 @@ def product_test(
         products = (active,)
 
     workspace = str(context.workspace())
+    # A product may be named by its folder or by its name (uvlhub_splent,
+    # checked out in uvlhub/): every path below is the folder's.
+    products = tuple(_folder_of(workspace, p) for p in products)
 
     levels = []
     if level_unit:

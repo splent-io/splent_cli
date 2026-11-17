@@ -255,3 +255,13 @@ def test_the_frontend_check_reads_the_templates_of_the_package(sailors):
     paths = [path for path, _, _ in _product_sources(str(sailors / "POPEYE"))]
 
     assert paths == ["src/Popeye_App/templates/base.html"]
+
+
+def test_product_test_takes_the_product_by_its_name_too(sailors):
+    """product:release asks for the tests of the product by its name."""
+    from splent_cli.commands.product.product_test import _folder_of
+
+    assert _folder_of(str(sailors), "Popeye_App") == "POPEYE"
+    assert _folder_of(str(sailors), "POPEYE") == "POPEYE"
+    # one it does not know is left as given, to be reported as not found
+    assert _folder_of(str(sailors), "nobody") == "nobody"

@@ -8,6 +8,7 @@ import yaml
 import click
 from splent_cli.services import context, compose, deploy_bundle
 from splent_cli.services.preflight import run_preflight
+from splent_cli.utils.workspace_entities import docker_name, package_of
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.running_version import cli_version
 from splent_cli.utils.dependency_overrides import (
@@ -1466,9 +1467,11 @@ def _published_image(
         )
     except image_registry.RegistryDeclarationError:
         return None
+    # Named after the product, never the folder it is checked out in.
+    name = docker_name(package_of(product_path))
     targets = [
         t
-        for t in image_registry.image_targets(product, "0", org, registries, mirrors)
+        for t in image_registry.image_targets(name, "0", org, registries, mirrors)
         if not t.mirror
     ]
     if not targets:
