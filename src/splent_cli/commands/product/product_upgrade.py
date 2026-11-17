@@ -25,6 +25,7 @@ from splent_cli.services import (
     context,
     product_trial,
     ui_audit,
+    upgrade_memory,
     upgrade_trial,
     web_container,
 )
@@ -62,6 +63,9 @@ class _Trial:
         audit_report=None,
         use_baseline: bool = True,
         strict: bool = False,
+        memory: upgrade_memory.Memory | None = None,
+        fingerprint: str | None = None,
+        recall: bool = True,
     ):
         self.plan = plan
         self.runner = runner
@@ -83,6 +87,13 @@ class _Trial:
         self.audit_baseline: product_trial.Failures | None = (
             None if use_baseline else product_trial.Failures()
         )
+        #: What earlier runs found, for the product as it was (*fingerprint*).
+        #: Without *recall* (--fresh) nothing is read from it, only kept.
+        self.memory = memory
+        self.fingerprint = fingerprint
+        self.recall = recall
+        #: What the audit found with each set it looked at, and its log.
+        self.audits: dict[frozenset, tuple[product_trial.Failures, object]] = {}
 
     # ── output ───────────────────────────────────────────────────────
 
@@ -239,13 +250,41 @@ class _Trial:
         step = self.runner.run("look of the pages", product_trial.UI_AUDIT)
         if step.ok:
             self._show(step, indent)
-            return product_trial.Failures()
-        click.secho("found something, comparing", fg="yellow")
-        return product_trial.failures_of(step, self.audit_report)
+            found = product_trial.Failures()
+        else:
+            click.secho("found something, comparing", fg="yellow")
+            found = product_trial.failures_of(step, self.audit_report)
+        self.audits[upgrade_trial.Tries.key(subset)] = (found, step.log)
+        return found
+
+    def _recalled_audit(self, indent: str) -> product_trial.Failures | None:
+        """The audit an earlier run made of the product exactly as it is."""
+        if not (self.recall and self.memory and self.fingerprint):
+            return None
+        recalled = self.memory.audit(self.fingerprint)
+        if recalled is None:
+            return None
+        found, seen = recalled
+        click.echo(
+            f"{indent}the pages of the product as it was: as the audit of "
+            f"{seen.get('when', '?')} found them, {len(found.audit)} thing(s). "
+            "The product has not changed since."
+        )
+        if seen.get("log"):
+            click.echo(f"{indent}  {click.style('log: ' + seen['log'], dim=True)}")
+        return found
 
     def read_audit_baseline(self, indent: str) -> None:
+        recalled = self._recalled_audit(indent)
+        if recalled is not None:
+            self.audit_baseline = recalled
+            return
         click.echo(f"{indent}the pages of the product as it was, to compare with")
         found = self.audit([], indent + "  ")
+        if self.memory and self.fingerprint:
+            _, log = self.audits[upgrade_trial.Tries.key([])]
+            self.memory.remember_audit(self.fingerprint, found, log)
+            self.memory.save()
         if found.unexplained:
             raise _Stop(
                 "its UI audit fails on something that names no page, so what an "
@@ -300,17 +339,61 @@ def _failing_features(failures: product_trial.Failures | None) -> set[str]:
     return found
 
 
+def _remember(memory, plan, trial, kept, left, failed_in, on_pages, pages_in):
+    """Keep what this run found, for the product as it leaves it.
+
+    An upgrade that failed alone on top of exactly what the run kept fails
+    on the product as it is left, so the next run on it need not try it. The
+    audit of what was kept is what that product's pages look like.
+    """
+    end = upgrade_memory.fingerprint(plan.product_path, context.workspace())
+    kept_key = upgrade_trial.Tries.key(kept)
+    for item in left:
+        name = item.feature.name
+        candidate = pages_in.get(name) if name in on_pages else failed_in.get(name)
+        if candidate is None:
+            continue
+        others = [c for c in candidate if c.feature.name != name]
+        if upgrade_trial.Tries.key(others) != kept_key:
+            continue  # it failed beside upgrades the product does not keep
+        if name in on_pages:
+            what = "look of the pages"
+            log = trial.audits.get(upgrade_trial.Tries.key(candidate), (None, None))[1]
+        else:
+            result = trial.attempts.get(upgrade_trial.Tries.key(candidate))
+            step = result.step if result else None
+            what, log = (step.label, step.log) if step else ("it", None)
+        memory.remember_failure(end, item, what, log)
+    final = trial.audits.get(kept_key)
+    if kept and final:
+        memory.remember_audit(end, *final)
+    memory.save()
+
+
 def _names(items) -> str:
     return ", ".join(f"{i.feature.short} {i.target}" for i in items) or "none"
 
 
-def _report(plan, kept, failed, invalid) -> None:
+def _report(plan, kept, failed, invalid, known=None) -> None:
     _say()
     _say("  Result", bold=True)
+    known = known or {}
     rows = []
     for item in plan.items:
         name = item.feature.short
-        if item in kept:
+        if item.feature.name in known:
+            record = known[item.feature.name]
+            rows.append(
+                (
+                    name,
+                    item.pinned,
+                    item.pinned,
+                    f"kept: {record.get('what', 'it')} failed with {item.target} "
+                    f"on {record.get('when', '?')}, not tried again",
+                    "red",
+                )
+            )
+        elif item in kept:
             rows.append((name, item.pinned, item.target, "upgraded", "green"))
         elif item.feature.name in failed:
             label = failed[item.feature.name]
@@ -373,9 +456,15 @@ def _report(plan, kept, failed, invalid) -> None:
     help="Ask for a product whose tests pass before any upgrade, instead of "
     "judging the upgrades on the failures they add.",
 )
+@click.option(
+    "--fresh",
+    is_flag=True,
+    help="Forget what earlier runs found on this product: try again the "
+    "upgrades that failed, and audit the pages of the product as it is.",
+)
 @keeps_ci_workflows
 def product_upgrade(
-    feature_refs, dry_run, yes, pypi_only, no_tests, no_baseline, strict
+    feature_refs, dry_run, yes, pypi_only, no_tests, no_baseline, strict, fresh
 ):
     """
     Upgrade the active product's features to their newest versions, and keep
@@ -401,6 +490,12 @@ def product_upgrade(
     The product ends running the upgrades that passed, or as it was when
     none did. Each step's output is in .splent_cache/upgrade/<product>/.
     The product must be running (splent product:derive --dev).
+
+    \b
+    What a run finds is kept for the product exactly as it is (its files,
+    the working copies it loads, the framework and the CLI): an upgrade that
+    failed is not tried again, and the pages the audit saw are compared
+    with, not audited again, until any of that changes. --fresh forgets it.
     """
     workspace = context.workspace()
     folder = context.require_app()
@@ -429,6 +524,38 @@ def product_upgrade(
     if not upgrades:
         _say()
         raise SystemExit(1 if plan.refused else 0)
+
+    # What earlier runs found on the product exactly as it is now.
+    memory = upgrade_memory.Memory.for_product(workspace, folder)
+    start = upgrade_memory.fingerprint(plan.product_path, workspace)
+    known: dict[str, dict] = {}
+    if not fresh:
+        for item in upgrades:
+            record = memory.failure(start, item)
+            if record:
+                known[item.feature.name] = record
+    if known:
+        _say()
+        _say(
+            "  Failed on this product as it is in an earlier run, not tried "
+            "again (--fresh tries them)",
+            bold=True,
+        )
+        for item in upgrades:
+            record = known.get(item.feature.name)
+            if record:
+                _say(
+                    f"    {item.feature.short} {item.target}: "
+                    f"{record.get('what', 'it')} failed on {record.get('when', '?')}",
+                    fg="yellow",
+                )
+                if record.get("log"):
+                    _say(f"      log: {record['log']}", dim=True)
+        upgrades = [i for i in upgrades if i.feature.name not in known]
+        if not upgrades:
+            _report(plan, [], {}, {}, known)
+            _say()
+            raise SystemExit(1)
 
     n = len(upgrades)
     if not yes:
@@ -477,6 +604,9 @@ def product_upgrade(
         audit_report=audit_report,
         use_baseline=not no_baseline,
         strict=strict,
+        memory=memory,
+        fingerprint=start,
+        recall=not fresh,
     )
 
     step = trial._step("database copied", ["db:dump", str(dump)], "    ")
@@ -490,8 +620,10 @@ def product_upgrade(
     left: list = []
     #: The set each left-out upgrade failed in, alone on top of what was kept.
     failed_in: dict[str, list] = {}
-    #: The upgrades left out for what they add to the pages.
+    #: The upgrades left out for what they add to the pages, and the set
+    #: each was left out in.
     on_pages: set[str] = set()
+    pages_in: dict[str, list] = {}
     sets_tried = 0
 
     def heard(group, ok, candidate):
@@ -542,6 +674,7 @@ def product_upgrade(
             if not audit_tries(list(kept)):
                 if len(kept) == 1:
                     on_pages.add(kept[0].feature.name)
+                    pages_in[kept[0].feature.name] = list(kept)
                     left, kept = left + kept, []
                 else:
                     _say("    in halves, by the look of the pages")
@@ -549,6 +682,7 @@ def product_upgrade(
                     def seen(group, ok, candidate):
                         if not ok and len(group) == 1:
                             on_pages.add(group[0].feature.name)
+                            pages_in[group[0].feature.name] = candidate
 
                     kept, more = upgrade_trial.largest_passing(
                         upgrade_trial.dependency_order(kept),
@@ -605,6 +739,8 @@ def product_upgrade(
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 
+    _remember(memory, plan, trial, kept, left, failed_in, on_pages, pages_in)
+
     failed: dict[str, str] = {}
     for item in left:
         if item.feature.name in on_pages:
@@ -615,7 +751,7 @@ def product_upgrade(
         failed[item.feature.name] = (
             result.step.label if result and result.step else "it"
         )
-    _report(plan, kept, failed, invalid)
+    _report(plan, kept, failed, invalid, known)
     if kept:
         _say()
         _say(
@@ -630,7 +766,7 @@ def product_upgrade(
         dim=True,
     )
     _say()
-    if left or invalid or plan.refused:
+    if left or invalid or plan.refused or known:
         raise SystemExit(1)
 
 

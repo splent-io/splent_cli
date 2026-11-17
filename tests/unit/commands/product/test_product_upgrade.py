@@ -600,3 +600,80 @@ def test_no_tests_means_no_audit_either(audited):
 
     assert result.exit_code == 0, result.output
     assert "product:ui-audit" not in [c for c, _ in audited.runner.ran]
+
+
+# ── What an earlier run found ────────────────────────────────────────
+
+
+def _signup_breaks_the_tests(world):
+    world.failing = lambda command, pinned: (
+        ["features/splent_feature_signup/tests/unit/test_x.py::test_y"]
+        if command == "product:test" and "signup" in pinned
+        else []
+    )
+
+
+def test_an_upgrade_that_failed_is_not_tried_again_on_the_same_product(world):
+    _signup_breaks_the_tests(world)
+    assert _run().exit_code == 1
+    before = len(world.applied)
+
+    result = _run()
+
+    assert result.exit_code == 1
+    assert "not tried again" in result.output
+    assert "signup v0.6.0: tests failed on" in result.output
+    assert all("signup" not in pinned for pinned in world.applied[before:])
+    assert "kept: tests failed with v0.6.0 on" in result.output
+
+
+def test_fresh_tries_it_again(world):
+    _signup_breaks_the_tests(world)
+    _run()
+    before = len(world.applied)
+
+    result = _run("--fresh")
+
+    assert "not tried again" not in result.output
+    assert any("signup" in pinned for pinned in world.applied[before:])
+
+
+def test_a_product_that_changed_since_forgets_it(world):
+    _signup_breaks_the_tests(world)
+    _run()
+    before = len(world.applied)
+    (world.product / "src").mkdir(exist_ok=True)
+    (world.product / "src" / "new.py").write_text("x = 1\n")
+
+    result = _run()
+
+    assert "not tried again" not in result.output
+    assert any("signup" in pinned for pinned in world.applied[before:])
+
+
+def test_the_pages_an_earlier_run_saw_are_not_audited_again(audited):
+    audited.audit = lambda pinned: [("/team", "beyond", "a.email")]
+    first = _run()
+    assert first.exit_code == 0, first.output
+    audits = [c for c, _ in audited.runner.ran].count("product:ui-audit")
+    assert audits == 2  # what was kept, and the product as it was
+
+    second = _run()
+
+    assert second.exit_code == 0, second.output
+    commands = [c for c, _ in audited.runner.ran]
+    assert commands.count("product:ui-audit") == audits + 1
+    assert "as the audit of" in second.output
+    assert "The product has not changed since." in second.output
+    assert "nothing new on the pages" in second.output
+
+
+def test_fresh_audits_the_pages_again(audited):
+    audited.audit = lambda pinned: [("/team", "beyond", "a.email")]
+    _run()
+    audits = [c for c, _ in audited.runner.ran].count("product:ui-audit")
+
+    result = _run("--fresh")
+
+    assert [c for c, _ in audited.runner.ran].count("product:ui-audit") == audits + 2
+    assert "as the audit of" not in result.output
