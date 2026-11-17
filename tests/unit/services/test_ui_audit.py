@@ -828,3 +828,36 @@ def test_a_login_that_fails_in_a_view_stops_the_audit(tmp_path):
     with pytest.raises(ui_audit.AuditError, match="ana@x.org"):
         audit.measure_visitors([("ana", "ana@x.org:pw")], ui_audit.plan())
     assert grid.open_sessions == []
+
+
+class TestAPageThatFailsToLoad:
+    """A browser that times out once says nothing about the page."""
+
+    def test_a_visit_that_fails_once_is_made_again(self, tmp_path):
+        site = {"/g": _page("/g")}
+        audit, grid = _audit(tmp_path, site)
+        real = grid.run
+        failures = []
+
+        def time_out_once(session, script, *args):
+            if script.startswith("return performance") and not failures:
+                failures.append(1)
+                raise ui_audit.GridError("Timeout when executing request")
+            return real(session, script, *args)
+
+        grid.run = time_out_once
+        audit._measure_page("s", "public", "light", 320, "http://app/g")
+
+        assert ui_audit.errors_of(audit.results) == []
+        assert [r["path"] for r in audit.results] == ["/g"]
+        assert grid.visited.count("http://app/g") == 2
+
+    def test_a_page_that_fails_every_visit_is_reported(self, tmp_path):
+        audit, grid = _audit(tmp_path, {})
+
+        audit._measure_page("s", "public", "light", 320, "http://app/gone")
+
+        assert [r["url"] for r in ui_audit.errors_of(audit.results)] == [
+            "http://app/gone"
+        ]
+        assert grid.visited.count("http://app/gone") == ui_audit.Audit.VISITS

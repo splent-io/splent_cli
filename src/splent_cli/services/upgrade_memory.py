@@ -165,8 +165,9 @@ class Memory:
         return Failures(audit=findings), seen
 
     def remember_audit(self, fp: str, found: Failures, log) -> None:
-        """Only an audit that named everything it found is worth keeping."""
-        if found.unexplained:
+        """Only an audit that measured every page and named everything it
+        found is worth keeping."""
+        if found.unexplained or found.unmeasured:
             return
         self._entry(fp, create=True)["audit"] = {
             "findings": sorted(list(f) for f in found.audit),

@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -219,21 +220,30 @@ class Failures:
     ``tests`` are pytest node ids; ``audit`` the findings of product:ui-audit
     as ``(page, kind, element)``. ``unexplained`` is a failure neither names,
     such as a run that crashed before pytest: nothing to compare it with.
+    ``unmeasured`` are the pages the audit could not measure (a browser that
+    timed out): no finding about the page, and nothing to keep about it.
     """
 
     tests: frozenset[str] = frozenset()
     audit: frozenset[tuple[str, str, str]] = frozenset()
     unexplained: bool = False
+    unmeasured: frozenset[str] = frozenset()
 
     @property
     def empty(self) -> bool:
-        return not self.tests and not self.audit and not self.unexplained
+        return (
+            not self.tests
+            and not self.audit
+            and not self.unexplained
+            and not self.unmeasured
+        )
 
     def __sub__(self, other: "Failures") -> "Failures":
         return Failures(
             self.tests - other.tests,
             self.audit - other.audit,
             self.unexplained,
+            self.unmeasured - other.unmeasured,
         )
 
     def lines(self, limit: int = 10) -> list[str]:
@@ -242,6 +252,9 @@ class Failures:
             f"audit {page}: {kind} {element}"
             for page, kind, element in sorted(self.audit)
         ]
+        found += [
+            f"audit {page}: could not be measured" for page in sorted(self.unmeasured)
+        ]
         if self.unexplained:
             found.append("a failure that names no test and no audit finding")
         return found[:limit] + (
@@ -249,22 +262,43 @@ class Failures:
         )
 
 
+def _audit_records(report: Path) -> list[dict]:
+    try:
+        records = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return (
+        [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
+    )
+
+
+def _page(record: dict) -> str:
+    if record.get("path"):
+        return str(record["path"])
+    url = str(record.get("url") or "?")
+    path = urllib.parse.urlsplit(url).path
+    return path if path and " " not in url else url
+
+
+def audit_unmeasured(report: Path) -> frozenset[str]:
+    """The pages a product:ui-audit report could not measure.
+
+    A browser that timed out says nothing about the page: it is no finding,
+    and a run looks at it again rather than hold it against an upgrade.
+    """
+    return frozenset(_page(r) for r in _audit_records(report) if "error" in r)
+
+
 def audit_findings(report: Path) -> frozenset[tuple[str, str, str]]:
     """The findings of a product:ui-audit report, without where they were seen.
 
     A finding is the page, the kind and the element: the theme and the width
     it showed at are left out, so one finding seen at one more width is not
-    a new one.
+    a new one. A page that could not be measured has none (audit_unmeasured).
     """
-    try:
-        records = json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return frozenset()
     found = set()
-    for record in records if isinstance(records, list) else []:
-        page = str(record.get("path") or record.get("url") or "?")
-        if "error" in record:
-            found.add((page, "error", ""))
+    for record in _audit_records(report):
+        page = _page(record)
         for kind, entries in (record.get("found") or {}).items():
             for entry in entries or []:
                 found.add((page, kind, str((entry or {}).get("key") or "")))
@@ -285,8 +319,15 @@ def failures_of(step: Step, audit_report: Path | None) -> Failures:
         if match:
             tests.add(match.group(1))
     audit: frozenset = frozenset()
+    unmeasured: frozenset = frozenset()
     if audit_report is not None and audit_report.is_file():
         # Only the report this run wrote: an older one is another run's.
         if audit_report.stat().st_mtime >= step.started:
             audit = audit_findings(audit_report)
-    return Failures(frozenset(tests), audit, unexplained=not tests and not audit)
+            unmeasured = audit_unmeasured(audit_report)
+    return Failures(
+        frozenset(tests),
+        audit,
+        unexplained=not tests and not audit and not unmeasured,
+        unmeasured=unmeasured,
+    )

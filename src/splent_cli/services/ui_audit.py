@@ -630,21 +630,31 @@ class Audit:
         except OSError as error:
             self.log(f"     could not close the browser: {error}")
 
+    #: Visits of one page before it is reported as not measured. A browser
+    #: that timed out once (a busy machine, one that slept) usually answers
+    #: the next time, and a page not measured says nothing about the page.
+    VISITS = 2
+
     def _measure_page(self, session, who, theme, width, url, bucket=None) -> None:
         bucket = self.results if bucket is None else bucket
-        try:
-            page = self._visit(session, url, theme)
-        except (OSError, ValueError) as error:
-            bucket.append(
-                {
-                    "who": who,
-                    "theme": theme,
-                    "width": width,
-                    "url": url,
-                    "error": str(error)[:160],
-                }
-            )
-            return
+        for visit in range(1, self.VISITS + 1):
+            try:
+                page = self._visit(session, url, theme)
+                break
+            except (OSError, ValueError) as error:
+                if visit < self.VISITS:
+                    time.sleep(1)
+                    continue
+                bucket.append(
+                    {
+                        "who": who,
+                        "theme": theme,
+                        "width": width,
+                        "url": url,
+                        "error": str(error)[:160],
+                    }
+                )
+                return
         self._record(session, who, theme, width, url, page, bucket)
 
     def _record(self, session, who, theme, width, url, page, bucket) -> None:

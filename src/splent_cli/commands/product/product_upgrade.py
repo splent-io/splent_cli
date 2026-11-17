@@ -246,16 +246,26 @@ class _Trial:
             failed = self.install(subset, indent)
             if failed:
                 raise product_trial.StepFailed(failed)
+        found, log = self._look(indent)
+        if found.unmeasured:
+            # A browser that timed out says nothing about the pages: once
+            # more, before anything is held against the upgrades.
+            click.echo(
+                f"{indent}  {len(found.unmeasured)} page(s) could not be measured, "
+                "looking again"
+            )
+            found, log = self._look(indent)
+        self.audits[upgrade_trial.Tries.key(subset)] = (found, log)
+        return found
+
+    def _look(self, indent: str) -> tuple[product_trial.Failures, object]:
         click.echo(f"{indent}{'look of the pages':<22}", nl=False)
         step = self.runner.run("look of the pages", product_trial.UI_AUDIT)
         if step.ok:
             self._show(step, indent)
-            found = product_trial.Failures()
-        else:
-            click.secho("found something, comparing", fg="yellow")
-            found = product_trial.failures_of(step, self.audit_report)
-        self.audits[upgrade_trial.Tries.key(subset)] = (found, step.log)
-        return found
+            return product_trial.Failures(), step.log
+        click.secho("found something, comparing", fg="yellow")
+        return product_trial.failures_of(step, self.audit_report), step.log
 
     def _recalled_audit(self, indent: str) -> product_trial.Failures | None:
         """The audit an earlier run made of the product exactly as it is."""
@@ -357,8 +367,12 @@ def _remember(memory, plan, trial, kept, left, failed_in, on_pages, pages_in):
         if upgrade_trial.Tries.key(others) != kept_key:
             continue  # it failed beside upgrades the product does not keep
         if name in on_pages:
+            found, log = trial.audits.get(
+                upgrade_trial.Tries.key(candidate), (None, None)
+            )
+            if found is None or found.unmeasured:
+                continue  # pages it could not measure say nothing for later
             what = "look of the pages"
-            log = trial.audits.get(upgrade_trial.Tries.key(candidate), (None, None))[1]
         else:
             result = trial.attempts.get(upgrade_trial.Tries.key(candidate))
             step = result.step if result else None

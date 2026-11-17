@@ -104,6 +104,11 @@ class TestMemory:
         memory.remember_audit("fp", Failures(unexplained=True), "/l")
         assert memory.audit("fp") is None
 
+    def test_an_audit_with_pages_it_could_not_measure_is_not_kept(self, tmp_path):
+        memory = upgrade_memory.Memory.for_product(tmp_path, "shop")
+        memory.remember_audit("fp", Failures(unmeasured=frozenset({"/g"})), "/l")
+        assert memory.audit("fp") is None
+
     def test_only_the_newest_products_are_kept(self, tmp_path, monkeypatch):
         memory = upgrade_memory.Memory.for_product(tmp_path, "shop")
         for n in range(upgrade_memory.KEEP + 3):

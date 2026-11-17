@@ -55,14 +55,16 @@ class FakeRunner:
             import json
 
             found = self.world.audit(set(pinned))
+            lost = self.world.unmeasured.pop(0) if self.world.unmeasured else []
             report = self.world.audit_report
             report.parent.mkdir(parents=True, exist_ok=True)
             report.write_text(
                 json.dumps(
                     [{"path": p, "found": {k: [{"key": e}]}} for p, k, e in found]
+                    + [{"url": f"http://web:5000{p}", "error": "Timeout"} for p in lost]
                 )
             )
-            ok = ok and not found
+            ok = ok and not found and not lost
         log.write_text("".join(f"FAILED {t} - assert\n" for t in failing))
         return product_trial.Step(label, args, ok, 0 if ok else 1, log, ["boom"])
 
@@ -87,6 +89,8 @@ def world(product_workspace, monkeypatch, tmp_path):
         fails=lambda command, pinned: False,
         failing=lambda command, pinned: [],
         audit=lambda pinned: [],
+        #: For each audit in turn, the pages it could not measure.
+        unmeasured=[],
         audit_report=product_workspace
         / ".splent_cache"
         / "ui_audit"
@@ -497,7 +501,9 @@ def test_audit_findings_leave_out_where_they_were_seen(tmp_path):
 
     failures = product_trial.failures_of(step, report)
 
-    assert failures.audit == {("/team", "beyond", "a.email"), ("/broken", "error", "")}
+    # A page the browser could not measure is no finding about it.
+    assert failures.audit == {("/team", "beyond", "a.email")}
+    assert failures.unmeasured == {"/broken"}
     assert failures.tests == frozenset()
 
 
@@ -677,3 +683,32 @@ def test_fresh_audits_the_pages_again(audited):
 
     assert [c for c, _ in audited.runner.ran].count("product:ui-audit") == audits + 2
     assert "as the audit of" not in result.output
+
+
+# ── A page the audit could not measure ───────────────────────────────
+
+
+def test_a_page_that_could_not_be_measured_is_looked_at_again(audited):
+    audited.unmeasured = [["/generator/random/step1"]]
+
+    result = _run()
+
+    assert result.exit_code == 0, result.output
+    assert "1 page(s) could not be measured, looking again" in result.output
+    assert [c for c, _ in audited.runner.ran].count("product:ui-audit") == 2
+    assert "upgraded" in result.output
+
+
+def test_one_still_unmeasured_holds_the_upgrade_back_and_is_not_kept(audited):
+    audited.items[:] = audited.items[:1]  # auth alone
+    # the upgrade's two looks, then the product as it was, measured
+    audited.unmeasured = [["/generator"], ["/generator"], []]
+
+    result = _run()
+
+    assert result.exit_code == 1
+    assert "audit /generator: could not be measured" in result.output
+    assert "kept: look of the pages failed" in result.output
+    # nothing kept for later: the next run tries it again
+    again = _run()
+    assert "not tried again" not in again.output
