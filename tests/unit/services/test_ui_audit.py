@@ -1,6 +1,8 @@
 """What product:ui-audit decides without a browser. What it measures in one is
 tests/integration/test_ui_audit_browser.py."""
 
+import time
+
 import pytest
 from click.testing import CliRunner
 
@@ -767,43 +769,68 @@ def test_after_a_failure_nothing_more_is_measured(tmp_path, sessions):
 
 def test_ctrl_c_stops_the_audit_without_starting_more_views(tmp_path, monkeypatch):
     import threading
+    import types
 
-    interrupted = threading.Event()
+    # The audit's own stop flag, set the moment it halts.
+    flags = []
+
+    class RecordedEvent(threading.Event):
+        def __init__(self):
+            super().__init__()
+            flags.append(self)
+
+    monkeypatch.setattr(
+        ui_audit,
+        "threading",
+        types.SimpleNamespace(Event=RecordedEvent, Lock=threading.Lock),
+    )
+
+    def halted():
+        return any(flag.is_set() for flag in flags)
+
+    taken = threading.Semaphore(0)
 
     class Counting(ThreadSafeGrid):
+        opens = 0
         opened_after = 0
 
         def open(self, width, height):
-            if interrupted.is_set():
+            with self._lock:
+                Counting.opens += 1
+                discovery = Counting.opens == 1
+            if halted():
                 Counting.opened_after += 1
+            elif not discovery:
+                # A view holds its session until the audit halts, so Ctrl-C
+                # always comes with views still queued, however fast the
+                # machine runs the others.
+                taken.release()
+                deadline = time.monotonic() + 10
+                while not halted() and time.monotonic() < deadline:
+                    time.sleep(0.005)
             return super().open(width, height)
 
     grid = Counting(SITE)
-    calls = {"n": 0}
-    real_wait = ui_audit.concurrent.futures.wait
-
-    def interrupted_wait(*args, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            interrupted.set()
-            raise KeyboardInterrupt
-        return real_wait(*args, **kwargs)
-
-    monkeypatch.setattr(ui_audit.concurrent.futures, "wait", interrupted_wait)
     audit = ui_audit.Audit(
         grid, "http://app", ui_audit.AuditConfig(), out=tmp_path / "o"
     )
     audit.sessions = 2
 
-    # One visitor: the first wait ends with its discovery, which queued its
-    # views; Ctrl-C comes in the second, with those views waiting to start.
+    def interrupted_wait(*args, **kwargs):
+        # Ctrl-C once every session has taken a view.
+        for _ in range(audit.sessions):
+            assert taken.acquire(timeout=10), "the views never started"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ui_audit.concurrent.futures, "wait", interrupted_wait)
+
     with pytest.raises(KeyboardInterrupt):
         audit.measure_visitors([("public", None)], ui_audit.plan())
 
-    # Of the six views queued, only those a free session had already taken
-    # may still open a browser: the main thread and the workers race for
-    # that instant. None of the rest starts, and every browser is closed.
-    assert Counting.opened_after <= audit.sessions
+    # The views the sessions held end their page; none of the queued ones
+    # opens a browser once the audit has halted, and every browser is closed.
+    assert Counting.opens == 1 + audit.sessions
+    assert Counting.opened_after == 0
     assert grid.open_sessions == []
 
 
