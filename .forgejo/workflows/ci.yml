@@ -1,0 +1,75 @@
+name: CI
+
+# The release gate's checks on every push: ruff, then the whole suite. The
+# suite runs twice, as root like the CLI's container and as a plain user like
+# a developer's host, since bugs about owners and permissions show only in one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: ruff
+        run: |
+          pip install --quiet ruff==0.11.8
+          ruff check .
+          ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        user: [root, splent]
+    name: test (${{ matrix.user }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: splent_cli
+
+      # The CLI on main runs with the framework on main, as in a workspace.
+      - name: Check out the framework next to the CLI
+        run: git clone --quiet --depth 1 https://git.splent.io/splent-io/splent_framework.git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # uv from splent_cli/ applies its [tool.uv] override-dependencies, as
+      # the CLI's image does.
+      - name: Install the framework and the CLI
+        working-directory: splent_cli
+        run: |
+          pip install --quiet uv
+          uv pip install --system --quiet -e ../splent_framework -e ".[dev,uvl]"
+
+      - name: Prepare the user
+        run: |
+          if [ "${{ matrix.user }}" != root ]; then
+            useradd --create-home "${{ matrix.user }}"
+            chown -R "${{ matrix.user }}:" "$GITHUB_WORKSPACE"
+          fi
+          home=$(getent passwd "${{ matrix.user }}" | cut -d: -f6)
+          su "${{ matrix.user }}" -s /bin/bash -c "
+            HOME=$home git config --global user.name 'SPLENT CI'
+            HOME=$home git config --global user.email ci@splent.io
+          "
+
+      - name: Tests
+        run: |
+          su "${{ matrix.user }}" -s /bin/bash -c "
+            export PATH='$PATH'
+            cd '$GITHUB_WORKSPACE/splent_cli'
+            python -m pytest tests -q -n auto
+          "
