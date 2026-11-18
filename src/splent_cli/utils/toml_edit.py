@@ -28,9 +28,9 @@ returns the text with the smallest edits that get there.
 The result is parsed and compared with the data asked for. Anything else,
 including a layout this editor does not know how to change (an array of
 tables, a table built from dotted keys), raises :class:`TomlEditError` and
-nothing is written. The same line by line idea is what
-``upgrade_plan.replace_feature_pins`` does for ``feature:upgrade``; this module
-covers the edits that insert and remove entries, keys and tables as well.
+nothing is written. ``upgrade_plan.replace_feature_pins`` rewrites the
+feature pins of ``feature:upgrade`` on the same scan, through
+:func:`array_strings`.
 
 :func:`key_comments` reads the same scan the other way round. It returns
 the comment written above each key of a table, which is how a feature
@@ -788,6 +788,40 @@ def key_comments(text: str, table: tuple[str, ...]) -> dict[str, str]:
 def _comment_text(line: str) -> str:
     """A comment line without its leading ``#`` marks and spaces."""
     return line.lstrip("#").strip()
+
+
+@dataclass(frozen=True)
+class ArrayString:
+    """A one-line string of an array: its key, its value and where it is."""
+
+    path: tuple[str, ...]
+    value: str
+    start: int
+    end: int
+    quote: str
+
+
+def array_strings(text: str, paths) -> list[ArrayString]:
+    """The one-line strings of the arrays at *paths*, in the order they appear.
+
+    For an edit that rewrites an entry between its quotes and nothing else,
+    such as ``upgrade_plan.replace_feature_pins``. ``start`` and ``end`` span
+    the quotes. Multi-line strings, nested arrays, other values and keys of
+    arrays of tables are left out.
+
+    Raises :class:`TomlEditError` for a file the scanner cannot read.
+    """
+    found: list[ArrayString] = []
+    for kv in _Scanner(text).scan().kvs:
+        if kv.in_aot or kv.array is None or kv.path not in paths:
+            continue
+        for item in kv.array.items:
+            if item.quote is None:
+                continue
+            raw = text[item.start + 1 : item.end - 1]
+            value = _decode_basic(raw) if item.quote == '"' else raw
+            found.append(ArrayString(kv.path, value, item.start, item.end, item.quote))
+    return found
 
 
 def write_toml(path: str | os.PathLike, data: dict) -> None:

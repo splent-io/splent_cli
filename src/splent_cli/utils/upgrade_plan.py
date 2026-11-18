@@ -60,6 +60,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.proc import CommandTimeout, run
 from splent_cli.utils.git import git
+from splent_cli.utils.toml_edit import TomlEditError, array_strings
 
 FRAMEWORK = "splent_framework"
 CLI = "splent_cli"
@@ -869,220 +870,6 @@ FEATURE_LIST_PATHS = frozenset(
 )
 
 _SAFE_ENTRY = re.compile(r"[A-Za-z0-9_.\-/@+]+")
-_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
-_SCALAR = re.compile(r"[^\s,\]\}#]+")
-_LINE_SCALAR = re.compile(r"[^\n#]*")
-_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
-
-
-@dataclass(frozen=True)
-class _String:
-    value: str
-    start: int
-    end: int
-    quote: str
-    multiline: bool
-
-
-class _Scanner:
-    """Just enough of TOML to find the strings of the feature lists.
-
-    Tables, keys (bare, quoted, dotted), arrays, inline tables, the four kinds
-    of string and comments. Anything else is skipped as a scalar. What it
-    cannot read raises :class:`PinEditError`, and nothing is written.
-    """
-
-    def __init__(self, text: str):
-        self.text = text
-        self.n = len(text)
-        self.found: list[_String] = []
-
-    def _fail(self, at: int, what: str):
-        line = self.text.count("\n", 0, at) + 1
-        raise PinEditError(f"line {line} of pyproject.toml, {what}")
-
-    def _inline_ws(self, i: int) -> int:
-        while i < self.n and self.text[i] in " \t":
-            i += 1
-        return i
-
-    def _blank(self, i: int) -> int:
-        """Skip whitespace, newlines and comments."""
-        while i < self.n:
-            c = self.text[i]
-            if c in " \t\r\n":
-                i += 1
-            elif c == "#":
-                end = self.text.find("\n", i)
-                i = self.n if end < 0 else end
-            else:
-                break
-        return i
-
-    def _end_of_line(self, i: int) -> int:
-        i = self._inline_ws(i)
-        if i < self.n and self.text[i] == "#":
-            end = self.text.find("\n", i)
-            return self.n if end < 0 else end
-        if i < self.n and self.text[i] not in "\r\n":
-            self._fail(i, "unexpected text after a value")
-        return i
-
-    def _string(self, i: int) -> tuple[_String, int]:
-        text = self.text
-        quote = text[i]
-        if text.startswith(quote * 3, i):
-            close = text.find(quote * 3, i + 3)
-            while quote == '"' and close > 0 and _escaped(text, close):
-                close = text.find(quote * 3, close + 1)
-            if close < 0:
-                self._fail(i, "a multi-line string never closes")
-            end = close + 3
-            while end < self.n and text[end] == quote and end - close < 5:
-                end += 1
-            return _String(text[i + 3 : end - 3], i, end, quote, True), end
-        j = i + 1
-        while j < self.n:
-            c = text[j]
-            if c == "\n":
-                self._fail(i, "a string runs to the end of the line")
-            if quote == '"' and c == "\\":
-                j += 2
-                continue
-            if c == quote:
-                raw = text[i + 1 : j]
-                value = _decode_basic(raw) if quote == '"' else raw
-                return _String(value, i, j + 1, quote, False), j + 1
-            j += 1
-        self._fail(i, "a string never closes")
-
-    def _key(self, i: int) -> tuple[list[str], int]:
-        parts: list[str] = []
-        while True:
-            i = self._inline_ws(i)
-            if i < self.n and self.text[i] in "\"'":
-                token, i = self._string(i)
-                parts.append(token.value)
-            else:
-                match = _BARE_KEY.match(self.text, i)
-                if not match:
-                    self._fail(i, "a key was expected")
-                parts.append(match.group(0))
-                i = match.end()
-            i = self._inline_ws(i)
-            if i < self.n and self.text[i] == ".":
-                i += 1
-                continue
-            return parts, i
-
-    def _value(self, i: int, collect: bool, top: bool) -> int:
-        c = self.text[i] if i < self.n else ""
-        if c in ("'", '"'):
-            _, i = self._string(i)
-            return i
-        if c == "[":
-            return self._array(i + 1, collect)
-        if c == "{":
-            return self._inline_table(i + 1)
-        match = (_LINE_SCALAR if top else _SCALAR).match(self.text, i)
-        if not match or match.end() == i:
-            self._fail(i, "a value was expected")
-        return match.end()
-
-    def _array(self, i: int, collect: bool) -> int:
-        while True:
-            i = self._blank(i)
-            if i >= self.n:
-                self._fail(i, "an array never closes")
-            if self.text[i] == "]":
-                return i + 1
-            if collect and self.text[i] in "\"'":
-                token, i = self._string(i)
-                if not token.multiline:
-                    self.found.append(token)
-            else:
-                i = self._value(i, False, False)
-            i = self._blank(i)
-            if i < self.n and self.text[i] == ",":
-                i += 1
-            elif i < self.n and self.text[i] == "]":
-                return i + 1
-            else:
-                self._fail(i, "a comma or a closing bracket was expected")
-
-    def _inline_table(self, i: int) -> int:
-        while True:
-            i = self._blank(i)
-            if i < self.n and self.text[i] == "}":
-                return i + 1
-            _, i = self._key(i)
-            if i >= self.n or self.text[i] != "=":
-                self._fail(i, "an equals sign was expected")
-            i = self._value(self._inline_ws(i + 1), False, False)
-            i = self._blank(i)
-            if i < self.n and self.text[i] == ",":
-                i += 1
-            elif i < self.n and self.text[i] == "}":
-                return i + 1
-            else:
-                self._fail(i, "a comma or a closing brace was expected")
-
-    def scan(self) -> list[_String]:
-        table: tuple[str, ...] = ()
-        i = 1 if self.text.startswith("﻿") else 0
-        while True:
-            i = self._blank(i)
-            if i >= self.n:
-                return self.found
-            if self.text[i] == "[":
-                double = self.text.startswith("[[", i)
-                parts, i = self._key(i + (2 if double else 1))
-                close = "]]" if double else "]"
-                if not self.text.startswith(close, i):
-                    self._fail(i, "a table header never closes")
-                table = tuple(parts)
-                i = self._end_of_line(i + len(close))
-                continue
-            parts, i = self._key(i)
-            if i >= self.n or self.text[i] != "=":
-                self._fail(i, "an equals sign was expected")
-            path = table + tuple(parts)
-            i = self._value(self._inline_ws(i + 1), path in FEATURE_LIST_PATHS, True)
-            i = self._end_of_line(i)
-
-
-def _escaped(text: str, at: int) -> bool:
-    backslashes = 0
-    while at - backslashes - 1 >= 0 and text[at - backslashes - 1] == "\\":
-        backslashes += 1
-    return backslashes % 2 == 1
-
-
-def _decode_basic(raw: str) -> str:
-    if "\\" not in raw:
-        return raw
-    out, i = [], 0
-    while i < len(raw):
-        c = raw[i]
-        if c != "\\" or i + 1 >= len(raw):
-            out.append(c)
-            i += 1
-            continue
-        nxt = raw[i + 1]
-        if nxt in _ESCAPES:
-            out.append(_ESCAPES[nxt])
-            i += 2
-        elif nxt in "uU":
-            width = 4 if nxt == "u" else 8
-            try:
-                out.append(chr(int(raw[i + 2 : i + 2 + width], 16)))
-            except ValueError:
-                out.append(raw[i : i + 2 + width])
-            i += 2 + width
-        else:
-            out.append(raw[i : i + 2])
-            i += 2
-    return "".join(out)
 
 
 def _expected_after(data: dict, replacements: dict[str, str]) -> dict:
@@ -1124,9 +911,13 @@ def replace_feature_pins(text: str, replacements: dict[str, str]) -> str:
     except tomllib.TOMLDecodeError as e:
         raise PinEditError(f"pyproject.toml does not parse ({e})")
 
+    try:
+        strings = array_strings(text, FEATURE_LIST_PATHS)
+    except TomlEditError as e:
+        raise PinEditError(f"pyproject.toml cannot be edited line by line: {e.message}")
     edits = []
     seen: set[str] = set()
-    for token in _Scanner(text).scan():
+    for token in strings:
         key = token.value.strip()
         if key in replacements:
             seen.add(key)
