@@ -101,8 +101,11 @@ def test_a_second_run_waits_for_the_first(tmp_path):
     time.sleep(0.3)
     second = _start(feature_test._tied_to_the_cli(f"echo second >> {order}", lock=lock))
     try:
-        out, _ = second.communicate(timeout=15)
+        # Not communicate(): it closes stdin, which reads as the CLI gone, and
+        # the watcher could stop the second run before it wrote anything.
+        second.wait(timeout=15)
         first.wait(timeout=15)
+        out = second.stdout.read()
     finally:
         for proc in (first, second):
             if proc.stdin and not proc.stdin.closed:
