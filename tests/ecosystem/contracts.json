@@ -1,0 +1,7226 @@
+{
+ "splent_feature_about": {
+  "contract": {
+   "archetype": "full",
+   "description": "About the organisation page with ordered rich-text sections and admin CRUD",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "AboutSection"
+    ],
+    "routes": true,
+    "services": [
+     "AboutService"
+    ],
+    "templates": [
+     "about/admin/form.html",
+     "about/admin/list.html",
+     "about/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "about_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "AboutSection"
+    ],
+    "routes": [
+     "/about",
+     "/admin/about",
+     "/admin/about/<int:section_id>/delete",
+     "/admin/about/<int:section_id>/edit",
+     "/admin/about/<int:section_id>/move",
+     "/admin/about/new"
+    ],
+    "services": [
+     "AboutService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ABOUT_NAV_LABEL"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_about",
+   "tag": "v0.4.1"
+  }
+ },
+ "splent_feature_academic_profile": {
+  "contract": {
+   "archetype": "full",
+   "description": "An affiliation on every profile, asked for on the edit page and sent with the profile's JSON",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "academic_profile_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "features_optional": [
+     "profile"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_academic_profile",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_account_approval": {
+  "contract": {
+   "archetype": "full",
+   "description": "Sign-ups file a request that an administrator approves or rejects",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "AccountRequest"
+    ],
+    "routes": true,
+    "services": [
+     "AccountApprovalService"
+    ],
+    "templates": [
+     "account_approval/admin_requests.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "account_approval_bp"
+    ],
+    "commands": [
+     "pending"
+    ],
+    "commands_help": {
+     "pending": {
+      "help": "List the account requests waiting for an administrator.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "AccountRequest"
+    ],
+    "routes": [
+     "/admin/account-requests",
+     "/admin/account-requests/<int:request_id>/approve",
+     "/admin/account-requests/<int:request_id>/reject",
+     "/admin/account-requests/<int:request_id>/reopen"
+    ],
+    "services": [
+     "AccountApprovalService"
+    ],
+    "signals": [
+     "account-approved"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ACCOUNT_APPROVAL_DOMAINS"
+    ],
+    "features": [
+     "auth",
+     "signup"
+    ],
+    "signals": [
+     "signup-submitting",
+     "user-deleting",
+     "user-enabled",
+     "user-registered"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_account_approval",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_admin": {
+  "contract": {
+   "archetype": "light",
+   "description": "Auto-generated CRUD admin panel for all product models",
+   "extensible": {
+    "hooks": [
+     "admin.bar.context",
+     "admin.dashboard.cards",
+     "layout.authenticated_sidebar",
+     "layout.body_start",
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "AdminService"
+    ],
+    "templates": [
+     "admin/dashboard.html",
+     "admin/delete.html",
+     "admin/error.html",
+     "admin/form.html",
+     "admin/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "admin_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.body_start",
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": [
+     "/admin",
+     "/admin/<model_name>",
+     "/admin/<model_name>/<int:id>",
+     "/admin/<model_name>/<int:id>/delete",
+     "/admin/<model_name>/create"
+    ],
+    "services": [
+     "AdminService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "auth"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_admin",
+   "tag": "v1.10.3"
+  }
+ },
+ "splent_feature_alerts": {
+  "contract": {
+   "archetype": "service",
+   "description": "Mails the administrators account requests, bookings to approve, incidents on the machines and errors, and the person who booked when it is decided, ready and about to end",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "AlertsService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "alerts_bp"
+    ],
+    "commands": [
+     "test"
+    ],
+    "commands_help": {
+     "test": {
+      "help": "Send a test alert to ALERTS_TO now.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "AlertsService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ALERTS_SITE_URL",
+     "ALERTS_TO"
+    ],
+    "features": [],
+    "features_optional": [
+     "account_approval",
+     "auth",
+     "lab_sessions",
+     "mail",
+     "reservations"
+    ],
+    "signals": [
+     "lab-incident",
+     "reservation-decided",
+     "reservation-pending",
+     "session-ending",
+     "session-ready",
+     "user-registered"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_alerts",
+   "tag": "v0.1.3"
+  }
+ },
+ "splent_feature_analytics": {
+  "contract": {
+   "archetype": "config",
+   "category": "site",
+   "description": "Cookieless analytics (Plausible or Matomo): no consent banner, the script with the request's CSP nonce, never on a page that holds a token nor on the sensitive routes",
+   "extensible": {
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "analytics_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ANALYTICS_EXCLUDED_PATHS",
+     "ANALYTICS_PROVIDER",
+     "ANALYTICS_SCRIPT_URL",
+     "ANALYTICS_SIGNED_IN",
+     "ANALYTICS_SITE_ID"
+    ],
+    "features": [],
+    "features_optional": [
+     "legal"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "analytics",
+    "plausible",
+    "matomo",
+    "privacy",
+    "cookieless"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_analytics",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_apidocs": {
+  "contract": {
+   "archetype": "config",
+   "description": "REST API documentation: an OpenAPI 3.1 document generated from the product's routes and what their views declare, read in a Swagger UI at /apidocs",
+   "extensible": {
+    "hooks": [
+     "apikeys.sidebar.developer"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "apidocs/index.html",
+     "hooks/sidebar_apidocs.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "swagger-ui-dist": "5.17.14 Apache-2.0"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [],
+    "manifest_sha256": "a38f2f01ee6dfed9d0373378d0f7bd318acac55d910d6ff47ca3bc01e45a129b",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "apidocs_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "apikeys.sidebar.developer"
+    ],
+    "models": [],
+    "routes": [
+     "/apidocs/",
+     "/apispec_1.json"
+    ],
+    "routes_manual": [
+     "/apidocs/",
+     "/apispec_1.json"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "APIDOCS_DESCRIPTION",
+     "APIDOCS_PATHS",
+     "APIDOCS_TITLE",
+     "APIDOCS_VERSION"
+    ],
+    "features": [],
+    "features_optional": [
+     "apikeys"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_apidocs",
+   "tag": "v0.5.1"
+  }
+ },
+ "splent_feature_apikeys": {
+  "contract": {
+   "archetype": "full",
+   "category": "security",
+   "description": "Developer API tokens: mint, verify, revoke, a registry where features declare the scopes they check, and a token decorator for the product's own API",
+   "extensible": {
+    "hooks": [
+     "apikeys.sidebar.developer",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "ApiToken",
+     "ApiTokenResource"
+    ],
+    "routes": true,
+    "services": [
+     "ApiTokenService"
+    ],
+    "templates": [
+     "apikeys/admin.html",
+     "apikeys/created.html",
+     "apikeys/identity_required.html",
+     "apikeys/index.html",
+     "apikeys/macros.html",
+     "apikeys/new.html",
+     "hooks/sidebar_tokens.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "apikeys_bp"
+    ],
+    "commands": [
+     "notify-expiring",
+     "purge",
+     "revoke-all"
+    ],
+    "commands_help": {
+     "notify-expiring": {
+      "help": "Mail the owners of tokens about to expire (APIKEYS_EXPIRY_NOTICE_DAYS).",
+      "usage": ""
+     },
+     "purge": {
+      "help": "Remove the tokens revoked or expired more than APIKEYS_PURGE_AFTER_DAYS ago.",
+      "usage": ""
+     },
+     "revoke-all": {
+      "help": "Revoke every token of ANY account, by email.",
+      "usage": "EMAIL"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "ApiToken",
+     "ApiTokenResource"
+    ],
+    "routes": [
+     "/admin/tokens",
+     "/admin/tokens/<int:user_id>/revoke-all",
+     "/api/v1/auth/tokens",
+     "/api/v1/auth/tokens/current",
+     "/api/v1/auth/whoami",
+     "/developer/tokens",
+     "/developer/tokens/<int:token_id>/revoke",
+     "/developer/tokens/new",
+     "/developer/tokens/revoke-all"
+    ],
+    "services": [
+     "ApiTokenService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "APIKEYS_ALLOW_NO_EXPIRY",
+     "APIKEYS_DEFAULT_SCOPES",
+     "APIKEYS_DEFAULT_TTL_DAYS",
+     "APIKEYS_EXPIRY_NOTICE_DAYS",
+     "APIKEYS_HEADER_ALIASES",
+     "APIKEYS_LOGIN_WINDOW_SECONDS",
+     "APIKEYS_MAX_ACCOUNT_ATTEMPTS",
+     "APIKEYS_MAX_ACTIVE_TOKENS",
+     "APIKEYS_MAX_ADDRESS_ATTEMPTS",
+     "APIKEYS_MAX_BODY_BYTES",
+     "APIKEYS_MAX_LOGIN_ATTEMPTS",
+     "APIKEYS_MAX_TTL_DAYS",
+     "APIKEYS_PUBLIC_READS_PER_MINUTE",
+     "APIKEYS_PURGE_AFTER_DAYS",
+     "APIKEYS_REQUIRED_IDENTITY",
+     "APIKEYS_REVOKE_ON",
+     "APIKEYS_SCOPES",
+     "APIKEYS_THROTTLE_MAX_KEYS",
+     "PREFERRED_URL_SCHEME",
+     "SERVER_NAME"
+    ],
+    "features": [
+     "auth>=1.25.0"
+    ],
+    "features_optional": [
+     "identities",
+     "mail"
+    ],
+    "signals": [
+     "user-deleting",
+     "user-disabled",
+     "user-password-changed"
+    ]
+   },
+   "tags": [
+    "api",
+    "tokens",
+    "authentication",
+    "developer"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_apikeys",
+   "tag": "v0.12.1"
+  }
+ },
+ "splent_feature_archive": {
+  "contract": {
+   "archetype": "light",
+   "description": "archive feature",
+   "extensible": {
+    "hooks": [
+     "layout.nav"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "archive/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "archive_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.nav"
+    ],
+    "models": [],
+    "routes": [
+     "/<ARCHIVE_PATH>/",
+     "/<ARCHIVE_PATH>/<path:relative_path>"
+    ],
+    "routes_manual": [
+     "/<ARCHIVE_PATH>/",
+     "/<ARCHIVE_PATH>/<path:relative_path>"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ARCHIVE_DIR",
+     "ARCHIVE_NAV",
+     "ARCHIVE_PATH"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_archive",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_audit": {
+  "contract": {
+   "archetype": "full",
+   "category": "governance",
+   "description": "An append-only audit trail: who did what, to what, from where and when, written by any feature through the framework's record_event, with an administrators' screen and retention",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "AuditEvent"
+    ],
+    "routes": true,
+    "services": [
+     "AuditService"
+    ],
+    "templates": [
+     "audit/admin/events.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "audit_bp"
+    ],
+    "commands": [
+     "purge"
+    ],
+    "commands_help": {
+     "purge": {
+      "help": "Delete the events past retention and blur the old addresses.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "AuditEvent"
+    ],
+    "routes": [
+     "/admin/audit"
+    ],
+    "services": [
+     "AuditService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "AUDIT_PSEUDONYMIZE_AFTER_DAYS",
+     "AUDIT_RETENTION_DAYS",
+     "AUDIT_SIGN_INS"
+    ],
+    "features": [],
+    "features_optional": [
+     "auth",
+     "dataset",
+     "identities"
+    ],
+    "signals": [
+     "dataset-deleted",
+     "dataset-published",
+     "dataset-withdrawn",
+     "identity-disconnected",
+     "identity-linked",
+     "user-deleting",
+     "user-disabled",
+     "user-enabled",
+     "user-password-changed",
+     "user-registered"
+    ]
+   },
+   "tags": [
+    "audit",
+    "governance",
+    "security",
+    "retention"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_audit",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_auth": {
+  "contract": {
+   "archetype": "full",
+   "description": "Accounts, login, logout, sessions and one password policy for every form that sets a password",
+   "extensible": {
+    "hooks": [
+     "admin.bar.context",
+     "auth.login.error_hint",
+     "auth.login.form_footer",
+     "auth.login.providers",
+     "auth.reauthenticate.methods",
+     "layout.anonymous_sidebar",
+     "layout.authenticated_sidebar",
+     "layout.footer",
+     "layout.nav.end",
+     "layout.navbar.anonymous",
+     "layout.navbar.authenticated",
+     "layout.scripts"
+    ],
+    "models": [
+     "AuthToken",
+     "ThrottleFailure",
+     "User"
+    ],
+    "routes": true,
+    "services": [
+     "AuthenticationService",
+     "OneTimeTokenService"
+    ],
+    "templates": [
+     "auth/admin/user_form.html",
+     "auth/admin/users.html",
+     "auth/confirm_email.html",
+     "auth/delete_account.html",
+     "auth/login_form.html",
+     "auth/logout.html",
+     "auth/my_account.html",
+     "auth/reauthenticate.html",
+     "hooks/anonymous_sidebar_items.html",
+     "hooks/authenticated_sidebar_items.html",
+     "hooks/footer_login.html",
+     "hooks/my_account_sidebar_item.html",
+     "hooks/navbar_anonymous.html",
+     "hooks/navbar_authenticated.html",
+     "hooks/public_nav.html",
+     "hooks/users_sidebar_item.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "auth_bp"
+    ],
+    "commands": [
+     "create-user",
+     "list-users",
+     "purge-tokens",
+     "require-password-reset",
+     "set-password",
+     "set-role",
+     "set-service-account"
+    ],
+    "commands_help": {
+     "create-user": {
+      "help": "Create a user who can sign in right away.",
+      "usage": "EMAIL [OPTIONS]"
+     },
+     "list-users": {
+      "help": "List all users in the active product.",
+      "usage": ""
+     },
+     "purge-tokens": {
+      "help": "Remove the expired one-time links (reset, confirmation).",
+      "usage": ""
+     },
+     "require-password-reset": {
+      "help": "Make ANY account choose a new password before it signs in, by email.",
+      "usage": "EMAIL [OPTIONS]"
+     },
+     "set-password": {
+      "help": "Change ANY user's password, by email.",
+      "usage": "EMAIL [OPTIONS]"
+     },
+     "set-role": {
+      "help": "Change ANY user's role, by email. ROLE is one of admin, staff, user.",
+      "usage": "EMAIL ROLE"
+     },
+     "set-service-account": {
+      "help": "Mark ANY account as one a program signs in with, by email.",
+      "usage": "EMAIL [OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "admin.bar.context",
+     "layout.anonymous_sidebar",
+     "layout.authenticated_sidebar",
+     "layout.footer",
+     "layout.nav.end",
+     "layout.navbar.anonymous",
+     "layout.navbar.authenticated",
+     "layout.scripts"
+    ],
+    "models": [
+     "AuthToken",
+     "ThrottleFailure",
+     "User"
+    ],
+    "routes": [
+     "/account",
+     "/account/confirm-email",
+     "/account/delete",
+     "/account/export",
+     "/account/reauthenticate",
+     "/account/sign-out-everywhere",
+     "/admin/users",
+     "/admin/users/<int:user_id>/delete",
+     "/admin/users/<int:user_id>/edit",
+     "/admin/users/new",
+     "/login",
+     "/logout"
+    ],
+    "services": [
+     "AuthenticationService",
+     "OneTimeTokenService"
+    ],
+    "signals": [
+     "user-deleting",
+     "user-disabled",
+     "user-enabled",
+     "user-password-changed",
+     "user-registered"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "AUTH_FOOTER_LOGIN",
+     "AUTH_LANDING_ENDPOINT",
+     "AUTH_LOGIN_LAYOUT",
+     "AUTH_LOGIN_MAX_ACCOUNT_ATTEMPTS",
+     "AUTH_LOGIN_MAX_ADDRESS_ATTEMPTS",
+     "AUTH_LOGIN_MAX_ATTEMPTS",
+     "AUTH_LOGIN_WINDOW_SECONDS",
+     "AUTH_LOGOUT_GET",
+     "AUTH_MIGRATION_INACTIVE_ACCOUNTS",
+     "AUTH_MIGRATION_LEGACY_ROLE",
+     "AUTH_NAV_LOGIN",
+     "AUTH_NEW_USER_PASSWORD",
+     "AUTH_PASSWORD_BREACH_CHECK",
+     "AUTH_PASSWORD_BREACH_TIMEOUT",
+     "AUTH_PASSWORD_BREACH_URL",
+     "AUTH_PASSWORD_CONFIRM",
+     "AUTH_PASSWORD_MIN_LENGTH",
+     "AUTH_REAUTH_SECONDS",
+     "AUTH_REMEMBER_DAYS",
+     "AUTH_REQUIRE_VERIFIED_EMAIL",
+     "AUTH_SELF_DELETION"
+    ],
+    "features": [],
+    "features_optional": [
+     "admin",
+     "legal"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_auth",
+   "tag": "v1.28.1"
+  }
+ },
+ "splent_feature_autodeploy": {
+  "contract": {
+   "archetype": "light",
+   "category": "operations",
+   "description": "Release-gated continuous delivery: follows a registry image channel and redeploys the product safely, with backup, health check and rollback",
+   "docker": {
+    "build": true,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": true,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [],
+    "services": [
+     "splent_feature_autodeploy"
+    ],
+    "volumes": [
+     "autodeploy_data"
+    ]
+   },
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "AutodeployService"
+    ],
+    "templates": [
+     "autodeploy/index.html",
+     "hooks/sidebar_deployments.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "autodeploy_bp"
+    ],
+    "commands": [
+     "check",
+     "history",
+     "pause",
+     "resume",
+     "status"
+    ],
+    "commands_help": {
+     "check": {
+      "help": "Ask the agent to look for a new release now.",
+      "usage": ""
+     },
+     "history": {
+      "help": "The latest deploys, newest first.",
+      "usage": "[OPTIONS]"
+     },
+     "pause": {
+      "help": "Stop automatic deploys until resumed. A deploy in progress finishes.",
+      "usage": ""
+     },
+     "resume": {
+      "help": "Turn automatic deploys back on, and check right away.",
+      "usage": ""
+     },
+     "status": {
+      "help": "What the deployment agent is doing and what the product runs.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [
+     "docker-compose.prod.yml"
+    ],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [
+     "/admin/deployments",
+     "/admin/deployments/check",
+     "/admin/deployments/pause",
+     "/admin/deployments/resume"
+    ],
+    "services": [
+     "AutodeployService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "AUTODEPLOY_IMAGE",
+     "AUTODEPLOY_INTERVAL",
+     "AUTODEPLOY_SECRET",
+     "AUTODEPLOY_URL",
+     "AUTODEPLOY_WINDOW"
+    ],
+    "features": [
+     "auth"
+    ],
+    "features_manual": [
+     "auth"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "deploy",
+    "docker",
+    "release",
+    "backup",
+    "admin"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_autodeploy",
+   "tag": "v0.5.1"
+  }
+ },
+ "splent_feature_backup": {
+  "contract": {
+   "archetype": "service",
+   "category": "operations",
+   "description": "Daily encrypted backups of the database and the file volumes, off the host, with retention, a check of the files the database names and a restore drill",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "BackupService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "backup_bp"
+    ],
+    "commands": [
+     "list",
+     "prune",
+     "restore",
+     "run",
+     "verify"
+    ],
+    "commands_help": {
+     "list": {
+      "help": "The complete backups at the destination, newest first.",
+      "usage": "[OPTIONS]"
+     },
+     "prune": {
+      "help": "Delete the backups the retention no longer keeps.",
+      "usage": ""
+     },
+     "restore": {
+      "help": "Restore a backup into a scratch database and directory, and check it.",
+      "usage": "STAMP [OPTIONS]"
+     },
+     "run": {
+      "help": "Back up the database and the files, encrypted, to the destination.",
+      "usage": "[OPTIONS]"
+     },
+     "verify": {
+      "help": "Check that every file the database names is on disk, with its size.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "BackupService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "BACKUP_AGE_IDENTITY",
+     "BACKUP_AGE_RECIPIENTS",
+     "BACKUP_DESTINATION",
+     "BACKUP_KEEP_MIN",
+     "BACKUP_PATHS",
+     "BACKUP_RETENTION_DAYS",
+     "BACKUP_S3_ACCESS_KEY_ID",
+     "BACKUP_S3_ENDPOINT",
+     "BACKUP_S3_REGION",
+     "BACKUP_S3_SECRET_ACCESS_KEY",
+     "BACKUP_STAGING_DIR",
+     "BACKUP_VERIFY_FILES",
+     "MARIADB_ROOT_PASSWORD",
+     "SPLENT_APP"
+    ],
+    "features": [],
+    "signals": []
+   },
+   "tags": [
+    "backup",
+    "restore",
+    "mariadb",
+    "age",
+    "s3",
+    "operations"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_backup",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_captcha": {
+  "contract": {
+   "archetype": "service",
+   "category": "security",
+   "description": "The captcha every form shares: the CaptchaService interface its providers implement, the forms it protects and their checks, wired once",
+   "extensible": {
+    "hooks": [
+     "auth.login.form_fields",
+     "reset.form_fields",
+     "signup.form_fields"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "CaptchaService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "captcha_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.form_fields",
+     "reset.form_fields",
+     "signup.form_fields"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [
+     "CaptchaService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "CAPTCHA_PROTECTED_FORMS"
+    ],
+    "features": [],
+    "features_optional": [
+     "auth",
+     "careers",
+     "comments",
+     "contact",
+     "reset",
+     "signup"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "captcha",
+    "anti-spam",
+    "forms"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_captcha",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_captcha_image": {
+  "contract": {
+   "archetype": "light",
+   "category": "security",
+   "description": "An image captcha the product draws itself, with digits read out for whoever cannot see it, no keys and no third party, as the provider of captcha",
+   "extensible": {
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ImageCaptchaService"
+    ],
+    "templates": [
+     "captcha_image/widget.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "captcha_image_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": [
+     "/captcha/audio",
+     "/captcha/image"
+    ],
+    "services": [
+     "ImageCaptchaService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "CAPTCHA_IMAGE_ALTERNATIVE",
+     "CAPTCHA_IMAGE_MAX_AGE",
+     "CAPTCHA_IMAGE_MAX_IMAGES",
+     "CAPTCHA_IMAGE_WINDOW_SECONDS"
+    ],
+    "features": [
+     "captcha"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "captcha",
+    "anti-spam",
+    "forms"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_captcha_image",
+   "tag": "v0.3.1"
+  }
+ },
+ "splent_feature_careers": {
+  "contract": {
+   "archetype": "full",
+   "description": "Job applications with stored candidates (public form + admin inbox)",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "CareersApplication"
+    ],
+    "routes": true,
+    "services": [
+     "CareersService"
+    ],
+    "templates": [
+     "careers/admin/list.html",
+     "careers/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "careers_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "CareersApplication"
+    ],
+    "routes": [
+     "/admin/careers",
+     "/admin/careers/<int:application_id>/cv",
+     "/admin/careers/<int:application_id>/delete",
+     "/admin/careers/<int:application_id>/read",
+     "/careers"
+    ],
+    "services": [
+     "CareersService"
+    ],
+    "signals": [
+     "careers-created",
+     "careers-submitting"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "CAREERS_INTRO",
+     "CAREERS_MAX_PER_HOUR",
+     "CAREERS_RECIPIENT",
+     "CAREERS_SUCCESS_MESSAGE"
+    ],
+    "features": [],
+    "features_optional": [
+     "mail"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_careers",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_citation": {
+  "contract": {
+   "archetype": "full",
+   "description": "How a hub's datasets are cited and described: BibTeX, RIS, APA, text and CSL-JSON, DataCite JSON, JSON-LD, Turtle and RDF/XML from one record with real dates and version relations, the signposting of the landing, cached QR codes with ETags, the canonical identity of a dataset and its concept DOI, the hub's own Cite us as data, and a sitemap of the landings",
+   "extensible": {
+    "hooks": [
+     "dataset.view.head",
+     "dataset.view.primary_actions",
+     "dataset.view.scripts",
+     "home.aside"
+    ],
+    "models": [
+     "Reference"
+    ],
+    "routes": true,
+    "services": [
+     "CitationService"
+    ],
+    "templates": [
+     "citation/cite_us.html",
+     "hooks/citation_dataset_button.html",
+     "hooks/citation_dataset_dialog.html",
+     "hooks/citation_dataset_head.html",
+     "hooks/citation_home_card.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "citation_bp"
+    ],
+    "commands": [
+     "references-load"
+    ],
+    "commands_help": {
+     "references-load": {
+      "help": "Load the hub's references, its 'Cite us', from a TOML file (FILE, or the one CITATION_REFERENCES_FILE names), updating each by its key.",
+      "usage": "[FILE]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "dataset.view.head",
+     "dataset.view.primary_actions",
+     "dataset.view.scripts",
+     "home.aside"
+    ],
+    "models": [
+     "Reference"
+    ],
+    "routes": [
+     "/cite-us",
+     "/cite-us/<key>/<fmt>",
+     "/datasets/<int:dataset_id>/cite/<fmt>",
+     "/datasets/<int:dataset_id>/cite/qr.<ext>",
+     "/datasets/<int:dataset_id>/qr",
+     "/datasets/<int:dataset_id>/qr/",
+     "/datasets/export-bibtex-content/<int:dataset_id>",
+     "/datasets/export-bibtex/<int:dataset_id>",
+     "/doi/<path:doi>/bibtex",
+     "/doi/<path:doi>/bibtex/",
+     "/doi/<path:doi>/qr",
+     "/doi/<path:doi>/qr/"
+    ],
+    "routes_manual": [
+     "/datasets/<int:dataset_id>/qr",
+     "/datasets/<int:dataset_id>/qr/",
+     "/datasets/export-bibtex-content/<int:dataset_id>",
+     "/datasets/export-bibtex/<int:dataset_id>",
+     "/doi/<path:doi>/bibtex",
+     "/doi/<path:doi>/bibtex/",
+     "/doi/<path:doi>/qr",
+     "/doi/<path:doi>/qr/"
+    ],
+    "services": [
+     "CitationService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "CITATION_COSTLY_PER_MINUTE",
+     "CITATION_HOME_CARD",
+     "CITATION_QR_CACHE_SECONDS",
+     "CITATION_QR_LOGO",
+     "CITATION_REFERENCES_FILE"
+    ],
+    "features": [
+     "dataset>=0.17.0"
+    ],
+    "features_optional": [
+     "public"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_citation",
+   "tag": "v0.3.2"
+  }
+ },
+ "splent_feature_cloudflare": {
+  "contract": {
+   "archetype": "light",
+   "description": "Cloudflare Turnstile as the provider of captcha, which asks it for the answers of the forms it protects",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "CloudflareService"
+    ],
+    "templates": [
+     "cloudflare/admin/settings.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "cloudflare_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [
+     "/admin/captcha"
+    ],
+    "services": [
+     "CloudflareService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "TURNSTILE_SECRET_KEY",
+     "TURNSTILE_SITE_KEY"
+    ],
+    "features": [
+     "captcha",
+     "settings"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_cloudflare",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_comments": {
+  "contract": {
+   "archetype": "full",
+   "description": "Visitor comments on posts with moderation (public form + admin approval)",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "post.comments"
+    ],
+    "models": [
+     "Comment"
+    ],
+    "routes": true,
+    "services": [
+     "CommentsService"
+    ],
+    "templates": [
+     "comments/admin/list.html",
+     "comments/index.html",
+     "comments/thread.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "comments_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "post.comments"
+    ],
+    "models": [
+     "Comment"
+    ],
+    "routes": [
+     "/admin/comments",
+     "/admin/comments/<int:comment_id>/approve",
+     "/admin/comments/<int:comment_id>/delete",
+     "/comments/<int:post_id>"
+    ],
+    "services": [
+     "CommentsService"
+    ],
+    "signals": [
+     "comment-created",
+     "comment-submitting"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "COMMENTS_AUTO_APPROVE",
+     "COMMENTS_MAX_PER_HOUR"
+    ],
+    "features": [
+     "post"
+    ],
+    "features_manual": [
+     "post"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_comments",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_configurator": {
+  "contract": {
+   "archetype": "light",
+   "description": "UVL configurator for the SPLENT marketplace. Pick an SPL and select features while a SAT solver says what each choice pulls in or rules out; the splent commands appear only for a complete product",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ConfiguratorService"
+    ],
+    "templates": [
+     "configurator/configure.html",
+     "configurator/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "configurator_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/configurator",
+     "/configurator/<spl_name>",
+     "/configurator/<spl_name>/validate"
+    ],
+    "services": [
+     "ConfiguratorService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "SPLENT_INDEX_URL"
+    ],
+    "features": [],
+    "features_optional": [
+     "marketplace"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_configurator",
+   "tag": "v0.5.1"
+  }
+ },
+ "splent_feature_confirmemail": {
+  "contract": {
+   "archetype": "full",
+   "description": "Proves an address belongs to its account: a one-time link opening a page with a button that confirms it, never signing in or switching an account on, a page that mails a new link, the link that moves an account to a new address, and the link an account carried over from an older site is mailed at its first sign-in",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ConfirmemailService"
+    ],
+    "templates": [
+     "confirmemail/confirm.html",
+     "confirmemail/link_invalid.html",
+     "confirmemail/resend.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "confirmemail_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/confirm_email_change/<token>",
+     "/confirm_user/<token>",
+     "/confirmemail"
+    ],
+    "services": [
+     "ConfirmemailService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "CONFIRM_EMAIL_RESEND_SECONDS",
+     "CONFIRM_EMAIL_TOKEN_MAX_AGE"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "mail"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_confirmemail",
+   "tag": "v2.4.0"
+  }
+ },
+ "splent_feature_contact": {
+  "contract": {
+   "archetype": "full",
+   "description": "Contact form with stored messages (public form + admin inbox)",
+   "extensible": {
+    "hooks": [
+     "contact.map",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "ContactMessage"
+    ],
+    "routes": true,
+    "services": [
+     "ContactService"
+    ],
+    "templates": [
+     "contact/admin/list.html",
+     "contact/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "contact_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "ContactMessage"
+    ],
+    "routes": [
+     "/admin/contact",
+     "/admin/contact/<int:message_id>/delete",
+     "/admin/contact/<int:message_id>/read",
+     "/contact"
+    ],
+    "services": [
+     "ContactService"
+    ],
+    "signals": [
+     "contact-created",
+     "contact-submitting"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "CONTACT_MAX_PER_HOUR"
+    ],
+    "features": [],
+    "features_optional": [
+     "mail"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_contact",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_courses": {
+  "contract": {
+   "archetype": "full",
+   "description": "courses feature",
+   "extensible": {
+    "hooks": [
+     "admin.bar.context",
+     "layout.authenticated_sidebar",
+     "layout.head.css",
+     "layout.scripts"
+    ],
+    "models": [
+     "Category",
+     "Course",
+     "Page",
+     "PageAttachment",
+     "PageRevision"
+    ],
+    "routes": true,
+    "services": [
+     "CoursesService"
+    ],
+    "templates": [
+     "courses/admin/activity.html",
+     "courses/admin/category_form.html",
+     "courses/admin/course_form.html",
+     "courses/admin/courses.html",
+     "courses/admin/files.html",
+     "courses/admin/page_form.html",
+     "courses/admin/page_history.html",
+     "courses/admin/page_revision.html",
+     "courses/admin/pages.html",
+     "courses/category.html",
+     "courses/course.html",
+     "courses/hooks/admin_sidebar.html",
+     "courses/index.html",
+     "courses/page.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "courses_bp"
+    ],
+    "commands": [
+     "copy-course",
+     "hide",
+     "import-bookstack",
+     "new-course",
+     "publish",
+     "repair-links",
+     "status",
+     "verify-bookstack"
+    ],
+    "commands_help": {
+     "copy-course": {
+      "help": "Duplicate a course into a new year, everything withheld.",
+      "usage": "YEAR [OPTIONS]"
+     },
+     "hide": {
+      "help": "Withhold something from students right now.",
+      "usage": "REFERENCE [OPTIONS]"
+     },
+     "import-bookstack": {
+      "help": "Copy a BookStack wiki into this product's courses.",
+      "usage": "[OPTIONS]"
+     },
+     "new-course": {
+      "help": "Start an academic year, hidden.",
+      "usage": "YEAR [OPTIONS]"
+     },
+     "publish": {
+      "help": "Make something visible to students right now.",
+      "usage": "REFERENCE [OPTIONS]"
+     },
+     "repair-links": {
+      "help": "Point migrated bodies at the files that came with them.",
+      "usage": "[OPTIONS]"
+     },
+     "status": {
+      "help": "What a student sees right now, and what is scheduled.",
+      "usage": "[COURSE_REF]"
+     },
+     "verify-bookstack": {
+      "help": "Check an import against the wiki it came from.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "admin.bar.context",
+     "layout.authenticated_sidebar",
+     "layout.head.css",
+     "layout.scripts"
+    ],
+    "models": [
+     "Category",
+     "Course",
+     "Page",
+     "PageAttachment",
+     "PageRevision"
+    ],
+    "routes": [
+     "/",
+     "/<COURSES_PATH>",
+     "/<COURSES_PATH>/<course_slug>",
+     "/<COURSES_PATH>/<course_slug>/<COURSES_CATEGORY_SEGMENT>/<category_slug>",
+     "/<COURSES_PATH>/<course_slug>/<COURSES_PAGE_SEGMENT>/<page_slug>",
+     "/<COURSES_PATH>/search",
+     "/admin/courses",
+     "/admin/courses/<int:course_id>/categories/new",
+     "/admin/courses/<int:course_id>/copy",
+     "/admin/courses/<int:course_id>/delete",
+     "/admin/courses/<int:course_id>/edit",
+     "/admin/courses/<int:course_id>/pages/new",
+     "/admin/courses/activity",
+     "/admin/courses/attachments/<int:attachment_id>/detach",
+     "/admin/courses/categories/<int:category_id>/delete",
+     "/admin/courses/categories/<int:category_id>/edit",
+     "/admin/courses/files",
+     "/admin/courses/new",
+     "/admin/courses/pages",
+     "/admin/courses/pages/<int:page_id>/attach",
+     "/admin/courses/pages/<int:page_id>/delete",
+     "/admin/courses/pages/<int:page_id>/edit",
+     "/admin/courses/pages/<int:page_id>/history",
+     "/admin/courses/pages/<int:page_id>/history/<int:revision_id>",
+     "/admin/courses/pages/<int:page_id>/history/<int:revision_id>/restore",
+     "/admin/courses/pages/new",
+     "/admin/courses/preview"
+    ],
+    "routes_manual": [
+     "/",
+     "/<COURSES_PATH>",
+     "/<COURSES_PATH>/<course_slug>",
+     "/<COURSES_PATH>/<course_slug>/<COURSES_CATEGORY_SEGMENT>/<category_slug>",
+     "/<COURSES_PATH>/<course_slug>/<COURSES_PAGE_SEGMENT>/<page_slug>",
+     "/<COURSES_PATH>/search"
+    ],
+    "services": [
+     "CoursesService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "COURSES_CATEGORY_SEGMENT",
+     "COURSES_DEFAULT_CATEGORIES",
+     "COURSES_DESCRIPTION_TEMPLATE",
+     "COURSES_NAME_PREFIX",
+     "COURSES_PAGE_SEGMENT",
+     "COURSES_PATH",
+     "COURSES_TIMEZONE"
+    ],
+    "features": [],
+    "features_optional": [
+     "admin",
+     "media",
+     "settings"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_courses",
+   "tag": "v0.14.0"
+  }
+ },
+ "splent_feature_curation": {
+  "contract": {
+   "archetype": "full",
+   "category": "governance",
+   "description": "The review queue of a hub (GV-2): the datasets a curated policy sends to review before they are published, and the withdrawals their owners ask for, approved or rejected with a note the owner is mailed; and the rule of which accounts publish without review",
+   "extensible": {
+    "hooks": [
+     "dataset.view.actions"
+    ],
+    "models": [
+     "CurationRequest"
+    ],
+    "routes": true,
+    "services": [
+     "CurationService"
+    ],
+    "templates": [
+     "curation/admin/queue.html",
+     "curation/admin/request.html",
+     "hooks/withdrawal_request.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "curation_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "dataset.view.actions"
+    ],
+    "models": [
+     "CurationRequest"
+    ],
+    "routes": [
+     "/admin/curation",
+     "/admin/curation/<int:request_id>",
+     "/admin/curation/<int:request_id>/approve",
+     "/admin/curation/<int:request_id>/reject",
+     "/datasets/<int:dataset_id>/withdrawal-request",
+     "/datasets/<int:dataset_id>/withdrawal-request/cancel"
+    ],
+    "services": [
+     "CurationService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "CURATION_NOTIFY_REVIEWERS",
+     "CURATION_REVIEWER_ROLES",
+     "CURATION_TRUSTED_ACCOUNTS"
+    ],
+    "features": [
+     "auth",
+     "dataset>=0.8.0",
+     "icons"
+    ],
+    "features_manual": [
+     "icons"
+    ],
+    "features_optional": [
+     "mail"
+    ],
+    "signals": [
+     "dataset-submission-cancelled",
+     "dataset-submitted"
+    ]
+   },
+   "tags": [
+    "curation",
+    "review",
+    "publication",
+    "withdrawal",
+    "governance"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_curation",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_dataset": {
+  "contract": {
+   "archetype": "full",
+   "description": "Datasets: metadata, authors, versions, DOI landing pages (with FAIR metadata), BibTeX, QR and downloads. Their files come from hubfile, stacked on top",
+   "extensible": {
+    "hooks": [
+     "dataset.files.nouns",
+     "dataset.form.scripts",
+     "dataset.form.upload",
+     "dataset.home.actions",
+     "dataset.view.actions",
+     "dataset.view.head",
+     "dataset.view.meta",
+     "dataset.view.primary_actions",
+     "dataset.view.scripts",
+     "dataset.view.sections",
+     "dataset.view.workbench",
+     "explore.aside",
+     "home.section",
+     "layout.head.css",
+     "layout.navbar.items",
+     "layout.scripts"
+    ],
+    "models": [
+     "Author",
+     "DOIMapping",
+     "DSDownloadRecord",
+     "DSMetaData",
+     "DSMetrics",
+     "DSViewRecord",
+     "DataSet",
+     "IdempotencyKey",
+     "OrcidCheck"
+    ],
+    "routes": true,
+    "services": [
+     "AuthorService",
+     "DOIMappingService",
+     "DSDownloadRecordService",
+     "DSMetaDataService",
+     "DSViewRecordService",
+     "DataSetService",
+     "DatasetAccessPolicy",
+     "DatasetCommands",
+     "LineageService"
+    ],
+    "templates": [
+     "dataset/authorship_claim.html",
+     "dataset/create_and_edit_dataset.html",
+     "dataset/list_datasets.html",
+     "dataset/tombstone.html",
+     "dataset/view_dataset.html",
+     "hooks/dataset_layout_scripts.html",
+     "hooks/explore_download_all.html",
+     "hooks/home_datasets.html",
+     "hooks/navbar_download_all.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@github/markdown-toolbar-element": "2.2.3 MIT",
+     "@yaireo/tagify": "4.38.0 MIT",
+     "mustache": "4.2.0 MIT",
+     "sortablejs": "1.15.6 MIT",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "dataset",
+     "landing",
+     "my_datasets"
+    ],
+    "manifest_sha256": "826b392318a8ba3f810316161d2dfacbd7ec2c7ba189fd057eca38cf5b99404d",
+    "peers": {
+     "bootstrap": "^5.2.0"
+    },
+    "provides": {},
+    "shell": {
+     "bootstrap-css": "^5.2.0"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "dataset_bp"
+    ],
+    "commands": [
+     "dump",
+     "publication-reconcile",
+     "purge",
+     "withdraw"
+    ],
+    "commands_help": {
+     "dump": {
+      "help": "Bring the ZIP of every public dataset in step now: append what is",
+      "usage": ""
+     },
+     "publication-reconcile": {
+      "help": "Settle the publications that did not end, and list what is left.",
+      "usage": "[OPTIONS]"
+     },
+     "purge": {
+      "help": "Take away the files of a withdrawn dataset, keeping its tombstone.",
+      "usage": "DATASET_ID [OPTIONS]"
+     },
+     "withdraw": {
+      "help": "Withdraw a published dataset: its DOI answers with a tombstone.",
+      "usage": "DATASET_ID [OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "explore.aside",
+     "home.section",
+     "layout.head.css",
+     "layout.navbar.items",
+     "layout.scripts"
+    ],
+    "models": [
+     "Author",
+     "DOIMapping",
+     "DSDownloadRecord",
+     "DSMetaData",
+     "DSMetrics",
+     "DSViewRecord",
+     "DataSet",
+     "IdempotencyKey",
+     "OrcidCheck"
+    ],
+    "routes": [
+     "/datasets/<int:dataset_id>/authorship-claim",
+     "/datasets/<int:dataset_id>/draft/",
+     "/datasets/download/<int:dataset_id>",
+     "/datasets/download/all",
+     "/datasets/list",
+     "/datasets/providers/<string:name>/health",
+     "/datasets/unsynchronized/<int:dataset_id>/",
+     "/doi/<path:doi>",
+     "/doi/<path:doi>/",
+     "/profile/summary",
+     "/records/<string:pid>",
+     "/records/<string:pid>/"
+    ],
+    "services": [
+     "AuthorService",
+     "DOIMappingService",
+     "DSDownloadRecordService",
+     "DSMetaDataService",
+     "DSViewRecordService",
+     "DataSetService",
+     "DatasetAccessPolicy",
+     "DatasetCommands",
+     "LineageService"
+    ],
+    "signals": [
+     "dataset-credits-changed",
+     "dataset-deleted",
+     "dataset-downloaded",
+     "dataset-hidden-changed",
+     "dataset-published",
+     "dataset-submission-cancelled",
+     "dataset-submitted",
+     "dataset-updated",
+     "dataset-viewed",
+     "dataset-withdrawn"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "DATASET_CATALOG_URL",
+     "DATASET_CREATE_IN_BACKGROUND_FROM",
+     "DATASET_DEPOSIT_CONTENT",
+     "DATASET_DESCRIPTION_ALLOWED_TAGS",
+     "DATASET_HOME_ORDER",
+     "DATASET_LICENSE",
+     "DATASET_ORCID_CHECK_URL",
+     "DATASET_PUBLICATION_PROVIDER",
+     "DATASET_PUBLISHER_NAME",
+     "DATASET_PUBLISH_MAX_IN_FLIGHT",
+     "DATASET_PUBLISH_PAUSED",
+     "DATASET_PUBLISH_PAUSED_RETRY_AFTER",
+     "DATASET_PUBLISH_POLICY",
+     "DATASET_PUBLISH_WAIT",
+     "DATASET_QR_LOGO",
+     "PREFERRED_URL_SCHEME",
+     "SERVER_NAME"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "icons"
+    ],
+    "features_manual": [
+     "icons"
+    ],
+    "features_optional": [
+     "apikeys",
+     "citation",
+     "curation",
+     "explore",
+     "hubfile>=0.5.0",
+     "orcid",
+     "profile",
+     "public",
+     "rating",
+     "signup"
+    ],
+    "signals": [
+     "dataset-deleted",
+     "dataset-hidden-changed",
+     "dataset-published",
+     "dataset-rated",
+     "dataset-updated",
+     "dataset-withdrawn",
+     "user-deleting"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_dataset",
+   "tag": "v0.17.0"
+  }
+ },
+ "splent_feature_dataset_api": {
+  "contract": {
+   "archetype": "light",
+   "category": "api",
+   "description": "REST API v1 and v2 of the datasets and their files, out of dataset: fine token scopes, public reads of what is published, tokens limited to some datasets, versioned schemas and the audit trail of every write; v2 with public ids, cursor pages, problem+json, ETags and publication as a resource",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "dataset_api_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/api/v1/datasets",
+     "/api/v1/datasets/<int:dataset_id>",
+     "/api/v1/datasets/<int:dataset_id>/files",
+     "/api/v1/datasets/<int:dataset_id>/new-version",
+     "/api/v1/datasets/<int:dataset_id>/publish",
+     "/api/v1/datasets/<int:dataset_id>/summary",
+     "/api/v1/datasets/<int:dataset_id>/transfer",
+     "/api/v1/datasets/<int:dataset_id>/versions",
+     "/api/v1/datasets/concept-doi/<path:concept_doi>",
+     "/api/v1/datasets/doi/<path:doi>",
+     "/api/v1/datasets/transfers",
+     "/api/v1/datasets/transfers/<int:transfer_id>/accept",
+     "/api/v1/datasets/transfers/<int:transfer_id>/cancel",
+     "/api/v1/datasets/transfers/<int:transfer_id>/decline",
+     "/api/v1/datasets/upload",
+     "/api/v1/files/<int:file_id>",
+     "/api/v1/files/<int:file_id>/metadata",
+     "/api/v1/files/<int:file_id>/raw",
+     "/api/v1/me/datasets",
+     "/api/v2/transfers",
+     "/api/v2/transfers/<int:transfer_id>"
+    ],
+    "routes_manual": [
+     "/api/v1/datasets/<int:dataset_id>/transfer",
+     "/api/v1/datasets/transfers",
+     "/api/v1/datasets/transfers/<int:transfer_id>/accept",
+     "/api/v1/datasets/transfers/<int:transfer_id>/cancel",
+     "/api/v1/datasets/transfers/<int:transfer_id>/decline",
+     "/api/v2/transfers",
+     "/api/v2/transfers/<int:transfer_id>"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "apikeys>=0.10.0",
+     "auth",
+     "dataset>=0.17.0",
+     "dataset_transfer>=0.1.0"
+    ],
+    "features_manual": [
+     "auth"
+    ],
+    "features_optional": [
+     "explore",
+     "hubfile"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "api",
+    "datasets",
+    "rest",
+    "openapi"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_dataset_api",
+   "tag": "v0.5.2"
+  }
+ },
+ "splent_feature_dataset_transfer": {
+  "contract": {
+   "archetype": "full",
+   "category": "governance",
+   "description": "Offers of a dataset and its versions to another account (DL-17): an inbox in the account area, a mail with a signed link, one answer whether or not the account exists, offers that lapse, locked answers, one live offer per lineage and a daily limit per account",
+   "extensible": {
+    "hooks": [
+     "dataset.view.actions"
+    ],
+    "models": [
+     "DatasetTransferRequest"
+    ],
+    "routes": true,
+    "services": [
+     "TransferService"
+    ],
+    "templates": [
+     "dataset_transfer/inbox.html",
+     "dataset_transfer/offer.html",
+     "dataset_transfer/offer_page.html",
+     "hooks/transfer_action.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "dataset_transfer_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "dataset.view.actions"
+    ],
+    "models": [
+     "DatasetTransferRequest"
+    ],
+    "routes": [
+     "/datasets/<int:dataset_id>/transfer",
+     "/transfers",
+     "/transfers/<int:transfer_id>/accept",
+     "/transfers/<int:transfer_id>/cancel",
+     "/transfers/<int:transfer_id>/decline",
+     "/transfers/offers/<token>"
+    ],
+    "services": [
+     "TransferService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "DATASET_TRANSFER_EXPIRY_DAYS",
+     "DATASET_TRANSFER_MAX_OFFERS_PER_DAY"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "dataset>=0.14.0",
+     "icons",
+     "mail>=1.5.0"
+    ],
+    "features_manual": [
+     "icons",
+     "mail>=1.5.0"
+    ],
+    "signals": [
+     "user-deleting"
+    ]
+   },
+   "tags": [
+    "datasets",
+    "transfers",
+    "ownership",
+    "governance"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_dataset_transfer",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_edition_staff": {
+  "contract": {
+   "archetype": "full",
+   "description": "WordPress-style editorial roles scoped to a single edition (editor/author/contributor), refining events with an author and gating the events/editions admin",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "EditionStaff"
+    ],
+    "routes": true,
+    "services": [
+     "EditionStaffService"
+    ],
+    "templates": [
+     "edition_staff/admin/edition.html",
+     "edition_staff/admin/index.html",
+     "edition_staff/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "edition_staff_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "EditionStaff"
+    ],
+    "routes": [
+     "/admin/editions/<int:edition_id>/staff",
+     "/admin/editions/<int:edition_id>/staff/<int:user_id>/revoke",
+     "/admin/editions/<int:edition_id>/staff/assign",
+     "/admin/staff"
+    ],
+    "services": [
+     "EditionStaffService"
+    ],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "auth",
+     "editions",
+     "events"
+    ],
+    "features_manual": [
+     "auth",
+     "editions"
+    ],
+    "signals": [
+     "event-edition-choices"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_edition_staff",
+   "tag": "v0.2.1"
+  }
+ },
+ "splent_feature_editions": {
+  "contract": {
+   "archetype": "full",
+   "description": "Editions of a recurring event (archive, current edition, programme by day), refining events",
+   "extensible": {
+    "hooks": [
+     "events.admin.form.fields",
+     "events.admin.list.actions",
+     "events.admin.list.event_meta",
+     "events.detail.before_meta",
+     "events.list.content",
+     "events.list.hero",
+     "events.list.title",
+     "home.hero",
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Edition",
+     "EditionPhoto",
+     "EditionSponsor"
+    ],
+    "routes": true,
+    "services": [
+     "EditionsService"
+    ],
+    "templates": [
+     "editions/admin/form.html",
+     "editions/admin/list.html",
+     "editions/admin/photos.html",
+     "editions/admin/sponsors.html",
+     "editions/detail.html",
+     "editions/hooks/event_detail_edition.html",
+     "editions/hooks/events_admin_actions.html",
+     "editions/hooks/events_admin_form_fields.html",
+     "editions/hooks/events_list_content.html",
+     "editions/hooks/events_list_hero.html",
+     "editions/hooks/home_hero.html",
+     "editions/hooks/home_section.html",
+     "editions/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "editions_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "events.admin.form.fields",
+     "events.admin.list.actions",
+     "events.admin.list.event_meta",
+     "events.detail.before_meta",
+     "events.list.content",
+     "events.list.hero",
+     "events.list.title",
+     "home.hero",
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Edition",
+     "EditionPhoto",
+     "EditionSponsor"
+    ],
+    "routes": [
+     "/admin/editions",
+     "/admin/editions/<int:edition_id>/adopt",
+     "/admin/editions/<int:edition_id>/current",
+     "/admin/editions/<int:edition_id>/delete",
+     "/admin/editions/<int:edition_id>/edit",
+     "/admin/editions/<int:edition_id>/photos",
+     "/admin/editions/<int:edition_id>/photos/<int:media_id>/detach",
+     "/admin/editions/<int:edition_id>/photos/attach",
+     "/admin/editions/<int:edition_id>/photos/reorder",
+     "/admin/editions/<int:edition_id>/sponsors",
+     "/admin/editions/<int:edition_id>/sponsors/<int:partner_id>/detach",
+     "/admin/editions/<int:edition_id>/sponsors/attach",
+     "/admin/editions/new",
+     "/editions",
+     "/editions/<slug>"
+    ],
+    "services": [
+     "EditionsService"
+    ],
+    "signals": [
+     "event-edition-choices"
+    ],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "EDITIONS_NAV_LABEL"
+    ],
+    "features": [
+     "events",
+     "media",
+     "partners"
+    ],
+    "features_manual": [
+     "events"
+    ],
+    "features_optional": [
+     "post",
+     "public",
+     "team"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_editions",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_elasticsearch": {
+  "contract": {
+   "archetype": "service",
+   "description": "Generic Elasticsearch infrastructure, secured in production, with an ElasticsearchService (index, search, aliases) that degrades gracefully",
+   "docker": {
+    "build": false,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": true,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [
+     "${ELASTICSEARCH_HOST_PORT}:9200"
+    ],
+    "services": [
+     "splent_feature_elasticsearch"
+    ],
+    "volumes": [
+     "elasticsearch_data"
+    ]
+   },
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ElasticsearchService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "elasticsearch_bp"
+    ],
+    "commands": [
+     "status"
+    ],
+    "commands_help": {
+     "status": {
+      "help": "Show the Elasticsearch connection status for the active product.",
+      "usage": ""
+     }
+    },
+    "docker": [
+     "docker-compose.dev.yml",
+     "docker-compose.prod.yml"
+    ],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "ElasticsearchService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ELASTICSEARCH_API_KEY",
+     "ELASTICSEARCH_ENABLED",
+     "ELASTICSEARCH_INDEX_PREFIX",
+     "ELASTICSEARCH_PASSWORD",
+     "ELASTICSEARCH_URL",
+     "ELASTICSEARCH_USERNAME",
+     "SPLENT_APP"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_elasticsearch",
+   "tag": "v0.3.1"
+  }
+ },
+ "splent_feature_events": {
+  "contract": {
+   "archetype": "full",
+   "description": "Events (talks, workshops, competitions and ceremonies) with public list/detail and admin CRUD",
+   "extensible": {
+    "hooks": [
+     "events.admin.form.fields",
+     "events.admin.list.actions",
+     "events.admin.list.event_meta",
+     "events.detail.before_meta",
+     "events.list.content",
+     "events.list.hero",
+     "events.list.title",
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Event"
+    ],
+    "routes": true,
+    "services": [
+     "EventsService"
+    ],
+    "templates": [
+     "events/admin/form.html",
+     "events/admin/list.html",
+     "events/detail.html",
+     "events/hooks/home_section.html",
+     "events/index.html",
+     "events/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "events_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Event"
+    ],
+    "routes": [
+     "/admin/events",
+     "/admin/events/<int:event_id>/delete",
+     "/admin/events/<int:event_id>/edit",
+     "/admin/events/<int:event_id>/move",
+     "/admin/events/new",
+     "/events",
+     "/events/<slug>"
+    ],
+    "services": [
+     "EventsService"
+    ],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "EVENTS_NAV_LABEL",
+     "EVENTS_SHOW_PAST"
+    ],
+    "features": [],
+    "features_optional": [
+     "media",
+     "public",
+     "team"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_events",
+   "tag": "v0.6.0"
+  }
+ },
+ "splent_feature_explore": {
+  "contract": {
+   "archetype": "light",
+   "description": "The page of a hub's search: /explore, /api/v1/search with its declared schema and the header search box, over the public sources the features register in the framework's search registry (a hub's datasets and files, their facets and orders), which the search feature browses with Elasticsearch or in memory. It names no kind of material, so another hub explores its own.",
+   "extensible": {
+    "hooks": [
+     "admin.dashboard.cards",
+     "dataset.home.actions",
+     "explore.aside",
+     "layout.head.css",
+     "layout.header.menu",
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ExploreService",
+     "UvlhubSearchService"
+    ],
+    "templates": [
+     "explore/index.html",
+     "hooks/admin_index_card.html",
+     "hooks/header_search.html",
+     "hooks/home_explore_more.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "mustache": "4.2.0 MIT",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "explore"
+    ],
+    "manifest_sha256": "876a071d05e961ced12bf0b3321d941cccbb0ecc41e1e88d9ed5ab284beec1be",
+    "peers": {
+     "bootstrap": "^5.2.0"
+    },
+    "provides": {},
+    "shell": {
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "explore_bp"
+    ],
+    "commands": [
+     "reindex",
+     "reset"
+    ],
+    "commands_help": {
+     "reindex": {
+      "help": "Builds again what the search holds of every public source.",
+      "usage": ""
+     },
+     "reset": {
+      "help": "The same as reindex: every source's index is dropped and built again.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "admin.dashboard.cards",
+     "dataset.home.actions",
+     "layout.head.css",
+     "layout.header.menu",
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": [
+     "/api/v1/search",
+     "/explore",
+     "/explore/admin/reindex",
+     "/search"
+    ],
+    "services": [
+     "ExploreService",
+     "UvlhubSearchService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "EXPLORE_HEADER_SEARCH"
+    ],
+    "features": [
+     "icons",
+     "search>=0.5.0"
+    ],
+    "features_manual": [
+     "icons"
+    ],
+    "features_optional": [
+     "admin",
+     "apikeys",
+     "dataset"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_explore",
+   "tag": "v0.11.0"
+  }
+ },
+ "splent_feature_factlabel": {
+  "contract": {
+   "archetype": "full",
+   "description": "FM Fact Label of every UVL model: computed in the background, shown in the file workbench, materialised as typed metrics, the number of features explore narrows by, and the characterisation of the corpus and its export in statistics' dashboard",
+   "extensible": {
+    "hooks": [
+     "dataset.view.scripts",
+     "dataset.view.sections",
+     "hubfile.workbench.content",
+     "hubfile.workbench.views"
+    ],
+    "models": [
+     "FactLabel",
+     "HubfileMetrics"
+    ],
+    "routes": true,
+    "services": [
+     "FactlabelService"
+    ],
+    "templates": [
+     "hooks/factlabel_actions.html",
+     "hooks/factlabel_dataset_section.html",
+     "hooks/factlabel_modal.html",
+     "hooks/factlabel_panel.html",
+     "hooks/factlabel_scripts.html",
+     "hooks/factlabel_statistics_corpus.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@fontsource/libre-franklin": "5.3.0 OFL-1.1",
+     "d3": "7.9.0 ISC",
+     "d3-array": "3.2.4 ISC",
+     "d3-brush": "3.0.0 ISC",
+     "d3-color": "3.1.0 ISC",
+     "d3-dispatch": "3.0.1 ISC",
+     "d3-ease": "3.0.1 BSD-3-Clause",
+     "d3-format": "3.1.2 ISC",
+     "d3-interpolate": "3.0.1 ISC",
+     "d3-scale": "4.0.2 ISC",
+     "d3-selection": "3.0.0 ISC",
+     "d3-timer": "3.0.1 ISC",
+     "d3-transition": "3.0.1 ISC",
+     "d3-zoom": "3.0.0 ISC",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "factlabel"
+    ],
+    "manifest_sha256": "9f9d2b543a3b32cd3e97782cc19e610e68a24ff6722c0de12b74a9e388472451",
+    "peers": {
+     "bootstrap": "^5.2.0"
+    },
+    "provides": {},
+    "shell": {
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "factlabel_bp"
+    ],
+    "commands": [
+     "generate",
+     "metrics-backfill",
+     "metrics-status",
+     "pending"
+    ],
+    "commands_help": {
+     "generate": {
+      "help": "Generate FactLabels for hubfiles. By default, only missing ones. Use --force to regenerate all.",
+      "usage": "[OPTIONS]"
+     },
+     "metrics-backfill": {
+      "help": "Extract hubfile_metrics from existing Hubfile.factlabel_json payloads. By default, only processes hubfiles missing a row or with stale extractor_version. Use --force to re-process every hubfile with a fact label.",
+      "usage": "[OPTIONS]"
+     },
+     "metrics-status": {
+      "help": "Show how many hubfiles have extracted metrics vs. pending vs. errored.",
+      "usage": ""
+     },
+     "pending": {
+      "help": "Show how many hubfiles are missing FactLabels.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "dataset.view.scripts",
+     "dataset.view.sections",
+     "hubfile.workbench.content",
+     "hubfile.workbench.views"
+    ],
+    "models": [
+     "FactLabel",
+     "HubfileMetrics"
+    ],
+    "routes": [
+     "/factlabel/dataset/<int:dataset_id>.json",
+     "/factlabel/view/<int:file_id>"
+    ],
+    "services": [
+     "FactlabelService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "FACTLABEL_ANALYSIS_MEMORY_MB",
+     "FACTLABEL_ANALYSIS_TIMEOUT"
+    ],
+    "features": [
+     "dataset>=0.17.0",
+     "hubfile>=0.13.0"
+    ],
+    "features_optional": [
+     "dataset_api",
+     "explore>=0.4.0",
+     "statistics>=0.7.1"
+    ],
+    "signals": [
+     "hubfile-created"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_factlabel",
+   "tag": "v0.8.4"
+  }
+ },
+ "splent_feature_file_manager": {
+  "contract": {
+   "archetype": "light",
+   "description": "Each person's folder in the browser: list, resumable upload, download as file or zip, preview, folders, rename, move and delete, done as the folder's owner by filesd, a standard-library server; where the folder is comes from whichever feature keeps folders",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "FileManagerService"
+    ],
+    "templates": [
+     "file_manager/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "file_manager_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/files",
+     "/files/api/abort",
+     "/files/api/delete",
+     "/files/api/list",
+     "/files/api/mkdir",
+     "/files/api/move",
+     "/files/api/preview",
+     "/files/api/rename",
+     "/files/api/upload",
+     "/files/download",
+     "/files/download-zip",
+     "/files/view"
+    ],
+    "services": [
+     "FileManagerService"
+    ],
+    "signals": [
+     "file-manager-folder"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "FILE_MANAGER_ROOT",
+     "FILE_MANAGER_TOKEN",
+     "FILE_MANAGER_URL"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_file_manager",
+   "tag": "v0.1.6"
+  }
+ },
+ "splent_feature_generator": {
+  "contract": {
+   "archetype": "light",
+   "description": "Random and LLM-assisted UVL feature-model generator; models are built in the browser with Pyodide",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "generator/index.html",
+     "generator/landing.html",
+     "generator/llm.html",
+     "generator/step1.html",
+     "generator/step2.html",
+     "generator/step3.html",
+     "generator/step4.html",
+     "generator/step5.html",
+     "generator/step6.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@mlc-ai/web-llm": "0.2.86 Apache-2.0",
+     "codemirror": "5.65.16 MIT",
+     "file-saver": "2.0.5 MIT",
+     "jszip": "3.10.1 (MIT OR GPL-3.0-or-later)",
+     "nouislider": "15.8.1 MIT",
+     "pyodide": "0.27.7 MPL-2.0",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {
+     "connect-src": [
+      "https://huggingface.co",
+      "https://*.huggingface.co",
+      "https://*.hf.co",
+      "https://raw.githubusercontent.com"
+     ],
+     "script-src": [
+      "'wasm-unsafe-eval'"
+     ]
+    },
+    "entries": [
+     "generator",
+     "llm_page",
+     "ui",
+     "uvl_editor",
+     "wizard",
+     "wizard_spa"
+    ],
+    "manifest_sha256": "e72e4ca399e011c76a01dc67af3e1a0e7e82cc71be0245b2ab8d065480e39d5e",
+    "peers": {},
+    "provides": {},
+    "shell": {
+     "bootstrap": "^5.2.0",
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "generator_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/generator",
+     "/generator/",
+     "/generator/llm",
+     "/generator/llm/",
+     "/generator/random",
+     "/generator/random/",
+     "/generator/random/params-json",
+     "/generator/random/step1",
+     "/generator/random/step2",
+     "/generator/random/step3",
+     "/generator/random/step4",
+     "/generator/random/step5",
+     "/generator/random/step6",
+     "/generator/random/summary-refresh/<int:step>"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "features_optional": [
+     "explore",
+     "hubfile"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_generator",
+   "tag": "v0.4.3"
+  }
+ },
+ "splent_feature_github": {
+  "contract": {
+   "archetype": "full",
+   "description": "Sign in and sign up with GitHub, and connect a GitHub account to an account from its profile",
+   "extensible": {
+    "hooks": [
+     "auth.login.providers",
+     "layout.head.css",
+     "profile.edit.sections",
+     "signup.providers"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "hooks/github_login_button.html",
+     "hooks/github_profile_row.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "github_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.providers",
+     "layout.head.css",
+     "profile.edit.sections",
+     "signup.providers"
+    ],
+    "models": [],
+    "routes": [
+     "/account/connect/github",
+     "/github/authorize",
+     "/github/login"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "GITHUB_CLIENT_ID",
+     "GITHUB_CLIENT_SECRET",
+     "GITHUB_SCOPE"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "identities>=0.3.0",
+     "profile"
+    ],
+    "features_manual": [
+     "profile"
+    ],
+    "features_optional": [
+     "signup"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_github",
+   "tag": "v0.5.1"
+  }
+ },
+ "splent_feature_hub_shell": {
+  "contract": {
+   "archetype": "config",
+   "description": "The shell every hub of the OpenHubs line shares: the application and public layouts (shell('app'), shell('public')), the sidebar drawn from the menu registry, the header with its search slot, the footer, the flashed messages and the 400, 401, 403, 404 and 500 pages, on theme's site object and tokens, with AdminKit's Bootstrap, Inter and the chrome's icons from npm",
+   "extensible": {
+    "hooks": [
+     "layout.anonymous_sidebar",
+     "layout.authenticated_sidebar",
+     "layout.footer",
+     "layout.head.css",
+     "layout.header.menu",
+     "layout.navbar.anonymous",
+     "layout.navbar.authenticated",
+     "layout.navbar.items",
+     "layout.navbar.user",
+     "layout.scripts",
+     "layout.sidebar.authenticated.items",
+     "layout.sidebar.top"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "400.html",
+     "401.html",
+     "403.html",
+     "500.html",
+     "base_template.html",
+     "hub_shell/app.html",
+     "hub_shell/errors/400.html",
+     "hub_shell/errors/401.html",
+     "hub_shell/errors/500.html",
+     "hub_shell/public.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@popperjs/core": "2.11.8 MIT",
+     "bootstrap": "5.3.8 MIT",
+     "inter-ui": "4.1.1 OFL-1.1",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "hub_shell",
+     "hub_shell_error"
+    ],
+    "manifest_sha256": "e8d960313c6a0d425176eb2e8baf8561b1812463c843ef137be13188ce781567",
+    "peers": {},
+    "provides": {
+     "bootstrap": {
+      "from": "bootstrap",
+      "global": "bootstrap",
+      "kind": "lib",
+      "version": "5.3.8"
+     },
+     "bootstrap-css": {
+      "from": "bootstrap/dist/css/bootstrap.css",
+      "kind": "css",
+      "version": "5.3.8"
+     }
+    },
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "hub_shell_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "HUB_SHELL_FOOTER_CREDITS",
+     "HUB_SHELL_FOOTER_YEAR",
+     "HUB_SHELL_LOGO_COMPACT",
+     "HUB_SHELL_REPOSITORY_URL"
+    ],
+    "features": [
+     "auth",
+     "icons",
+     "theme"
+    ],
+    "features_manual": [
+     "auth",
+     "icons",
+     "theme"
+    ],
+    "features_optional": [
+     "citation"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_hub_shell",
+   "tag": "v0.2.4"
+  }
+ },
+ "splent_feature_hubfile": {
+  "contract": {
+   "archetype": "full",
+   "description": "The files of a dataset, of any type a hub takes: their registry of file types, storage by key, upload staging, view, raw and download, and the file workbench of the dataset page",
+   "extensible": {
+    "hooks": [
+     "dataset.form.scripts",
+     "dataset.form.upload",
+     "dataset.view.scripts",
+     "dataset.view.workbench",
+     "hubfile.workbench.actions",
+     "hubfile.workbench.content",
+     "hubfile.workbench.dialogs",
+     "hubfile.workbench.export_items",
+     "hubfile.workbench.file_urls",
+     "hubfile.workbench.file_view",
+     "hubfile.workbench.panel",
+     "hubfile.workbench.scripts",
+     "hubfile.workbench.side_panel",
+     "hubfile.workbench.uvl_actions",
+     "hubfile.workbench.views"
+    ],
+    "models": [
+     "Hubfile",
+     "HubfileAlias",
+     "HubfileDownloadRecord",
+     "HubfileViewRecord",
+     "StagedFile",
+     "UploadSession"
+    ],
+    "routes": true,
+    "services": [
+     "HubfileDownloadRecordService",
+     "HubfileService",
+     "HubfileViewRecordService",
+     "StorageService",
+     "UploadIngestService",
+     "UploadSessionService"
+    ],
+    "templates": [
+     "hooks/upload_zone.html",
+     "hooks/workbench.html",
+     "hooks/workbench_scripts.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "codemirror": "5.65.16 MIT",
+     "dropzone": "5.9.3 MIT",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "hubfile",
+     "workbench"
+    ],
+    "manifest_sha256": "0894f980c869f9297c5ee3b8b9bfb3274bd770a82bcd6b1bb83306302e06c50a",
+    "peers": {},
+    "provides": {
+     "CodeMirror": {
+      "global": "CodeMirror",
+      "kind": "lib",
+      "version": "5.65.16"
+     }
+    },
+    "shell": {
+     "bootstrap": "^5.2.0",
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "hubfile_bp"
+    ],
+    "commands": [
+     "storage-migrate",
+     "uploads-cleanup"
+    ],
+    "commands_help": {
+     "storage-migrate": {
+      "help": "Move the files of the old layout (user_<owner>/dataset_<id>/...) to their keys.",
+      "usage": "[OPTIONS]"
+     },
+     "uploads-cleanup": {
+      "help": "Remove the expired uploads under way and the old temporaries.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "dataset.form.scripts",
+     "dataset.form.upload",
+     "dataset.view.scripts",
+     "dataset.view.workbench"
+    ],
+    "models": [
+     "Hubfile",
+     "HubfileAlias",
+     "HubfileDownloadRecord",
+     "HubfileViewRecord",
+     "StagedFile",
+     "UploadSession"
+    ],
+    "routes": [
+     "/datasets/unsynchronized/<int:dataset_id>/files/<int:file_id>",
+     "/doi/<path:doi>/files/<string:filename>",
+     "/doi/<path:doi>/files/raw/<path:filename>",
+     "/doi/<path:doi>/files/raw/<path:filename>/",
+     "/hubfile/clear_temp",
+     "/hubfile/delete",
+     "/hubfile/list-github-files",
+     "/hubfile/upload",
+     "/hubfile/upload-github",
+     "/hubfiles/<int:file_id>/workbench-content",
+     "/hubfiles/download/<int:file_id>",
+     "/hubfiles/raw/<int:file_id>/<path:filename>",
+     "/records/<string:public_id>/files/<string:filename>",
+     "/records/<string:public_id>/files/raw/<path:filename>"
+    ],
+    "routes_manual": [
+     "/hubfile/list-github-files",
+     "/hubfile/upload-github"
+    ],
+    "services": [
+     "HubfileDownloadRecordService",
+     "HubfileService",
+     "HubfileViewRecordService",
+     "StorageService",
+     "UploadIngestService",
+     "UploadSessionService"
+    ],
+    "signals": [
+     "hubfile-created",
+     "hubfile-downloaded",
+     "hubfile-viewed"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "HUBFILE_FILE_EXTENSIONS",
+     "HUBFILE_FILE_MAX_SIZE",
+     "HUBFILE_GITHUB_IMPORT",
+     "HUBFILE_MAX_FILES",
+     "HUBFILE_MAX_UNZIPPED_BYTES",
+     "HUBFILE_MAX_ZIP_RATIO",
+     "HUBFILE_STORAGE_BACKEND",
+     "HUBFILE_STORAGE_ROOT",
+     "HUBFILE_TASKS_MODE",
+     "HUBFILE_UNPACK_ARCHIVES",
+     "HUBFILE_UPLOAD_EXPIRY_HOURS",
+     "HUBFILE_ZIP_MAX_SIZE"
+    ],
+    "features": [
+     "auth",
+     "dataset>=0.10.0"
+    ],
+    "signals": [
+     "dataset-deleted",
+     "dataset-hidden-changed",
+     "dataset-published",
+     "dataset-updated",
+     "dataset-withdrawn",
+     "user-deleting"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_hubfile",
+   "tag": "v0.13.1"
+  }
+ },
+ "splent_feature_icons": {
+  "contract": {
+   "archetype": "light",
+   "description": "The icons every page draws: Lucide and brand logos from simple-icons, installed with npm, drawn by the server with icon()",
+   "extensible": {
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "hooks/icons_scripts.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "lucide-static": "1.65.0 ISC",
+     "simple-icons": "16.36.0 CC0-1.0",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "icons"
+    ],
+    "manifest_sha256": "256862469b5668238f6c46765a6f2feca95adf28afe05fe8031950693ca04a7a",
+    "peers": {},
+    "provides": {
+     "icons": {
+      "from": "lucide-static",
+      "global": "feather",
+      "kind": "icons",
+      "set": "feather",
+      "version": "1.65.0"
+     }
+    },
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "icons_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": [
+     "/icons/svg"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_icons",
+   "tag": "v0.1.0"
+  }
+ },
+ "splent_feature_identities": {
+  "contract": {
+   "archetype": "full",
+   "description": "Sign-in provider accounts (ORCID, GitHub\u2026) linked to users, and the one OAuth flow every provider registers on (register_oauth_provider): sign-in, connect, and new accounts through /account/complete-signup, a typed address opening one only through a mailed link. With the identities page, disconnecting, the rule that keeps a product without signup closed, and an optional hint on the login page",
+   "extensible": {
+    "hooks": [
+     "auth.login.error_hint",
+     "auth.reauthenticate.methods",
+     "layout.scripts"
+    ],
+    "models": [
+     "ExternalIdentity"
+    ],
+    "routes": true,
+    "services": [
+     "IdentitiesService"
+    ],
+    "templates": [
+     "hooks/disconnect_modal.html",
+     "hooks/login_password_hint.html",
+     "hooks/reauthenticate_providers.html",
+     "identities/complete_signup.html",
+     "identities/confirm_signup.html",
+     "identities/identities.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "identities_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.error_hint",
+     "auth.reauthenticate.methods",
+     "layout.scripts"
+    ],
+    "models": [
+     "ExternalIdentity"
+    ],
+    "routes": [
+     "/account/complete-signup",
+     "/account/complete-signup/<token>",
+     "/account/disconnect/<provider>/<provider_id>",
+     "/account/identities",
+     "/account/reauthenticate/<provider>"
+    ],
+    "services": [
+     "IdentitiesService"
+    ],
+    "signals": [
+     "identity-disconnected",
+     "identity-linked"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "EXTERNAL_LOGIN_PASSWORD_HINT",
+     "OAUTH_REDIRECT_BASE_URL",
+     "OAUTH_TIMEOUT"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "profile"
+    ],
+    "features_manual": [
+     "profile"
+    ],
+    "features_optional": [
+     "mail",
+     "signup"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_identities",
+   "tag": "v0.7.0"
+  }
+ },
+ "splent_feature_lab_sessions": {
+  "contract": {
+   "archetype": "full",
+   "description": "What a booking runs on its machine while it is on: the model behind an OpenAI API with a key per booking, a chat, and a JupyterLab in the browser, through a gateway in front of the portal",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "CachedModel",
+     "LabIncident",
+     "LabSession",
+     "SavedSession",
+     "SessionResume",
+     "StartTime"
+    ],
+    "routes": true,
+    "services": [
+     "LabSessionService"
+    ],
+    "templates": [
+     "lab_sessions/admin_incidents.html",
+     "lab_sessions/admin_usage.html",
+     "lab_sessions/blocked.html",
+     "lab_sessions/chat.html",
+     "lab_sessions/list.html",
+     "lab_sessions/over.html",
+     "lab_sessions/session.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "lab_sessions_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "CachedModel",
+     "LabIncident",
+     "LabSession",
+     "SavedSession",
+     "SessionResume",
+     "StartTime"
+    ],
+    "routes": [
+     "/sessions",
+     "/sessions/<int:reservation_id>",
+     "/sessions/<int:reservation_id>/chat",
+     "/sessions/<int:reservation_id>/chat/file",
+     "/sessions/<int:reservation_id>/chat/read",
+     "/sessions/<int:reservation_id>/chat/search",
+     "/sessions/<int:reservation_id>/continue",
+     "/sessions/<int:reservation_id>/state",
+     "/sessions/admin/incidents",
+     "/sessions/admin/incidents/reviewed",
+     "/sessions/admin/usage",
+     "/sessions/api/node/<int:node>",
+     "/sessions/blocked",
+     "/sessions/gate"
+    ],
+    "services": [
+     "LabSessionService"
+    ],
+    "signals": [
+     "lab-incident",
+     "session-ending",
+     "session-ready"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "LAB_SESSIONS_MACHINE_GB",
+     "LAB_SESSIONS_NODE_ADDRESSES",
+     "LAB_SESSIONS_SEARCH_URL",
+     "MODEL"
+    ],
+    "features": [
+     "auth",
+     "reservations"
+    ],
+    "features_optional": [
+     "lab_storage"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_lab_sessions",
+   "tag": "v0.1.32"
+  }
+ },
+ "splent_feature_lab_storage": {
+  "contract": {
+   "archetype": "full",
+   "description": "A folder with a quota on the lab's shared storage for every approved account, created over SSH by the storage server's helper, with a page for each person and one for administrators",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "StorageAccount"
+    ],
+    "routes": true,
+    "services": [
+     "LabStorageService"
+    ],
+    "templates": [
+     "lab_storage/admin_storage.html",
+     "lab_storage/mine.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "lab_storage_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "StorageAccount"
+    ],
+    "routes": [
+     "/admin/storage",
+     "/admin/storage/<int:account_id>/quota",
+     "/admin/storage/user/<int:user_id>/create",
+     "/my-storage"
+    ],
+    "services": [
+     "LabStorageService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "LAB_STORAGE_KNOWN_HOSTS",
+     "LAB_STORAGE_MOUNT",
+     "LAB_STORAGE_SSH_KEY",
+     "LAB_STORAGE_SSH_TARGET"
+    ],
+    "features": [
+     "auth"
+    ],
+    "features_optional": [
+     "account_approval",
+     "file_manager"
+    ],
+    "signals": [
+     "account-approved",
+     "file-manager-folder",
+     "user-deleting"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_lab_storage",
+   "tag": "v0.3.2"
+  }
+ },
+ "splent_feature_legacy_urls": {
+  "contract": {
+   "archetype": "full",
+   "category": "platform",
+   "description": "Permanent redirects (301, 308) and gone answers (410) for the addresses a hub used to answer, imported from rows of path, target, status and ref, answered where the hub would answer 404, with an administrators' list",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "LegacyUrl"
+    ],
+    "routes": true,
+    "services": [
+     "LegacyUrlService"
+    ],
+    "templates": [
+     "legacy_urls/admin/urls.html",
+     "legacy_urls/gone.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "legacy_urls_bp"
+    ],
+    "commands": [
+     "import"
+    ],
+    "commands_help": {
+     "import": {
+      "help": "Import the old addresses of a file: path, target, status and ref.",
+      "usage": "SOURCE [OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "LegacyUrl"
+    ],
+    "routes": [
+     "/admin/legacy-urls"
+    ],
+    "services": [
+     "LegacyUrlService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "signals": []
+   },
+   "tags": [
+    "urls",
+    "redirects",
+    "migration",
+    "legacy"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_legacy_urls",
+   "tag": "v0.2.1"
+  }
+ },
+ "splent_feature_legal": {
+  "contract": {
+   "archetype": "full",
+   "description": "Versioned legal documents (privacy notice, terms, cookies) with their history, acceptance at sign-up, the third parties and cookies the features declare, footer links and a panel",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.footer"
+    ],
+    "models": [
+     "LegalAcceptance",
+     "LegalDocument",
+     "LegalDocumentText",
+     "LegalDocumentVersion"
+    ],
+    "routes": true,
+    "services": [
+     "LegalService"
+    ],
+    "templates": [
+     "hooks/footer_links.html",
+     "legal/accept.html",
+     "legal/accepted.html",
+     "legal/admin/document.html",
+     "legal/admin/form.html",
+     "legal/admin/list.html",
+     "legal/admin/version.html",
+     "legal/admin/version_form.html",
+     "legal/page.html",
+     "legal/versions.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "legal_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.footer"
+    ],
+    "models": [
+     "LegalAcceptance",
+     "LegalDocument",
+     "LegalDocumentText",
+     "LegalDocumentVersion"
+    ],
+    "routes": [
+     "/admin/legal",
+     "/admin/legal/<int:document_id>",
+     "/admin/legal/<int:document_id>/delete",
+     "/admin/legal/<int:document_id>/edit",
+     "/admin/legal/<int:document_id>/versions/<int:version_id>",
+     "/admin/legal/<int:document_id>/versions/<int:version_id>/delete",
+     "/admin/legal/<int:document_id>/versions/<int:version_id>/edit",
+     "/admin/legal/<int:document_id>/versions/<int:version_id>/publish",
+     "/admin/legal/<int:document_id>/versions/new",
+     "/admin/legal/new",
+     "/legal/<slug>",
+     "/legal/<slug>/versions",
+     "/legal/<slug>/versions/<int:number>",
+     "/legal/accept",
+     "/legal/accepted"
+    ],
+    "services": [
+     "LegalService"
+    ],
+    "signals": [
+     "legal-document-published"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "LEGAL_ACCEPTANCE_GATE",
+     "LEGAL_GATE_OPEN_ENDPOINTS"
+    ],
+    "features": [],
+    "features_optional": [
+     "auth",
+     "signup"
+    ],
+    "signals": [
+     "user-deleting",
+     "user-registered"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_legal",
+   "tag": "v0.4.2"
+  }
+ },
+ "splent_feature_local_publication": {
+  "contract": {
+   "archetype": "service",
+   "category": "publication",
+   "description": "Publishing on the hub itself, under an identifier of its own (no DOI), the dataset's public id, with its landing at dataset's /records/<public_id>: the publication provider of a hub without Zenodo",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "LocalPublicationProvider"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "local_publication_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "LocalPublicationProvider"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "dataset>=0.10.0"
+    ],
+    "signals": []
+   },
+   "tags": [
+    "publication",
+    "provider",
+    "identifier"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_local_publication",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_mail": {
+  "contract": {
+   "archetype": "full",
+   "description": "Transactional email delivery via SMTP (MailService for other features)",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "MailOutbox"
+    ],
+    "routes": true,
+    "services": [
+     "MailService"
+    ],
+    "templates": [
+     "mail/admin/outbox.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "mail_bp"
+    ],
+    "commands": [
+     "purge",
+     "release",
+     "retry",
+     "test"
+    ],
+    "commands_help": {
+     "purge": {
+      "help": "Delete the mails sent or given up on long ago.",
+      "usage": ""
+     },
+     "release": {
+      "help": "Send the mails held under a tag.",
+      "usage": "[OPTIONS]"
+     },
+     "retry": {
+      "help": "Send the mails still waiting whose retries were lost.",
+      "usage": "[OPTIONS]"
+     },
+     "test": {
+      "help": "Send a test mail to EMAIL now, and say what the server answered.",
+      "usage": "EMAIL"
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "MailOutbox"
+    ],
+    "routes": [
+     "/admin/mail",
+     "/admin/mail/<int:mail_id>/discard",
+     "/admin/mail/<int:mail_id>/retry"
+    ],
+    "services": [
+     "MailService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "MAIL_FROM",
+     "MAIL_HOST",
+     "MAIL_OUTBOX_KEEP_DAYS",
+     "MAIL_PASSWORD",
+     "MAIL_PORT",
+     "MAIL_TIMEOUT",
+     "MAIL_TLS_VERIFY",
+     "MAIL_USERNAME",
+     "MAIL_USE_SSL",
+     "MAIL_USE_TLS"
+    ],
+    "features": [],
+    "features_optional": [
+     "settings"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_mail",
+   "tag": "v1.7.0"
+  }
+ },
+ "splent_feature_mailhog": {
+  "contract": {
+   "archetype": "config",
+   "description": "Mailhog SMTP trap for development \u2014 overrides mail SMTP settings",
+   "docker": {
+    "build": false,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": false,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [
+     "${MAILHOG_SMTP_HOST_PORT}:1025",
+     "${MAILHOG_UI_HOST_PORT}:8025"
+    ],
+    "services": [
+     "splent_feature_mailhog"
+    ],
+    "volumes": []
+   },
+   "env": "dev",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "mailhog_bp"
+    ],
+    "commands": [],
+    "docker": [
+     "docker-compose.yml"
+    ],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "MAILHOG_HOST",
+     "MAILHOG_SMTP_PORT",
+     "MAILHOG_UI_HOST_PORT"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_mailhog",
+   "tag": "v1.3.1"
+  }
+ },
+ "splent_feature_map": {
+  "contract": {
+   "archetype": "config",
+   "description": "map feature",
+   "extensible": {
+    "hooks": [
+     "contact.map"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "map/embed.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "map_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "contact.map"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "MAP_ADDRESS",
+     "MAP_LAT",
+     "MAP_LNG",
+     "MAP_PROVIDER",
+     "MAP_QUERY",
+     "MAP_ZOOM"
+    ],
+    "features": [],
+    "features_optional": [
+     "contact"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_map",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_marketplace": {
+  "contract": {
+   "archetype": "light",
+   "description": "Public SPLENT marketplace catalog. Browse features, their contracts and the SPLs from the shared index",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "MarketplaceService"
+    ],
+    "templates": [
+     "marketplace/detail.html",
+     "marketplace/index.html",
+     "marketplace/publish.html",
+     "marketplace/spls.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "marketplace_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/",
+     "/marketplace",
+     "/marketplace/<path:short>",
+     "/marketplace/publish",
+     "/marketplace/spls"
+    ],
+    "services": [
+     "MarketplaceService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "SPLENT_FORGE_HOST",
+     "SPLENT_INDEX_TTL_SECONDS",
+     "SPLENT_INDEX_URL",
+     "WORKING_DIR"
+    ],
+    "features": [],
+    "features_optional": [
+     "elasticsearch"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_marketplace",
+   "tag": "v0.7.0"
+  }
+ },
+ "splent_feature_media": {
+  "contract": {
+   "archetype": "full",
+   "description": "Media library to upload and manage files (the WordPress Media Library analogue)",
+   "extensible": {
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "MediaItem"
+    ],
+    "routes": true,
+    "services": [
+     "MediaService"
+    ],
+    "templates": [
+     "media/admin.html",
+     "media/admin_detail.html",
+     "media/gallery.html",
+     "media/hooks/home_section.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "cropperjs": "1.6.2 MIT",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "cropper"
+    ],
+    "manifest_sha256": "ff3564c141d69fa2b49d9a19ded4489a50645bd0ebe1a54fb1460b3087a48a0d",
+    "peers": {},
+    "provides": {},
+    "shell": {
+     "bootstrap-css": "^5.2.0"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "media_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "MediaItem"
+    ],
+    "routes": [
+     "/admin/media",
+     "/admin/media/<int:item_id>",
+     "/admin/media/<int:item_id>/crop",
+     "/admin/media/<int:item_id>/delete",
+     "/admin/media/<int:item_id>/gallery",
+     "/admin/media/upload",
+     "/media",
+     "/media/file/<int:item_id>",
+     "/media/page/<int:page>",
+     "/static/uploads/<path:filename>"
+    ],
+    "services": [
+     "MediaService"
+    ],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "MEDIA_GALLERY_PAGE_SIZE",
+     "MEDIA_GALLERY_VIEW",
+     "MEDIA_HOME_COUNT",
+     "MEDIA_MAX_UPLOAD_SIZE",
+     "MEDIA_NAV_LABEL",
+     "MEDIA_PUBLIC_GALLERY",
+     "MEDIA_SLIDESHOW_SECONDS",
+     "MEDIA_UPLOAD_IN_GALLERY",
+     "PROTECTED_FILES_ACCEL_PREFIX",
+     "PROTECTED_UPLOADS_DIR"
+    ],
+    "features": [
+     "auth"
+    ],
+    "features_manual": [
+     "auth"
+    ],
+    "features_optional": [
+     "public"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_media",
+   "tag": "v0.13.1"
+  }
+ },
+ "splent_feature_model_memory": {
+  "contract": {
+   "archetype": "light",
+   "description": "How much memory a model needs, from the lab catalogue or Hugging Face, with a calculator on the booking form",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "model_memory/checker.html",
+     "model_memory/models.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "model_memory_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/api/model-memory",
+     "/models"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "reservations"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_model_memory",
+   "tag": "v0.1.7"
+  }
+ },
+ "splent_feature_nginx": {
+  "contract": {
+   "archetype": "config",
+   "description": "Nginx reverse proxy \u2014 routes traffic to the product web service",
+   "docker": {
+    "build": true,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": true,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [
+     "${NGINX_BIND_HOST:-0.0.0.0}:${NGINX_HTTPS_HOST_PORT}:443",
+     "${NGINX_BIND_HOST:-0.0.0.0}:${NGINX_HTTP_HOST_PORT}:80"
+    ],
+    "services": [
+     "splent_feature_nginx"
+    ],
+    "volumes": [
+     "certbot_webroot",
+     "letsencrypt"
+    ]
+   },
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "nginx_bp"
+    ],
+    "commands": [],
+    "docker": [
+     "docker-compose.dev.yml",
+     "docker-compose.prod.yml"
+    ],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "NGINX_HTTPS_HOST_PORT",
+     "NGINX_HTTP_HOST_PORT",
+     "NGINX_SERVER_NAME",
+     "SPLENT_TRUSTED_PROXIES"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_nginx",
+   "tag": "v1.7.1"
+  }
+ },
+ "splent_feature_node_monitor": {
+  "contract": {
+   "archetype": "full",
+   "description": "What each machine is doing, live: an agent per machine posts its CPU, memory, GPU and processes; signed-in people see them next to what is booked",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "NodeSample"
+    ],
+    "routes": true,
+    "services": [
+     "NodeMonitorService"
+    ],
+    "templates": [
+     "node_monitor/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "node_monitor_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "NodeSample"
+    ],
+    "routes": [
+     "/machines",
+     "/machines/api/live",
+     "/machines/api/telemetry"
+    ],
+    "services": [
+     "NodeMonitorService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "NODE_MONITOR_TOKEN",
+     "SPARK_AGENT_INTERVAL",
+     "SPARK_AGENT_NODE",
+     "SPARK_AGENT_TOKEN",
+     "SPARK_AGENT_URL"
+    ],
+    "features": [
+     "reservations"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_node_monitor",
+   "tag": "v0.1.2"
+  }
+ },
+ "splent_feature_observability": {
+  "contract": {
+   "archetype": "service",
+   "category": "operations",
+   "description": "Errors to GlitchTip, Sentry or email, and alerts by email, Matrix or Telegram on unhandled errors, failed readiness and degraded services",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ObservabilityService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "observability_bp"
+    ],
+    "commands": [
+     "status",
+     "test"
+    ],
+    "commands_help": {
+     "status": {
+      "help": "Where the errors go and who the alerts reach.",
+      "usage": ""
+     },
+     "test": {
+      "help": "Send a test alert to every channel and a test error to the backend.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "ObservabilityService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "OBSERVABILITY_ALERT_CHANNELS",
+     "OBSERVABILITY_ALERT_DEDUP_MINUTES",
+     "OBSERVABILITY_ALERT_ON",
+     "OBSERVABILITY_BACKEND",
+     "OBSERVABILITY_DSN",
+     "OBSERVABILITY_EMAIL_TO",
+     "OBSERVABILITY_ENVIRONMENT",
+     "OBSERVABILITY_HTTP_TIMEOUT",
+     "OBSERVABILITY_MATRIX_HOMESERVER",
+     "OBSERVABILITY_MATRIX_ROOM_ID",
+     "OBSERVABILITY_MATRIX_TOKEN",
+     "OBSERVABILITY_READINESS_GRACE_SECONDS",
+     "OBSERVABILITY_RELEASE",
+     "OBSERVABILITY_SAMPLE_RATE",
+     "OBSERVABILITY_STATE_DIR",
+     "OBSERVABILITY_TELEGRAM_BOT_TOKEN",
+     "OBSERVABILITY_TELEGRAM_CHAT_ID",
+     "OBSERVABILITY_TRACES_SAMPLE_RATE",
+     "SPLENT_APP"
+    ],
+    "features": [],
+    "signals": []
+   },
+   "tags": [
+    "observability",
+    "errors",
+    "alerts",
+    "glitchtip",
+    "sentry",
+    "matrix",
+    "telegram"
+   ]
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_observability",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_orcid": {
+  "contract": {
+   "archetype": "full",
+   "description": "Sign in and sign up with ORCID, connect an ORCID iD to an account from its profile, and tell other features which iDs are linked here (OrcidService)",
+   "extensible": {
+    "hooks": [
+     "auth.login.providers",
+     "layout.head.css",
+     "profile.edit.sections",
+     "signup.providers"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "OrcidService"
+    ],
+    "templates": [
+     "hooks/orcid_login_button.html",
+     "hooks/orcid_profile_row.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "orcid_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.providers",
+     "layout.head.css",
+     "profile.edit.sections",
+     "signup.providers"
+    ],
+    "models": [],
+    "routes": [
+     "/account/connect/orcid",
+     "/orcid/authorize",
+     "/orcid/login"
+    ],
+    "services": [
+     "OrcidService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "ORCID_BASE_URL",
+     "ORCID_CLIENT_ID",
+     "ORCID_CLIENT_SECRET",
+     "ORCID_SCOPE"
+    ],
+    "features": [
+     "auth>=1.23.0",
+     "identities>=0.3.0",
+     "profile"
+    ],
+    "features_manual": [
+     "profile"
+    ],
+    "features_optional": [
+     "academic_profile",
+     "signup"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_orcid",
+   "tag": "v0.5.2"
+  }
+ },
+ "splent_feature_partners": {
+  "contract": {
+   "archetype": "full",
+   "description": "Partner logos and links (home section + admin CRUD)",
+   "extensible": {
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Partner"
+    ],
+    "routes": true,
+    "services": [
+     "PartnersService"
+    ],
+    "templates": [
+     "partners/admin/form.html",
+     "partners/admin/list.html",
+     "partners/index.html",
+     "partners/strip.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "partners_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Partner"
+    ],
+    "routes": [
+     "/admin/partners",
+     "/admin/partners/<int:id>/delete",
+     "/admin/partners/<int:id>/edit",
+     "/admin/partners/new",
+     "/partners"
+    ],
+    "services": [
+     "PartnersService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "media"
+    ],
+    "features_optional": [
+     "public"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_partners",
+   "tag": "v0.6.0"
+  }
+ },
+ "splent_feature_phpmyadmin": {
+  "contract": {
+   "archetype": "config",
+   "description": "phpMyAdmin database management UI for development",
+   "docker": {
+    "build": false,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": false,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [
+     "${PMA_HOST_PORT}:80"
+    ],
+    "services": [
+     "splent_feature_phpmyadmin"
+    ],
+    "volumes": []
+   },
+   "env": "dev",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "phpmyadmin_bp"
+    ],
+    "commands": [],
+    "docker": [
+     "docker-compose.yml"
+    ],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "PMA_HOST_PORT"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_phpmyadmin",
+   "tag": "v1.2.1"
+  }
+ },
+ "splent_feature_post": {
+  "contract": {
+   "archetype": "full",
+   "description": "Blog posts with categories (public list/detail + admin CRUD)",
+   "extensible": {
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar",
+     "post.comments"
+    ],
+    "models": [
+     "Category",
+     "Post"
+    ],
+    "routes": true,
+    "services": [
+     "PostService"
+    ],
+    "templates": [
+     "post/admin/form.html",
+     "post/admin/list.html",
+     "post/detail.html",
+     "post/home_latest.html",
+     "post/index.html",
+     "post/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "post_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "home.section",
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Category",
+     "Post"
+    ],
+    "routes": [
+     "/admin/posts",
+     "/admin/posts/<int:post_id>/delete",
+     "/admin/posts/<int:post_id>/edit",
+     "/admin/posts/<int:post_id>/preview",
+     "/admin/posts/new",
+     "/blog",
+     "/blog/category/<slug>"
+    ],
+    "routes_manual": [
+     "/blog",
+     "/blog/category/<slug>"
+    ],
+    "services": [
+     "PostService"
+    ],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "POST_HOME_COUNT",
+     "POST_INDEX_PATH",
+     "POST_NAV_LABEL",
+     "POST_PAGE_SIZE",
+     "POST_PERMALINK"
+    ],
+    "features": [],
+    "features_optional": [
+     "media",
+     "public"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_post",
+   "tag": "v0.8.0"
+  }
+ },
+ "splent_feature_profile": {
+  "contract": {
+   "archetype": "full",
+   "description": "The name and surname of every account, with an edit page and a JSON endpoint that other features extend with fields, sections and keys",
+   "extensible": {
+    "hooks": [
+     "layout.navbar.authenticated",
+     "layout.navbar.user",
+     "layout.scripts",
+     "layout.sidebar.authenticated.items",
+     "profile.edit.sections"
+    ],
+    "models": [
+     "UserProfile"
+    ],
+    "routes": true,
+    "services": [
+     "UserProfileService"
+    ],
+    "templates": [
+     "hooks/navbar_user.html",
+     "hooks/navbar_user_name.html",
+     "hooks/sidebar_edit_profile.html",
+     "profile/edit.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "profile_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.navbar.authenticated",
+     "layout.navbar.user",
+     "layout.scripts",
+     "layout.sidebar.authenticated.items"
+    ],
+    "models": [
+     "UserProfile"
+    ],
+    "routes": [
+     "/api/v1/profile/me",
+     "/profile/edit"
+    ],
+    "services": [
+     "UserProfileService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "auth"
+    ],
+    "features_optional": [
+     "signup"
+    ],
+    "signals": [
+     "user-deleting",
+     "user-registered"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_profile",
+   "tag": "v1.9.0"
+  }
+ },
+ "splent_feature_projects": {
+  "contract": {
+   "archetype": "full",
+   "description": "Funded research projects, active and past, with public list/detail grouped by status and admin CRUD",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Project"
+    ],
+    "routes": true,
+    "services": [
+     "ProjectsService"
+    ],
+    "templates": [
+     "projects/admin/form.html",
+     "projects/admin/list.html",
+     "projects/detail.html",
+     "projects/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "projects_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Project"
+    ],
+    "routes": [
+     "/admin/projects",
+     "/admin/projects/<int:project_id>/delete",
+     "/admin/projects/<int:project_id>/edit",
+     "/admin/projects/<int:project_id>/move",
+     "/admin/projects/new",
+     "/projects",
+     "/projects/<slug>"
+    ],
+    "services": [
+     "ProjectsService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_projects",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_public": {
+  "contract": {
+   "archetype": "light",
+   "description": "Public landing page with the unauthenticated home route",
+   "extensible": {
+    "hooks": [
+     "home.aside",
+     "home.hero",
+     "home.section",
+     "layout.sidebar.top"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "public/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "public_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.sidebar.top"
+    ],
+    "models": [],
+    "routes": [
+     "/"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "PUBLIC_HOME_TITLE",
+     "PUBLIC_SIDEBAR_HOME_LINK"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_public",
+   "tag": "v1.13.0"
+  }
+ },
+ "splent_feature_rating": {
+  "contract": {
+   "archetype": "full",
+   "description": "Like and dislike votes on published datasets, counted per version lineage",
+   "extensible": {
+    "hooks": [
+     "dataset.view.meta"
+    ],
+    "models": [
+     "DatasetRating"
+    ],
+    "routes": true,
+    "services": [
+     "RatingService"
+    ],
+    "templates": []
+   },
+   "frontend": {
+    "bundled": {
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "rating"
+    ],
+    "manifest_sha256": "03fe8a0d50fac23f71fb9337a82b0b866c5ecbad26abb48b978cc534bf2f9492",
+    "peers": {
+     "bootstrap": "^5.2.0"
+    },
+    "provides": {},
+    "shell": {
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "rating_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "dataset.view.meta"
+    ],
+    "models": [
+     "DatasetRating"
+    ],
+    "routes": [
+     "/datasets/<int:dataset_id>/rating"
+    ],
+    "services": [
+     "RatingService"
+    ],
+    "signals": [
+     "dataset-rated"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "RATING_ALLOW_DISLIKE",
+     "RATING_PANEL_MIN_VOTES",
+     "RATING_WORST_RATED_PANEL"
+    ],
+    "features": [
+     "auth",
+     "dataset>=0.17.0"
+    ],
+    "features_optional": [
+     "explore",
+     "statistics"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_rating",
+   "tag": "v0.7.1"
+  }
+ },
+ "splent_feature_recaptcha": {
+  "contract": {
+   "archetype": "light",
+   "description": "Google reCAPTCHA v2 as the provider of captcha, which asks it for the answers of the forms it protects",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "RecaptchaService"
+    ],
+    "templates": [
+     "recaptcha/admin/settings.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "recaptcha_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [
+     "/admin/captcha"
+    ],
+    "services": [
+     "RecaptchaService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "RECAPTCHA_SECRET_KEY",
+     "RECAPTCHA_SITE_KEY"
+    ],
+    "features": [
+     "captcha",
+     "settings"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_recaptcha",
+   "tag": "v0.5.0"
+  }
+ },
+ "splent_feature_redis": {
+  "contract": {
+   "archetype": "config",
+   "description": "Redis server and connection settings: password, and a logical database each for sessions, tasks and caches",
+   "docker": {
+    "build": false,
+    "depends_on": {
+     "services": []
+    },
+    "healthcheck": true,
+    "networks": [
+     "splent_network"
+    ],
+    "ports": [
+     "${REDIS_HOST_PORT}:6379"
+    ],
+    "services": [
+     "splent_feature_redis"
+    ],
+    "volumes": [
+     "redis_data"
+    ]
+   },
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "redis_bp"
+    ],
+    "commands": [],
+    "docker": [
+     "docker-compose.dev.yml",
+     "docker-compose.prod.yml"
+    ],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "REDIS_CACHE_DB",
+     "REDIS_PASSWORD",
+     "REDIS_SESSION_DB",
+     "REDIS_TASKS_DB",
+     "REDIS_URL"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_redis",
+   "tag": "v1.7.1"
+  }
+ },
+ "splent_feature_research_projects": {
+  "contract": {
+   "archetype": "full",
+   "description": "Research projects extending projects with academic metadata",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ResearchProjectsService"
+    ],
+    "templates": [
+     "projects/admin/form.html",
+     "projects/admin/list.html",
+     "projects/detail.html",
+     "projects/list.html",
+     "research_projects/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "research_projects_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "ResearchProjectsService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "projects"
+    ],
+    "features_optional": [
+     "media"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_research_projects",
+   "tag": "v0.4.1"
+  }
+ },
+ "splent_feature_reservations": {
+  "contract": {
+   "archetype": "full",
+   "description": "Book the lab's machines by the hour: a week calendar, bookings confirmed at once or, if configured, an approval queue",
+   "extensible": {
+    "hooks": [
+     "reservations.form.model"
+    ],
+    "models": [
+     "Reservation"
+    ],
+    "routes": true,
+    "services": [
+     "ReservationService"
+    ],
+    "templates": [
+     "reservations/admin_pending.html",
+     "reservations/calendar.html",
+     "reservations/everyone.html",
+     "reservations/help.html",
+     "reservations/mine.html",
+     "reservations/new.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "reservations_bp"
+    ],
+    "commands": [
+     "upcoming"
+    ],
+    "commands_help": {
+     "upcoming": {
+      "help": "List pending and confirmed bookings that have not ended.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "Reservation"
+    ],
+    "routes": [
+     "/admin/bookings",
+     "/admin/bookings/<int:reservation_id>/approve",
+     "/admin/bookings/<int:reservation_id>/reject",
+     "/book",
+     "/book/next-free",
+     "/book/room",
+     "/bookings",
+     "/bookings/<int:reservation_id>/cancel",
+     "/bookings/<int:reservation_id>/extend",
+     "/bookings/<int:reservation_id>/reschedule",
+     "/bookings/ending-soon",
+     "/calendar",
+     "/my-bookings",
+     "/rules"
+    ],
+    "services": [
+     "ReservationService"
+    ],
+    "signals": [
+     "reservation-decided",
+     "reservation-pending"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "RESERVATIONS_APPROVAL",
+     "RESERVATIONS_APPROVAL_MODES",
+     "RESERVATIONS_CODE_SIZES",
+     "RESERVATIONS_NODES",
+     "RESERVATIONS_TIMEZONE"
+    ],
+    "features": [
+     "auth"
+    ],
+    "features_optional": [
+     "public"
+    ],
+    "signals": [
+     "user-deleting"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_reservations",
+   "tag": "v0.2.19"
+  }
+ },
+ "splent_feature_reset": {
+  "contract": {
+   "archetype": "full",
+   "description": "Password reset feature: forgot password and token-based reset flow",
+   "extensible": {
+    "hooks": [
+     "auth.login.form_footer",
+     "layout.scripts",
+     "reset.form_fields"
+    ],
+    "models": [
+     "ResetToken"
+    ],
+    "routes": true,
+    "services": [
+     "ResetService"
+    ],
+    "templates": [
+     "forgot/forgot.html",
+     "forgot/link_invalid.html",
+     "forgot/reset_password.html",
+     "hooks/reset_link.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "reset_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.form_footer",
+     "layout.scripts"
+    ],
+    "models": [
+     "ResetToken"
+    ],
+    "routes": [
+     "/reset/forgot",
+     "/reset/password/<token>"
+    ],
+    "services": [
+     "ResetService"
+    ],
+    "signals": [
+     "reset-submitting"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "RESET_TOKEN_MAX_AGE"
+    ],
+    "features": [
+     "auth>=1.22.0",
+     "mail"
+    ],
+    "features_optional": [
+     "signup"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_reset",
+   "tag": "v2.4.0"
+  }
+ },
+ "splent_feature_search": {
+  "contract": {
+   "archetype": "light",
+   "description": "Product-wide search over whatever the installed features declare searchable, with the owning feature deciding at request time who may see each hit, and a faceted browse of the public sources (words as they are typed, facets with their counts, orders, pages) answered from Elasticsearch when the product has it and from the sources' documents in memory when it does not",
+   "extensible": {
+    "hooks": [
+     "layout.nav"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [
+     "SearchService"
+    ],
+    "templates": [
+     "search/nav_box.html",
+     "search/results.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "search_bp"
+    ],
+    "commands": [
+     "reindex",
+     "status"
+    ],
+    "commands_help": {
+     "reindex": {
+      "help": "Copy every searchable document into the index again.",
+      "usage": "[OPTIONS]"
+     },
+     "status": {
+      "help": "Say whether search works right now, and how much of it is built.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.nav"
+    ],
+    "models": [],
+    "routes": [
+     "/<SEARCH_PATH>",
+     "/<SEARCH_PATH>/results.json"
+    ],
+    "routes_manual": [
+     "/<SEARCH_PATH>",
+     "/<SEARCH_PATH>/results.json"
+    ],
+    "services": [
+     "SearchService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "SEARCH_LIMIT",
+     "SEARCH_MIN_CHARS",
+     "SEARCH_NAV",
+     "SEARCH_PAGE",
+     "SEARCH_PATH",
+     "SEARCH_PLACEHOLDER"
+    ],
+    "features": [],
+    "features_optional": [
+     "elasticsearch>=0.3.0"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_search",
+   "tag": "v0.5.1"
+  }
+ },
+ "splent_feature_session_filesystem": {
+  "contract": {
+   "archetype": "config",
+   "description": "Filesystem-backed session storage via Flask-Session",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "session_filesystem_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "SESSION_FILE_ANONYMOUS_LIFETIME",
+     "SESSION_FILE_CLEANUP_INTERVAL",
+     "SESSION_FILE_DIR",
+     "SESSION_FILE_THRESHOLD"
+    ],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_session_filesystem",
+   "tag": "v1.3.0"
+  }
+ },
+ "splent_feature_session_redis": {
+  "contract": {
+   "archetype": "config",
+   "description": "Redis-backed session storage via Flask-Session",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "session_redis_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "SPLENT_APP"
+    ],
+    "features": [
+     "redis"
+    ],
+    "features_manual": [
+     "redis"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_session_redis",
+   "tag": "v1.3.0"
+  }
+ },
+ "splent_feature_settings": {
+  "contract": {
+   "archetype": "full",
+   "description": "Key-value site settings storage used by theme and admin",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Setting"
+    ],
+    "routes": true,
+    "services": [
+     "SettingsService"
+    ],
+    "templates": [
+     "settings/admin/feature.html",
+     "settings/admin/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "settings_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Setting"
+    ],
+    "routes": [
+     "/admin/settings",
+     "/admin/settings/<feature>"
+    ],
+    "services": [
+     "SettingsService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_settings",
+   "tag": "v0.6.1"
+  }
+ },
+ "splent_feature_signup": {
+  "contract": {
+   "archetype": "light",
+   "description": "Public self-registration for closed products, which other features extend with fields, checks and sign-in buttons",
+   "extensible": {
+    "hooks": [
+     "auth.login.form_footer",
+     "layout.anonymous_sidebar",
+     "layout.navbar.anonymous",
+     "signup.form_fields",
+     "signup.form_footer",
+     "signup.providers"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "hooks/login_footer.html",
+     "hooks/navbar_signup.html",
+     "hooks/sidebar_signup.html",
+     "signup/signup_form.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "signup_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "auth.login.form_footer",
+     "layout.anonymous_sidebar",
+     "layout.navbar.anonymous"
+    ],
+    "models": [],
+    "routes": [
+     "/signup/"
+    ],
+    "services": [],
+    "signals": [
+     "signup-submitting"
+    ],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "SIGNUP_MAX_PER_HOUR"
+    ],
+    "features": [
+     "auth"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_signup",
+   "tag": "v0.6.2"
+  }
+ },
+ "splent_feature_skin_academic": {
+  "contract": {
+   "archetype": "config",
+   "description": "DIVERSO LAB academic look (design tokens + skin.css)",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "skin_academic/index.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@fontsource/oswald": "5.3.0 OFL-1.1",
+     "@fontsource/roboto": "5.3.0 OFL-1.1",
+     "@fontsource/roboto-slab": "5.3.0 Apache-2.0",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "fonts"
+    ],
+    "manifest_sha256": "1ee456d16dde3fcad3db614590ed1214ec5b8fc8a84b1415987f76908512f939",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "skin_academic_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "features_manual": [
+     "theme"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_academic",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_skin_arcade": {
+  "contract": {
+   "archetype": "config",
+   "description": "InnoSoft Days arcade look (design tokens + skin.css)",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "skin_arcade/index.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@fontsource/pixelify-sans": "5.3.0 OFL-1.1",
+     "@fontsource/roboto": "5.3.0 OFL-1.1",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "fonts"
+    ],
+    "manifest_sha256": "fc6493363415184c35980e26ff57287cd51d77dc2618bc744b45f2124c1dd595",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "skin_arcade_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "features_manual": [
+     "theme"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_arcade",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_skin_console": {
+  "contract": {
+   "archetype": "config",
+   "description": "Cloud-console skin: grey sheet, white hairline surfaces, navy rail, one blue",
+   "extensible": {
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "skin_console_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_console",
+   "tag": "v0.1.2"
+  }
+ },
+ "splent_feature_skin_lab": {
+  "contract": {
+   "archetype": "config",
+   "description": "skin_lab feature",
+   "extensible": {
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "frontend": {
+    "bundled": {
+     "@fontsource/inter": "5.3.0 OFL-1.1",
+     "@fontsource/jetbrains-mono": "5.3.0 OFL-1.1",
+     "@fontsource/space-grotesk": "5.3.0 OFL-1.1",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "fonts"
+    ],
+    "manifest_sha256": "33628937ed26098bc9d99d2c58b8ae063c0b9643465fed3551297c9368ea3417",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "skin_lab_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_lab",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_skin_store": {
+  "contract": {
+   "archetype": "config",
+   "description": "splent.io storefront look for the marketplace (design tokens + skin.css)",
+   "extensible": {
+    "hooks": [
+     "layout.nav.end"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "skin_store_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.nav.end"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "features_manual": [
+     "theme"
+    ],
+    "features_optional": [
+     "admin",
+     "auth"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_store",
+   "tag": "v0.4.1"
+  }
+ },
+ "splent_feature_skin_terminal": {
+  "contract": {
+   "archetype": "config",
+   "description": "EGC course wiki look (design tokens + skin.css)",
+   "extensible": {
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "skin_terminal_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.head.css"
+    ],
+    "models": [],
+    "routes": [],
+    "services": [],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "theme"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_skin_terminal",
+   "tag": "v0.3.0"
+  }
+ },
+ "splent_feature_slider": {
+  "contract": {
+   "archetype": "full",
+   "description": "Hero image slider for the home page (layout.hero hook + admin CRUD)",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.hero"
+    ],
+    "models": [
+     "Slide"
+    ],
+    "routes": true,
+    "services": [
+     "SliderService"
+    ],
+    "templates": [
+     "slider/admin/form.html",
+     "slider/admin/list.html",
+     "slider/carousel.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "slider_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.hero"
+    ],
+    "models": [
+     "Slide"
+    ],
+    "routes": [
+     "/admin/slider",
+     "/admin/slider/<int:slide_id>/delete",
+     "/admin/slider/<int:slide_id>/edit",
+     "/admin/slider/new"
+    ],
+    "services": [
+     "SliderService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "media"
+    ],
+    "features_manual": [
+     "media"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_slider",
+   "tag": "v0.4.1"
+  }
+ },
+ "splent_feature_spl_registry": {
+  "contract": {
+   "archetype": "full",
+   "description": "Registry of software product lines and listed feature repositories, and the relay that publishes UVL models to UVLHub",
+   "extensible": {
+    "hooks": [],
+    "models": [
+     "FeatureListing",
+     "Spl",
+     "SplKeyCall",
+     "SplRelease"
+    ],
+    "routes": true,
+    "services": [
+     "FeatureListingService",
+     "SplRegistryService"
+    ],
+    "templates": [
+     "spl_registry/detail.html",
+     "spl_registry/not_found.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "spl_registry_bp"
+    ],
+    "commands": [
+     "feature-visibility",
+     "features",
+     "list",
+     "reconcile",
+     "set-owner",
+     "settle",
+     "stuck",
+     "visibility"
+    ],
+    "commands_help": {
+     "feature-visibility": {
+      "help": "Put a listed feature back in the index, or take it out.",
+      "usage": "REPOSITORY VALUE"
+     },
+     "features": {
+      "help": "Every feature repository developers listed, withdrawn ones too.",
+      "usage": ""
+     },
+     "list": {
+      "help": "Every product line in the registry, with its pointer.",
+      "usage": ""
+     },
+     "reconcile": {
+      "help": "Look on UVLHub for the DOI of every release whose outcome is unknown.",
+      "usage": "[SPL_NAME]"
+     },
+     "set-owner": {
+      "help": "Hand a product line to a developer, so they can publish releases of it.",
+      "usage": "SPL_NAME EMAIL"
+     },
+     "settle": {
+      "help": "Record what an administrator found out about an undetermined release.",
+      "usage": "SPL_NAME VERSION [OPTIONS]"
+     },
+     "stuck": {
+      "help": "Releases whose outcome nobody knows.",
+      "usage": "[OPTIONS]"
+     },
+     "visibility": {
+      "help": "Show a product line in the public index, or withdraw it from it.",
+      "usage": "SPL_NAME VALUE"
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [
+     "FeatureListing",
+     "Spl",
+     "SplKeyCall",
+     "SplRelease"
+    ],
+    "routes": [
+     "/api/v1/features",
+     "/api/v1/spls",
+     "/api/v1/spls/<name>",
+     "/api/v1/spls/<name>/releases",
+     "/api/v1/spls/<name>/releases/<int:version>",
+     "/marketplace/spls/<name>"
+    ],
+    "services": [
+     "FeatureListingService",
+     "SplRegistryService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "SPL_REGISTRY_GATE_TIMEOUT_SECONDS",
+     "SPL_REGISTRY_MAX_FEATURES_PER_USER",
+     "SPL_REGISTRY_MAX_RELEASES_PER_SPL",
+     "SPL_REGISTRY_MAX_RELEASES_PER_USER",
+     "SPL_REGISTRY_MAX_RELEASES_TOTAL",
+     "SPL_REGISTRY_MAX_SPLS_PER_USER",
+     "SPL_REGISTRY_PUBLISHING_ENABLED",
+     "SPL_REGISTRY_QUOTA_WINDOW_HOURS",
+     "SPL_REGISTRY_UVLHUB_PUBLISH_TIMEOUT",
+     "SPL_REGISTRY_UVLHUB_TIMEOUT",
+     "SPL_REGISTRY_VERIFY_PUBLISHED",
+     "UVLHUB_API_KEY",
+     "UVLHUB_URL"
+    ],
+    "features": [
+     "apikeys",
+     "auth"
+    ],
+    "features_optional": [
+     "marketplace"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_spl_registry",
+   "tag": "v0.8.0"
+  }
+ },
+ "splent_feature_statistics": {
+  "contract": {
+   "archetype": "full",
+   "description": "Hub statistics derived from the records: the /statistics dashboard and the home card, with datasets counted by lineage and by version, distinct authors, a deduplicated registry of use (a visitor a day, no cookies, robots, owners and drafts left out) that holds the daily history carried over from uvlhub 2.12 with its public note, slots the features fill with KPIs, tables, sections and exports, and the CSV/JSON exports at uvlhub 2.12's addresses",
+   "extensible": {
+    "hooks": [
+     "home.aside"
+    ],
+    "models": [
+     "UsageDaily",
+     "UsageEvent",
+     "UsageNote",
+     "UsageSalt"
+    ],
+    "routes": true,
+    "services": [
+     "DashboardService"
+    ],
+    "templates": [
+     "hooks/home_statistics.html",
+     "statistics/index.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@kurkle/color": "0.3.4 MIT",
+     "chart.js": "4.5.1 MIT",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "statistics"
+    ],
+    "manifest_sha256": "3fe965c45a0a3ff3287b502db6a9bde4c4dc2b02ab035c8a7619f07e73594e85",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "statistics_bp"
+    ],
+    "commands": [
+     "usage-note",
+     "usage-rollup"
+    ],
+    "commands_help": {
+     "usage-note": {
+      "help": "Set what the dashboard says next to the figures of SOURCE (legacy_v2, the use carried over from uvlhub 2.12), and until which day they go.",
+      "usage": "SOURCE [NOTE] [OPTIONS]"
+     },
+     "usage-rollup": {
+      "help": "Roll the days of use that are over up into their daily figures, and delete their raw events and salts. The first visit of a day does it too, so this is for a hub nobody visited today.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "home.aside"
+    ],
+    "models": [
+     "UsageDaily",
+     "UsageEvent",
+     "UsageNote",
+     "UsageSalt"
+    ],
+    "routes": [
+     "/statistics",
+     "/statistics/export.csv",
+     "/statistics/export.json"
+    ],
+    "services": [
+     "DashboardService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "dataset>=0.17.0"
+    ],
+    "features_optional": [
+     "hubfile",
+     "public"
+    ],
+    "signals": [
+     "dataset-downloaded",
+     "dataset-viewed",
+     "hubfile-downloaded",
+     "hubfile-viewed"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_statistics",
+   "tag": "v0.7.2"
+  }
+ },
+ "splent_feature_survey": {
+  "contract": {
+   "archetype": "full",
+   "description": "Native questionnaires: a form builder (scale/text/choice questions), a public /survey/<slug> form, stored responses and admin aggregation",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Survey",
+     "SurveyAnswer",
+     "SurveyQuestion",
+     "SurveyResponse"
+    ],
+    "routes": true,
+    "services": [
+     "SurveyService"
+    ],
+    "templates": [
+     "survey/admin/form.html",
+     "survey/admin/list.html",
+     "survey/admin/questions.html",
+     "survey/admin/responses.html",
+     "survey/done.html",
+     "survey/fill.html",
+     "survey/index.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "survey_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Survey",
+     "SurveyAnswer",
+     "SurveyQuestion",
+     "SurveyResponse"
+    ],
+    "routes": [
+     "/admin/questions/<int:question_id>/delete",
+     "/admin/questions/<int:question_id>/edit",
+     "/admin/surveys",
+     "/admin/surveys/<int:survey_id>/delete",
+     "/admin/surveys/<int:survey_id>/edit",
+     "/admin/surveys/<int:survey_id>/questions",
+     "/admin/surveys/<int:survey_id>/questions/add",
+     "/admin/surveys/<int:survey_id>/questions/reorder",
+     "/admin/surveys/<int:survey_id>/responses",
+     "/admin/surveys/new",
+     "/survey/<slug>"
+    ],
+    "services": [
+     "SurveyService"
+    ],
+    "signals": [],
+    "translations": [
+     "en",
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [
+     "auth"
+    ],
+    "features_manual": [
+     "auth"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_survey",
+   "tag": "v0.2.1"
+  }
+ },
+ "splent_feature_team": {
+  "contract": {
+   "archetype": "full",
+   "description": "People directory grouped by role (faculty, organisers, speakers, or organisations with a description, a logo and a website) with public list/detail and admin CRUD",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Role",
+     "TeamMember"
+    ],
+    "routes": true,
+    "services": [
+     "TeamService"
+    ],
+    "templates": [
+     "team/admin/form.html",
+     "team/admin/list.html",
+     "team/admin/role_form.html",
+     "team/admin/roles.html",
+     "team/detail.html",
+     "team/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "team_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command \u2014 replace with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Role",
+     "TeamMember"
+    ],
+    "routes": [
+     "/admin/team",
+     "/admin/team/<int:member_id>/delete",
+     "/admin/team/<int:member_id>/edit",
+     "/admin/team/new",
+     "/admin/team/roles",
+     "/admin/team/roles/<int:role_id>/delete",
+     "/admin/team/roles/<int:role_id>/edit",
+     "/team",
+     "/team/<slug>"
+    ],
+    "services": [
+     "TeamService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "TEAM_CARD_EMAIL_ADDRESS",
+     "TEAM_SHOW_EMPTY_ROLES"
+    ],
+    "features": [
+     "media"
+    ],
+    "features_manual": [
+     "media"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_team",
+   "tag": "v0.10.2"
+  }
+ },
+ "splent_feature_theme": {
+  "contract": {
+   "archetype": "light",
+   "description": "Theme engine with the dual-shell public layout, design tokens and composable blocks",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar",
+     "layout.body_start",
+     "layout.footer",
+     "layout.head",
+     "layout.hero",
+     "layout.nav",
+     "layout.nav.end",
+     "layout.scripts"
+    ],
+    "models": [],
+    "routes": true,
+    "services": [],
+    "templates": [
+     "blocks/breadcrumb.html",
+     "blocks/hero.html",
+     "errors/404.html",
+     "errors/500.html",
+     "public_base.html",
+     "theme/admin/appearance.html",
+     "theme/admin/menus.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "@fontsource-variable/inter": "5.3.0 OFL-1.1",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {},
+    "csp": {},
+    "entries": [
+     "fonts"
+    ],
+    "manifest_sha256": "57199aa3b89ad9d0aab5f36a739a648cf12d2cdff6ec3cb1445a9313e5ea6a01",
+    "peers": {},
+    "provides": {},
+    "shell": {}
+   },
+   "provides": {
+    "blueprints": [
+     "theme_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [],
+    "routes": [
+     "/admin/appearance",
+     "/admin/menus",
+     "/lang/<code>",
+     "/robots.txt"
+    ],
+    "services": [],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "config_keys": [
+     "SITE_CTA",
+     "SITE_EVENT",
+     "SITE_GALLERY",
+     "SITE_GALLERY_TITLE",
+     "SITE_HERO_ACTIONS",
+     "SITE_HERO_EYEBROW",
+     "SITE_HIGHLIGHTS",
+     "SITE_HIGHLIGHTS_TITLE",
+     "SITE_NAV",
+     "SITE_SOCIAL",
+     "SITE_SPONSORS",
+     "SITE_SPONSORS_TITLE"
+    ],
+    "env_vars": [
+     "SITE_BRAND_MODE",
+     "SITE_BREADCRUMBS",
+     "SITE_LOGO",
+     "SITE_LOGO_SIZE",
+     "SITE_NAME",
+     "SITE_TAGLINE",
+     "SPLENT_APP",
+     "THEME_TOKENS"
+    ],
+    "features": [
+     "settings"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_theme",
+   "tag": "v0.17.0"
+  }
+ },
+ "splent_feature_tools": {
+  "contract": {
+   "archetype": "full",
+   "description": "Research and SPL tools with a public list grouped by status, detail pages and admin CRUD",
+   "extensible": {
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Tool"
+    ],
+    "routes": true,
+    "services": [
+     "ToolsService"
+    ],
+    "templates": [
+     "tools/admin/form.html",
+     "tools/admin/list.html",
+     "tools/detail.html",
+     "tools/list.html"
+    ]
+   },
+   "provides": {
+    "blueprints": [
+     "tools_bp"
+    ],
+    "commands": [
+     "hello"
+    ],
+    "commands_help": {
+     "hello": {
+      "help": "Example command, replace it with your own.",
+      "usage": ""
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "layout.authenticated_sidebar"
+    ],
+    "models": [
+     "Tool"
+    ],
+    "routes": [
+     "/admin/tools",
+     "/admin/tools/<int:tool_id>/delete",
+     "/admin/tools/<int:tool_id>/edit",
+     "/admin/tools/<int:tool_id>/move",
+     "/admin/tools/new",
+     "/tools",
+     "/tools/<slug>"
+    ],
+    "services": [
+     "ToolsService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [],
+    "features": [],
+    "features_optional": [
+     "media"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_tools",
+   "tag": "v0.4.0"
+  }
+ },
+ "splent_feature_uvl": {
+  "contract": {
+   "archetype": "full",
+   "description": "The UVL artifact type of a hub: the UVL model as a file type (its mandatory check, its feature model, its Glencoe, DIMACS and SPLOT formats), its viewer and LaTeX export, the import by URL and the bridge with flamapyIDE",
+   "extensible": {
+    "hooks": [
+     "dataset.files.nouns",
+     "dataset.form.scripts",
+     "hubfile.workbench.actions",
+     "hubfile.workbench.content",
+     "hubfile.workbench.dialogs",
+     "hubfile.workbench.export_items",
+     "hubfile.workbench.file_urls",
+     "hubfile.workbench.file_view",
+     "hubfile.workbench.panel",
+     "hubfile.workbench.scripts"
+    ],
+    "models": [
+     "FeatureModel"
+    ],
+    "routes": true,
+    "services": [
+     "FeatureModelService",
+     "FlamapyService"
+    ],
+    "templates": [
+     "hooks/uvl_export_items.html",
+     "hooks/uvl_ide_link.html",
+     "hooks/uvl_latex_button.html",
+     "hooks/uvl_latex_dialogs.html",
+     "hooks/uvl_workbench_scripts.html",
+     "uvl/import.html"
+    ]
+   },
+   "frontend": {
+    "bundled": {
+     "antlr4": "4.13.2 BSD-3-Clause",
+     "uvl-parser": "0.5.0 UNKNOWN",
+     "webpack": "5.112.2 MIT"
+    },
+    "consumes": {
+     "CodeMirror": {
+      "feature": "hubfile",
+      "range": "^5.65.16"
+     }
+    },
+    "csp": {},
+    "entries": [
+     "uvl"
+    ],
+    "manifest_sha256": "828a703a73807c6133b224e62fe7601e56661576cfcf6bc4e93db8b40593bb99",
+    "peers": {},
+    "provides": {},
+    "shell": {
+     "bootstrap": "^5.2.0",
+     "bootstrap-css": "^5.2.0",
+     "icons": "feather"
+    }
+   },
+   "provides": {
+    "blueprints": [
+     "uvl_bp"
+    ],
+    "commands": [
+     "generate",
+     "pending"
+    ],
+    "commands_help": {
+     "generate": {
+      "help": "Generate the missing download formats (Glencoe, DIMACS, SPLOT) of the UVL models.",
+      "usage": "[OPTIONS]"
+     },
+     "pending": {
+      "help": "Show how many hubfiles are missing at least one download format.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [
+     "dataset.files.nouns",
+     "dataset.form.scripts",
+     "hubfile.workbench.actions",
+     "hubfile.workbench.content",
+     "hubfile.workbench.dialogs",
+     "hubfile.workbench.export_items",
+     "hubfile.workbench.file_urls",
+     "hubfile.workbench.file_view",
+     "hubfile.workbench.panel",
+     "hubfile.workbench.scripts"
+    ],
+    "models": [
+     "FeatureModel"
+    ],
+    "routes": [
+     "/api/v1/auth/status",
+     "/dataset/import",
+     "/dataset/import/",
+     "/flamapy/to_cnf/<int:file_id>",
+     "/flamapy/to_glencoe/<int:file_id>",
+     "/flamapy/to_splot/<int:file_id>",
+     "/flamapy/valid/<int:file_id>",
+     "/hubfile/to_latex/<int:file_id>",
+     "/hubfile/to_latex_zip/<int:file_id>"
+    ],
+    "services": [
+     "FeatureModelService",
+     "FlamapyService"
+    ],
+    "signals": [],
+    "translations": [
+     "es"
+    ]
+   },
+   "requires": {
+    "env_vars": [
+     "FLAMAPY_IDE_ORIGINS",
+     "FLAMAPY_IDE_URL",
+     "UVL_DERIVED_FORMATS",
+     "UVL_EXTENSIONS",
+     "UVL_IMPORT_ALLOWED_HOSTS",
+     "UVL_IMPORT_MAX_SIZE",
+     "UVL_IMPORT_TIMEOUT",
+     "UVL_MAX_SIZE",
+     "UVL_TRANSFORM_MEMORY_MB",
+     "UVL_TRANSFORM_TIMEOUT"
+    ],
+    "features": [
+     "auth",
+     "dataset>=0.6.0",
+     "hubfile>=0.6.0"
+    ],
+    "features_optional": [
+     "explore>=0.4.0",
+     "statistics"
+    ],
+    "signals": [
+     "hubfile-created"
+    ]
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_uvl",
+   "tag": "v0.6.1"
+  }
+ },
+ "splent_feature_wordpress_import": {
+  "contract": {
+   "archetype": "service",
+   "description": "WordPress importer that migrates a site's posts into the post and media features",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "WordpressImportService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "wordpress_import_bp"
+    ],
+    "commands": [
+     "posts"
+    ],
+    "commands_help": {
+     "posts": {
+      "help": "Import a WordPress site's posts into the post and media features.",
+      "usage": "[OPTIONS]"
+     }
+    },
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [],
+    "services": [
+     "WordpressImportService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "WP_IMPORT_BASE_URL"
+    ],
+    "features": [
+     "media",
+     "post"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_wordpress_import",
+   "tag": "v0.2.0"
+  }
+ },
+ "splent_feature_zenodo": {
+  "contract": {
+   "archetype": "light",
+   "description": "Zenodo as a publication provider of dataset: deposits a hub's datasets and gets their DOIs (the sandbox outside production)",
+   "extensible": {
+    "hooks": [],
+    "models": [],
+    "routes": true,
+    "services": [
+     "ZenodoProvider",
+     "ZenodoService"
+    ],
+    "templates": []
+   },
+   "provides": {
+    "blueprints": [
+     "zenodo_bp"
+    ],
+    "commands": [],
+    "docker": [],
+    "hooks": [],
+    "models": [],
+    "routes": [
+     "/zenodo/test"
+    ],
+    "services": [
+     "ZenodoProvider",
+     "ZenodoService"
+    ],
+    "signals": [],
+    "translations": []
+   },
+   "requires": {
+    "env_vars": [
+     "ZENODO_ACCESS_RIGHT",
+     "ZENODO_ACCESS_TOKEN",
+     "ZENODO_ALLOW_PRODUCTION",
+     "ZENODO_API_URL",
+     "ZENODO_COMMUNITY",
+     "ZENODO_CONNECT_TIMEOUT",
+     "ZENODO_KEYWORDS",
+     "ZENODO_MAX_RETRIES",
+     "ZENODO_READ_TIMEOUT",
+     "ZENODO_UPLOAD_TIMEOUT"
+    ],
+    "features": [
+     "auth",
+     "dataset>=0.7.0"
+    ],
+    "signals": []
+   }
+  },
+  "source": {
+   "host": "git.splent.io",
+   "org": "splent-io",
+   "repo": "splent_feature_zenodo",
+   "tag": "v0.7.0"
+  }
+ }
+}
