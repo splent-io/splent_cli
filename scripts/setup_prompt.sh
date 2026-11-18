@@ -21,8 +21,20 @@ install_block() {
   # end of the file: this runs at every start, and each run would otherwise
   # add one more.
   # ------------------------------------------------------------
-  sed -i '/# --- SPLENT CLI enhancements ---/,/# --- END SPLENT CLI ---/d' "$BASHRC"
-  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BASHRC"
+  # awk rather than sed -i, whose syntax differs between GNU and BSD, and the
+  # file is rewritten in place so it keeps its owner when root runs this.
+  local cleaned
+  cleaned=$(mktemp)
+  awk '
+    /# --- SPLENT CLI enhancements ---/ { skip = 1 }
+    !skip {
+      if ($0 == "") { blank++ }
+      else { while (blank > 0) { print ""; blank-- } print }
+    }
+    /# --- END SPLENT CLI ---/ { skip = 0 }
+  ' "$BASHRC" > "$cleaned"
+  cat "$cleaned" > "$BASHRC"
+  rm -f "$cleaned"
 
   # ------------------------------------------------------------
   # Inject clean SPLENT block
