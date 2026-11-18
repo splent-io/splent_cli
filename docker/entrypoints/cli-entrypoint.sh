@@ -60,6 +60,17 @@ HOME_PATH="/home/$USER_NAME"
 mkdir -p "$HOME_PATH"/.ssh
 touch "$HOME_PATH"/.gitconfig || true
 
+# The shell block (prompt, product:select wrapper) comes from the mounted CLI,
+# not from the image, so a change to it reaches every shell at the next start
+# without a rebuild. Root's .bashrc gets it too: a plain docker exec, or an
+# editor attaching to the container, opens a root shell. It runs before the
+# chown below, which hands the rewritten .bashrc back to the user.
+PROMPT_SCRIPT="${SPLENT_PROMPT_SCRIPT:-/workspace/splent_cli/scripts/setup_prompt.sh}"
+if [ -f "$PROMPT_SCRIPT" ]; then
+    bash "$PROMPT_SCRIPT" "$HOME_PATH" /root \
+        || echo "→ Could not refresh the shell prompt; keeping the image's"
+fi
+
 # Hand the home directory to the runtime user, but never what is bind-mounted
 # into it from the host (~/.gitconfig, ~/.ssh): those are the host user's own
 # files. A mount shows up as a different device; -xdev keeps the walk off

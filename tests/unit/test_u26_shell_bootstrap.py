@@ -1,10 +1,13 @@
 """Container shell bootstrap and host pre-flight, exercised without Docker.
 
 - setup_prompt.sh (P12-13): the .bashrc block must load /workspace/.env
-  without running it as shell code.
+  without running it as shell code, act only in interactive shells (root's
+  .bashrc has no guard of its own), and installing it again must leave the
+  same file.
 - cli-entrypoint.sh (P12-30): the runtime UID comes from the workspace owner
   when HOST_UID is unset, and the chown never reaches the bind-mounted
-  ~/.gitconfig nor walks across mounts.
+  ~/.gitconfig nor walks across mounts. The prompt block is refreshed from
+  the mounted CLI for splent and root at every start.
 - preflight_cli.sh (P12-22, D06-22): exit codes with and without docker, and
   the documented "before make setup" run on a workspace with no .env.
 """
@@ -146,8 +149,10 @@ def loaded_shell(tmp_path):
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),
         }
+        # Interactive, as the block only acts in an interactive shell; --norc
+        # so the only rc read is the block.
         return subprocess.run(
-            [BASH, "-c", f'. "$1"\n{script}', "_", str(rc)],
+            [BASH, "--norc", "-i", "-c", f'. "$1"\n{script}', "_", str(rc)],
             capture_output=True,
             text=True,
             cwd=tmp_path,
@@ -155,6 +160,8 @@ def loaded_shell(tmp_path):
         )
 
     run.tmp_path = tmp_path
+    run.rc = rc
+    run.env_file = env_file
     return run
 
 
@@ -199,6 +206,56 @@ def test_env_is_loaded_once_per_shell(loaded_shell):
     assert result.stdout == "1", result.stderr
 
 
+def test_block_does_nothing_in_a_non_interactive_shell(loaded_shell):
+    """Root's .profile reads root's .bashrc in every `bash -lc`."""
+    loaded_shell.env_file.write_text("SPLENT_APP=demo\n")
+    result = subprocess.run(
+        [
+            BASH,
+            "-c",
+            '. "$1"\nprintf "%s|%s|%s" "$SPLENT_APP" "$(declare -F splent)" '
+            '"$PROMPT_COMMAND"',
+            "_",
+            str(loaded_shell.rc),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=loaded_shell.tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(loaded_shell.tmp_path)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "||"
+
+
+def test_setup_prompt_installs_in_each_home_and_again_leaves_the_same_file(
+    tmp_path,
+):
+    """The entrypoint runs it at every start: no second block, no blank lines."""
+    user, root = tmp_path / "splent", tmp_path / "root"
+    user.mkdir()
+    (user / ".bashrc").write_text("# skeleton\nalias ll='ls -l'\n")
+
+    def install():
+        result = subprocess.run(
+            [BASH, str(SETUP_PROMPT), str(user), str(root)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        return (user / ".bashrc").read_text(), (root / ".bashrc").read_text()
+
+    first = install()
+    second = install()
+
+    assert second == first
+    for text in first:
+        assert text.count("# --- SPLENT CLI enhancements ---") == 1
+        assert text.count("# --- END SPLENT CLI ---") == 1
+        assert "\n\n\n" not in text
+    assert first[0].startswith("# skeleton\nalias ll='ls -l'\n")
+
+
 # ---------------------------------------------------------------------------
 # cli-entrypoint.sh
 # ---------------------------------------------------------------------------
@@ -215,6 +272,9 @@ def entrypoint(tmp_path, bins):
             "PATH": str(bins["entry"]),
             "STUB_LOG": str(log),
             "STUB_STATE": str(state),
+            # Never the real script: run in the container, it would rewrite
+            # the real .bashrc files.
+            "SPLENT_PROMPT_SCRIPT": str(tmp_path / "no-prompt-script"),
         }
         env.update(env_vars)
         result = subprocess.run(
@@ -281,6 +341,46 @@ def test_entrypoint_hands_back_a_gitconfig_it_created(entrypoint):
     home_find = [c for c in calls if c.startswith("find /home/splent ")]
     assert home_find
     assert all(".gitconfig -prune" not in c for c in home_find)
+
+
+def test_entrypoint_refreshes_the_prompt_for_splent_and_root(
+    entrypoint, bins, tmp_path
+):
+    """From the mounted CLI, before the chown that hands .bashrc back."""
+    script = tmp_path / "setup_prompt.sh"
+    script.write_text('printf "%s\\n" "setup_prompt $*" >> "$STUB_LOG"\n')
+    bash_dir = tmp_path / "bash-bin"
+    bash_dir.mkdir()
+    (bash_dir / "bash").symlink_to(BASH)
+
+    result, calls = entrypoint(
+        STUB_WS_UID="1234",
+        STUB_WS_GID="1234",
+        SPLENT_PROMPT_SCRIPT=str(script),
+        PATH=f"{bins['entry']}{os.pathsep}{bash_dir}",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "setup_prompt /home/splent /root" in calls
+    home_chown = next(i for i, c in enumerate(calls) if c.startswith("find /home/"))
+    assert calls.index("setup_prompt /home/splent /root") < home_chown
+
+
+def test_entrypoint_starts_when_the_prompt_script_fails(entrypoint, bins, tmp_path):
+    script = tmp_path / "setup_prompt.sh"
+    script.write_text("exit 1\n")
+    bash_dir = tmp_path / "bash-bin"
+    bash_dir.mkdir()
+    (bash_dir / "bash").symlink_to(BASH)
+
+    result, calls = entrypoint(
+        SPLENT_PROMPT_SCRIPT=str(script),
+        PATH=f"{bins['entry']}{os.pathsep}{bash_dir}",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Could not refresh the shell prompt" in result.stdout
+    assert any(c.startswith("runuser") for c in calls)
 
 
 def test_entrypoint_text_has_no_recursive_chown():

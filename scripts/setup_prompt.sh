@@ -1,23 +1,44 @@
 #!/bin/bash
+# Installs the SPLENT block (prompt, product:select wrapper, .env loading,
+# completion) in the .bashrc of each home given, by default the runtime
+# user's and root's: `make cli` enters as splent, while a plain docker exec,
+# or an editor attaching to the container, opens a root shell.
+#
+# The image runs it when it is built and the entrypoint again at every start,
+# from the mounted CLI, so a change to the block reaches the shells without
+# rebuilding the image.
 set -e
 
-HOME_DIR="/home/splent"
-BASHRC="$HOME_DIR/.bashrc"
+install_block() {
+  local home="$1"
+  local BASHRC="$home/.bashrc"
 
-mkdir -p "$HOME_DIR"
-touch "$BASHRC"
+  mkdir -p "$home"
+  touch "$BASHRC"
 
-# ------------------------------------------------------------
-# Clean previous SPLENT injections
-# ------------------------------------------------------------
-sed -i '/# --- SPLENT CLI enhancements ---/,/# --- END SPLENT CLI ---/d' "$BASHRC"
+  # ------------------------------------------------------------
+  # Clean previous SPLENT injections, and the blank lines they leave at the
+  # end of the file: this runs at every start, and each run would otherwise
+  # add one more.
+  # ------------------------------------------------------------
+  sed -i '/# --- SPLENT CLI enhancements ---/,/# --- END SPLENT CLI ---/d' "$BASHRC"
+  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BASHRC"
 
-# ------------------------------------------------------------
-# Inject clean SPLENT block
-# ------------------------------------------------------------
-cat <<'EOF' >> "$BASHRC"
+  # ------------------------------------------------------------
+  # Inject clean SPLENT block
+  # ------------------------------------------------------------
+  cat <<'EOF' >> "$BASHRC"
 
 # --- SPLENT CLI enhancements ---
+
+# Interactive shells only. splent's skeleton .bashrc returns before this for
+# any other shell, but root's has no such guard and root's .profile reads it,
+# so every `bash -lc` run in the container, make enter's among them, would
+# load the .env and export it to whatever it starts.
+case $- in
+  *i*) ;;
+  *) return 0 ;;
+esac
 
 # The .env is read by python-dotenv, the parser the CLI itself uses, and
 # never sourced. Sourcing ran it as shell code: '$' and backticks in a secret
@@ -96,3 +117,12 @@ complete -o nosort -F _splent_completion splent
 
 # --- END SPLENT CLI ---
 EOF
+}
+
+if [ "$#" -eq 0 ]; then
+  set -- /home/splent /root
+fi
+
+for home in "$@"; do
+  install_block "$home"
+done
