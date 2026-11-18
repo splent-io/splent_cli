@@ -82,5 +82,6 @@ line-length = 88
 override-dependencies = ["python-sat>=1.8.dev19"]
 
 [project.urls]
-Homepage = "https://github.com/diverso-lab/splent_cli"
-Issues = "https://github.com/diverso-lab/splent_cli/issues"
+Homepage = "https://splent.io"
+Source = "https://git.splent.io/splent-io/splent_cli"
+Issues = "https://git.splent.io/splent-io/splent_cli/issues"
