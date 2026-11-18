@@ -64,6 +64,14 @@ def test_drift_reports_a_file_a_newer_cli_added(product_workspace):
     assert "sync-template" in result.output
 
 
+def test_drift_fails_only_when_asked_to_check(product_workspace):
+    """A drift a CI cannot see is one nobody fixes, so --check exits 1."""
+    from splent_cli.commands.product.product_drift import product_drift
+
+    assert CliRunner().invoke(product_drift, []).exit_code == 0
+    assert CliRunner().invoke(product_drift, ["--check"]).exit_code == 1
+
+
 def _stored_cli_version(product_workspace):
     import tomllib
 

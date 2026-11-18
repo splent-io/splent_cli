@@ -101,7 +101,12 @@ def _check_group(
     is_flag=True,
     help="Show full unified diff for changed files.",
 )
-def product_drift(product_name, verbose):
+@click.option(
+    "--check",
+    is_flag=True,
+    help="Exit 1 when a file drifted or could not be compared, for CI.",
+)
+def product_drift(product_name, verbose, check):
     """
     Compare SPLENT-owned files in a product against the current templates.
     Does not modify any files.
@@ -110,6 +115,7 @@ def product_drift(product_name, verbose):
     Examples:
         splent product:drift myapp
         splent product:drift myapp --verbose
+        splent product:drift myapp --check
     """
     workspace = context.workspace()
     if not product_name:
@@ -171,6 +177,8 @@ def product_drift(product_name, verbose):
             fg="yellow",
         )
     click.echo()
+    if check and (any_drift or not_compared):
+        raise SystemExit(1)
 
 
 cli_command = product_drift
