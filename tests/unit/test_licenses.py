@@ -106,9 +106,6 @@ class TestAFeature:
     def test_it_starts_under_the_catalog_license(
         self, workspace, feature_type, monkeypatch
     ):
-        monkeypatch.setattr(
-            "splent_cli.commands.feature.feature_create.os.chown", lambda *a: None
-        )
         result = CliRunner().invoke(
             make_feature, ["splent-io/splent_feature_demo", "--type", feature_type]
         )
@@ -154,9 +151,6 @@ class TestWhatAFeatureVendors:
 
     @pytest.fixture
     def feature(self, workspace, monkeypatch, request):
-        monkeypatch.setattr(
-            "splent_cli.commands.feature.feature_create.os.chown", lambda *a: None
-        )
         result = CliRunner().invoke(
             make_feature,
             ["splent-io/splent_feature_demo", "--type", request.param],

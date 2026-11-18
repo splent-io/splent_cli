@@ -178,7 +178,6 @@ def test_product_create_renders_the_workflows_with_the_forge_and_the_schedule(
             side_effect=capture,
         ),
         patch("splent_cli.commands.product.product_create.copy_raw_file"),
-        patch("splent_cli.commands.product.product_create.os.chown"),
     ):
         result = CliRunner(mix_stderr=False).invoke(
             make_product, ["newprod", "--spl", "demo_spl"]

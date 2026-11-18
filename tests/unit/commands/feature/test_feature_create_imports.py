@@ -14,15 +14,12 @@ from click.testing import CliRunner
 
 from splent_cli.commands.feature.feature_create import FEATURE_TYPES, make_feature
 
-_CHOWN = "splent_cli.commands.feature.feature_create.os.chown"
 PACKAGE = "src/splent_io/splent_feature_demo"
 OWN = "splent_io.splent_feature_demo"
 
 
 @pytest.fixture
 def create(workspace, monkeypatch):
-    monkeypatch.setattr(_CHOWN, lambda *a, **k: None)
-
     def run(*args):
         result = CliRunner().invoke(
             make_feature, ["splent-io/splent_feature_demo", "--no-git", *args]

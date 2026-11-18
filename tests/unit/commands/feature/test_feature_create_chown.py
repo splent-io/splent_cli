@@ -1,49 +1,70 @@
-"""Tests for feature:create — chown warning when permissions fail."""
+"""feature:create gives the new feature to whoever owns the workspace.
 
-from unittest.mock import patch
+Root runs it in the CLI's container, and the developer edits the feature
+from the host. It used to go to uid 1000 whatever the workspace's owner was,
+so on a host whose user is not 1000 the developer could not edit it, and git
+refused the repository as "dubious ownership".
+"""
+
+import os
+
+import pytest
 from click.testing import CliRunner
+
 from splent_cli.commands.feature.feature_create import make_feature
+from splent_cli.utils import io_utils
 
-_RENDER = "splent_cli.commands.feature.feature_create.render_and_write_file"
-_CHOWN = "splent_cli.commands.feature.feature_create.os.chown"
-_ISDIR = "splent_cli.commands.feature.feature_create.os.path.isdir"
-# The license texts are copied from the real templates, which these tests
-# do without.
-_LICENSES = "splent_cli.commands.feature.feature_create.write_license_files"
+NAME = "splent_feature_notes"
 
 
-def _mock_render(env, template_name, filename, ctx):
-    """Stub that creates an empty file without needing real Jinja templates."""
-    import os
+@pytest.fixture
+def chowns(product_workspace, monkeypatch):
+    """Run as root over a workspace owned by ``owner``; record every lchown."""
+    calls = {}
+    real_stat = os.stat
 
-    os.makedirs(os.path.dirname(filename), exist_ok=True)
-    open(filename, "w").close()
+    def run(owner, euid=0):
+        def stat(path, *args, **kwargs):
+            st = real_stat(path, *args, **kwargs)
+            if os.fspath(path) == str(product_workspace):
+                fields = list(st)
+                fields[4], fields[5] = owner
+                return os.stat_result(fields)
+            return st
+
+        monkeypatch.chdir(product_workspace)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(io_utils.os, "geteuid", lambda: euid)
+            mp.setattr(io_utils.os, "stat", stat)
+            mp.setattr(
+                io_utils.os, "lchown", lambda p, u, g: calls.__setitem__(p, (u, g))
+            )
+            result = CliRunner().invoke(make_feature, [f"splent-io/{NAME}"])
+        assert result.exit_code == 0, result.output
+        return product_workspace / NAME, calls
+
+    return run
 
 
-class TestChownWarning:
-    def test_warns_when_chown_fails(self, workspace):
-        runner = CliRunner(mix_stderr=False)
-        with patch(_ISDIR, return_value=True):
-            with patch(_RENDER, side_effect=_mock_render), patch(_LICENSES):
-                with patch(_CHOWN, side_effect=PermissionError("no perm")):
-                    result = runner.invoke(
-                        make_feature, ["drorganvidez/splent_feature_test_feat"]
-                    )
+def _tree(root):
+    paths = {str(root)}
+    for dirpath, dirnames, filenames in os.walk(root):
+        paths.update(os.path.join(dirpath, n) for n in dirnames + filenames)
+    return paths
 
-        assert result.exit_code == 0
-        assert "✅" in result.output
-        assert "⚠️" in result.output
-        assert "ownership" in result.output.lower() or "1000" in result.output
 
-    def test_succeeds_silently_when_chown_works(self, workspace):
-        runner = CliRunner(mix_stderr=False)
-        with patch(_ISDIR, return_value=True):
-            with patch(_RENDER, side_effect=_mock_render), patch(_LICENSES):
-                with patch(_CHOWN, return_value=None):
-                    result = runner.invoke(
-                        make_feature, ["drorganvidez/splent_feature_test_feat"]
-                    )
+def test_root_gives_the_whole_feature_to_the_workspace_owner(chowns):
+    feature, calls = chowns(owner=(1234, 1235))
+    assert (feature / ".git").is_dir()
+    assert set(calls) == _tree(feature)
+    assert set(calls.values()) == {(1234, 1235)}
 
-        assert result.exit_code == 0
-        assert "✅" in result.output
-        assert "Could not set ownership" not in result.output
+
+def test_a_plain_user_changes_no_owner(chowns):
+    _, calls = chowns(owner=(1234, 1235), euid=1234)
+    assert calls == {}
+
+
+def test_a_workspace_root_owns_leaves_the_feature_to_root(chowns):
+    _, calls = chowns(owner=(0, 0))
+    assert calls == {}

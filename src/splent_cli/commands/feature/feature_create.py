@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from splent_cli.utils.io_utils import give_tree_to_its_owner
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.utils.feature_utils import (
     normalize_namespace,
@@ -525,24 +526,9 @@ def make_feature(full_name, feature_type, docker, js, frontend, no_git):
     # --- A repository of its own, before the ownership pass so .git gets it
     git_state = None if no_git else init_git_repository(feature_dir, feature_name)
 
-    # --- Permissions (UID:GID 1000:1000) ---
-    uid, gid = 1000, 1000
-    chown_failed = False
-    for root, dirs, files in os.walk(feature_dir):
-        try:
-            os.chown(root, uid, gid)
-        except PermissionError:
-            chown_failed = True
-        for d in dirs:
-            try:
-                os.chown(os.path.join(root, d), uid, gid)
-            except PermissionError:
-                chown_failed = True
-        for f in files:
-            try:
-                os.chown(os.path.join(root, f), uid, gid)
-            except PermissionError:
-                chown_failed = True
+    # Root in the CLI's container hands the feature to whoever owns the
+    # workspace, so it can be edited from the host.
+    give_tree_to_its_owner(feature_dir, owner_of=workspace)
 
     # --- Summary ---
     click.echo()
@@ -572,13 +558,6 @@ def make_feature(full_name, feature_type, docker, js, frontend, no_git):
             + click.style("check:infra", bold=True)
         )
         click.echo()
-
-    if chown_failed:
-        click.secho(
-            "  ⚠️  Could not set ownership 1000:1000 on some files.\n"
-            "     If running outside the Docker container, this is expected.",
-            fg="yellow",
-        )
 
 
 cli_command = make_feature

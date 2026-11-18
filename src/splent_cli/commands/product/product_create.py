@@ -5,13 +5,13 @@ import re
 from pathlib import Path
 import shutil
 import stat
-import sys
 import tempfile
 import click
 import yaml
 import zlib
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from splent_cli.utils.io_utils import give_tree_to_its_owner
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context, spl_store
 from splent_cli.utils.template_drift import (
@@ -414,33 +414,16 @@ def _write_product(env, name, base_path, template_ctx):
         abs_path = os.path.join(base_path, rel_path)
         copy_raw_file(tpl, abs_path)
 
-    # The container runtime expects files to be owned by uid/gid 1000. Only
-    # attempt chown on Linux/container hosts: on macOS/Windows uid 1000 is
-    # meaningless and chown would either fail or assign the wrong owner. chmod
-    # always keeps owner write so the generated tree stays editable.
-    uid = 1000
-    gid = 1000
-    do_chown = sys.platform.startswith("linux")
+    # chmod keeps owner write so the generated tree stays editable.
     dir_mode = stat.S_IRWXU | stat.S_IRWXG | stat.S_IROTH | stat.S_IXOTH
     file_mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IWGRP | stat.S_IROTH
-
-    def _maybe_chown(path):
-        if not do_chown:
-            return
-        try:
-            os.chown(path, uid, gid)
-        except (PermissionError, OSError):
-            pass
-
-    _maybe_chown(base_path)
     os.chmod(base_path, dir_mode)
-
     for root, dirs, files in os.walk(base_path):
         for d in dirs:
-            dir_path = os.path.join(root, d)
-            _maybe_chown(dir_path)
-            os.chmod(dir_path, dir_mode)
+            os.chmod(os.path.join(root, d), dir_mode)
         for f in files:
-            file_path = os.path.join(root, f)
-            _maybe_chown(file_path)
-            os.chmod(file_path, file_mode)
+            os.chmod(os.path.join(root, f), file_mode)
+
+    # Root in the CLI's container hands the product to whoever owns the
+    # workspace, so it can be edited from the host.
+    give_tree_to_its_owner(base_path, owner_of=os.path.dirname(base_path))

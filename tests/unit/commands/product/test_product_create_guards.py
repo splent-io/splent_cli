@@ -2,14 +2,13 @@
 Tests for product:create — hardened safety guards.
 
 Covered hardened behaviors (first), then a couple of happy-path cases:
-  * chown to uid/gid 1000 is guarded: a PermissionError (or any OSError) from
-    os.chown is swallowed so the command does NOT crash. The generated tree is
-    still produced and the success message printed.
+  * The new product goes to whoever owns the workspace, so root in the CLI's
+    container never leaves the developer a tree they cannot edit.
   * Creating a product that ALREADY exists exits NON-zero (so CI detects it),
     instead of silently overwriting / exiting 0. With --force it overwrites.
 
 No real docker / git / network / templates: the Jinja render + raw-copy helpers
-are stubbed to drop empty files, and os.chown is patched at the boundary.
+are stubbed to drop empty files, and the ownership handover is patched.
 """
 
 from unittest.mock import patch
@@ -22,8 +21,7 @@ from tests.conftest import make_spl_working_copy
 
 _RENDER = "splent_cli.commands.product.product_create.render_and_write_file"
 _COPY = "splent_cli.commands.product.product_create.copy_raw_file"
-_CHOWN = "splent_cli.commands.product.product_create.os.chown"
-_PLATFORM = "splent_cli.commands.product.product_create.sys.platform"
+_HANDOVER = "splent_cli.commands.product.product_create.give_tree_to_its_owner"
 
 
 def _mock_render(env, template_name, filename, ctx):
@@ -54,19 +52,14 @@ def _make_spl(workspace, name="demo_spl", **kwargs):
     return name
 
 
-def _invoke_create(runner, name, spl, *, chown_side_effect=None, extra_args=None):
-    """Invoke product:create on Linux with helpers stubbed.
-
-    do_chown is gated on sys.platform.startswith('linux'), so we force linux to
-    actually exercise the chown path; chown_side_effect controls its behavior.
-    """
+def _invoke_create(runner, name, spl, *, extra_args=None):
+    """Invoke product:create with the templates and the handover stubbed."""
     args = [name, "--spl", spl] + (extra_args or [])
-    with patch(_PLATFORM, "linux"):
-        with patch(_RENDER, side_effect=_mock_render):
-            with patch(_COPY, side_effect=_mock_copy):
-                with patch(_CHOWN, side_effect=chown_side_effect) as chown:
-                    result = runner.invoke(make_product, args)
-    return result, chown
+    with patch(_RENDER, side_effect=_mock_render):
+        with patch(_COPY, side_effect=_mock_copy):
+            with patch(_HANDOVER) as handover:
+                result = runner.invoke(make_product, args)
+    return result, handover
 
 
 def _assert_clean_stderr(result):
@@ -76,48 +69,19 @@ def _assert_clean_stderr(result):
 
 
 # ---------------------------------------------------------------------------
-# Hardened: chown is guarded (non-fatal)
+# Ownership
 # ---------------------------------------------------------------------------
 
 
-class TestChownGuard:
-    def test_permission_error_on_chown_is_non_fatal(self, runner, workspace):
-        """os.chown raising PermissionError must NOT crash the command."""
+class TestOwnership:
+    def test_the_product_goes_to_the_workspace_owner(self, runner, workspace):
         spl = _make_spl(workspace)
-        result, chown = _invoke_create(
-            runner, "myprod", spl, chown_side_effect=PermissionError("not permitted")
+        result, handover = _invoke_create(runner, "myprod", spl)
+
+        assert result.exit_code == 0, result.stderr
+        handover.assert_called_once_with(
+            str(workspace / "myprod"), owner_of=str(workspace)
         )
-
-        assert result.exit_code == 0, result.stderr
-        _assert_clean_stderr(result)
-        assert "✅" in result.output
-        # chown was actually attempted (guard is around the call, not a no-op).
-        assert chown.called
-        # The product tree was still created despite the chown failure.
-        assert (workspace / "myprod" / "pyproject.toml").is_file()
-
-    def test_oserror_on_chown_is_non_fatal(self, runner, workspace):
-        """A generic OSError from chown (e.g. unsupported on host) is swallowed."""
-        spl = _make_spl(workspace)
-        result, _ = _invoke_create(
-            runner, "myprod", spl, chown_side_effect=OSError("op not supported")
-        )
-
-        assert result.exit_code == 0, result.stderr
-        _assert_clean_stderr(result)
-        assert (workspace / "myprod").is_dir()
-
-    def test_chown_targets_uid_gid_1000(self, runner, workspace):
-        """When chown succeeds it is invoked with uid/gid 1000 on the tree."""
-        spl = _make_spl(workspace)
-        result, chown = _invoke_create(runner, "myprod", spl, chown_side_effect=None)
-
-        assert result.exit_code == 0, result.stderr
-        assert chown.called
-        for call in chown.call_args_list:
-            args = call.args
-            assert args[1] == 1000
-            assert args[2] == 1000
 
 
 # ---------------------------------------------------------------------------
@@ -177,14 +141,14 @@ class TestNameValidation:
         self, runner, workspace, name
     ):
         spl = _make_spl(workspace)
-        result, chown = _invoke_create(runner, name, spl)
+        result, handover = _invoke_create(runner, name, spl)
 
         assert result.exit_code != 0
         _assert_clean_stderr(result)
         assert "not a valid product name" in result.stderr
         assert "my_shop" in result.stderr
         assert not (workspace / name).exists()
-        assert not chown.called
+        assert not handover.called
 
     def test_a_lowercase_identifier_is_accepted(self, runner, workspace):
         spl = _make_spl(workspace)
@@ -231,11 +195,10 @@ class TestHappyPath:
             concept_doi="10.5281/zenodo.4241",
             version="v2",
         )
-        with patch(_PLATFORM, "linux"):
-            with patch(_RENDER, side_effect=_capture):
-                with patch(_COPY, side_effect=_mock_copy):
-                    with patch(_CHOWN):
-                        result = runner.invoke(make_product, ["newprod", "--spl", spl])
+        with patch(_RENDER, side_effect=_capture):
+            with patch(_COPY, side_effect=_mock_copy):
+                with patch(_HANDOVER):
+                    result = runner.invoke(make_product, ["newprod", "--spl", spl])
 
         assert result.exit_code == 0, result.stderr
         assert captured["spl_name"] == "demo_spl"
@@ -270,20 +233,19 @@ class TestHappyPath:
 
         monkeypatch.setattr(requests, "get", lambda url, **k: _Response())
 
-        with patch(_PLATFORM, "linux"):
-            with patch(_RENDER, side_effect=_capture):
-                with patch(_COPY, side_effect=_mock_copy):
-                    with patch(_CHOWN):
-                        result = runner.invoke(
-                            make_product,
-                            [
-                                "newprod",
-                                "--spl",
-                                "remote_spl",
-                                "--spl-doi",
-                                "10.5281/zenodo.9999",
-                            ],
-                        )
+        with patch(_RENDER, side_effect=_capture):
+            with patch(_COPY, side_effect=_mock_copy):
+                with patch(_HANDOVER):
+                    result = runner.invoke(
+                        make_product,
+                        [
+                            "newprod",
+                            "--spl",
+                            "remote_spl",
+                            "--spl-doi",
+                            "10.5281/zenodo.9999",
+                        ],
+                    )
 
         assert result.exit_code == 0, result.stderr
         assert captured["spl_doi"] == "10.5281/zenodo.9999"
@@ -357,14 +319,13 @@ class TestTheWrittenPinResolves:
             doi=self.DOI,
             file=self.REMOTE,
         )
-        with patch(_PLATFORM, "linux"):
-            with patch(_RENDER, side_effect=self._real_pyproject_render(captured)):
-                with patch(_COPY, side_effect=_mock_copy):
-                    with patch(_CHOWN):
-                        return runner.invoke(
-                            make_product,
-                            ["probe_sample", "--spl", "sample_splent_spl"],
-                        )
+        with patch(_RENDER, side_effect=self._real_pyproject_render(captured)):
+            with patch(_COPY, side_effect=_mock_copy):
+                with patch(_HANDOVER):
+                    return runner.invoke(
+                        make_product,
+                        ["probe_sample", "--spl", "sample_splent_spl"],
+                    )
 
     def test_the_remote_filename_reaches_the_template_context(self, runner, workspace):
         captured = {}
