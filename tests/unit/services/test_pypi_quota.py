@@ -578,5 +578,14 @@ class TestResumeBudget:
         pypi.assert_not_called()
         tag.assert_not_called()
         gh.assert_not_called()
-        assert not any("push" in str(c) for c in sub.call_args_list)
+        # The command alone: the whole call holds the env it was given, and
+        # in CI that has GITHUB_EVENT_NAME=push.
+        commands = [
+            c.args[0] if c.args else c.kwargs.get("args") for c in sub.call_args_list
+        ]
+        assert not any(
+            "push" in (cmd if isinstance(cmd, str) else " ".join(map(str, cmd)))
+            for cmd in commands
+            if cmd
+        )
         assert "splent release:resume splent_feature_new" in result.output
