@@ -40,3 +40,14 @@ jobs:
       - name: Inferred contracts
         working-directory: splent_cli
         run: python tests/ecosystem/run.py
+
+  # An issue on this repository while the workflow fails on main, closed
+  # again by the first run that passes.
+  alert:
+    needs: [contracts]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+        with:
+          needs: ${{ toJSON(needs) }}
