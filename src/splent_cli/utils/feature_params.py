@@ -32,7 +32,6 @@ import functools
 import glob
 import os
 import re
-import subprocess
 import tomllib
 from dataclasses import dataclass, field
 
@@ -52,6 +51,7 @@ from splent_cli.utils.feature_utils import (
     read_all_feature_entries,
     read_features_from_data,
 )
+from splent_cli.utils.git import git
 
 ERROR = "error"
 WARNING = "warning"
@@ -523,13 +523,7 @@ def _semver(version: str):
 
 def _git(path: str, *args: str):
     # --no-optional-locks: reading the tags must not write the index.
-    return subprocess.run(
-        ["git", "--no-optional-locks", *args],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    return git(path, "--no-optional-locks", *args)
 
 
 def latest_release_tag(feature_path: str) -> str | None:

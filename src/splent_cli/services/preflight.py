@@ -15,6 +15,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
 )
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.git import git
 
 
 def _check_pypi_exists(package: str, version: str) -> bool:
@@ -59,7 +60,7 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     feature and blocked product:build on a workspace whose key can read all
     of them.
     """
-    from splent_cli.utils.proc import CommandTimeout, run
+    from splent_cli.utils.proc import CommandTimeout
 
     spellings = [namespace]
     if "_" in namespace:
@@ -67,10 +68,12 @@ def _check_tag_exists(namespace: str, repo: str, tag: str) -> bool:
     for spelling in spellings:
         for url in remote.lookup(spelling, repo).clone_urls():
             try:
-                result = run(
-                    ["git", "ls-remote", "--tags", url, f"refs/tags/{tag}"],
-                    check=False,
-                    capture=True,
+                result = git(
+                    None,
+                    "ls-remote",
+                    "--tags",
+                    url,
+                    f"refs/tags/{tag}",
                     env=remote.batch_env(),
                     timeout=TAG_PROBE_TIMEOUT,
                 )

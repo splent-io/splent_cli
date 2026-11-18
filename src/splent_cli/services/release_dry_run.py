@@ -35,6 +35,7 @@ import zipfile
 import click
 
 from splent_cli.services import registry, release, release_gate, remote
+from splent_cli.utils.git import git
 
 
 # What a copy of the feature leaves behind: version control, previous builds
@@ -77,13 +78,7 @@ def _hint(text: str) -> None:
 def _git(path: str, *args: str) -> subprocess.CompletedProcess:
     # --no-optional-locks: a plain `git status` refreshes .git/index, which is
     # a write. A rehearsal only reads.
-    return subprocess.run(
-        ["git", "--no-optional-locks", *args],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    return git(path, "--no-optional-locks", *args)
 
 
 # ── Git ───────────────────────────────────────────────────────────────

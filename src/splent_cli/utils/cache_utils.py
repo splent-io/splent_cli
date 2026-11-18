@@ -68,25 +68,17 @@ def restore_snapshot(path: str) -> list[str]:
     generates) are left alone. Only the restored files are made read-only
     again, so that .env stays writable for product:env.
     """
-    import subprocess
+    from splent_cli.utils.git import git
 
     if not os.path.isdir(os.path.join(path, ".git")):
         return []
-    status = subprocess.run(
-        ["git", "-C", path, "status", "--porcelain", "--untracked-files=no"],
-        capture_output=True,
-        text=True,
-    )
+    status = git(path, "status", "--porcelain", "--untracked-files=no")
     if status.returncode != 0:
         return []
     changed = [line[3:] for line in status.stdout.splitlines() if line.strip()]
     if not changed:
         return []
-    subprocess.run(
-        ["git", "-C", path, "checkout", "--", *changed],
-        capture_output=True,
-        text=True,
-    )
+    git(path, "checkout", "--", *changed)
     for rel in changed:
         _chmod(os.path.join(path, rel), lambda m: m & ~_WRITE_BITS)
     return changed

@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 
 import click
 
@@ -32,6 +31,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
+from splent_cli.utils.git import git_out
 
 PREFIX = "splent_feature_"
 NAME_RE = re.compile(r"^splent_feature_[a-z][a-z0-9_]*$")
@@ -111,16 +111,6 @@ def make_renamer(old: str, new: str):
     return rename
 
 
-def _git(path: str, *args: str) -> str | None:
-    try:
-        out = subprocess.run(
-            ["git", "-C", path, *args], capture_output=True, text=True, check=True
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return out.stdout.strip()
-
-
 def published_reason(path: str) -> str | None:
     """Why the feature at *path* can no longer be renamed here, or None.
 
@@ -130,9 +120,9 @@ def published_reason(path: str) -> str | None:
     """
     if not os.path.exists(os.path.join(path, ".git")):
         return None
-    if _git(path, "remote"):
+    if git_out(path, "remote"):
         return "it has a git remote, so it is already published"
-    if _git(path, "tag", "--list"):
+    if git_out(path, "tag", "--list"):
         return "it has release tags"
     return None
 

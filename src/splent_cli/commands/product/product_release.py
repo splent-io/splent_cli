@@ -38,6 +38,7 @@ from splent_cli.services import (
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.utils.proc import run, require_docker
 from splent_cli.utils.workspace_entities import docker_name, find_product, package_of
+from splent_cli.utils.git import git
 
 
 def _guard_all_features_pinned(product_path: str):
@@ -106,13 +107,7 @@ def _refuse_a_mirror_as_origin(product_path: str) -> None:
         return
     if mirror is None:
         return
-    url = subprocess.run(
-        ["git", "config", "--get", "remote.origin.url"],
-        capture_output=True,
-        text=True,
-        cwd=product_path,
-        check=False,
-    ).stdout.strip()
+    url = git(product_path, "config", "--get", "remote.origin.url").stdout.strip()
     origin = remote.from_url(url) if url else None
     if origin is None:
         return
@@ -251,11 +246,8 @@ def _guard_deployable(workspace: str, product: str, product_path: str) -> None:
         )
         raise SystemExit(1)
 
-    ignored = subprocess.run(
-        ["git", "check-ignore", "--no-index", *RELEASE_ARTIFACTS],
-        capture_output=True,
-        text=True,
-        cwd=product_path,
+    ignored = git(
+        product_path, "check-ignore", "--no-index", *RELEASE_ARTIFACTS
     ).stdout.split()
     if ignored:
         click.secho(
@@ -305,13 +297,7 @@ def write_release_artifacts(
         click.echo(
             f"  lock     {pinned} third-party package(s) pinned in docker/{LOCK_FILE}"
         )
-    subprocess.run(
-        ["git", "add", "--", *bundle.paths],
-        cwd=product_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    git(product_path, "add", "--", *bundle.paths, check=True)
 
 
 def release_docker_image(product: str, version: str, docker_dir: str, targets):

@@ -47,6 +47,7 @@ from splent_cli.services import (
     source_mirror,
 )
 from splent_cli.commands.release.release_core import no_forge_option
+from splent_cli.utils.git import git, git_out, is_ancestor
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -143,22 +144,6 @@ def _declares_a_product(pyproject: str) -> bool:
     return isinstance(splent, dict) and any(key in splent for key in FEATURE_LIST_KEYS)
 
 
-def _git_out(path: str, args: list[str]) -> str | None:
-    r = subprocess.run(["git", *args], cwd=path, capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
-
-
-def _is_ancestor(path: str, ancestor: str, descendant: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
-            cwd=path,
-            capture_output=True,
-        ).returncode
-        == 0
-    )
-
-
 def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
     """How the release branch on origin comes to carry the commit *tag* describes.
 
@@ -178,24 +163,23 @@ def plan_main_push(path: str, tag: str) -> tuple[str, str | None]:
         f"refs/tags/{tag}^{{commit}}" if release.local_tag_exists(path, tag) else "HEAD"
     )
     try:
-        subprocess.run(
-            ["git", "fetch", "origin", branch],
-            cwd=path,
-            capture_output=True,
+        git(
+            path,
+            "fetch",
+            "origin",
+            branch,
             env=remote.batch_env(),
             timeout=release.GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        return "timeout", _git_out(path, ["rev-parse", "--verify", ref])
-    sha = _git_out(path, ["rev-parse", "--verify", ref])
-    upstream = _git_out(
-        path, ["rev-parse", "--verify", f"refs/remotes/origin/{branch}"]
-    )
+        return "timeout", git_out(path, "rev-parse", "--verify", ref)
+    sha = git_out(path, "rev-parse", "--verify", ref)
+    upstream = git_out(path, "rev-parse", "--verify", f"refs/remotes/origin/{branch}")
     if not sha or not upstream:
         return "unknown", sha
-    if sha == upstream or _is_ancestor(path, sha, upstream):
+    if sha == upstream or is_ancestor(path, sha, upstream):
         return "contained", sha
-    if _is_ancestor(path, upstream, sha):
+    if is_ancestor(path, upstream, sha):
         return "push", sha
     return "diverged", sha
 
@@ -204,11 +188,11 @@ def push_commit_to_main(path: str, sha: str) -> str | None:
     """Fast-forward the release branch on origin to *sha*. None on success, else the reason."""
     branch = release.release_branch(path)
     try:
-        r = subprocess.run(
-            ["git", "push", "origin", f"{sha}:refs/heads/{branch}"],
-            cwd=path,
-            capture_output=True,
-            text=True,
+        r = git(
+            path,
+            "push",
+            "origin",
+            f"{sha}:refs/heads/{branch}",
             env=remote.batch_env(),
             timeout=release.GIT_NETWORK_TIMEOUT,
         )
@@ -255,12 +239,7 @@ def build_tree(path: str, tag: str):
 
     tmp = tempfile.mkdtemp(prefix="splent-resume-")
     worktree = os.path.join(tmp, "src")
-    r = subprocess.run(
-        ["git", "worktree", "add", "--detach", worktree, tag],
-        cwd=path,
-        capture_output=True,
-        text=True,
-    )
+    r = git(path, "worktree", "add", "--detach", worktree, tag)
     if r.returncode != 0:
         shutil.rmtree(tmp, ignore_errors=True)
         click.secho(
@@ -275,11 +254,7 @@ def build_tree(path: str, tag: str):
     try:
         yield worktree
     finally:
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", worktree],
-            cwd=path,
-            capture_output=True,
-        )
+        git(path, "worktree", "remove", "--force", worktree)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -669,11 +644,12 @@ def release_resume(target, assume_yes, no_pypi, no_forge, no_docker, wait):
             release.create_and_push_tag(path, tag)
         else:
             try:
-                subprocess.run(
-                    ["git", "push", "origin", tag],
-                    cwd=path,
+                git(
+                    path,
+                    "push",
+                    "origin",
+                    tag,
                     check=True,
-                    capture_output=True,
                     env=remote.batch_env(),
                     timeout=release.GIT_NETWORK_TIMEOUT,
                 )

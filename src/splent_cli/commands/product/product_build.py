@@ -29,6 +29,7 @@ from splent_cli.commands.product.product_env import (
     _is_port_var,
 )
 from splent_cli.services import web_container
+from splent_cli.utils.git import git
 
 
 # ── User-tunable env vars ─────────────────────────────────────────────────────
@@ -1426,13 +1427,7 @@ class DeployArtifacts:
 def _has_releases(product_path: str) -> bool:
     """Whether the product has been released: a v* tag in its repository."""
     try:
-        tags = subprocess.run(
-            ["git", "tag", "--list", "v*"],
-            capture_output=True,
-            text=True,
-            cwd=product_path,
-            timeout=15,
-        )
+        tags = git(product_path, "tag", "--list", "v*", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return False
     return tags.returncode == 0 and bool(tags.stdout.strip())
@@ -1869,12 +1864,7 @@ def _tracked(product_path: str, rel: str) -> bool:
     """Whether git tracks ``rel`` in the product's repository."""
     try:
         return (
-            subprocess.run(
-                ["git", "ls-files", "--error-unmatch", "--", rel],
-                capture_output=True,
-                cwd=product_path,
-            ).returncode
-            == 0
+            git(product_path, "ls-files", "--error-unmatch", "--", rel).returncode == 0
         )
     except OSError:
         return False
@@ -1883,13 +1873,7 @@ def _tracked(product_path: str, rel: str) -> bool:
 def _warn_ignored(product_path: str, paths: Sequence[str]) -> None:
     """Say when git ignores a file a clean clone needs to deploy or build."""
     try:
-        result = subprocess.run(
-            ["git", "check-ignore", *paths],
-            capture_output=True,
-            text=True,
-            cwd=product_path,
-            timeout=15,
-        )
+        result = git(product_path, "check-ignore", *paths, timeout=15)
     except (OSError, subprocess.SubprocessError):
         return
     ignored = [line.strip() for line in result.stdout.splitlines() if line.strip()]

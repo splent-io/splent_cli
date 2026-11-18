@@ -451,9 +451,9 @@ class TestFeatureReadiness:
 
 class TestTagProbe:
     def test_tag_probe_is_bounded(self, monkeypatch):
+        import subprocess
         from types import SimpleNamespace
 
-        import splent_cli.utils.proc as proc
         from splent_cli.services.preflight import _check_tag_exists
 
         calls = []
@@ -462,7 +462,7 @@ class TestTagProbe:
             calls.append((cmd, kwargs.get("timeout")))
             return SimpleNamespace(returncode=0, stdout="abc\trefs/tags/v1\n")
 
-        monkeypatch.setattr(proc, "run", fake_run)
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
         assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is True
         assert calls
@@ -470,9 +470,9 @@ class TestTagProbe:
             assert timeout is not None and timeout <= 20
 
     def test_a_stalled_transport_moves_on_to_the_next(self, monkeypatch):
+        import subprocess
         from types import SimpleNamespace
 
-        import splent_cli.utils.proc as proc
         from splent_cli.services.preflight import _check_tag_exists
 
         urls = []
@@ -482,20 +482,25 @@ class TestTagProbe:
             urls.append(url)
             if url.startswith("https://"):
                 return SimpleNamespace(returncode=0, stdout="abc\trefs/tags/v1\n")
-            raise proc.CommandTimeout("git", kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
 
-        monkeypatch.setattr(proc, "run", fake_run)
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
         assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is True
         assert any(u.startswith("https://") for u in urls)
 
     def test_every_transport_stalled_is_not_tagged(self, monkeypatch):
-        import splent_cli.utils.proc as proc
+        import subprocess
+
         from splent_cli.services.preflight import _check_tag_exists
 
-        def fake_run(cmd, **kwargs):
-            raise proc.CommandTimeout("git", kwargs.get("timeout"))
+        tried = []
 
-        monkeypatch.setattr(proc, "run", fake_run)
+        def fake_run(cmd, **kwargs):
+            tried.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
 
         assert _check_tag_exists("splent-io", "splent_feature_x", "v1") is False
+        assert tried, "the probe never reached the stubbed git"

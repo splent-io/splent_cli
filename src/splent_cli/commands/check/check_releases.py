@@ -28,6 +28,7 @@ import click
 
 from splent_cli.services import context, registry, release_gate, remote
 from splent_cli.services.release import extract_repo, read_project_name
+from splent_cli.utils.git import git
 
 
 CORE_PACKAGES = ("splent_cli", "splent_framework")
@@ -83,13 +84,7 @@ def tags_without_release(tags: list[str], release_tags) -> list[str]:
 def _repo_of(path: str) -> str | None:
     """org/repo from the origin remote, or None when there is not one."""
     try:
-        r = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            capture_output=True,
-            text=True,
-            cwd=path,
-            timeout=10,
-        )
+        r = git(path, "config", "--get", "remote.origin.url", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     url = r.stdout.strip()

@@ -17,6 +17,7 @@ No test here touches the network or publishes anything.
 
 import json
 import subprocess
+import time
 from unittest.mock import MagicMock, patch
 
 import click
@@ -434,12 +435,27 @@ def _report(*, new_project):
     )
 
 
+class _QuotaTime:
+    """pypi_quota's view of the time module, with a sleep of its own.
+
+    Patching ``time.sleep`` itself counts subprocess too, which sleeps while it
+    waits for a command with a timeout, such as every git the pipeline runs.
+    """
+
+    def __init__(self, sleep):
+        self.sleep = sleep
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 class TestPipelineBudget:
     def _run(self, tmp_path, report, **kwargs):
         (tmp_path / "pyproject.toml").write_text(
             '[project]\nname = "splent_feature_new"\nversion = "0.1.0"\n'
         )
         order = []
+        sleep = MagicMock()
 
         def _record(name):
             return lambda *a, **k: order.append(name)
@@ -459,7 +475,7 @@ class TestPipelineBudget:
             ) as pypi,
             patch("splent_cli.commands.clear.clear_build.clean_build_artifacts"),
             patch("splent_cli.services.index_refresh.request_rebuild"),
-            patch.object(pypi_quota.time, "sleep") as sleep,
+            patch.object(pypi_quota, "time", _QuotaTime(sleep)),
         ):
 
             @click.command()

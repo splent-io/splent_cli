@@ -14,12 +14,12 @@ developer who is not logged in gets one line saying how to list it.
 
 from __future__ import annotations
 
-import subprocess
 
 import click
 
 from splent_cli.services import credentials, marketplace_api, remote
 from splent_cli.services.marketplace_url import InvalidRegistryURL, resolve_registry
+from splent_cli.utils.git import git
 
 #: Organisations the index reads in full on the default forge. Listing one
 #: of their repositories would only add a row the index already covers.
@@ -29,12 +29,7 @@ OFFICIAL_NAMESPACES = frozenset({"splent-io"})
 def repository_of(path: str) -> remote.Repository | None:
     """The repository the checkout at *path* pushes to, or None."""
     try:
-        r = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            capture_output=True,
-            text=True,
-            cwd=path,
-        )
+        r = git(path, "config", "--get", "remote.origin.url")
     except OSError:
         return None
     url = r.stdout.strip()

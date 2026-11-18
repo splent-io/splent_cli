@@ -6,12 +6,12 @@ from urllib.parse import urlsplit, urlunsplit
 import click
 from splent_cli.services import context, compose, remote
 from splent_cli.utils.cache_utils import make_feature_writable
-from splent_cli.utils.proc import run
 from splent_cli.utils.feature_utils import local_ref
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, GIT_TIMEOUT, git
 
 
 # =====================================================================
@@ -27,38 +27,10 @@ def get_feature_paths(workspace: str, ns_fs: str, name: str, version: str | None
 
 
 # =====================================================================
-# GIT helpers — bypass safe.directory via -c flag (Docker UID mismatch)
+# GIT helper — bypass safe.directory via -c flag (Docker UID mismatch)
 # =====================================================================
-_GIT_HINT = (
-    "Install git and make sure it is on your PATH: https://git-scm.com/downloads"
-)
-
-
-def _git(path: str, *args, capture: bool = False):
-    return run(
-        ["git", "-C", path, "-c", "safe.directory=*", *args],
-        check=False,
-        capture=capture,
-        tool_hint=_GIT_HINT,
-    )
-
-
-def _git_check(path: str, *args):
-    return run(
-        ["git", "-C", path, "-c", "safe.directory=*", *args],
-        check=True,
-        capture=True,
-        tool_hint=_GIT_HINT,
-    )
-
-
-def _git_out(path: str, *args) -> subprocess.CompletedProcess:
-    return run(
-        ["git", "-C", path, "-c", "safe.directory=*", *args],
-        check=False,
-        capture=True,
-        tool_hint=_GIT_HINT,
-    )
+def _git(path: str, *args, check: bool = False, timeout=GIT_TIMEOUT):
+    return git(path, "-c", "safe.directory=*", *args, check=check, timeout=timeout)
 
 
 # =====================================================================
@@ -71,7 +43,7 @@ def _require_own_repo(path: str) -> None:
     repository encloses it (a workspace versioned in its own repo, say), and
     every step below would then rewrite that repository's origin and branch.
     """
-    r = _git_out(path, "rev-parse", "--show-toplevel")
+    r = _git(path, "rev-parse", "--show-toplevel")
     top = (r.stdout or "").strip() if r.returncode == 0 else ""
     if not top or os.path.realpath(top) != os.path.realpath(path):
         raise click.ClickException(
@@ -107,7 +79,7 @@ def ensure_git_main(path: str, ns_git: str, name: str):
     # origin here is also what repoints a checkout cloned from a previous
     # forge at the one the workspace is configured for now.
     remote_url, _ = remote.lookup(ns_git, name).git_url()
-    r = _git_out(path, "remote", "get-url", "origin")
+    r = _git(path, "remote", "get-url", "origin")
     if r.returncode == 0:
         old_url = (r.stdout or "").strip()
         old_ns = _url_namespace(old_url)
@@ -123,39 +95,52 @@ def ensure_git_main(path: str, ns_git: str, name: str):
                 "if you still need it.",
                 fg="yellow",
             )
-        _git_check(path, "remote", "set-url", "origin", remote_url)
+        _git(path, "remote", "set-url", "origin", remote_url, check=True)
     else:
-        _git_check(path, "remote", "add", "origin", remote_url)
+        _git(path, "remote", "add", "origin", remote_url, check=True)
 
     # The cached snapshot was cloned with a tag-only fetch refspec, and that
     # config survives into the editable copy. Left alone, every later plain
     # `git fetch` skips the branches, origin/main goes stale, and the release
     # pipeline refuses to tag. Persist the standard refspec instead.
-    _git_check(
-        path, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"
+    _git(
+        path,
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/*:refs/remotes/origin/*",
+        check=True,
     )
 
     # Snapshots and fresh clones are shallow (depth 1). A shallow history
     # cannot be released from, so fetch the whole of it.
-    shallow = _git_out(path, "rev-parse", "--is-shallow-repository")
+    shallow = _git(path, "rev-parse", "--is-shallow-repository")
     if (shallow.stdout or "").strip() == "true":
-        _git_check(
+        _git(
             path,
             "fetch",
             "--unshallow",
             "origin",
             "+refs/heads/*:refs/remotes/origin/*",
+            check=True,
+            timeout=GIT_NETWORK_TIMEOUT,
         )
     else:
-        _git_check(path, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
+        _git(
+            path,
+            "fetch",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+            check=True,
+            timeout=GIT_NETWORK_TIMEOUT,
+        )
 
-    r = _git_out(path, "branch", "--list", "main")
+    r = _git(path, "branch", "--list", "main")
     if not r.stdout.strip():
-        _git_check(path, "checkout", "-b", "main", "origin/main")
+        _git(path, "checkout", "-b", "main", "origin/main", check=True)
     else:
-        _git_check(path, "switch", "main")
+        _git(path, "switch", "main", check=True)
 
-    _git_check(path, "pull", "origin", "main")
+    _git(path, "pull", "origin", "main", check=True, timeout=GIT_NETWORK_TIMEOUT)
 
 
 # =====================================================================

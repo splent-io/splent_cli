@@ -71,6 +71,7 @@ from splent_cli.utils.feature_utils import (
     namespace_spellings,
 )
 from splent_cli.utils.proc import run
+from splent_cli.utils.git import git
 
 
 def _parse_feature_entry(entry: str) -> tuple[str, str, str | None, str | None]:
@@ -236,10 +237,12 @@ def _tag_commit(namespace: str, name: str, ref: str) -> tuple[str, str, str] | N
     for spelling in namespace_spellings(namespace):
         real = display = remote.lookup(spelling, name).https_url
         try:
-            result = subprocess.run(
-                ["git", "ls-remote", real, f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"],
-                capture_output=True,
-                text=True,
+            result = git(
+                None,
+                "ls-remote",
+                real,
+                f"refs/tags/{ref}",
+                f"refs/tags/{ref}^{{}}",
                 timeout=PROBE_TIMEOUT,
                 env=env,
             )

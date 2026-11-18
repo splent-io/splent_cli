@@ -32,6 +32,7 @@ from splent_cli.utils.feature_requirements import (
 )
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.proc import run
+from splent_cli.utils.git import git
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -2939,13 +2940,7 @@ def _stage_bundle(feature_path: str, namespace: str, feature_name: str, built) -
             click.echo("  The version was bumped but not committed.")
             raise SystemExit(1)
     try:
-        subprocess.run(
-            ["git", "add", "-f", "--", *built],
-            cwd=feature_path,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        git(feature_path, "add", "-f", "--", *built, check=True)
     except subprocess.CalledProcessError as e:
         click.secho(
             f"  error: git could not stage the bundle: {(e.stderr or '').strip() or e}",

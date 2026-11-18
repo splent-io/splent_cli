@@ -20,7 +20,7 @@ from splent_cli.utils.feature_utils import (
     read_feature_list,
 )
 from splent_cli.utils.io_utils import load_toml
-from splent_cli.utils.proc import run
+from splent_cli.utils.git import git
 
 
 @dataclass
@@ -92,12 +92,7 @@ def git_state(path: Path) -> Git:
     """The branch and whether tracked files changed, without a fetch."""
     if not (path / ".git").exists():
         return Git(repository=False)
-    result = run(
-        ["git", "-C", str(path), "status", "--porcelain", "--branch"],
-        check=False,
-        capture=True,
-        timeout=20,
-    )
+    result = git(path, "status", "--porcelain", "--branch", timeout=20)
     if result.returncode != 0:
         return Git(repository=False)
     lines = (result.stdout or "").splitlines()

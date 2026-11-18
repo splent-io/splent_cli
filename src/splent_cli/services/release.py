@@ -18,6 +18,7 @@ import click
 
 from splent_cli.services import registry, release_gate, remote
 from splent_cli.services import source_mirror as source_mirror_service
+from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, git_out, is_ancestor
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_tool, run
 
@@ -99,12 +100,7 @@ def extract_repo(remote_url: str) -> str:
 def get_repo_from_path(cwd: str) -> str:
     """Read the remote.origin.url from git config and extract org/repo."""
     require_tool("git", "Install git: https://git-scm.com/downloads")
-    r = subprocess.run(
-        ["git", "config", "--get", "remote.origin.url"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
+    r = git(cwd, "config", "--get", "remote.origin.url")
     remote_url = r.stdout.strip()
     if r.returncode != 0 or not remote_url:
         raise click.ClickException(
@@ -204,12 +200,7 @@ def require_release_version(version: str | None) -> None:
 
 def untracked_files(cwd: str) -> set[str]:
     """Paths git does not track and does not ignore, relative to ``cwd``."""
-    r = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
+    r = git(cwd, "ls-files", "--others", "--exclude-standard")
     return {line for line in r.stdout.splitlines() if line.strip()}
 
 
@@ -231,12 +222,7 @@ def commit_locally(
     version on purpose (a product's deploy bundle and pins) its own hook
     stages explicitly.
     """
-    r = subprocess.run(
-        ["git", "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
+    r = git(cwd, "status", "--porcelain")
     if not r.stdout.strip():
         click.echo("  commit   working tree clean, nothing to commit")
         return
@@ -251,30 +237,22 @@ def commit_locally(
             fg="bright_black",
         )
     try:
-        subprocess.run(
-            ["git", "add", "-u"], cwd=cwd, check=True, capture_output=True, text=True
-        )
+        git(cwd, "add", "-u", check=True)
         created = sorted(untracked_files(cwd) - leave_out)
         if created:
-            subprocess.run(
-                ["git", "add", "--", *created],
-                cwd=cwd,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        staged = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"], cwd=cwd, capture_output=True
-        )
+            git(cwd, "add", "--", *created, check=True)
+        staged = git(cwd, "diff", "--cached", "--quiet")
         if staged.returncode == 0:
             click.echo("  commit   nothing the release changed, nothing to commit")
             return
-        subprocess.run(
-            ["git", "commit", "-m", f"chore: {subject} to {version}"],
-            cwd=cwd,
+        # The repository's hooks run here, and take what they take.
+        git(
+            cwd,
+            "commit",
+            "-m",
+            f"chore: {subject} to {version}",
             check=True,
-            capture_output=True,
-            text=True,
+            timeout=None,
         )
     except subprocess.CalledProcessError as e:
         click.secho(
@@ -290,15 +268,9 @@ def commit_locally(
 
 # Pushes and fetches run after the PyPI upload, when the version can no longer
 # be taken back. They never wait for input (no credential, passphrase or
-# host-key prompt) and never hang forever, so a stuck remote ends in the
-# divergence notice instead of a frozen terminal. The bound is generous: a slow
-# push that succeeds must not be turned into a failure.
-GIT_NETWORK_TIMEOUT = 600
-
-
-def _git_out(cwd: str, args: list[str]) -> str | None:
-    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
-    return r.stdout.strip() if r.returncode == 0 else None
+# host-key prompt: remote.batch_env()) and never hang forever
+# (GIT_NETWORK_TIMEOUT), so a stuck remote ends in the divergence notice
+# instead of a frozen terminal.
 
 
 _RELEASE_BRANCHES: dict[str, str] = {}
@@ -316,18 +288,17 @@ def release_branch(cwd: str) -> str:
     if key in _RELEASE_BRANCHES:
         return _RELEASE_BRANCHES[key]
     branch = None
-    ref = _git_out(
-        cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]
-    )
+    ref = git_out(cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     if ref and ref.startswith("origin/"):
         branch = ref[len("origin/") :]
     if not branch:
         try:
-            r = subprocess.run(
-                ["git", "ls-remote", "--symref", "origin", "HEAD"],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
+            r = git(
+                cwd,
+                "ls-remote",
+                "--symref",
+                "origin",
+                "HEAD",
                 env=remote.batch_env(),
                 timeout=GIT_NETWORK_TIMEOUT,
             )
@@ -337,7 +308,7 @@ def release_branch(cwd: str) -> str:
         except subprocess.TimeoutExpired:
             branch = None
     if not branch:
-        current = _git_out(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
+        current = git_out(cwd, "rev-parse", "--abbrev-ref", "HEAD")
         if current and current != "HEAD":
             branch = current
     _RELEASE_BRANCHES[key] = branch or "main"
@@ -354,12 +325,12 @@ def push_main(cwd: str) -> None:
     env = remote.batch_env()
     branch = release_branch(cwd)
     try:
-        subprocess.run(
-            ["git", "push", "origin", f"HEAD:{branch}"],
-            cwd=cwd,
+        git(
+            cwd,
+            "push",
+            "origin",
+            f"HEAD:{branch}",
             check=True,
-            capture_output=True,
-            text=True,
             env=env,
             timeout=GIT_NETWORK_TIMEOUT,
         )
@@ -375,30 +346,18 @@ def push_main(cwd: str) -> None:
         )
         raise SystemExit(1)
 
-    head = _git_out(cwd, ["rev-parse", "HEAD"])
+    head = git_out(cwd, "rev-parse", "HEAD")
     try:
-        subprocess.run(
-            ["git", "fetch", "origin", branch],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=GIT_NETWORK_TIMEOUT,
-        )
+        git(cwd, "fetch", "origin", branch, env=env, timeout=GIT_NETWORK_TIMEOUT)
     except subprocess.TimeoutExpired:
         # The push itself moved the remote branch in this clone, which is what the
         # check below reads.
         pass
-    remote_head = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
+    remote_head = git_out(cwd, "rev-parse", f"origin/{branch}")
     if head and remote_head and head != remote_head:
         # Not necessarily wrong (someone else may have pushed on top), but the
         # tag must describe a commit the remote branch contains.
-        contains = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", head, f"origin/{branch}"],
-            cwd=cwd,
-            capture_output=True,
-        )
-        if contains.returncode != 0:
+        if not is_ancestor(cwd, head, f"origin/{branch}"):
             click.secho(
                 f"  error: origin/{branch} does not contain the commit being released.",
                 fg="red",
@@ -414,20 +373,12 @@ def push_main(cwd: str) -> None:
 
 def git_is_clean(cwd: str) -> bool:
     """Whether the working tree has no uncommitted change."""
-    r = subprocess.run(
-        ["git", "status", "--porcelain"], capture_output=True, text=True, cwd=cwd
-    )
+    r = git(cwd, "status", "--porcelain")
     return r.returncode == 0 and not r.stdout.strip()
 
 
 def local_tag_exists(cwd: str, tag: str) -> bool:
-    r = subprocess.run(
-        ["git", "rev-parse", "--verify", f"refs/tags/{tag}"],
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-    )
-    return r.returncode == 0
+    return git(cwd, "rev-parse", "--verify", f"refs/tags/{tag}").returncode == 0
 
 
 def head_is_at_tag(cwd: str, tag: str) -> bool:
@@ -437,17 +388,8 @@ def head_is_at_tag(cwd: str, tag: str) -> bool:
     resume from uploading artifacts that do not match what the tag says they are.
     """
 
-    def _commit(ref: str) -> str | None:
-        r = subprocess.run(
-            ["git", "rev-list", "-n", "1", ref],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-        )
-        return r.stdout.strip() if r.returncode == 0 else None
-
-    head = _commit("HEAD")
-    tagged = _commit(f"refs/tags/{tag}")
+    head = git_out(cwd, "rev-list", "-n", "1", "HEAD")
+    tagged = git_out(cwd, "rev-list", "-n", "1", f"refs/tags/{tag}")
     return bool(head and tagged and head == tagged)
 
 
@@ -474,34 +416,24 @@ def sync_main_if_needed(cwd: str) -> None:
     """
     branch = release_branch(cwd)
     try:
-        subprocess.run(
-            ["git", "fetch", "origin", branch],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
+        git(
+            cwd,
+            "fetch",
+            "origin",
+            branch,
             env=remote.batch_env(),
             timeout=GIT_NETWORK_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         pass
-    head = _git_out(cwd, ["rev-parse", "HEAD"])
-    remote_head = _git_out(cwd, ["rev-parse", f"origin/{branch}"])
+    head = git_out(cwd, "rev-parse", "HEAD")
+    remote_head = git_out(cwd, "rev-parse", f"origin/{branch}")
     if not head or not remote_head or head == remote_head:
         return
 
-    def _is_ancestor(a: str, b: str) -> bool:
-        return (
-            subprocess.run(
-                ["git", "merge-base", "--is-ancestor", a, b],
-                cwd=cwd,
-                capture_output=True,
-            ).returncode
-            == 0
-        )
-
-    if _is_ancestor(head, f"origin/{branch}"):
+    if is_ancestor(cwd, head, f"origin/{branch}"):
         return
-    if _is_ancestor(remote_head, "HEAD"):
+    if is_ancestor(cwd, remote_head, "HEAD"):
         push_main(cwd)
         return
     click.secho(
@@ -525,12 +457,12 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
         # With the forge off nothing has to reach it, so the fetch is best
         # effort: an unreachable origin still gets its local tag.
         try:
-            fetched = subprocess.run(
-                ["git", "fetch", "origin", "--tags"],
-                cwd=cwd,
+            fetched = git(
+                cwd,
+                "fetch",
+                "origin",
+                "--tags",
                 check=push,
-                capture_output=True,
-                text=True,
                 env=env,
                 timeout=GIT_NETWORK_TIMEOUT,
             )
@@ -544,22 +476,10 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
                 "ones only.",
                 fg="yellow",
             )
-        tags = subprocess.run(
-            ["git", "tag"],
-            capture_output=True,
-            text=True,
-            cwd=cwd,
-            check=True,
-        ).stdout.splitlines()
+        tags = git(cwd, "tag", check=True).stdout.splitlines()
 
         if tag not in tags:
-            subprocess.run(
-                ["git", "tag", "-a", tag, "-m", f"Release {tag}"],
-                cwd=cwd,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            git(cwd, "tag", "-a", tag, "-m", f"Release {tag}", check=True)
             click.echo(f"  tag      {tag} created")
         elif head_is_at_tag(cwd, tag):
             click.secho(
@@ -585,14 +505,8 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
             )
             return tag
 
-        subprocess.run(
-            ["git", "push", "origin", tag],
-            cwd=cwd,
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=GIT_NETWORK_TIMEOUT,
+        git(
+            cwd, "push", "origin", tag, check=True, env=env, timeout=GIT_NETWORK_TIMEOUT
         )
         click.echo(f"  tag      {tag} pushed to origin")
     except subprocess.CalledProcessError as e:
@@ -602,7 +516,7 @@ def create_and_push_tag(cwd: str, version: str, *, push: bool = True):
     except subprocess.TimeoutExpired as e:
         click.secho(
             f"  error: '{' '.join(e.cmd)}' did not finish within "
-            f"{GIT_NETWORK_TIMEOUT // 60} minutes.",
+            f"{int(e.timeout) // 60} minutes.",
             fg="red",
         )
         raise SystemExit(1)
@@ -1002,7 +916,7 @@ def local_latest_tag(cwd: str) -> str | None:
     """
     from splent_cli.services import registry
 
-    r = subprocess.run(["git", "tag"], capture_output=True, text=True, cwd=cwd)
+    r = git(cwd, "tag")
     if r.returncode != 0:
         return None
     ordered = registry.semver_sorted(r.stdout.split())

@@ -29,10 +29,10 @@ from urllib.parse import urlparse
 import click
 
 from splent_cli.services import release_gate, remote
+from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, is_ancestor
 
 CHANNEL = "mirror"
 TOKEN_VAR = "SPLENT_SOURCE_MIRROR_TOKEN"
-GIT_NETWORK_TIMEOUT = 600
 
 
 class MirrorDeclarationError(ValueError):
@@ -120,14 +120,7 @@ def token(mirror: SourceMirror) -> str | None:
 
 
 def _git(path: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", *args],
-        cwd=path,
-        capture_output=True,
-        text=True,
-        env=remote.batch_env(),
-        timeout=GIT_NETWORK_TIMEOUT,
-    )
+    return git(path, *args, env=remote.batch_env(), timeout=GIT_NETWORK_TIMEOUT)
 
 
 def _remote_refs(mirror: SourceMirror, path: str) -> dict[str, str]:
@@ -152,11 +145,6 @@ def _have_commit(mirror: SourceMirror, path: str, sha: str, branch: str) -> bool
         return True
     _git(path, "fetch", "--no-tags", mirror.push_url, f"refs/heads/{branch}")
     return _git(path, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
-
-
-def _is_ancestor(path: str, ancestor: str, descendant: str) -> bool:
-    result = _git(path, "merge-base", "--is-ancestor", ancestor, descendant)
-    return result.returncode == 0
 
 
 def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStatus:
@@ -202,7 +190,7 @@ def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStat
         for branch in mirror.branches
         if (sha := refs.get(f"refs/heads/{branch}"))
         and not (
-            _have_commit(mirror, path, sha, branch) and _is_ancestor(path, sha, "HEAD")
+            _have_commit(mirror, path, sha, branch) and is_ancestor(path, sha, "HEAD")
         )
     ]
     if behind:
@@ -232,7 +220,7 @@ def _branches_to_move(
         if not (
             (sha := refs.get(f"refs/heads/{branch}"))
             and _have_commit(mirror, path, sha, branch)
-            and _is_ancestor(path, commit, sha)
+            and is_ancestor(path, commit, sha)
         )
     ]
 

@@ -40,7 +40,8 @@ import click
 
 from splent_cli.services import marketplace, remote
 from splent_cli.utils import workspace_entities as entities
-from splent_cli.utils.proc import CommandTimeout, run
+from splent_cli.utils.proc import CommandTimeout
+from splent_cli.utils.git import git
 
 CLI_PROJECT = "splent_cli"
 FRAMEWORK_PROJECT = "splent_framework"
@@ -140,13 +141,7 @@ def local_repos(workspace: Path) -> list[Path]:
 
 
 def _git(path: Path, *args: str, timeout: int = GIT_TIMEOUT):
-    return run(
-        ["git", "-C", str(path), *args],
-        check=False,
-        capture=True,
-        timeout=timeout,
-        env=remote.batch_env(),
-    )
+    return git(path, *args, timeout=timeout, env=remote.batch_env())
 
 
 def _out(path: Path, *args: str) -> str | None:

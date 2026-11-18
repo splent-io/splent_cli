@@ -28,6 +28,7 @@ from splent_cli.utils.feature_utils import (
     load_product_pyproject,
     read_feature_list,
 )
+from splent_cli.utils.git import git
 
 PYPROJECT = "pyproject.toml"
 
@@ -46,15 +47,11 @@ def editable_features(data: dict) -> list[tuple[str, str]]:
     ]
 
 
-def _git(path: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=path, capture_output=True, text=True)
-
-
 def in_development_mode(product_path: str) -> bool:
     """Whether the checkout has editable features and HEAD has none."""
     if not editable_features(load_product_pyproject(product_path)):
         return False
-    head = _git(product_path, "show", f"HEAD:{PYPROJECT}")
+    head = git(product_path, "show", f"HEAD:{PYPROJECT}")
     if head.returncode != 0:
         return False
     try:
@@ -86,7 +83,7 @@ def settings_left_out(product_path: str) -> list[str]:
     else there holds in development and not in production, without a word:
     that is how a product kept serving a page its pyproject.toml turned off.
     """
-    head = _git(product_path, "show", f"HEAD:{PYPROJECT}")
+    head = git(product_path, "show", f"HEAD:{PYPROJECT}")
     try:
         return _only_in_checkout(
             load_product_pyproject(product_path), tomllib.loads(head.stdout)
@@ -110,7 +107,7 @@ def _merged_pyproject(path: str, ours: str, base: str, theirs: str) -> str | Non
             names.append(os.path.join(tmp, name))
             with open(names[-1], "w", encoding="utf-8") as f:
                 f.write(content)
-        merged = _git(path, "merge-file", "-p", *names)
+        merged = git(path, "merge-file", "-p", *names)
     return merged.stdout if merged.returncode == 0 else None
 
 
@@ -120,7 +117,7 @@ def _bring_checkout_forward(product_path: str, start: str, end: str) -> None:
     Says so when it cannot, and leaves the checkout exactly as it found it.
     """
     hint = f"Your checkout stays where it was. When it can, run git merge --ff-only {end[:12]}."
-    if _git(product_path, "rev-parse", "HEAD").stdout.strip() != start:
+    if git(product_path, "rev-parse", "HEAD").stdout.strip() != start:
         click.secho(f"  checkout HEAD moved during the release. {hint}", fg="yellow")
         return
     pyproject = os.path.join(product_path, PYPROJECT)
@@ -129,8 +126,8 @@ def _bring_checkout_forward(product_path: str, start: str, end: str) -> None:
     merged = _merged_pyproject(
         product_path,
         ours,
-        _git(product_path, "show", f"{start}:{PYPROJECT}").stdout,
-        _git(product_path, "show", f"{end}:{PYPROJECT}").stdout,
+        git(product_path, "show", f"{start}:{PYPROJECT}").stdout,
+        git(product_path, "show", f"{end}:{PYPROJECT}").stdout,
     )
     if merged is None:
         click.secho(
@@ -142,8 +139,8 @@ def _bring_checkout_forward(product_path: str, start: str, end: str) -> None:
     result = merged
     moved = False
     try:
-        _git(product_path, "checkout", "--", PYPROJECT)
-        forward = _git(product_path, "merge", "--ff-only", "--quiet", end)
+        git(product_path, "checkout", "--", PYPROJECT)
+        forward = git(product_path, "merge", "--ff-only", "--quiet", end)
         moved = forward.returncode == 0
         if not moved:
             result = ours
@@ -168,7 +165,7 @@ def run_from_head(
     The checkout ends where a release run in it would have, commit included
     when the command stopped halfway, so release:resume can go on from it.
     """
-    start = _git(product_path, "rev-parse", "HEAD").stdout.strip()
+    start = git(product_path, "rev-parse", "HEAD").stdout.strip()
     click.secho(
         f"  checkout {product} has editable features, so this works from what HEAD "
         f"holds ({start[:12]}).",
@@ -181,7 +178,7 @@ def run_from_head(
         "features; CI runs them on HEAD's pins.",
         fg="cyan",
     )
-    status = _git(product_path, "status", "--porcelain").stdout.splitlines()
+    status = git(product_path, "status", "--porcelain").stdout.splitlines()
     left_out = [line[3:] for line in status if line[3:] != PYPROJECT]
     if left_out:
         click.secho(
@@ -209,7 +206,7 @@ def run_from_head(
         for path in [cache, *glob.glob(os.path.join(workspace, "splent_spl_*"))]:
             if os.path.exists(path):
                 os.symlink(path, os.path.join(temporary, os.path.basename(path)))
-        added = _git(product_path, "worktree", "add", "--detach", worktree, start)
+        added = git(product_path, "worktree", "add", "--detach", worktree, start)
         if added.returncode != 0:
             click.secho(f"  error: {added.stderr.strip()}", fg="red")
             return 1
@@ -220,11 +217,11 @@ def run_from_head(
             return code
         code = _splent(argv, env)
 
-        end = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+        end = git(worktree, "rev-parse", "HEAD").stdout.strip()
         if end and end != start:
             _bring_checkout_forward(product_path, start, end)
         return code
     finally:
-        _git(product_path, "worktree", "remove", "--force", worktree)
-        _git(product_path, "worktree", "prune")
+        git(product_path, "worktree", "remove", "--force", worktree)
+        git(product_path, "worktree", "prune")
         shutil.rmtree(temporary, ignore_errors=True)

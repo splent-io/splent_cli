@@ -17,6 +17,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.lifecycle import state_rank
 from splent_cli.utils.manifest import feature_key, get_feature_state
+from splent_cli.utils.git import git
 
 
 def _pkg_installed(name: str) -> bool:
@@ -149,12 +150,7 @@ def check_features():
         # 4. Git state (editable only)
         if not version:
             try:
-                r = subprocess.run(
-                    ["git", "-C", feature_dir, "status", "--porcelain"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
+                r = git(feature_dir, "status", "--porcelain", timeout=5)
                 if r.returncode != 0:
                     _warn("Not a git repo")
                 elif r.stdout.strip():

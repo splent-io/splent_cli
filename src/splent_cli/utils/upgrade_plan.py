@@ -59,6 +59,7 @@ from splent_cli.utils.feature_utils import (
     read_feature_list,
 )
 from splent_cli.utils.proc import CommandTimeout, run
+from splent_cli.utils.git import git
 
 FRAMEWORK = "splent_framework"
 CLI = "splent_cli"
@@ -812,12 +813,7 @@ class EditableWork:
 
 
 def _git(path, *args) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(path), *args],
-        capture_output=True,
-        text=True,
-        timeout=GIT_TIMEOUT,
-    )
+    return git(path, *args, timeout=GIT_TIMEOUT)
 
 
 def editable_work(path: str | os.PathLike, tag: str) -> EditableWork:

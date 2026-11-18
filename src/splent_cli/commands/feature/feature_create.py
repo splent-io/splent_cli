@@ -1,6 +1,5 @@
 import os
 import shutil
-import subprocess
 from pathlib import Path
 import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -11,6 +10,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.services import context
 from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
+from splent_cli.utils.git import git
 
 from splent_cli.utils.running_version import cli_version as _running_cli_version
 
@@ -90,12 +90,6 @@ def earlier_scaffold(text: str) -> str:
     return text
 
 
-def _git(path: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", *args], cwd=path, capture_output=True, text=True, check=False
-    )
-
-
 def _last_line(text: str) -> str:
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     return lines[-1] if lines else "no output"
@@ -122,20 +116,20 @@ def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
     if shutil.which("git") is None:
         return "no-git", ""
 
-    top = _git(feature_dir, "rev-parse", "--show-toplevel")
+    top = git(feature_dir, "rev-parse", "--show-toplevel")
     if top.returncode == 0 and top.stdout.strip():
         return "inside", top.stdout.strip()
 
-    init = _git(feature_dir, "init", "-q", "-b", "main")
+    init = git(feature_dir, "init", "-q", "-b", "main")
     if init.returncode != 0:
         # git older than 2.28 has no -b
-        init = _git(feature_dir, "init", "-q")
+        init = git(feature_dir, "init", "-q")
         if init.returncode == 0:
-            _git(feature_dir, "symbolic-ref", "HEAD", "refs/heads/main")
+            git(feature_dir, "symbolic-ref", "HEAD", "refs/heads/main")
     if init.returncode != 0:
         return "failed", _last_line(init.stderr or init.stdout)
 
-    added = _git(feature_dir, "add", "-A")
+    added = git(feature_dir, "add", "-A")
     if added.returncode != 0:
         return "staged", _last_line(added.stderr or added.stdout)
 
@@ -144,12 +138,12 @@ def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
     # in the environment) is used.
     only_configured = ("-c", "user.useConfigOnly=true")
     if any(
-        _git(feature_dir, *only_configured, "var", ident).returncode != 0
+        git(feature_dir, *only_configured, "var", ident).returncode != 0
         for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")
     ):
         return "staged", "git has no user.name and user.email to commit with"
 
-    commit = _git(
+    commit = git(
         feature_dir,
         *only_configured,
         "commit",
@@ -159,7 +153,7 @@ def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
     )
     if commit.returncode != 0:
         return "staged", _last_line(commit.stderr or commit.stdout)
-    sha = _git(feature_dir, "rev-parse", "--short", "HEAD").stdout.strip()
+    sha = git(feature_dir, "rev-parse", "--short", "HEAD").stdout.strip()
     return "committed", sha
 
 
