@@ -800,8 +800,10 @@ def test_ctrl_c_stops_the_audit_without_starting_more_views(tmp_path, monkeypatc
     with pytest.raises(KeyboardInterrupt):
         audit.measure_visitors([("public", None)], ui_audit.plan())
 
-    # no browser is opened once Ctrl-C has come, and every one is closed
-    assert Counting.opened_after == 0
+    # Of the six views queued, only those a free session had already taken
+    # may still open a browser: the main thread and the workers race for
+    # that instant. None of the rest starts, and every browser is closed.
+    assert Counting.opened_after <= audit.sessions
     assert grid.open_sessions == []
 
 

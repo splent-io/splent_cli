@@ -418,12 +418,30 @@ def test_starting_a_watcher_again_ends_the_whole_group_before(tmp_path):
     # webpack, with a child of its own, like npm and node.
     line = _one_watcher(config, str(tmp_path), "sh -c 'sleep 300 & wait; : webpack'")
 
-    def group_alive(pgid):
-        try:
-            os.killpg(pgid, 0)
-            return True
-        except ProcessLookupError:
+    def group_alive(pgid, settle=5.0):
+        """Whether a process of the group still runs, given up to SETTLE
+        seconds to die. A zombie does not count: where PID 1 reaps no
+        orphans, as in a CI container, killpg still finds them."""
+
+        def running():
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{entry}/stat") as fh:
+                        fields = fh.read().rsplit(")", 1)[1].split()
+                except OSError:
+                    continue
+                if int(fields[2]) == pgid and fields[0] != "Z":
+                    return True
             return False
+
+        deadline = time.monotonic() + settle
+        while running():
+            if time.monotonic() > deadline:
+                return True
+            time.sleep(0.05)
+        return False
 
     def started():
         process = subprocess.Popen(["bash", "-c", line])
@@ -441,7 +459,7 @@ def test_starting_a_watcher_again_ends_the_whole_group_before(tmp_path):
     try:
         first.wait(timeout=5)
         assert not group_alive(first.pid)
-        assert group_alive(second.pid)
+        assert group_alive(second.pid, settle=0)
     finally:
         os.killpg(second.pid, signal.SIGTERM)
         second.wait(timeout=5)

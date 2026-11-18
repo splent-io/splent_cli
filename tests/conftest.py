@@ -368,3 +368,32 @@ def cli_forgets_what_it_found():
     yield
     for cache in caches:
         cli_module.cli.__dict__.pop(cache, None)
+
+
+# The host programs commands check for before running them. A test replaces
+# subprocess.run, but the check looks on PATH, so without these the suite
+# passed where Docker is installed and failed in CI, where it is not.
+STUBBED_TOOLS = ("docker", "mysqldump", "mysql")
+
+
+@pytest.fixture(scope="session")
+def tool_stubs(tmp_path_factory):
+    stubs = tmp_path_factory.mktemp("tool-stubs")
+    for name in STUBBED_TOOLS:
+        stub = stubs / name
+        stub.write_text(
+            f"#!/bin/sh\necho 'tests do not run the real {name}' >&2\nexit 127\n"
+        )
+        stub.chmod(0o755)
+    return stubs
+
+
+@pytest.fixture(autouse=True)
+def host_tools_are_stubbed(monkeypatch, tool_stubs):
+    """Every test finds the same host programs, whatever the machine has.
+
+    The stubs come first on PATH, so a test that forgets to replace
+    subprocess.run fails loudly instead of talking to the developer's Docker.
+    Tests of a missing tool replace shutil.which themselves.
+    """
+    monkeypatch.setenv("PATH", f"{tool_stubs}{os.pathsep}{os.environ['PATH']}")
