@@ -295,3 +295,16 @@ jobs:
   # {{ line|safe }}
 {%- endfor %}
 {%- endif %}
+
+  # While the workflow fails on main an issue stays open on the product's
+  # repository, so whoever watches it hears of it. The first run that passes
+  # closes it.
+  alert:
+    needs: [validate, lint{% if ci_tests %}, test{% endif %}]
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+        with:
+{% raw %}          needs: ${{ toJSON(needs) }}
+{% endraw %}

@@ -93,3 +93,16 @@ jobs:
             --data @pr.json \
             "https://{{ forge_host }}/api/v1/repos/${GITHUB_REPOSITORY}/pulls" \
             || echo "The branch is pushed. A pull request for it is already open, or the token cannot open one."
+
+  # A schedule nobody watches fails in silence. While it fails an issue
+  # stays open on the product's repository, and the first run that passes
+  # closes it.
+  alert:
+    needs: [upgrade]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+        with:
+{% raw %}          needs: ${{ toJSON(needs) }}
+{% endraw %}

@@ -134,6 +134,30 @@ class TestUpgradeWorkflow:
         ]
 
 
+ALERT_ACTION = "https://git.splent.io/splent-io/splent_ci_alert@v1"
+
+
+class TestFailureAlerts:
+    """A red workflow on main went unseen for days: nothing told anyone."""
+
+    def _alert(self, template):
+        job = _workflow(template)["jobs"]["alert"]
+        [step] = job["steps"]
+        assert step["uses"] == ALERT_ACTION
+        assert step["with"]["needs"] == "${{ toJSON(needs) }}"
+        return job
+
+    def test_validate_alerts_on_main_and_never_on_pull_requests(self):
+        job = self._alert(VALIDATE)
+        assert job["needs"] == ["validate", "lint", "test"]
+        assert job["if"] == "always() && github.event_name != 'pull_request'"
+
+    def test_upgrade_alerts_when_the_schedule_fails(self):
+        job = self._alert(UPGRADE)
+        assert job["needs"] == ["upgrade"]
+        assert job["if"] == "always()"
+
+
 class TestDelivery:
     def test_they_form_the_ci_group(self):
         assert set(PRODUCT_GROUPS["ci"]) == {
@@ -293,7 +317,7 @@ class TestLintAndTests:
 
     def test_validate_is_untouched_and_comes_first(self, product_workspace):
         jobs = self._jobs(product_workspace)
-        assert list(jobs) == ["validate", "lint", "test"]
+        assert list(jobs) == ["validate", "lint", "test", "alert"]
         runs = [s.get("run") for s in jobs["validate"]["steps"] if "run" in s]
         assert '"splent_cli[uvl]"' in runs[0]
         assert runs[1:4] == [
@@ -441,7 +465,8 @@ class TestLintAndTests:
 
     def test_tests_false_leaves_the_job_out(self, product_workspace):
         jobs = self._jobs(product_workspace, ci="tests = false")
-        assert list(jobs) == ["validate", "lint"]
+        assert list(jobs) == ["validate", "lint", "alert"]
+        assert jobs["alert"]["needs"] == ["validate", "lint"]
 
 
 class TestAPinnedCliWithoutTheOwnTests:
@@ -759,7 +784,7 @@ class TestTheFeaturesServers:
         text = self._render()
         jobs = yaml.safe_load(text)["jobs"]
 
-        assert list(jobs) == ["validate", "lint"]
+        assert list(jobs) == ["validate", "lint", "alert"]
         comment = _comment_text(text)
         assert "The test job is left out." in comment
         assert (
@@ -874,7 +899,11 @@ class TestTheFeaturesServers:
             extra="[tool.splent.ci]\ntests = false\n",
         )
 
-        assert list(yaml.safe_load(self._render())["jobs"]) == ["validate", "lint"]
+        assert list(yaml.safe_load(self._render())["jobs"]) == [
+            "validate",
+            "lint",
+            "alert",
+        ]
 
     def test_nothing_may_take_the_name_of_the_database(self, ws):
         _feature(
@@ -890,7 +919,7 @@ class TestTheFeaturesServers:
 
         text = self._render()
 
-        assert list(yaml.safe_load(text)["jobs"]) == ["validate", "lint"]
+        assert list(yaml.safe_load(text)["jobs"]) == ["validate", "lint", "alert"]
         assert "postgres" not in text
 
 
