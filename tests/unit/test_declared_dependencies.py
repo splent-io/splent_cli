@@ -19,6 +19,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "splent_cli"
 
@@ -86,6 +88,8 @@ def test_every_declared_dependency_is_mapped():
     )
 
 
+# mutmut runs the suite on a copy in mutants/ whose modules import mutmut.
+@pytest.mark.skipif(ROOT.name == "mutants", reason="mutated source")
 def test_module_level_imports_are_declared():
     declared = _declared()
     available = {"splent_cli"} | set(sys.stdlib_module_names)

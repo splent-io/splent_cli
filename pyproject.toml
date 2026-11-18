@@ -75,6 +75,30 @@ splent_cli = ["templates/**/*", "toolchain/**/*"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 
+[tool.mutmut]
+paths_to_mutate = [
+    "src/splent_cli/utils/toml_edit.py",
+    "src/splent_cli/utils/git_url.py",
+    "src/splent_cli/utils/upgrade_plan.py",
+    "src/splent_cli/utils/integrity.py",
+]
+also_copy = [
+    "src/splent_cli",
+    "scripts",
+    "docker",
+    "makefiles",
+    "Makefile",
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "COPYING",
+    "COPYING.LESSER",
+    ".forgejo",
+    ".env.example",
+    ".gitignore",
+]
+tests_dir = ["tests/__init__.py", "tests/conftest.py", "tests/unit"]
+
 [tool.ruff]
 line-length = 88
 

@@ -1,0 +1,43 @@
+name: Mutation
+
+# mutmut over the modules listed in [tool.mutmut]. It lists the mutants the
+# unit tests let through, for a person to read; it never fails the run.
+
+on:
+  schedule:
+    - cron: "41 2 * * 0"
+  workflow_dispatch:
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: splent_cli
+
+      - name: Check out the framework next to the CLI
+        run: git clone --quiet --depth 1 https://git.splent.io/splent-io/splent_framework.git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # Not editable. mutmut runs the tests on a mutated copy, which an
+      # editable install of the CLI would hide.
+      - name: Install
+        working-directory: splent_cli
+        run: |
+          pip install --quiet uv
+          uv pip install --system --quiet -e ../splent_framework ".[dev,uvl]" mutmut==3.7.0
+
+      - name: Mutants
+        working-directory: splent_cli
+        run: mutmut run --max-children 4 || true
+
+      - name: Survivors
+        working-directory: splent_cli
+        run: |
+          mutmut results | awk -F'__mutmut_' '{print $1}' | sort | uniq -c | sort -rn
+          echo "Total: $(mutmut results | wc -l) survivors"
