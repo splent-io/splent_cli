@@ -10,6 +10,7 @@ import click
 from splent_cli.services import context, remote
 from splent_cli.services.release_gate import pypi_credentials
 from splent_cli.utils.running_version import installed_version
+from splent_cli.utils.check_tally import Tally
 
 
 def _pkg_version(name: str) -> str | None:
@@ -26,70 +27,55 @@ def _pkg_version(name: str) -> str | None:
 )
 def check_env():
     """Check Python version, SPLENT env vars, CLI/framework compatibility."""
-    ok = fail = warn = 0
-
-    def _ok(msg):
-        nonlocal ok
-        ok += 1
-        click.echo(click.style("  [✔] ", fg="green") + msg)
-
-    def _fail(msg):
-        nonlocal fail
-        fail += 1
-        click.echo(click.style("  [✖] ", fg="red") + msg)
-
-    def _warn(msg):
-        nonlocal warn
-        warn += 1
-        click.echo(click.style("  [⚠] ", fg="yellow") + msg)
+    tally = Tally()
 
     click.echo()
 
     # Python
-    _ok(f"Python {sys.version.split()[0]}")
+    tally.ok(f"Python {sys.version.split()[0]}")
 
     # WORKING_DIR
     wd = os.getenv("WORKING_DIR")
     if wd:
-        _ok(f"WORKING_DIR = {wd}")
+        tally.ok(f"WORKING_DIR = {wd}")
     else:
-        _warn("WORKING_DIR not set (defaulting to cwd)")
+        tally.warn("WORKING_DIR not set (defaulting to cwd)")
 
     # .env file
     workspace = wd or os.getcwd()
     if os.path.exists(os.path.join(workspace, ".env")):
-        _ok(".env file found")
+        tally.ok(".env file found")
     else:
-        _warn(".env file not found in workspace")
+        tally.warn(".env file not found in workspace")
 
     # SPLENT_APP
     app = context.active_app(workspace)
     if app:
         app_path = os.path.join(workspace, app)
         if os.path.isdir(app_path):
-            _ok(f"SPLENT_APP = {app}")
+            tally.ok(f"SPLENT_APP = {app}")
         else:
-            _fail(f"SPLENT_APP = {app} (directory not found)")
+            tally.fail(f"SPLENT_APP = {app} (directory not found)")
     else:
-        _fail("SPLENT_APP not set")
+        tally.fail("SPLENT_APP not set")
 
     # SPLENT_ENV
     env = os.getenv("SPLENT_ENV")
     if env:
-        _ok(f"SPLENT_ENV = {env}")
+        tally.ok(f"SPLENT_ENV = {env}")
     else:
-        _warn("SPLENT_ENV not set (defaults to dev)")
+        tally.warn("SPLENT_ENV not set (defaults to dev)")
 
     # CLI / Framework versions
     cli_v = _pkg_version("splent_cli")
     fw_v = _pkg_version("splent_framework")
     if cli_v and fw_v:
         if cli_v.split(".")[0] == fw_v.split(".")[0]:
-            _ok(f"CLI {cli_v} / Framework {fw_v}, compatible")
+            tally.ok(f"CLI {cli_v} / Framework {fw_v}, compatible")
         else:
-            _fail(f"CLI {cli_v} / Framework {fw_v}, major version mismatch")
+            tally.fail(f"CLI {cli_v} / Framework {fw_v}, major version mismatch")
     else:
-        _fail(
+        tally.fail(
             f"CLI={'?' if not cli_v else cli_v} / Framework={'?' if not fw_v else fw_v}"
         )
 
@@ -97,22 +83,20 @@ def check_env():
     # the variable that host reads.
     for acct in remote.accounts():
         if acct.token:
-            _ok(f"{acct.token_var} set ({acct.host})")
+            tally.ok(f"{acct.token_var} set ({acct.host})")
         else:
-            _warn(f"{acct.token_var} not set ({acct.host})")
+            tally.warn(f"{acct.token_var} not set ({acct.host})")
 
     # Same resolution as check:pypi and the release pipeline, so the two
     # commands never disagree about whether a token is configured.
     _, pypi_password = pypi_credentials()
     if pypi_password:
-        _ok("PyPI token set (TWINE_PASSWORD)")
+        tally.ok("PyPI token set (TWINE_PASSWORD)")
     else:
-        _warn("PyPI token not set (set it with splent env:set pypi)")
+        tally.warn("PyPI token not set (set it with splent env:set pypi)")
 
     click.echo()
-    if fail:
-        click.secho(f"  {fail} check(s) failed.", fg="red")
-        raise SystemExit(1)
+    tally.exit_if_failed()
 
 
 cli_command = check_env

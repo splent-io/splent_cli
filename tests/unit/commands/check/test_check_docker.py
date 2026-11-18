@@ -8,7 +8,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
-from splent_cli.commands.check.check_docker import check_docker, _run, _ok, _fail, _warn
+from splent_cli.commands.check.check_docker import check_docker, _run
 
 
 @pytest.fixture
@@ -44,26 +44,6 @@ class TestRunHelper:
             rc, out, err = _run(["slow_cmd"])
         assert rc == 1
         assert "timed out" in err
-
-
-# ---------------------------------------------------------------------------
-# Output formatting helpers
-# ---------------------------------------------------------------------------
-
-
-class TestFormatHelpers:
-    def test_ok_contains_checkmark(self):
-        result = _ok("all good")
-        assert "✔" in result
-        assert "all good" in result
-
-    def test_fail_contains_cross(self):
-        result = _fail("broken")
-        assert "✖" in result
-
-    def test_warn_contains_warning(self):
-        result = _warn("maybe")
-        assert "⚠" in result
 
 
 # ---------------------------------------------------------------------------

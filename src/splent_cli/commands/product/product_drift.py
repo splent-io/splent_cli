@@ -9,27 +9,13 @@ from splent_cli.utils.template_drift import (
     VALIDATE_WORKFLOW,
     count_changed_lines,
     file_diff,
+    print_diff_lines,
     get_stored_cli_version,
     product_ctx,
     render_template,
     resolve_product_dir,
     resolve_product_rel,
 )
-
-
-def _print_diff_lines(diff: list[str]) -> None:
-    for line in diff:
-        line = line.rstrip()
-        if line.startswith("+++") or line.startswith("---"):
-            click.secho("        " + line, fg="bright_black")
-        elif line.startswith("+"):
-            click.secho("        " + line, fg="green")
-        elif line.startswith("-"):
-            click.secho("        " + line, fg="red")
-        elif line.startswith("@@"):
-            click.secho("        " + line, fg="cyan")
-        else:
-            click.echo("        " + line)
 
 
 def _fetch(ctx: dict) -> str:
@@ -99,7 +85,7 @@ def _check_group(
             any_changed = True
         click.echo(f"    {filename:<50} {status}")
         if verbose and diff is not None:
-            _print_diff_lines(diff)
+            print_diff_lines(diff)
 
     return any_changed
 

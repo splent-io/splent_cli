@@ -11,6 +11,8 @@ import re
 import zlib
 from pathlib import Path
 
+import click
+
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from splent_cli.utils.running_version import cli_version
@@ -215,6 +217,22 @@ def file_diff(path: Path, expected: str) -> list[str] | None:
             tofile=f"{path.name} (template)",
         )
     )
+
+
+def print_diff_lines(diff: list[str]) -> None:
+    """Print the lines of a :func:`file_diff`, indented and coloured."""
+    for line in diff:
+        line = line.rstrip()
+        if line.startswith("+++") or line.startswith("---"):
+            click.secho("        " + line, fg="bright_black")
+        elif line.startswith("+"):
+            click.secho("        " + line, fg="green")
+        elif line.startswith("-"):
+            click.secho("        " + line, fg="red")
+        elif line.startswith("@@"):
+            click.secho("        " + line, fg="cyan")
+        else:
+            click.echo("        " + line)
 
 
 def count_changed_lines(diff: list[str]) -> int:

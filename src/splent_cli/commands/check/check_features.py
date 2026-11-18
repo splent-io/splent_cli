@@ -18,6 +18,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.lifecycle import state_rank
 from splent_cli.utils.manifest import feature_key, get_feature_state
 from splent_cli.utils.git import git
+from splent_cli.utils.check_tally import Tally
 
 
 def _pkg_installed(name: str) -> bool:
@@ -38,44 +39,29 @@ def check_features():
     product_path = os.path.join(workspace, product)
     pyproject_path = os.path.join(product_path, "pyproject.toml")
 
-    ok = fail = warn = 0
-
-    def _ok(msg):
-        nonlocal ok
-        ok += 1
-        click.echo(click.style("  [✔] ", fg="green") + msg)
-
-    def _fail(msg):
-        nonlocal fail
-        fail += 1
-        click.echo(click.style("  [✖] ", fg="red") + msg)
-
-    def _warn(msg):
-        nonlocal warn
-        warn += 1
-        click.echo(click.style("  [⚠] ", fg="yellow") + msg)
+    tally = Tally()
 
     click.echo()
 
     if not os.path.exists(pyproject_path):
-        _fail("pyproject.toml not found")
+        tally.fail("pyproject.toml not found")
         raise SystemExit(1)
 
     try:
         with open(pyproject_path, "rb") as f:
             data = tomllib.load(f)
     except tomllib.TOMLDecodeError as e:
-        _fail(f"pyproject.toml is not valid TOML: {e}")
+        tally.fail(f"pyproject.toml is not valid TOML: {e}")
         raise SystemExit(1)
     except OSError as e:
-        _fail(f"Could not read pyproject.toml: {e}")
+        tally.fail(f"Could not read pyproject.toml: {e}")
         raise SystemExit(1)
 
     # An unset SPLENT_ENV means dev, as in check:env and check:infra.
     features = read_features_from_data(data, context.resolve_env())
 
     if not features:
-        _warn("No features declared")
+        tally.warn("No features declared")
         click.echo()
         return
 
@@ -83,7 +69,7 @@ def check_features():
     if sources:
         click.echo(click.style("  Sources", bold=True))
         for problem in sources:
-            _fail(problem)
+            tally.fail(problem)
 
     cache_root = os.path.join(workspace, ".splent_cache", "features")
     features_dir = os.path.join(product_path, "features")
@@ -113,11 +99,11 @@ def check_features():
         if os.path.isdir(feature_dir):
             src_dir = os.path.join(feature_dir, "src", org_safe, name)
             if os.path.isdir(src_dir):
-                _ok(f"Found in {location}")
+                tally.ok(f"Found in {location}")
             else:
-                _fail(f"Found in {location} but missing src/ structure")
+                tally.fail(f"Found in {location} but missing src/ structure")
         else:
-            _fail(f"Not found ({location}): {feature_dir}")
+            tally.fail(f"Not found ({location}): {feature_dir}")
 
         # 2. Symlink
         link_path = os.path.join(features_dir, org_safe, dir_name)
@@ -125,15 +111,15 @@ def check_features():
             if os.path.exists(link_path):
                 target = os.readlink(link_path)
                 if os.path.isabs(target):
-                    _warn("Symlink uses absolute path (should be relative)")
+                    tally.warn("Symlink uses absolute path (should be relative)")
                 else:
-                    _ok("Symlink OK (relative)")
+                    tally.ok("Symlink OK (relative)")
             else:
-                _fail("Broken symlink")
+                tally.fail("Broken symlink")
         elif os.path.exists(link_path):
-            _warn("Expected symlink but found directory/file")
+            tally.warn("Expected symlink but found directory/file")
         else:
-            _fail("No symlink in product/features/")
+            tally.fail("No symlink in product/features/")
 
         # 3. Pip install. Features are installed in the product's web
         # container, not in the CLI's, so the manifest the install script
@@ -141,32 +127,29 @@ def check_features():
         # every feature of a running product as not installed.
         state = get_feature_state(product_path, feature_key(org_safe, name, version))
         if state_rank(state) >= state_rank("installed"):
-            _ok(f"Installed in the product container ({state})")
+            tally.ok(f"Installed in the product container ({state})")
         elif _pkg_installed(name):
-            _ok("pip installed")
+            tally.ok("pip installed")
         else:
-            _warn("Not installed yet (product:derive installs it)")
+            tally.warn("Not installed yet (product:derive installs it)")
 
         # 4. Git state (editable only)
         if not version:
             try:
                 r = git(feature_dir, "status", "--porcelain", timeout=5)
                 if r.returncode != 0:
-                    _warn("Not a git repo")
+                    tally.warn("Not a git repo")
                 elif r.stdout.strip():
-                    _warn("Uncommitted changes")
+                    tally.warn("Uncommitted changes")
                 else:
-                    _ok("Git clean")
+                    tally.ok("Git clean")
             except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-                _warn("Could not check git status")
+                tally.warn("Could not check git status")
 
         click.echo()
 
-    if fail:
-        click.secho(f"  {fail} check(s) failed.", fg="red")
-        raise SystemExit(1)
-    else:
-        click.secho(f"  All features OK ({ok} checks passed).", fg="green")
+    tally.exit_if_failed()
+    click.secho(f"  All features OK ({tally.passed} checks passed).", fg="green")
     click.echo()
 
 

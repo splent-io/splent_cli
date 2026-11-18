@@ -14,6 +14,7 @@ from splent_cli.services import context, compose
 from splent_cli.utils import image_pins
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.check_tally import Tally
 
 
 class _Result:
@@ -340,29 +341,14 @@ def check_infra():
     product_path = os.path.join(workspace, product)
     pyproject_path = os.path.join(product_path, "pyproject.toml")
 
-    ok = fail = warn = 0
-
-    def _ok(msg):
-        nonlocal ok
-        ok += 1
-        click.echo(click.style("  [OK] ", fg="green") + msg)
-
-    def _fail(msg):
-        nonlocal fail
-        fail += 1
-        click.echo(click.style("  [FAIL] ", fg="red") + msg)
-
-    def _warn(msg):
-        nonlocal warn
-        warn += 1
-        click.echo(click.style("  [WARN] ", fg="yellow") + msg)
+    tally = Tally(labels=("OK", "WARN", "FAIL"))
 
     click.echo()
     click.echo(click.style("  Infrastructure check", bold=True))
     click.echo()
 
     if not os.path.exists(pyproject_path):
-        _fail("pyproject.toml not found")
+        tally.fail("pyproject.toml not found")
         raise SystemExit(1)
 
     data = load_toml(pyproject_path, what="pyproject.toml")
@@ -415,7 +401,7 @@ def check_infra():
     if unreadable:
         click.echo(click.style("  Compose files", bold=True))
         for label, cf, error in unreadable:
-            _fail(f"{label}: docker compose could not read {cf}: {error}")
+            tally.fail(f"{label}: docker compose could not read {cf}: {error}")
         click.echo()
 
     # Nothing read means nothing below was verified, and saying "no conflicts"
@@ -439,9 +425,11 @@ def check_infra():
         _not_checked()
     elif port_conflicts:
         for port, sources in sorted(port_conflicts.items()):
-            _fail(f"Port {port} declared by multiple services: {', '.join(sources)}")
+            tally.fail(
+                f"Port {port} declared by multiple services: {', '.join(sources)}"
+            )
     else:
-        _ok(f"No port conflicts ({len(all_ports)} ports declared)")
+        tally.ok(f"No port conflicts ({len(all_ports)} ports declared)")
 
     # Check against running containers (query docker ps once, not per-port).
     # The product's own stacks are not conflicts: with the product up, every
@@ -478,14 +466,14 @@ def check_infra():
     if nothing_read:
         pass
     elif ps_result.returncode != 0:
-        _warn(
+        tally.warn(
             "Could not query docker for running containers: " + _docker_error(ps_result)
         )
     elif running_conflicts:
         for port, cname in running_conflicts:
-            _warn(f"Port {port} already in use by running container: {cname}")
+            tally.warn(f"Port {port} already in use by running container: {cname}")
     else:
-        _ok("No conflicts with running containers")
+        tally.ok("No conflicts with running containers")
 
     # --- Check 2: Service name collisions ---
     click.echo()
@@ -504,20 +492,22 @@ def check_infra():
         _not_checked()
     elif svc_conflicts:
         for svc, sources in sorted(svc_conflicts.items()):
-            _warn(f"Service '{svc}' defined by multiple features: {', '.join(sources)}")
+            tally.warn(
+                f"Service '{svc}' defined by multiple features: {', '.join(sources)}"
+            )
     else:
-        _ok(f"No service name collisions ({len(all_services)} services)")
+        tally.ok(f"No service name collisions ({len(all_services)} services)")
 
     cn_conflicts = {c: srcs for c, srcs in all_container_names.items() if len(srcs) > 1}
     if nothing_read:
         pass
     elif cn_conflicts:
         for cn, sources in sorted(cn_conflicts.items()):
-            _fail(
+            tally.fail(
                 f"Container name '{cn}' used by multiple features: {', '.join(sources)}"
             )
     else:
-        _ok(
+        tally.ok(
             f"No container name collisions ({len(all_container_names)} named containers)"
         )
 
@@ -536,11 +526,13 @@ def check_infra():
         for label, cf in feature_compose_files:
             isolation.extend(_isolation_findings(label, cf))
         for severity, message in isolation:
-            (_fail if severity == "fail" else _warn)(message)
+            (tally.fail if severity == "fail" else tally.warn)(message)
         if not isolation:
-            _ok(f"{len(feature_compose_files)} feature stack(s) isolate per product")
+            tally.ok(
+                f"{len(feature_compose_files)} feature stack(s) isolate per product"
+            )
     else:
-        _ok("No feature contributes containers")
+        tally.ok("No feature contributes containers")
 
     # --- Check 4: Network availability ---
     click.echo()
@@ -563,18 +555,18 @@ def check_infra():
         # An unanswered query is not an empty list of networks: reporting
         # every external network as missing sent people to create networks
         # that already existed.
-        _warn("Could not query docker for networks: " + _docker_error(network_ls))
+        tally.warn("Could not query docker for networks: " + _docker_error(network_ls))
     elif network_ls is not None:
         existing_networks = network_ls.stdout.splitlines()
         for net in sorted(required_networks):
             if net in existing_networks:
-                _ok(f"Network '{net}' exists")
+                tally.ok(f"Network '{net}' exists")
             else:
-                _fail(
+                tally.fail(
                     f"External network '{net}' does not exist (run: docker network create {net})"
                 )
     else:
-        _ok("No external networks required")
+        tally.ok("No external networks required")
 
     # --- Check 4: Dockerfile build contexts ---
     click.echo()
@@ -599,14 +591,14 @@ def check_infra():
                 df_path = os.path.join(docker_dir, build_cfg, "Dockerfile")
 
             if os.path.isfile(df_path):
-                _ok(f"{label}/{svc_name}: Dockerfile found")
+                tally.ok(f"{label}/{svc_name}: Dockerfile found")
             else:
-                _fail(f"{label}/{svc_name}: Dockerfile not found at {df_path}")
+                tally.fail(f"{label}/{svc_name}: Dockerfile not found at {df_path}")
 
     if nothing_read:
         _not_checked()
     elif build_count == 0:
-        _ok("No custom builds (all services use pre-built images)")
+        tally.ok("No custom builds (all services use pre-built images)")
 
     # --- Pinned images ---
     # Read from the files as written: interpolation turns the product's own
@@ -622,9 +614,11 @@ def check_infra():
                 for finding in image_pins.compose_findings(raw, os.path.dirname(cf))
             )
     for finding in floating:
-        _warn(f"{finding}, pin it by version and digest so every build is the same")
+        tally.warn(
+            f"{finding}, pin it by version and digest so every build is the same"
+        )
     if not floating:
-        _ok("Every image is pinned by digest")
+        tally.ok("Every image is pinned by digest")
 
     # --- Check 5: Healthcheck coverage ---
     click.echo()
@@ -652,13 +646,13 @@ def check_infra():
         _not_checked()
     elif missing_hc:
         for svc, by in sorted(missing_hc.items()):
-            _fail(
+            tally.fail(
                 f"'{by}' depends on '{svc}' being healthy, but '{svc}' has no healthcheck"
             )
     elif services_with_hc:
-        _ok(f"{len(services_with_hc)} service(s) with health checks")
+        tally.ok(f"{len(services_with_hc)} service(s) with health checks")
     else:
-        _ok("No health checks declared (none required)")
+        tally.ok("No health checks declared (none required)")
 
     # --- Check 6: Volume name conflicts ---
     click.echo()
@@ -673,23 +667,28 @@ def check_infra():
         _not_checked()
     elif vol_conflicts:
         for vol, sources in sorted(vol_conflicts.items()):
-            _warn(f"Volume '{vol}' declared by multiple features: {', '.join(sources)}")
+            tally.warn(
+                f"Volume '{vol}' declared by multiple features: {', '.join(sources)}"
+            )
     else:
-        _ok(f"No volume name conflicts ({len(all_volumes)} volumes)")
+        tally.ok(f"No volume name conflicts ({len(all_volumes)} volumes)")
 
     # --- Summary ---
     click.echo()
-    if fail:
+    if tally.failed:
         click.secho(
-            f"  {fail} check(s) failed, {warn} warning(s), {ok} passed.", fg="red"
+            f"  {tally.failed} check(s) failed, {tally.warned} warning(s), "
+            f"{tally.passed} passed.",
+            fg="red",
         )
         raise SystemExit(1)
-    elif warn:
+    elif tally.warned:
         click.secho(
-            f"  All passed with {warn} warning(s) ({ok} checks OK).", fg="yellow"
+            f"  All passed with {tally.warned} warning(s) ({tally.passed} checks OK).",
+            fg="yellow",
         )
     else:
-        click.secho(f"  All {ok} checks passed.", fg="green")
+        click.secho(f"  All {tally.passed} checks passed.", fg="green")
     click.echo()
 
 

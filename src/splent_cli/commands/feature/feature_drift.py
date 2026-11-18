@@ -11,6 +11,7 @@ from splent_cli.utils.template_drift import (
     count_changed_lines,
     feature_ctx,
     file_diff,
+    print_diff_lines,
     get_stored_cli_version,
     render_template,
     resolve_feature_rel,
@@ -44,21 +45,6 @@ def writable_feature_dir(path: Path, workspace: Path) -> bool:
 def is_snapshot(path: Path) -> bool:
     """True for a versioned snapshot directory (``<name>@<version>``)."""
     return "@" in os.path.basename(os.path.normpath(str(path)))
-
-
-def _print_diff_lines(diff: list[str]) -> None:
-    for line in diff:
-        line = line.rstrip()
-        if line.startswith("+++") or line.startswith("---"):
-            click.secho("        " + line, fg="bright_black")
-        elif line.startswith("+"):
-            click.secho("        " + line, fg="green")
-        elif line.startswith("-"):
-            click.secho("        " + line, fg="red")
-        elif line.startswith("@@"):
-            click.secho("        " + line, fg="cyan")
-        else:
-            click.echo("        " + line)
 
 
 @click.command(
@@ -148,7 +134,7 @@ def feature_drift(feature_identifier, verbose):
 
         click.echo(f"    {filename:<50} {status}")
         if verbose and diff is not None:
-            _print_diff_lines(diff)
+            print_diff_lines(diff)
 
     click.echo()
     if any_drift:

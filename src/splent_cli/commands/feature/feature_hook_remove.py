@@ -9,10 +9,10 @@ Updates [tool.splent.contract.provides].hooks in pyproject.toml.
 import ast
 import re
 import click
-from pathlib import Path
 
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_hook_add import (
+    parse_hooks,
     resolve_editable,
     rewrite_provides_hooks,
 )
@@ -23,17 +23,6 @@ from splent_cli.utils.command_loader import old_name
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
-
-
-def _parse_hooks(hooks_path: Path) -> list[tuple[str, str]]:
-    """Return list of (slot, function_name) from hooks.py."""
-    if not hooks_path.exists():
-        return []
-    text = hooks_path.read_text()
-    return re.findall(
-        r"""register_template_hook\s*\(\s*['"]([^'"]+)['"]\s*,\s*(\w+)\s*\)""",
-        text,
-    )
 
 
 def _remove_registration_line(text: str, slot: str, func: str) -> str:
@@ -126,7 +115,7 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
     )
 
     hooks_path = feature_path / "src" / ns / name / "hooks.py"
-    hooks = _parse_hooks(hooks_path)
+    hooks = parse_hooks(hooks_path)
     matches = [(s, f) for s, f in hooks if s == slot]
 
     if not matches:

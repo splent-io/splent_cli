@@ -71,8 +71,8 @@ def resolve_editable(
     )
 
 
-def _parse_hooks(hooks_path: Path) -> list[tuple[str, str]]:
-    """Return list of (slot, function_name) from hooks.py."""
+def parse_hooks(hooks_path: Path) -> list[tuple[str, str]]:
+    """The (slot, function name) pairs hooks.py registers, in order."""
     if not hooks_path.exists():
         return []
     text = hooks_path.read_text()
@@ -358,7 +358,7 @@ def feature_hook_add(feature_ref, slot, function_name):
         raise SystemExit(f"❌ Feature package not found: {package_dir}")
 
     hooks_path = package_dir / "hooks.py"
-    existing = _parse_hooks(hooks_path)
+    existing = parse_hooks(hooks_path)
     existing_slots = {s for s, _ in existing}
     existing_funcs = {f for _, f in existing}
 

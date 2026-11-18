@@ -10,6 +10,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.check_tally import Tally
 
 
 def _requirement_names(deps: list) -> tuple[list[str], list[str]]:
@@ -58,60 +59,45 @@ def check_pyproject():
     product = context.require_app()
     pyproject_path = os.path.join(workspace, product, "pyproject.toml")
 
-    ok = fail = warn = 0
-
-    def _ok(msg):
-        nonlocal ok
-        ok += 1
-        click.echo(click.style("  [✔] ", fg="green") + msg)
-
-    def _fail(msg):
-        nonlocal fail
-        fail += 1
-        click.echo(click.style("  [✖] ", fg="red") + msg)
-
-    def _warn(msg):
-        nonlocal warn
-        warn += 1
-        click.echo(click.style("  [⚠] ", fg="yellow") + msg)
+    tally = Tally()
 
     click.echo()
 
     # Parse
     if not os.path.exists(pyproject_path):
-        _fail("pyproject.toml not found")
+        tally.fail("pyproject.toml not found")
         raise SystemExit(1)
 
     try:
         with open(pyproject_path, "rb") as f:
             data = tomllib.load(f)
-        _ok("pyproject.toml parsed successfully")
+        tally.ok("pyproject.toml parsed successfully")
     except Exception as e:
-        _fail(f"Invalid pyproject.toml: {e}")
+        tally.fail(f"Invalid pyproject.toml: {e}")
         raise SystemExit(1)
 
     # Project metadata
     name = data.get("project", {}).get("name")
     version = data.get("project", {}).get("version")
     if name:
-        _ok(f"Project name: {name}")
+        tally.ok(f"Project name: {name}")
     else:
-        _warn("No project name declared")
+        tally.warn("No project name declared")
     if version:
-        _ok(f"Project version: {version}")
+        tally.ok(f"Project version: {version}")
     else:
-        _warn("No project version declared")
+        tally.warn("No project version declared")
 
     # Dependencies
     deps = data.get("project", {}).get("dependencies", [])
     names, invalid = _requirement_names(deps)
     for dep in invalid:
-        _fail(f"Invalid dependency '{dep}' (not a PEP 508 requirement)")
+        tally.fail(f"Invalid dependency '{dep}' (not a PEP 508 requirement)")
     missing = _find_missing_pkgs(deps)
     if missing:
-        _fail(f"Missing dependencies: {', '.join(missing)}")
+        tally.fail(f"Missing dependencies: {', '.join(missing)}")
     elif not invalid:
-        _ok(f"All {len(names)} dependencies satisfied")
+        tally.ok(f"All {len(names)} dependencies satisfied")
 
     # Features
     splent = data.get("tool", {}).get("splent", {})
@@ -119,11 +105,11 @@ def check_pyproject():
     dev_feats = splent.get("features_dev", [])
     prod_feats = splent.get("features_prod", [])
 
-    _ok(f"{len(base_feats)} features in [tool.splent].features")
+    tally.ok(f"{len(base_feats)} features in [tool.splent].features")
     if dev_feats:
-        _ok(f"{len(dev_feats)} dev-only features")
+        tally.ok(f"{len(dev_feats)} dev-only features")
     if prod_feats:
-        _ok(f"{len(prod_feats)} prod-only features")
+        tally.ok(f"{len(prod_feats)} prod-only features")
 
     # Check for duplicates across feature lists
     def _bare_name(entry):
@@ -139,7 +125,7 @@ def check_pyproject():
     for bare, entries in seen_names.items():
         if len(entries) > 1:
             short = bare.replace("splent_feature_", "")
-            _fail(f"Duplicate feature '{short}': {', '.join(entries)}")
+            tally.fail(f"Duplicate feature '{short}': {', '.join(entries)}")
 
     # Check for inconsistent namespaces: one org spelled more than one way
     # (splent_io and splent-io). Features from different orgs are fine.
@@ -150,7 +136,7 @@ def check_pyproject():
             spellings.setdefault(normalize_namespace(ns), set()).add(ns)
     for org in sorted(spellings):
         if len(spellings[org]) > 1:
-            _warn(
+            tally.warn(
                 f"Inconsistent namespaces: {', '.join(sorted(spellings[org]))}. "
                 f"Use one spelling consistently"
             )
@@ -165,14 +151,14 @@ def check_pyproject():
             workspace, spl_name, version=pin.version, doi=pin.doi
         )
         if uvl_path:
-            _ok(f"SPL model {spl_name} (UVL found at {uvl_path})")
+            tally.ok(f"SPL model {spl_name} (UVL found at {uvl_path})")
         elif pin.fetchable:
-            _warn(
+            tally.warn(
                 f"SPL model {spl_name} not downloaded yet, run: "
                 f"splent spl:fetch {spl_name}"
             )
         else:
-            _fail(
+            tally.fail(
                 f"SPL model {spl_name} has no UVL on disk and no DOI recorded. "
                 f"Add [tool.splent.spl_model] with the DOI, or run: "
                 f"splent spl:create {spl_name}"
@@ -185,16 +171,14 @@ def check_pyproject():
             app_path = os.path.join(workspace, product)
             uvl_path = os.path.join(app_path, "uvl", uvl_file)
             if os.path.exists(uvl_path):
-                _ok(f"UVL file found: uvl/{uvl_file} (legacy)")
+                tally.ok(f"UVL file found: uvl/{uvl_file} (legacy)")
             else:
-                _fail(f"UVL file not found: uvl/{uvl_file}")
+                tally.fail(f"UVL file not found: uvl/{uvl_file}")
         else:
-            _warn("No SPL configured, set [tool.splent].spl in pyproject.toml")
+            tally.warn("No SPL configured, set [tool.splent].spl in pyproject.toml")
 
     click.echo()
-    if fail:
-        click.secho(f"  {fail} check(s) failed.", fg="red")
-        raise SystemExit(1)
+    tally.exit_if_failed()
 
 
 cli_command = check_pyproject

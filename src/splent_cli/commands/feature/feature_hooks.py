@@ -6,11 +6,11 @@ List all template hook registrations declared in a feature's hooks.py.
 
 import json
 import os
-import re
 import click
 from pathlib import Path
 
 from splent_cli.services import context
+from splent_cli.commands.feature.feature_hook_add import parse_hooks
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
 
@@ -72,18 +72,6 @@ def _resolve_feature(
     )
 
 
-def _parse_hooks(hooks_path: Path) -> list[dict]:
-    """Return list of {slot, function} dicts parsed from hooks.py."""
-    if not hooks_path.exists():
-        return []
-    text = hooks_path.read_text()
-    matches = re.findall(
-        r"""register_template_hook\s*\(\s*['"]([^'"]+)['"]\s*,\s*(\w+)\s*\)""",
-        text,
-    )
-    return [{"slot": slot, "function": func} for slot, func in matches]
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Command
 # ─────────────────────────────────────────────────────────────────────────────
@@ -113,7 +101,7 @@ def feature_hooks(feature_ref, as_json):
     cache_path, ns, name, version = _resolve_feature(feature_ref, workspace)
 
     hooks_path = cache_path / "src" / ns / name / "hooks.py"
-    hooks = _parse_hooks(hooks_path)
+    hooks = [{"slot": slot, "function": func} for slot, func in parse_hooks(hooks_path)]
 
     if as_json:
         click.echo(json.dumps(hooks, indent=2))
