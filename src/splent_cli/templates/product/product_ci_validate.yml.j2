@@ -20,7 +20,7 @@ name: SPLENT validate
 
 on:
   push:
-    branches: [main]
+    branches: [{{ ci_branch }}]
   pull_request:
   workflow_dispatch:
 
@@ -48,9 +48,13 @@ jobs:
       # The runner has no SSH key, so clones go straight to HTTPS.
       SPLENT_CLONE_TRANSPORT: https
     steps:
+      # With the tags. product:build names the image a release published
+      # only for a product with a v* tag, and a checkout of one commit has
+      # none, so the bundle it wrote built the image instead.
       - uses: actions/checkout@v4
         with:
           path: {{ product_name }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

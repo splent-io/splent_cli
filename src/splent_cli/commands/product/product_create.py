@@ -16,6 +16,7 @@ from splent_cli.utils.path_utils import PathUtils
 from splent_cli.services import context, spl_store
 from splent_cli.utils.template_drift import (
     CI_RUFF_VERSION,
+    DEFAULT_CI_BRANCH,
     DEFAULT_UPGRADE_SCHEDULE,
     finish_rendering,
     is_reserved_repo_name,
@@ -275,6 +276,7 @@ def make_product(name, spl_name, spl_doi, features_file, force, no_select):
         # renders, so a new product does not start out drifted.
         "forge_host": _template_forge_host(),
         "upgrade_schedule": DEFAULT_UPGRADE_SCHEDULE,
+        "ci_branch": DEFAULT_CI_BRANCH,
         # A new product has no features yet, so its test job runs with the
         # database alone.
         **ci_test_context(None, name, {}),

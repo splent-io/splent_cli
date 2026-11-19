@@ -92,10 +92,32 @@ class TestValidateWorkflow:
         assert checkout["uses"].startswith("actions/checkout")
         assert checkout["with"]["path"] == "test_app"
 
+    def test_the_checkout_carries_the_tags(self):
+        # product:build names the published image only for a released
+        # product, one with a v* tag, so the comparison needs them.
+        job, _ = _steps(_workflow(VALIDATE))
+        assert job["steps"][0]["with"]["fetch-depth"] == 0
+
     def test_features_are_cloned_anonymously(self):
         job, _ = _steps(_workflow(VALIDATE))
         assert job["env"]["SPLENT_FORGE_TOKEN"] == ""
         assert job["env"]["GITHUB_TOKEN"] == ""
+
+
+class TestValidateBranch:
+    def test_pushes_to_main_by_default(self):
+        wf = _workflow(VALIDATE)
+        triggers = wf.get("on", wf.get(True))
+        assert triggers["push"] == {"branches": ["main"]}
+
+    def test_the_branch_comes_from_the_product(self, product_workspace):
+        pyproject = product_workspace / "test_app" / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text() + '\n[tool.splent.ci]\nbranch = "master"\n'
+        )
+        wf = _workflow(VALIDATE)
+        triggers = wf.get("on", wf.get(True))
+        assert triggers["push"] == {"branches": ["master"]}
 
 
 class TestUpgradeWorkflow:

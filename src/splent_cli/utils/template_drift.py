@@ -91,6 +91,12 @@ def generated_untouched(text: str) -> bool | None:
 #: upgrade_schedule under [tool.splent.ci]. Mondays at 06:00 UTC.
 DEFAULT_UPGRADE_SCHEDULE = "0 6 * * 1"
 
+#: The branch whose pushes the validate workflow checks, unless the product
+#: sets branch under [tool.splent.ci], for a repository whose default branch
+#: is another (master).
+DEFAULT_CI_BRANCH = "main"
+_CI_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+
 #: The Ruff the product's CI lints with: the one the CLI itself pins (dev
 #: extra in its pyproject.toml), so a product formatted with `splent lint
 #: --fix` passes there.
@@ -126,6 +132,7 @@ def product_ctx(product_folder: str) -> dict:
     # Read spl and the CI settings from product's pyproject if available
     spl_name = ""
     upgrade_schedule = DEFAULT_UPGRADE_SCHEDULE
+    ci_branch = DEFAULT_CI_BRANCH
     workspace = None
     data: dict = {}
     try:
@@ -144,6 +151,8 @@ def product_ctx(product_folder: str) -> dict:
         ci = data.get("tool", {}).get("splent", {}).get("ci", {})
         if isinstance(ci, dict) and str(ci.get("upgrade_schedule") or "").strip():
             upgrade_schedule = str(ci["upgrade_schedule"]).strip()
+        if isinstance(ci, dict) and _CI_BRANCH.fullmatch(str(ci.get("branch") or "")):
+            ci_branch = str(ci["branch"])
     except Exception:
         data = data if isinstance(data, dict) else {}
 
@@ -168,6 +177,7 @@ def product_ctx(product_folder: str) -> dict:
         "spl_name": spl_name,
         "forge_host": _forge_host(),
         "upgrade_schedule": upgrade_schedule,
+        "ci_branch": ci_branch,
         **ci_context,
         "ruff_version": CI_RUFF_VERSION,
         "cli_overrides": CLI_OVERRIDES,
