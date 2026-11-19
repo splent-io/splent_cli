@@ -258,6 +258,46 @@ def _guard_deployable(workspace: str, product: str, product_path: str) -> None:
         )
         raise SystemExit(1)
 
+    _warn_floating_images(workspace, product, product_path, features)
+
+
+def _warn_floating_images(
+    workspace: str, product: str, product_path: str, features: list[str]
+) -> None:
+    """Say which images the release would deploy by a tag or ``latest``
+    instead of a digest, and whose they are. Two deploys of this version a
+    month apart would run different bytes. A warning, not a refusal: the fix
+    is often a newer release of the feature, which the product may not take
+    yet."""
+    from splent_cli.utils import image_pins
+
+    found = image_pins.product_findings(workspace, product_path, features)
+    if not found.findings:
+        return
+    click.echo()
+    click.secho(
+        f"  WARNING  {product} would deploy {len(found.findings)} image(s) that "
+        "can be different bytes on every pull, so this release is not "
+        "reproducible.",
+        fg="yellow",
+    )
+    for owner in found.owners:
+        click.secho(f"    {owner}", fg="yellow", bold=True)
+        for who, finding in found.findings:
+            if who == owner:
+                click.secho(f"      {finding}", fg="yellow")
+    if any(owner != product for owner in found.owners):
+        click.echo(
+            "  A newer release of a feature may already pin them. See what there is\n"
+            "  with splent feature:outdated and take it with splent product:upgrade."
+        )
+    if product in found.owners:
+        click.echo(
+            "  The product's own ones are pinned in its docker/ compose file, by\n"
+            "  version and digest (name:1.2.3@sha256:...)."
+        )
+    click.echo()
+
 
 def write_release_artifacts(
     workspace: str, product: str, product_path: str, publishes_image: bool = True

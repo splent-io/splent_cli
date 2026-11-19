@@ -529,6 +529,22 @@ class TestReleaseGuard:
             guard()
         assert f"splent product:sync-template {APP} --docker" in capsys.readouterr().out
 
+    def test_a_floating_image_is_said_and_not_refused(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        guard = self._guard(tmp_path, monkeypatch)
+        docker = tmp_path / APP / "docker"
+        docker.mkdir()
+        (docker / "docker-compose.prod.yml").write_text(
+            f"services:\n  web:\n    image: {APP}:latest\n"
+            "  cache:\n    image: redis:7.4\n"
+        )
+        guard()
+        out = capsys.readouterr().out
+        assert "not reproducible" in out
+        assert "cache: redis:7.4 (tag 7.4 without a digest)" in out
+        assert f"{APP}:latest" not in out
+
 
 class TestWhichImageTheBundleRuns:
     """A product runs the published image only once a release published one."""
