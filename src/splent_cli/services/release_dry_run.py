@@ -412,6 +412,23 @@ def _check_revision_ids(r: Rehearsal, feature_path: str, feature_name: str) -> N
     )
 
 
+def _check_images(feature_path: str) -> None:
+    """The images the feature's compose files run by a tag or ``latest``.
+    A warning, as in the real run, so it never blocks."""
+    from splent_cli.utils import image_pins
+
+    findings = image_pins.feature_findings(feature_path)
+    if not findings:
+        _line("images", "every image is pinned by digest, or none is run", fg="green")
+        return
+    for finding in findings:
+        _line("images", finding, fg="yellow")
+    _hint(
+        "pin each one by version and digest (name:1.2.3@sha256:...); the release "
+        "only warns"
+    )
+
+
 def _check_security(r: Rehearsal, feature_path: str, feature_name: str) -> None:
     """What feature:release refuses about the sources: SQL or markup built
     from a variable string, and templates that run inline code."""
@@ -740,6 +757,10 @@ def rehearse_feature_release(
     click.echo()
     click.secho("  Security (SQL and XSS sinks)", bold=True)
     _check_security(r, feature_path, feature_name)
+
+    click.echo()
+    click.secho("  Images (docker/docker-compose*.yml)", bold=True)
+    _check_images(feature_path)
 
     click.echo()
     click.secho("  Contract and package (in a temporary copy)", bold=True)

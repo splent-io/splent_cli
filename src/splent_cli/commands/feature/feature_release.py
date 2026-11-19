@@ -3205,6 +3205,9 @@ def feature_release(
     # SQL or markup built from a variable string, and a template that runs
     # inline code, refused the same way.
     _refuse_security_findings(feature_path, feature_name)
+    # An image its compose files run that can be other bytes tomorrow. Only
+    # said: the feature may be on its way to pinning it.
+    _warn_floating_images(feature_path, feature_name)
 
     release.confirm_single_channel(channels, no_forge=no_forge, no_pypi=no_pypi)
 
@@ -3491,6 +3494,32 @@ def _refuse_security_findings(feature_path, feature_name) -> None:
         "  Nothing was changed. No version bump, no commit, no tag, no release."
     )
     raise SystemExit(1)
+
+
+def _warn_floating_images(feature_path, feature_name) -> None:
+    """Say, before the release changes anything, which images the feature's
+    compose files run by a tag or ``latest`` instead of a digest. Every product
+    that pins this release would build and deploy whatever that name points
+    to on the day, so the same version would not be the same service. A
+    warning, not a refusal."""
+    from splent_cli.utils import image_pins
+
+    findings = image_pins.feature_findings(feature_path)
+    if not findings:
+        return
+    click.echo()
+    click.secho(
+        f"  WARNING  {feature_name} runs {len(findings)} image(s) that can be "
+        "different bytes on every pull, so this release is not reproducible.",
+        fg="yellow",
+    )
+    for finding in findings:
+        click.secho(f"    {finding}", fg="yellow")
+    click.echo(
+        "  Pin each one by version and digest (name:1.2.3@sha256:...), and give a\n"
+        "  service that builds its own image pull_policy: build."
+    )
+    click.echo()
 
 
 def _interactive() -> bool:
