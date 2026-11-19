@@ -108,3 +108,117 @@ def compose_findings(raw: dict, compose_dir: str) -> list[str]:
             if reason:
                 findings.append(f"{name}: {image} ({reason})")
     return findings
+
+
+def load_compose(path: str) -> dict | None:
+    """A compose file as written, before Compose interpolates anything, or
+    None when it cannot be read as a mapping."""
+    import yaml
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def compose_file_for(docker_dir: str, env: str = "prod") -> str | None:
+    """The compose file a build for *env* reads from *docker_dir*, as
+    product:build chooses it: ``docker-compose.<env>.yml``, else
+    ``docker-compose.yml``. None when there is neither."""
+    for name in (f"docker-compose.{env}.yml", "docker-compose.yml"):
+        path = os.path.join(docker_dir, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _image_name(ref: str) -> str:
+    """The repository of an image reference, without registry, tag or digest."""
+    name = ref.split("@", 1)[0].rsplit("/", 1)[-1]
+    return name.split(":", 1)[0]
+
+
+def file_findings(path: str, *, own_image: str | None = None) -> list[str]:
+    """compose_findings of the compose file at *path*.
+
+    *own_image* names the product's own web image, which the deploy bundle
+    replaces with ``${SPLENT_IMAGE:-...}``, so its tag is not a finding.
+    """
+    raw = load_compose(path)
+    if not raw:
+        return []
+    if own_image:
+        services = raw.get("services") or {}
+        if isinstance(services, dict):
+            raw = dict(raw)
+            raw["services"] = {
+                name: service
+                for name, service in services.items()
+                if not (
+                    isinstance(service, dict)
+                    and not service.get("build")
+                    and _image_name(str(service.get("image") or "")) == own_image
+                )
+            }
+    return compose_findings(raw, os.path.dirname(path))
+
+
+def feature_findings(feature_root: str) -> list[str]:
+    """What, in every compose file of a feature's docker/, can run other
+    bytes tomorrow, each finding led by the file it is in."""
+    import glob
+
+    findings: list[str] = []
+    docker_dir = os.path.join(feature_root, "docker")
+    for path in sorted(glob.glob(os.path.join(docker_dir, "docker-compose*.y*ml"))):
+        name = os.path.basename(path)
+        findings.extend(f"{name}: {finding}" for finding in file_findings(path))
+    return findings
+
+
+class ProductImages:
+    """The floating images of a product: ``findings`` as (owner, finding),
+    the owner being the product or ``feature@version``, and ``unchecked``,
+    the features with no local copy to read."""
+
+    def __init__(self) -> None:
+        self.findings: list[tuple[str, str]] = []
+        self.unchecked: list[str] = []
+
+    @property
+    def owners(self) -> list[str]:
+        seen: list[str] = []
+        for owner, _ in self.findings:
+            if owner not in seen:
+                seen.append(owner)
+        return seen
+
+
+def product_findings(
+    workspace: str, product_dir: str, entries: list[str], env: str = "prod"
+) -> ProductImages:
+    """The images a build of the product for *env* would run that can be
+    other bytes tomorrow: the product's own compose file and each declared
+    feature's, chosen as product:build chooses them, at the copy the product
+    runs (the pinned release, or the working copy of an editable feature)."""
+    from splent_cli.utils.refinement_facts import product_source
+
+    result = ProductImages()
+    product = os.path.basename(os.path.normpath(product_dir))
+    own = compose_file_for(os.path.join(product_dir, "docker"), env)
+    if own:
+        result.findings.extend(
+            (product, finding) for finding in file_findings(own, own_image=product)
+        )
+    for entry in entries:
+        source = product_source(workspace, product_dir, entry)
+        label = f"{source.name}@{source.version}" if source.version else source.name
+        if source.root is None:
+            result.unchecked.append(label)
+            continue
+        path = compose_file_for(os.path.join(str(source.root), "docker"), env)
+        if path:
+            result.findings.extend((label, f) for f in file_findings(path))
+    return result
