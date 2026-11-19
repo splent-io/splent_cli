@@ -90,6 +90,31 @@ def handed_test_env(product_path, environ=None) -> list[str]:
     )
 
 
+def declared_config_env(workspace, product_path, environ=None) -> dict:
+    """What the product decides in ``[tool.splent.config]``, as the variables
+    its tests get where no .env carries it, less what ``environ`` sets.
+
+    In development product:env merges that block into the product's .env and
+    the web container starts with it, so its tests see the product's
+    language, its switches and its names. The CI job stands in for that
+    container without a .env, so the tests ran on the framework's and the
+    features' defaults instead: a product answering in Spanish was tested in
+    English. A variable already set wins, as it does over the .env."""
+    from splent_cli.commands.product.product_env import _declared_config
+    from splent_cli.utils.feature_params import product_params
+
+    environ = os.environ if environ is None else environ
+    try:
+        data = load_product_pyproject(str(product_path))
+    except FileNotFoundError:
+        return {}
+    declared = _declared_config(
+        os.path.join(str(product_path), "pyproject.toml"),
+        product_params(str(workspace), data, context.resolve_env()),
+    )
+    return {k: v for k, v in declared.items() if k not in environ}
+
+
 def own_test_files(product_path) -> list[Path]:
     """The product's own test files, under ``<product>/tests``; [] without any."""
     tests = Path(product_path) / OWN_TESTS_DIR
@@ -121,6 +146,10 @@ def _run_product_tests(product, workspace, levels, verbose, jobs=None, ui=True):
 
     env_vars = dict(os.environ)
     env_vars["SPLENT_APP"] = product
+    if web_container.is_product_container():
+        # The CI job, which has no .env; in the web container this adds
+        # nothing, since the .env set every key already.
+        env_vars.update(declared_config_env(workspace, product_path, env_vars))
 
     rc = 0
     if not features:

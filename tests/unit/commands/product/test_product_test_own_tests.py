@@ -604,3 +604,33 @@ def test_in_the_container_the_tests_get_them(runner, in_the_container, monkeypat
 
     assert result.exit_code == 0, result.output
     assert seen[0]["env"]["MIG_TEST_DB_HOST"] == "throwaway_db"
+
+
+# ── What the product decides, where no .env carries it ───────────────────
+
+_DECIDES = '[tool.splent.config]\nBABEL_DEFAULT_LOCALE = "es"\nSITE_NAME = "Shop"\n'
+
+
+def test_the_ci_job_hands_the_tests_what_the_product_decides(
+    runner, workspace, monkeypatch, launches
+):
+    """The CI job stands in for the web container with no .env, so the
+    product's [tool.splent.config] reaches its tests from here."""
+    monkeypatch.setenv("SPLENT_CONTAINER", "product")
+    monkeypatch.setenv("SITE_NAME", "Set by the job")
+    _product(workspace, "shop", extra=_DECIDES)
+
+    result = runner.invoke(product_test.product_test, ["--product", "shop"])
+
+    assert result.exit_code == 0, result.output
+    env = launches.calls[0][2]["env"]
+    assert env["BABEL_DEFAULT_LOCALE"] == "es"
+    assert env["SITE_NAME"] == "Set by the job"
+
+
+def test_from_the_cli_the_web_containers_env_file_decides(runner, ws, launches):
+    _product(ws, "shop", extra=_DECIDES)
+
+    runner.invoke(product_test.product_test, ["--product", "shop"])
+
+    assert "BABEL_DEFAULT_LOCALE" not in launches.calls[0][2]["env"]
