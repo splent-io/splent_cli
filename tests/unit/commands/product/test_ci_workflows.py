@@ -485,6 +485,21 @@ class TestLintAndTests:
             "gunicorn>=23,<24",
         ]
 
+    def test_uv_is_there_before_the_features_install(self, product_workspace):
+        """feature:pip-install falls back to pip without uv, and pip cannot
+        apply docker/requirements.overrides, so a feature whose dependency
+        the overrides lift failed to install. uv goes in before the lock
+        binds pip."""
+        steps = [
+            s.get("run", "") for s in self._jobs(product_workspace)["test"]["steps"]
+        ]
+        runtime = next(i for i, r in enumerate(steps) if "runtime.txt" in r)
+        features = next(i for i, r in enumerate(steps) if "feature:pip-install" in r)
+        assert runtime < features
+        lines = steps[runtime].splitlines()
+        uv = lines.index("pip install --quiet uv")
+        assert uv < next(i for i, line in enumerate(lines) if "PIP_CONSTRAINT" in line)
+
     def test_tests_false_leaves_the_job_out(self, product_workspace):
         jobs = self._jobs(product_workspace, ci="tests = false")
         assert list(jobs) == ["validate", "lint", "alert"]
