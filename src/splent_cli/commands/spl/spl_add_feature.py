@@ -9,7 +9,15 @@ import click
 
 from splent_cli.services import context
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
+from splent_cli.utils.feature_utils import (
+    editable_feature_dir,
+    local_ref,
+    normalize_namespace,
+)
 from splent_cli.utils.io_utils import atomic_write, backup_file
+
+FEATURE_PREFIX = "splent_feature_"
+DEFAULT_ORG = "splent-io"
 
 
 def _parse_uvl_packages(uvl_path: str) -> dict[str, str]:
@@ -88,12 +96,65 @@ def _build_table_to_feature(
     return table_map
 
 
+def _parse_reference(reference: str) -> tuple[str | None, str, str | None]:
+    """*reference* as ``(org, package, version)``.
+
+    Takes what the other feature commands take, ``org/splent_feature_x@v1``,
+    ``splent_feature_x`` or the short name ``x``, with or without a forge
+    host in front. The org is None when the reference does not name one.
+    """
+    base, _, version = local_ref(reference.strip()).partition("@")
+    org, _, name = base.rpartition("/")
+    if name and not name.startswith(FEATURE_PREFIX):
+        name = f"{FEATURE_PREFIX}{name}"
+    return org or None, name, version or None
+
+
+def _locate_feature(
+    workspace: str, package: str, org: str | None
+) -> tuple[str, str] | None:
+    """Where the code of *package* is, as ``(path, namespace folder)``.
+
+    The editable copy first, whatever its folder is called, then a folder
+    named after the package, then the newest cached version.
+    """
+    namespace = normalize_namespace(org) if org else None
+    found = editable_feature_dir(workspace, package, namespace)
+    if found:
+        src = os.path.join(found, "src")
+        spaces = (
+            [
+                entry
+                for entry in sorted(os.listdir(src))
+                if os.path.isdir(os.path.join(src, entry, package))
+            ]
+            if os.path.isdir(src)
+            else []
+        )
+        return found, (spaces[0] if spaces else namespace or "splent_io")
+
+    namespace = namespace or "splent_io"
+    root_copy = os.path.join(workspace, package)
+    if os.path.isdir(root_copy):
+        return root_copy, namespace
+
+    cached = os.path.join(workspace, ".splent_cache", "features", namespace)
+    if os.path.isdir(cached):
+        versions = sorted(
+            entry for entry in os.listdir(cached) if entry.startswith(f"{package}@")
+        )
+        if versions:
+            return os.path.join(cached, versions[-1]), namespace
+    return None
+
+
 def _scan_feature_deps(
     feature_path: str,
     feature_pkg: str,
     all_packages: set[str],
     table_to_feature: dict[str, str],
     pkg_to_short: dict[str, str],
+    namespace: str = "splent_io",
 ) -> set[str]:
     """Scan a feature's source for dependencies. Returns set of short_names."""
     deps = set()
@@ -122,7 +183,7 @@ def _scan_feature_deps(
         except Exception:
             pass
 
-    src_dir = os.path.join(feature_path, "src", "splent_io", feature_pkg)
+    src_dir = os.path.join(feature_path, "src", namespace, feature_pkg)
     if not os.path.isdir(src_dir):
         return deps
 
@@ -170,19 +231,34 @@ def _scan_feature_deps(
     short_help="Add a feature to an SPL with auto-detected constraints.",
 )
 @click.argument("spl_name")
-@click.argument("feature_package")
+@click.argument("feature")
 @click.option(
-    "--org", default="splent-io", help="Feature organization (default: splent-io)."
+    "--org",
+    default=None,
+    help="Feature organization, when FEATURE does not name one (default: splent-io).",
 )
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts.")
 @context.requires_detached
-def spl_add_feature(spl_name, feature_package, org):
+def spl_add_feature(spl_name, feature, org, yes):
     """Add a feature to an SPL, scanning its code for dependency constraints.
 
+    FEATURE is written like in a product, org/splent_feature_notes, or just
+    splent_feature_notes or notes. A version after @ is ignored, because the
+    model names features without one.
+
     \b
-    Example:
-      splent spl:add-feature sample_splent_spl splent_feature_notes
+    Examples:
+      splent spl:add-feature sample_splent_spl notes
+      splent spl:add-feature sample_splent_spl acme/splent_feature_notes --yes
     """
     workspace = str(context.workspace())
+    named_org, feature_package, version = _parse_reference(feature)
+    if named_org and org and normalize_namespace(named_org) != normalize_namespace(org):
+        raise click.UsageError(
+            f"{feature} names the organization {named_org}, but --org says {org}."
+        )
+    org = named_org or org or DEFAULT_ORG
+
     _, uvl_path = _resolve_spl(spl_name)
 
     # Parse existing UVL
@@ -190,10 +266,7 @@ def spl_add_feature(spl_name, feature_package, org):
     pkg_to_short = {v: k for k, v in package_map.items()}
     all_packages = set(package_map.values())
 
-    # Derive short name
-    short_name = feature_package
-    if short_name.startswith("splent_feature_"):
-        short_name = short_name[len("splent_feature_") :]
+    short_name = feature_package[len(FEATURE_PREFIX) :]
 
     # The short name becomes the feature's name in the model, and UVL reads
     # nothing else. A hyphen used to land in the file, pass the regex check
@@ -221,17 +294,27 @@ def spl_add_feature(spl_name, feature_package, org):
     # Build table→feature map for FK detection
     table_to_feature = _build_table_to_feature(workspace, package_map)
 
-    # Scan feature for dependencies
-    feature_path = os.path.join(workspace, feature_package)
-    if not os.path.isdir(feature_path):
+    if version:
+        click.echo(f"  The model has no versions, so @{version} is left out.")
+
+    located = _locate_feature(workspace, feature_package, named_org)
+    if located is None:
         click.secho(
-            f"  ❌ Feature not found at workspace root: {feature_path}", fg="red"
+            f"  ❌ {feature_package} not found in the workspace or the cache. "
+            "Run feature:clone for it first.",
+            fg="red",
         )
         raise SystemExit(1)
+    feature_path, namespace = located
 
     click.echo("  Scanning for dependencies...")
     detected_deps = _scan_feature_deps(
-        feature_path, feature_package, all_packages, table_to_feature, pkg_to_short
+        feature_path,
+        feature_package,
+        all_packages,
+        table_to_feature,
+        pkg_to_short,
+        namespace,
     )
 
     if detected_deps:
@@ -245,7 +328,9 @@ def spl_add_feature(spl_name, feature_package, org):
         click.echo()
 
     # Confirm
-    if not click.confirm(f"  Add '{short_name}' to {spl_name}?", default=True):
+    if not yes and not click.confirm(
+        f"  Add '{short_name}' to {spl_name}?", default=True
+    ):
         click.echo("  ❎ Cancelled.")
         return
 
