@@ -33,6 +33,7 @@ jobs:
       matrix:
         user: [root, splent]
     name: test (${{ matrix.user }})
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,7 +72,7 @@ jobs:
           su "${{ matrix.user }}" -s /bin/bash -c "
             export PATH='$PATH'
             cd '$GITHUB_WORKSPACE/splent_cli'
-            python -m pytest tests -q -n auto
+            python -m pytest tests -q -n auto --timeout 300
           "
 
   # An issue on this repository while the workflow fails on main, closed
