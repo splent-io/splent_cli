@@ -13,6 +13,7 @@ own registry is now the default, every registry gets the version and the
 import subprocess
 from unittest.mock import patch
 
+import click
 import pytest
 
 from splent_cli.commands.product import product_build, product_release
@@ -44,12 +45,26 @@ def _targets(*mirrors):
     )
 
 
-def _release(product_ws, targets, run_side_effect=None):
+def _proc_run(exit_code=None):
+    """Behave as splent_cli.utils.proc.run: a failed command with check=True
+    raises a ClickException, never a CalledProcessError. exit_code(cmd) says
+    how each command ends, 0 when it is None."""
+
+    def run(cmd, *, check=True, **_kw):
+        code = (exit_code(cmd) if exit_code else 0) or 0
+        if check and code:
+            raise click.ClickException(f"'{cmd[0]}' failed (exit {code}).")
+        return subprocess.CompletedProcess(cmd, code, "", "")
+
+    return run
+
+
+def _release(product_ws, targets, exit_code=None):
     docker_dir = str(product_ws / "my_app" / "docker")
     exported = []
     with (
         patch.object(product_release, "require_docker"),
-        patch.object(product_release, "run", side_effect=run_side_effect) as run,
+        patch.object(product_release, "run", side_effect=_proc_run(exit_code)) as run,
         patch.object(product_build.subprocess, "run") as build,
         patch.object(
             product_build,
@@ -119,19 +134,35 @@ class TestReleaseDockerImage:
         assert _pushed(run) == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]
 
     def test_a_failed_mirror_push_does_not_stop_the_release(self, product_ws):
-        def fail_hub(cmd, **_kw):
-            if cmd[:2] == ["docker", "push"] and cmd[2].startswith("me/"):
-                raise subprocess.CalledProcessError(1, cmd)
+        def fail_hub(cmd):
+            return int(cmd[:2] == ["docker", "push"] and cmd[2].startswith("me/"))
 
         run, _ = _release(product_ws, _targets("dockerhub"), fail_hub)
         assert f"{FORGE_IMAGE}:stable" in _pushed(run)
 
+    def test_a_mirror_that_refuses_the_login_is_left_out(self, product_ws):
+        def refuse_hub(cmd):
+            return int(cmd[:2] == ["docker", "login"] and "git.splent.io" not in cmd)
+
+        run, build = _release(product_ws, _targets("dockerhub"), refuse_hub)
+        cmd = build.call_args.args[0]
+        tags = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-t"]
+        assert all(not t.startswith("me/") for t in tags)
+        assert _pushed(run) == [f"{FORGE_IMAGE}:1.2.3", f"{FORGE_IMAGE}:stable"]
+
+    def test_a_failed_required_push_stops_the_release(self, product_ws):
+        def fail_push(cmd):
+            return int(cmd[:2] == ["docker", "push"])
+
+        with pytest.raises(SystemExit) as exc:
+            _release(product_ws, _targets(), fail_push)
+        assert exc.value.code == 1
+
     def test_a_required_registry_that_refuses_the_login_stops_everything(
         self, product_ws
     ):
-        def refuse(cmd, **_kw):
-            if cmd[:2] == ["docker", "login"]:
-                raise subprocess.CalledProcessError(1, cmd)
+        def refuse(cmd):
+            return int(cmd[:2] == ["docker", "login"])
 
         with pytest.raises(SystemExit) as exc:
             _release(product_ws, _targets(), refuse)

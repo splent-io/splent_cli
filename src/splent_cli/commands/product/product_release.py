@@ -160,11 +160,10 @@ def _login(target, env=None) -> bool:
     command = ["docker", "login", "-u", user, "--password-stdin"]
     if target.host:
         command.insert(2, target.host)
-    try:
-        run(command, input=secret, capture=True, env=env)
-    except subprocess.CalledProcessError:
-        return False
-    return True
+    # check=False: proc.run turns a failed command into a ClickException,
+    # which would end the release instead of leaving a mirror out.
+    result = run(command, input=secret, capture=True, env=env, check=False)
+    return result.returncode == 0
 
 
 #: What a release commits besides the version bump, so a clone of the tag
@@ -408,10 +407,12 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
 
         for target in usable:
             click.echo(f"  docker   pushing to {target.label}...")
-            try:
-                for ref in target.refs:
-                    run(["docker", "push", ref], env=docker_env)
-            except subprocess.CalledProcessError:
+            pushed = all(
+                run(["docker", "push", ref], env=docker_env, check=False).returncode
+                == 0
+                for ref in target.refs
+            )
+            if not pushed:
                 if target.mirror:
                     click.secho(
                         f"  docker   the push to the {target.label} mirror failed "
