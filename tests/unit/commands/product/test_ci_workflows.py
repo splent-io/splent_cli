@@ -69,6 +69,18 @@ class TestValidateWorkflow:
         assert "splent check:vendor" in runs
         assert runs.index("splent product:validate") < runs.index("splent check:vendor")
 
+    def test_floating_images_are_said_without_failing_the_job(self):
+        # The step fails when an image floats, and the job goes on: a newer
+        # release of the feature fixes it, which the product may not take yet.
+        job, runs = _steps(_workflow(VALIDATE))
+        step = next(
+            s for s in job["steps"] if s.get("run") == "splent check:images --strict"
+        )
+        assert step["continue-on-error"] is True
+        assert runs.index("splent product:build --no-image") < runs.index(
+            "splent check:images --strict"
+        )
+
     def test_the_features_of_development_are_searched_too(self):
         # check:vendor skips a feature with no local copy, and the job resolves
         # --prod. features_dev are resolved before it, once the build and the

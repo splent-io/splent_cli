@@ -79,6 +79,13 @@ jobs:
       - name: Generate the deploy artifacts
         run: splent product:build --no-image
 
+      # A tag is a name its publisher can move, so an image run by redis:7.4
+      # or nginx:latest is other bytes on another day, from the same commit.
+      # The step is marked failed when one floats, and the job goes on.
+      - name: Every image the product deploys is pinned by digest
+        continue-on-error: true
+        run: splent check:images --strict
+
       # What the build writes is versioned, so a host deploys from a clone.
       # A change to the features or the configuration that skipped
       # product:build left them behind, and the CI said nothing.
