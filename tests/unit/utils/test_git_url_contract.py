@@ -7,7 +7,6 @@ arguments, text and colour, not only the outcome.
 """
 
 import os
-import stat
 import subprocess
 
 import pytest
@@ -186,17 +185,23 @@ class TestCleaningUpAnEmptyDestination:
         assert dest.is_dir()
         assert list(dest.iterdir()) == []
 
-    def test_what_cannot_be_removed_does_not_stop_it(self, tmp_path):
+    def test_what_cannot_be_removed_does_not_stop_it(self, tmp_path, monkeypatch):
         dest = tmp_path / "auth"
-        locked = dest / "objects" / "pack"
-        locked.mkdir(parents=True)
-        (locked / "p.pack").write_text("x")
-        locked.chmod(stat.S_IRUSR | stat.S_IXUSR)
-        try:
-            git_url._remove_partial_clone(str(dest), True)
-        finally:
-            locked.chmod(stat.S_IRWXU)
-        assert dest.is_dir()
+        (dest / "objects" / "pack").mkdir(parents=True)
+        (dest / "objects" / "pack" / "p.pack").write_text("x")
+        (dest / "HEAD").write_text("ref")
+
+        def refuse(*args, **kwargs):
+            raise PermissionError("held")
+
+        # A refusal from the system, whoever runs the tests: root ignores modes.
+        monkeypatch.setattr(os, "unlink", refuse)
+        monkeypatch.setattr(os, "rmdir", refuse)
+        git_url._remove_partial_clone(str(dest), True)
+        monkeypatch.undo()
+
+        assert (dest / "HEAD").exists()
+        assert (dest / "objects" / "pack" / "p.pack").exists()
 
 
 class TestTheEnvironment:
