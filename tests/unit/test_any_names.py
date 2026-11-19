@@ -265,3 +265,40 @@ def test_product_test_takes_the_product_by_its_name_too(sailors):
     assert _folder_of(str(sailors), "POPEYE") == "POPEYE"
     # one it does not know is left as given, to be reported as not found
     assert _folder_of(str(sailors), "nobody") == "nobody"
+
+
+def test_the_deploy_files_name_the_product_and_never_its_folder(sailors, monkeypatch):
+    """The CI checks a product out under its name, the workspace may not: the
+    deploy files product:build writes must come out the same in both."""
+    from splent_cli.commands.product.product_build import (
+        _DATABASE_NAMES,
+        apply_production_policies,
+        resolve_product_placeholders,
+    )
+    from splent_cli.commands.product.product_deploy import suggest_value
+    from splent_cli.services import deploy_bundle
+    from splent_cli.utils.frontend_check import product_shell
+
+    monkeypatch.setenv("SPLENT_APP", "Popeye_App")
+
+    assert resolve_product_placeholders("__PRODUCT__", "POPEYE", prod=True) == (
+        "popeye_app"
+    )
+    assert (
+        resolve_product_placeholders(
+            "http://__PRODUCT___autodeploy:8080", "POPEYE", prod=True
+        )
+        == "http://popeye_app_autodeploy:8080"
+    )
+    assert suggest_value("MARIADB_DATABASE", "POPEYE") == "popeye_app_db"
+    assert _DATABASE_NAMES["MARIADB_USER"].format(product="popeye_app") == (
+        "popeye_app_db_user"
+    )
+    compose_data = {"services": {"popeye_app_db_deploy": {"image": "mariadb:11"}}}
+    apply_production_policies(compose_data, "POPEYE")
+    assert "healthcheck" in compose_data["services"]["popeye_app_db_deploy"]
+    assert product_shell(sailors / "POPEYE").product == "Popeye_App"
+    readme = deploy_bundle.readme(
+        context.product_name("POPEYE"), image="x", published=False, required=[]
+    )
+    assert readme.startswith("# Running Popeye_App")

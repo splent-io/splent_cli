@@ -181,8 +181,11 @@ def product_shell(product_dir) -> Shell:
     ``static/js/app.js`` bundles Bootstrap, whose version it states, and
     feather; ``static/css/app.css`` Bootstrap's CSS of the same version.
     """
+    from splent_cli.utils.workspace_entities import package_of
+
     product_dir = Path(product_dir)
-    product = product_dir.name
+    # Its name, which is its package under src/; the folder may differ.
+    product = package_of(product_dir)
     try:
         pkg = json.loads((product_dir / "package.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):

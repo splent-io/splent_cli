@@ -34,7 +34,11 @@ def suggest_value(key: str, product: str) -> str | None:
     import secrets
 
     if key in _DATABASE_DEFAULTS:
-        return _DATABASE_DEFAULTS[key].format(product=product)
+        from splent_cli.services import context
+
+        return _DATABASE_DEFAULTS[key].format(
+            product=context.docker_name(product) or product
+        )
     if key == "SECRET_KEY" or key.endswith(_GENERATED_SUFFIXES):
         return secrets.token_urlsafe(24)
     return None

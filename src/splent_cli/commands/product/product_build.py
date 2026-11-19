@@ -922,7 +922,10 @@ def resolve_product_placeholders(value: str, product: str, *, prod: bool) -> str
         return value
     if prod:
         value = value.replace("__PRODUCT___web", web_container.name(product, "prod"))
-    return value.replace("__PRODUCT__", product)
+    # *product* may be the folder, which need not be the product's name
+    # (uvlhub_splent checked out in uvlhub/): the CI, which checks it out
+    # under its name, has to write the same deploy files.
+    return value.replace("__PRODUCT__", context.docker_name(product) or product)
 
 
 def local_or_registry_image(product: str) -> str:
@@ -968,8 +971,9 @@ def apply_production_policies(compose_data: dict, product: str) -> dict:
         if services[web_name].get("image") == f"{context.docker_name(product)}:latest":
             services[web_name]["image"] = local_or_registry_image(product)
 
+    docker = context.docker_name(product) or product
     db_name = next(
-        (n for n in (f"{product}_db_deploy", f"{product}_db") if n in services),
+        (n for n in (f"{docker}_db_deploy", f"{docker}_db") if n in services),
         None,
     )
     if db_name and isinstance(services[db_name], dict):
@@ -1631,7 +1635,7 @@ def write_deploy_artifacts(
             continue
         derived = _DATABASE_NAMES.get(key)
         if derived:
-            env_result[key] = derived.format(product=product)
+            env_result[key] = derived.format(product=context.docker_name(product))
         else:
             env_result[key] = ""
             required.append(key)
@@ -1780,7 +1784,10 @@ def write_deploy_artifacts(
     atomic_write(
         deploy_bundle.readme_file(product_path),
         deploy_bundle.readme(
-            product, image=image, published=bool(published_image), required=required
+            context.product_name(product) or product,
+            image=image,
+            published=bool(published_image),
+            required=required,
         ),
         dir_owner=True,
     )
