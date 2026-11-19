@@ -120,6 +120,16 @@ class TestFromHead:
         assert "note.txt" not in seen["files"]
         assert seen["entries"] == [".splent_cache", "app", "splent_spl_line"]
 
+    def test_a_line_under_another_folder_name_is_seen_too(self, workspace):
+        line = workspace / "line-repo"
+        line.mkdir()
+        (line / "metadata.toml").write_text('[spl]\nname = "line_spl"\n')
+        seen = {}
+        with _releasing(seen=seen):
+            assert _run(workspace) == 0
+
+        assert "line-repo" in seen["entries"]
+
     def test_the_checkout_moves_forward_with_its_pyproject(self, workspace):
         with _releasing():
             assert _run(workspace) == 0

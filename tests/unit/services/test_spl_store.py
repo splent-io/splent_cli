@@ -72,6 +72,24 @@ class TestWhereModelsLive:
         literal.mkdir()
         assert spl_store.working_copy(tmp_path, "cms_spl") == literal
 
+    def test_a_copy_under_any_folder_name_is_found_by_its_metadata(self, tmp_path):
+        """A clone named after its repository still declares which line it is."""
+        copy = make_spl_working_copy(tmp_path, "demo_spl", UVL)
+        renamed = copy.rename(tmp_path / "demo-line")
+        assert spl_store.working_copy(tmp_path, "demo_spl") == renamed
+
+    def test_a_folder_declaring_another_line_is_not_taken(self, tmp_path):
+        copy = make_spl_working_copy(tmp_path, "other_spl", UVL)
+        copy.rename(tmp_path / "demo-line")
+        assert spl_store.working_copy(tmp_path, "demo_spl") is None
+
+    def test_the_conventional_folder_comes_first(self, tmp_path):
+        conventional = make_spl_working_copy(tmp_path, "demo_spl", UVL)
+        stray = tmp_path / "demo-line"
+        stray.mkdir()
+        (stray / "metadata.toml").write_text('[spl]\nname = "demo_spl"\n')
+        assert spl_store.working_copy(tmp_path, "demo_spl") == conventional
+
     def test_cache_is_keyed_like_a_cached_feature(self, tmp_path):
         assert spl_store.cache_dir(tmp_path, "demo_spl", "v2").name == "demo_spl@v2"
         assert spl_store.cache_dir(tmp_path, "demo_spl", None).name == "demo_spl"
@@ -361,6 +379,11 @@ class TestKnownSpls:
             "edited_spl",
             "pinned_spl",
         ]
+
+    def test_a_renamed_working_copy_is_named_by_its_metadata(self, tmp_path):
+        copy = make_spl_working_copy(tmp_path, "edited_spl", UVL)
+        copy.rename(tmp_path / "edited-line")
+        assert spl_store.known_spls(tmp_path) == ["edited_spl"]
 
     def test_a_versioned_cache_entry_is_reported_by_its_name(self, tmp_path):
         make_spl_cache_entry(tmp_path, "demo_spl", UVL, version="v2")

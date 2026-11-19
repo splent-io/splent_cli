@@ -23,6 +23,7 @@ import tomllib
 
 import click
 
+from splent_cli.utils import workspace_entities
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
     load_product_pyproject,
@@ -203,7 +204,11 @@ def run_from_head(
     worktree = os.path.join(temporary, product)
     try:
         cache = os.path.join(workspace, ".splent_cache")
-        for path in [cache, *glob.glob(os.path.join(workspace, "splent_spl_*"))]:
+        lines = {
+            *glob.glob(os.path.join(workspace, "splent_spl_*")),
+            *(str(line.path) for line in workspace_entities.scan(workspace).spls),
+        }
+        for path in [cache, *sorted(lines)]:
             if os.path.exists(path):
                 os.symlink(path, os.path.join(temporary, os.path.basename(path)))
         added = git(product_path, "worktree", "add", "--detach", worktree, start)

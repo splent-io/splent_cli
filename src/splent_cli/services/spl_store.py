@@ -146,14 +146,41 @@ def working_copy_dirname(name: str) -> str:
 
 
 def working_copy_candidates(workspace: str | os.PathLike, name: str) -> list[Path]:
-    """Every directory that may hold the editable copy, best first."""
+    """Every directory that may hold the editable copy, best first.
+
+    The conventional folders come first, then any folder at the workspace
+    root whose ``metadata.toml`` names the line, whatever it is called: a
+    repository cloned as ``shop-line`` is still the working copy of
+    ``shop_line``.
+    """
     root = Path(workspace)
     stripped = working_copy_dirname(name)
     literal = f"{WORKING_COPY_PREFIX}{name}"
     seen: list[Path] = [root / stripped]
     if literal != stripped:
         seen.append(root / literal)
+    seen.extend(path for path in _declared_copies(root, name) if path not in seen)
     return seen
+
+
+def _declared_name(folder: Path) -> str | None:
+    """The ``[spl].name`` the folder's metadata.toml declares, if any."""
+    if not (folder / METADATA_FILENAME).is_file():
+        return None
+    spl = _load_toml(folder / METADATA_FILENAME).get("spl")
+    name = spl.get("name") if isinstance(spl, dict) else None
+    return name if isinstance(name, str) and name else None
+
+
+def _declared_copies(root: Path, name: str) -> list[Path]:
+    """Folders at *root*, hidden ones left out, that declare the line *name*."""
+    return [
+        entry
+        for entry in sorted(_safe_iterdir(root))
+        if entry.is_dir()
+        and not entry.name.startswith(".")
+        and _declared_name(entry) == name
+    ]
 
 
 def working_copy(workspace: str | os.PathLike, name: str) -> Path | None:
@@ -1035,12 +1062,14 @@ def known_spls(workspace: str | os.PathLike) -> list[str]:
     names: set[str] = set()
 
     for entry in _safe_iterdir(root):
-        if not entry.is_dir() or not entry.name.startswith(WORKING_COPY_PREFIX):
+        if not entry.is_dir() or entry.name.startswith("."):
             continue
-        meta = pin_from_metadata("", _load_toml(entry / METADATA_FILENAME))
-        if meta.name:
-            if _NAME_RE.match(meta.name):
-                names.add(meta.name)
+        declared = _declared_name(entry)
+        if declared:
+            if _NAME_RE.match(declared):
+                names.add(declared)
+            continue
+        if not entry.name.startswith(WORKING_COPY_PREFIX):
             continue
         core = entry.name[len(WORKING_COPY_PREFIX) :]
         if core and _NAME_RE.match(core):
