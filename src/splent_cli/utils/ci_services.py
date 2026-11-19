@@ -24,7 +24,9 @@ and each of its services is
   workflow, with a comment that says why, so a product's CI is never red by
   default for want of a server. ``tests = true`` under ``[tool.splent.ci]``
   puts the job back, and ``[tool.splent.ci.services.<service>]`` (``image``,
-  and optionally ``env`` and ``options``) provides the service.
+  and optionally ``env`` and ``options``) provides the service. Declared
+  over a provided service, the image replaces the feature's and ``env``
+  goes over the rest, which stays.
 
 A feature that is not in the workspace (a fresh clone before
 product:resolve) runs servers nobody can read yet. When that is the only
@@ -308,7 +310,19 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
             kind_name = image_kind(image) if image else ""
             if name in seen:
                 continue
-            if name in declared:
+            if name in declared and kind_name in KNOWN_IMAGES:
+                # Another image for a server the CLI runs: what the product
+                # declares goes over what the feature and the CLI set.
+                kind = KNOWN_IMAGES[kind_name]
+                own = declared[name]
+                service = CIService(
+                    name=name,
+                    image=own.image,
+                    env={**kind.env, **_literal_environment(spec), **own.env},
+                    options=own.options or kind.options,
+                    feature=feature,
+                )
+            elif name in declared:
                 service = declared[name]
             elif kind_name in NOT_NEEDED_IN_TESTS:
                 continue

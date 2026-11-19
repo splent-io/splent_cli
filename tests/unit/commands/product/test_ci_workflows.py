@@ -886,6 +886,31 @@ class TestTheFeaturesServers:
         }
         assert test["env"]["LDAP_URL"] == "ldap://splent_feature_ldap:389"
 
+    def test_another_image_for_a_known_server_keeps_the_rest(self, ws):
+        """A runner whose kernel lacks seccomp cannot boot Elasticsearch
+        8.15 or later, so a product runs an older one in its CI alone. The
+        image changes; the environment, the health check and the URL the
+        tests read stay those the CLI and the feature set."""
+        self._product(
+            ws,
+            ["splent-io/splent_feature_elasticsearch@v0.1.2"],
+            extra="[tool.splent.ci.services.splent_feature_elasticsearch]\n"
+            'image = "elasticsearch:8.14.3"\n'
+            'env = { ES_JAVA_OPTS = "-Xms128m -Xmx256m" }\n',
+        )
+
+        test = yaml.safe_load(self._render())["jobs"]["test"]
+
+        es = test["services"]["splent_feature_elasticsearch"]
+        assert es["image"] == "elasticsearch:8.14.3"
+        assert es["env"]["discovery.type"] == "single-node"
+        assert es["env"]["ES_JAVA_OPTS"] == "-Xms128m -Xmx256m"
+        assert "_cluster/health" in es["options"]
+        assert (
+            test["env"]["ELASTICSEARCH_URL"]
+            == "http://splent_feature_elasticsearch:9200"
+        )
+
     def test_a_feature_not_in_the_workspace_stops_the_rendering(self, ws):
         """It is not a server the job cannot run: product:resolve fetches
         it, and the workflow is computed then (test_ci_workflow_in_step)."""
