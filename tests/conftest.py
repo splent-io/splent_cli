@@ -297,6 +297,20 @@ def forge_env_is_clean(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def ssh_hosts_are_not_remembered():
+    """A host that refused SSH in one test is tried again in the next.
+
+    clone() remembers, for the rest of the process, a host whose SSH refused
+    the key. Across tests that would make the order matter.
+    """
+    from splent_cli.utils import git_url
+
+    git_url.forget_ssh_hosts()
+    yield
+    git_url.forget_ssh_hosts()
+
+
+@pytest.fixture(autouse=True)
 def splent_env_is_not_inherited(monkeypatch):
     """No SPLENT_ENV reaches a test from the shell that runs the suite.
 

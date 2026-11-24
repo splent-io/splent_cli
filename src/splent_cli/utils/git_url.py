@@ -21,6 +21,12 @@ Two related concerns live here:
    of). The old global probe made splent commit to SSH and then fail, instead of
    trying HTTPS, exactly the "it worked for me, not for the room" failure mode.
 
+   The one thing remembered across repos is the opposite case: a host whose SSH
+   refused this machine's key outright (``Permission denied (publickey)``) or
+   could not be connected to at all. That answer is the same for every repo of
+   the host, so for the rest of the process its clones go straight to HTTPS and
+   the user is told once, instead of once per repo of a 47-repo sync.
+
 2. build_git_url() / _ssh_available(), legacy single-url builder still used by
    the release / install / upgrade / unlock paths. Kept for compatibility.
 """
@@ -28,6 +34,7 @@ Two related concerns live here:
 import os
 import shutil
 import subprocess
+import threading
 from urllib.parse import urlsplit, urlunsplit
 
 import click
@@ -132,6 +139,77 @@ def _is_access_or_network(stderr_lc: str) -> bool:
     )
 
 
+def _ssh_refused_by_host(stderr_lc: str) -> bool:
+    """SSH failed for the whole host, not for this one repo.
+
+    The key was refused before any repo was asked for, or there was no
+    connection at all. A key the host accepts but that cannot read one repo
+    gets a different answer ("repository not found", "access denied"), which
+    stays a per-repo failure.
+    """
+    return any(
+        t in stderr_lc
+        for t in (
+            "permission denied (publickey",
+            "host key verification failed",
+            "could not resolve hostname",
+            "connection refused",
+            "connection timed out",
+            "no route to host",
+            "network is unreachable",
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# SSH hosts this process has given up on
+# ---------------------------------------------------------------------------
+
+_ssh_down: set[str] = set()
+_ssh_down_lock = threading.Lock()
+
+
+def forget_ssh_hosts() -> None:
+    """Try SSH again on every host. For tests and long-lived callers."""
+    with _ssh_down_lock:
+        _ssh_down.clear()
+
+
+def _ssh_host(url: str) -> str:
+    """``host`` or ``host:port`` of an SSH clone URL, in either spelling."""
+    if "://" in url:
+        return urlsplit(url).netloc.rsplit("@", 1)[-1]
+    return url.rsplit("@", 1)[-1].split(":", 1)[0]
+
+
+def _ssh_failed(url: str, stderr: str, *, https_next: bool) -> None:
+    """Say that SSH could not clone *url*, once per host when the host refused it.
+
+    A host-wide refusal is remembered only when HTTPS is there to take over;
+    with SPLENT_CLONE_TRANSPORT=ssh every repo keeps its own attempt and error.
+    """
+    stderr_lc = stderr.lower()
+    if https_next and _ssh_refused_by_host(stderr_lc):
+        host = _ssh_host(url)
+        with _ssh_down_lock:
+            if host in _ssh_down:
+                return
+            _ssh_down.add(host)
+        why = (
+            "refused this machine's key"
+            if "publickey" in stderr_lc
+            else "cannot be reached"
+        )
+        click.secho(
+            f"  SSH to {host} {why}: the clones of this run use HTTPS. "
+            f"Set {CLONE_TRANSPORT_ENV}=https to skip SSH.",
+            fg="yellow",
+        )
+        return
+    if https_next:
+        click.secho("  SSH could not reach the repo, trying HTTPS...", fg="yellow")
+
+
 # ---------------------------------------------------------------------------
 # Clone with SSH-first, HTTPS-fallback (decided per repo)
 # ---------------------------------------------------------------------------
@@ -228,7 +306,11 @@ def clone(
     ):
         # git cannot clone here, and what is there is not ours to clean up.
         return CLONE_FAILED, "", f"destination path '{dest}' already exists"
-    for real_url, display_url, transport in candidate_urls(namespace, repo):
+    candidates = candidate_urls(namespace, repo)
+    for i, (real_url, display_url, transport) in enumerate(candidates):
+        if transport == "ssh" and _ssh_host(real_url) in _ssh_down:
+            continue  # the host refused SSH earlier in this process
+        https_next = any(t == "https" for _, _, t in candidates[i + 1 :])
         cmd = [
             "git",
             "-c",
@@ -268,9 +350,7 @@ def clone(
             last_stderr = exc.message
             _remove_partial_clone(dest, existed_before)
             if transport == "ssh":
-                click.secho(
-                    "  SSH could not reach the repo, trying HTTPS...", fg="yellow"
-                )
+                _ssh_failed(real_url, last_stderr, https_next=https_next)
             continue
         if result.returncode == 0:
             return CLONE_SUCCESS, display_url, ""
@@ -288,7 +368,7 @@ def clone(
 
         # Access / network / unknown failure → try the next transport (HTTPS).
         if transport == "ssh":
-            click.secho("  SSH could not reach the repo, trying HTTPS...", fg="yellow")
+            _ssh_failed(real_url, stderr, https_next=https_next)
 
     return CLONE_FAILED, "", last_stderr
 
