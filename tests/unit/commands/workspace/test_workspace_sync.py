@@ -145,6 +145,35 @@ def test_a_skipped_checkout_is_reported_but_not_a_failure(runner, sync, monkeypa
     assert "3 skipped" in result.output
 
 
+def test_a_gone_checkout_says_what_to_do_and_is_not_a_failure(
+    runner, sync, monkeypatch
+):
+    def update_repo(path, kind, *, dry_run=False):
+        if path.name == "splent_feature_auth":
+            return ws.Result(path.name, kind, ws.GONE, "the forge has no it")
+        return ws.Result(path.name, kind, ws.CURRENT)
+
+    monkeypatch.setattr(ws, "update_repo", update_repo)
+
+    result = runner.invoke(workspace_sync, ["--no-clone"])
+
+    assert result.exit_code == 0, result.output
+    assert "gone" in result.output and "the forge has no it" in result.output
+    assert "1 gone, 0 failed" in result.output
+    assert "1 checkout(s) point at a repository the forge no longer has" in (
+        result.output
+    )
+    assert "    splent_feature_auth" in result.output
+    assert "move it out of the workspace root" in result.output
+
+
+def test_without_gone_checkouts_nothing_is_said_about_them(runner, sync):
+    result = runner.invoke(workspace_sync, ["--no-clone"])
+
+    assert "forge no longer has" not in result.output
+    assert " gone, " not in result.output
+
+
 def test_without_an_index_the_clone_half_says_what_it_skipped(
     runner, sync, monkeypatch
 ):

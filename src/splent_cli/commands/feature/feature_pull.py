@@ -106,12 +106,16 @@ def feature_pull(feature_ref, dry_run, jobs, verbose):
     failed = count.get(ws.FAILED, 0)
     moved = count.get(ws.WOULD_UPDATE if dry_run else ws.UPDATED, 0)
 
+    gone = count.get(ws.GONE, 0)
+
     click.echo()
     click.secho(
         f"{moved} {'behind' if dry_run else 'updated'}, "
-        f"{count.get(ws.CURRENT, 0)} current, {skipped} skipped, {failed} failed.",
-        fg="red" if failed else ("yellow" if skipped else "green"),
+        f"{count.get(ws.CURRENT, 0)} current, {skipped} skipped, "
+        f"{f'{gone} gone, ' if gone else ''}{failed} failed.",
+        fg="red" if failed else ("yellow" if skipped or gone else "green"),
     )
+    ws.echo_gone(results, indent="")
 
     if failed:
         raise SystemExit(1)

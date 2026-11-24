@@ -175,6 +175,112 @@ def test_an_unreachable_upstream_fails_without_touching_anything(world):
     assert "fetch failed" in result.detail
 
 
+class ForgeAnswer:
+    """What the checkout's forge says about its repository."""
+
+    source = "git.splent.io/splent-io/splent_feature_notes"
+    account = type("Account", (), {"token_var": "SPLENT_FORGE_TOKEN"})()
+
+    def __init__(self, info=None, credential="a-token", down=False):
+        self._info, self.credential, self.down = info, credential, down
+        self.asked = 0
+
+    def info(self):
+        self.asked += 1
+        if self.down:
+            raise remote.RemoteError("Network error: unreachable")
+        return self._info
+
+
+@pytest.fixture
+def forge_says(monkeypatch):
+    """Answer remote.from_url with *answer*, recording the URLs it was given."""
+    urls: list[str] = []
+
+    def install(answer):
+        monkeypatch.setattr(remote, "from_url", lambda url: urls.append(url) or answer)
+        return urls
+
+    return install
+
+
+def _cut_off(world, repo):
+    """The upstream disappears: the fetch fails as a deleted repository's does."""
+    _git(repo, "remote", "set-url", "origin", str(world.root / "deleted.git"))
+
+
+def test_a_repository_the_forge_no_longer_has_is_gone_not_failed(world, forge_says):
+    repo = world.repo("splent_feature_notes")
+    _cut_off(world, repo)
+    urls = forge_says(ForgeAnswer(info=None))
+
+    result = ws.update_repo(repo, ws.KIND_FEATURE)
+
+    assert result.outcome == ws.GONE
+    assert "the forge has no git.splent.io/splent-io/splent_feature_notes" in (
+        result.detail
+    )
+    assert urls == [str(world.root / "deleted.git")]
+    assert result.outcome not in ws.SKIPPED and result.outcome != ws.FAILED
+
+
+def test_the_forge_is_asked_about_the_remote_the_branch_fetches_from(world, forge_says):
+    repo = world.repo("splent_feature_notes")
+    _git(repo, "remote", "rename", "origin", "forge")
+    _git(repo, "remote", "set-url", "forge", str(world.root / "deleted.git"))
+    urls = forge_says(ForgeAnswer(info=None))
+
+    ws.update_repo(repo, ws.KIND_FEATURE)
+
+    assert urls == [str(world.root / "deleted.git")]
+
+
+def test_an_anonymous_404_is_still_a_failure_that_says_how_to_tell(world, forge_says):
+    repo = world.repo("splent_feature_notes")
+    _cut_off(world, repo)
+    forge_says(ForgeAnswer(info=None, credential=None))
+
+    result = ws.update_repo(repo, ws.KIND_FEATURE)
+
+    assert result.outcome == ws.FAILED
+    assert "fetch failed" in result.detail
+    assert "deleted, or private; set SPLENT_FORGE_TOKEN" in result.detail
+
+
+def test_a_repository_the_forge_still_has_leaves_the_failure_as_it_was(
+    world, forge_says
+):
+    repo = world.repo("splent_feature_notes")
+    _cut_off(world, repo)
+    forge_says(ForgeAnswer(info={"name": "splent_feature_notes"}))
+
+    result = ws.update_repo(repo, ws.KIND_FEATURE)
+
+    assert result.outcome == ws.FAILED
+    assert "fetch failed" in result.detail
+    assert "SPLENT_FORGE_TOKEN" not in result.detail
+
+
+def test_a_forge_that_cannot_be_asked_leaves_the_failure_as_it_was(world, forge_says):
+    repo = world.repo("splent_feature_notes")
+    _cut_off(world, repo)
+    answer = ForgeAnswer(down=True)
+    forge_says(answer)
+
+    result = ws.update_repo(repo, ws.KIND_FEATURE)
+
+    assert answer.asked == 1
+    assert result.outcome == ws.FAILED
+
+
+def test_a_reachable_checkout_never_asks_the_forge(world, forge_says):
+    repo = world.repo("splent_feature_notes")
+    urls = forge_says(ForgeAnswer(info=None))
+
+    assert ws.update_repo(repo, ws.KIND_FEATURE).outcome == ws.CURRENT
+    assert urls == []
+
+
 def test_a_dependency_bump_of_the_toolchain_asks_for_a_reinstall(world):
     cli = world.repo("the_cli", {"pyproject.toml": "[project]\nname = 'splent_cli'\n"})
     world.push_upstream(

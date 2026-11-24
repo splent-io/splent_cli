@@ -7,7 +7,9 @@ Two halves, both safe to run at any time:
    fast-forwarded to its upstream. A checkout with uncommitted changes to
    tracked files, a detached HEAD, no upstream, or commits of its own that
    the upstream does not have (diverged) is left exactly as it was and
-   reported. Nothing is ever merged, rebased, reset or stashed.
+   reported. Nothing is ever merged, rebased, reset or stashed. A checkout
+   whose repository the forge no longer has is reported as ``gone``, not as
+   a failure: its folder may be the last copy of that history.
 
 2. **Clone.** What the workspace is missing is cloned, with full history,
    into the workspace root, where an editable checkout lives (unlike
@@ -68,6 +70,9 @@ DETACHED = "detached"
 NO_UPSTREAM = "no-upstream"
 WOULD_UPDATE = "would-update"
 FAILED = "failed"
+#: The forge answered that the checkout's repository does not exist (it was
+#: deleted). Reported with what to do about the folder, not an error.
+GONE = "gone"
 #: Outcomes that leave a checkout as it was on purpose: reported, not errors.
 SKIPPED = frozenset({DIRTY, DIVERGED, DETACHED, NO_UPSTREAM})
 
@@ -158,6 +163,51 @@ def _error(result) -> str:
     return remote.redact(lines[-1] if lines else f"exit {result.returncode}")
 
 
+def _remote_url(path: Path) -> str | None:
+    """The URL a plain ``git fetch`` in *path* reads from."""
+    branch = _out(path, "symbolic-ref", "--quiet", "--short", "HEAD")
+    name = (branch and _out(path, "config", "--get", f"branch.{branch}.remote")) or (
+        "origin"
+    )
+    return _out(path, "remote", "get-url", name) or None
+
+
+def ask_the_forge(path: Path) -> tuple[str, str]:
+    """What the forge says about the repository a failed fetch could not read.
+
+    Returns ``(gone, hint)``, at most one of them non-empty:
+
+    * *gone*, the forge answered an authenticated request with 404: the
+      repository was deleted, or the token cannot see it. A renamed one is
+      not gone, the forge redirects to its new name and git follows.
+    * *hint*, the same 404 to an anonymous request, which a forge also gives
+      for a private repository, so it only says how to tell the two apart.
+
+    Both are empty when the remote is not on a forge (a path, an unknown
+    host), when the forge has the repository, or when it cannot be reached:
+    the fetch failed for some other reason and its own error says why.
+    """
+    url = _remote_url(path)
+    repository = remote.from_url(url) if url else None
+    if repository is None:
+        return "", ""
+    try:
+        if repository.info() is not None:
+            return "", ""
+    except remote.RemoteError:
+        return "", ""
+    if repository.credential:
+        return (
+            f"the forge has no {repository.source} "
+            "(deleted, or out of your token's reach)",
+            "",
+        )
+    return "", (
+        f"{repository.source} is not visible without a token: deleted, or "
+        f"private; set {repository.account.token_var} to tell"
+    )
+
+
 def update_repo(path: Path, kind: str, *, dry_run: bool = False) -> Result:
     """Fetch the checkout at *path* and fast-forward it when that is safe."""
     name = path.name
@@ -166,7 +216,11 @@ def update_repo(path: Path, kind: str, *, dry_run: bool = False) -> Result:
     except CommandTimeout as exc:
         return Result(name, kind, FAILED, exc.message)
     if fetched.returncode != 0:
-        return Result(name, kind, FAILED, f"fetch failed: {_error(fetched)}")
+        gone, hint = ask_the_forge(path)
+        if gone:
+            return Result(name, kind, GONE, gone)
+        detail = f"fetch failed: {_error(fetched)}"
+        return Result(name, kind, FAILED, f"{detail} ({hint})" if hint else detail)
 
     branch = _out(path, "symbolic-ref", "--quiet", "--short", "HEAD")
     if not branch:
@@ -408,6 +462,7 @@ _STYLE = {
     CLONED: ("green", "cloned"),
     WOULD_CLONE: ("cyan", "missing"),
     FAILED: ("red", "failed"),
+    GONE: ("yellow", "gone"),
 }
 
 
@@ -427,4 +482,29 @@ def echo_result(result: Result, *, verbose: bool = False, kind: bool = True) -> 
     column = click.style(f"{result.kind:<9} ", fg="bright_black") if kind else ""
     click.echo(
         f"  {click.style(f'{label:<8}', fg=color)} {column}{result.name:<40} {detail}"
+    )
+
+
+def echo_gone(results: Iterable[Result], *, indent: str = "  ") -> None:
+    """What to do with the checkouts whose repository the forge no longer has.
+
+    Their folder may be the only copy of that history left, so nothing is
+    deleted for the user: they are named, with the two ways out.
+    """
+    gone = [r.name for r in results if r.outcome == GONE]
+    if not gone:
+        return
+    click.echo()
+    click.secho(
+        f"{indent}{len(gone)} checkout(s) point at a repository the forge "
+        "no longer has:",
+        fg="yellow",
+    )
+    for name in gone:
+        click.echo(f"{indent}  {name}")
+    click.secho(
+        f"{indent}Each folder may be the last copy of its history. To keep it, "
+        "move it out of the workspace root,\n"
+        f"{indent}which is the only place sync and pull look; otherwise delete it.",
+        fg="bright_black",
     )

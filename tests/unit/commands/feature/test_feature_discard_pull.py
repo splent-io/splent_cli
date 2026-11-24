@@ -183,3 +183,15 @@ class TestPull:
 
         assert result.exit_code == 1
         assert "fetch failed: unreachable" in result.output
+
+    def test_a_gone_feature_is_reported_with_what_to_do_not_failed(
+        self, runner, product_workspace, monkeypatch
+    ):
+        _editable_copy(product_workspace)
+        _stub_update(monkeypatch, ws.GONE, "the forge has no it")
+
+        result = runner.invoke(feature_pull, [])
+
+        assert result.exit_code == 0, result.output
+        assert "1 gone, 0 failed" in result.output
+        assert "point at a repository the forge no longer has" in result.output

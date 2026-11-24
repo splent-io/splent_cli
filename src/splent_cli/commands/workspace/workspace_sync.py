@@ -59,6 +59,8 @@ def workspace_sync(only, orgs, no_clone, no_pull, dry_run, jobs, verbose):
        features, product lines, products) is fetched and fast-forwarded.
        One with uncommitted changes, local commits, a detached HEAD or no
        upstream is left as it is and reported. The CLI goes last.
+       One whose repository the forge no longer has is reported as gone,
+       not as a failure, with what to do with its folder.
     2. What the marketplace offers and the workspace lacks is cloned,
        with full history: every feature of the index, the product lines
        of the index, and the products of the organisation.
@@ -164,11 +166,15 @@ def workspace_sync(only, orgs, no_clone, no_pull, dry_run, jobs, verbose):
     if count.get(ws.AHEAD):
         parts.append(f"{count[ws.AHEAD]} ahead")
     parts.append(f"{skipped} skipped")
+    if count.get(ws.GONE):
+        parts.append(f"{count[ws.GONE]} gone")
     parts.append(f"{failed} failed")
     click.echo("  " + ", ".join(parts))
 
     for problem in problems:
         click.secho(f"  ⚠  {problem}", fg="yellow")
+
+    ws.echo_gone(results)
 
     reinstall = ws.needs_reinstall(results)
     if reinstall:
