@@ -5,11 +5,9 @@ product:release, a product release: version bump, tag, forge, PyPI and the image
 import contextlib
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
-import urllib.parse
 
 import click
 from splent_cli.commands.product.product_build import (
@@ -86,11 +84,35 @@ def release_targets(product: str, version: str, product_path: str, org: str):
     return image_registry.image_targets(name, version, org, registries, mirrors)
 
 
-def _remote_host(url: str) -> str:
-    if "://" in url:
-        return (urllib.parse.urlsplit(url).hostname or "").lower()
-    match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)
-    return match.group(1).lower() if match else ""
+_remote_host = release.remote_host
+
+
+def _refuse_an_origin_off_the_forge(product_path: str) -> None:
+    """Stop when origin is not on the forge and another remote is.
+
+    The repository on the forge is the official one: a release publishes
+    the version and the tag to origin and files the image under origin's
+    organisation. A clone that kept, as origin, the address it was first
+    cloned from (a fork, a host the product left) would publish there.
+    """
+    url = git(product_path, "config", "--get", "remote.origin.url").stdout.strip()
+    host = remote.account().host.lower()
+    if not url or _remote_host(url) == host:
+        return
+    on_forge = release.forge_remote(product_path)
+    if on_forge is None:
+        return
+    name, forge_url = on_forge
+    raise SystemExit(
+        f"  error: origin is {remote.redact(url)}, not the product's repository on "
+        f"{host}.\n"
+        f"  The remote '{name}' is. A release publishes to origin, so from this "
+        "checkout it\n"
+        "  would reach the wrong repository. Point origin at the one on the "
+        "forge:\n"
+        f"    git remote set-url origin {remote.redact(forge_url)}\n"
+        f"    git remote remove {name}"
+    )
 
 
 def _refuse_a_mirror_as_origin(product_path: str) -> None:
@@ -519,6 +541,7 @@ def product_release(
     _guard_all_features_pinned(product_path)
     _guard_deployable(str(context.workspace()), product, product_path)
     _refuse_a_mirror_as_origin(product_path)
+    _refuse_an_origin_off_the_forge(product_path)
     mirror = None if no_mirror else _declared_source_mirror(product_path)
 
     # Determine org/repo for the semver wizard

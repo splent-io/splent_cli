@@ -1453,8 +1453,13 @@ def _published_image(
     if not (_has_releases(product_path) if released is None else released):
         return None
 
+    # The organisation of the repository on the forge, whose registry files
+    # the image: origin may be the address a clone was first made from (a
+    # fork), with the forge's repository under another remote.
     try:
-        repo = release.get_repo_from_path(product_path)
+        repo = release.forge_repo_from_path(product_path) or release.get_repo_from_path(
+            product_path
+        )
     except (click.ClickException, SystemExit):
         return None
     org = repo.split("/")[0] if "/" in repo else ""

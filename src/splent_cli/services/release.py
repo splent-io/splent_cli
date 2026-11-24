@@ -13,6 +13,7 @@ import sys
 import subprocess
 import time
 import tomllib
+import urllib.parse
 
 import click
 
@@ -95,6 +96,63 @@ def extract_repo(remote_url: str) -> str:
             f"  error: cannot extract org/repo from the git remote URL: {remote_url}"
         )
     return repository.path
+
+
+def remote_host(url: str) -> str:
+    """The host a git remote URL points at, lowercased, or ``""``: the
+    URL's host for ``https://`` and ``ssh://``, what comes before the colon
+    for ``user@host:org/repo``."""
+    if "://" in url:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    match = re.match(r"^(?:[^@/]+@)?([^:/]+):", url)
+    return match.group(1).lower() if match else ""
+
+
+def remotes(cwd: str) -> list[tuple[str, str]]:
+    """``(name, url)`` of every remote of the repository at ``cwd``, origin
+    first, as git config stores them."""
+    listed = git(cwd, "remote")
+    names = listed.stdout.split() if listed.returncode == 0 else []
+    names.sort(key=lambda name: name != "origin")
+    found = []
+    for name in names:
+        url = git(cwd, "config", "--get", f"remote.{name}.url").stdout.strip()
+        if url:
+            found.append((name, url))
+    return found
+
+
+def forge_remote(cwd: str) -> tuple[str, str] | None:
+    """``(name, url)`` of the remote on the forge (whose registry files the
+    images): origin when it is there, otherwise the only repository there.
+    None when no remote is on the forge, or several repositories are.
+
+    A clone may keep, as origin, the address it was first cloned from (a
+    fork, a host the product left), with the official repository under
+    another name: the forge's is the one a release and its image belong to.
+    """
+    host = remote.account().host.lower()
+    on_forge = [(n, u) for n, u in remotes(cwd) if remote_host(u) == host]
+    if not on_forge:
+        return None
+    if on_forge[0][0] == "origin":
+        return on_forge[0]
+    repositories = {_repository_key(u) for _, u in on_forge}
+    if len(repositories) == 1 and None not in repositories:
+        return on_forge[0]
+    return None
+
+
+def _repository_key(url: str) -> str | None:
+    repository = remote.from_url(url)
+    return repository.path.removesuffix(".git").lower() if repository else None
+
+
+def forge_repo_from_path(cwd: str) -> str | None:
+    """org/repo of the repository on the forge (``forge_remote``), or None."""
+    found = forge_remote(cwd)
+    repository = remote.from_url(found[1]) if found else None
+    return repository.path if repository else None
 
 
 def get_repo_from_path(cwd: str) -> str:
