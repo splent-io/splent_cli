@@ -83,9 +83,9 @@ def check_images(env, strict):
         bold=True,
     )
     click.echo(
-        "    Pin each one by version and digest (name:1.2.3@sha256:...). In a\n"
-        "    feature that takes a release, so first see whether one exists with\n"
-        "    splent feature:outdated."
+        "    Pin each one by version and digest (name:1.2.3@sha256:...). For an\n"
+        "    image of a feature, run splent feature:outdated first: a newer\n"
+        "    release may pin it already."
     )
     click.echo()
     if strict:
