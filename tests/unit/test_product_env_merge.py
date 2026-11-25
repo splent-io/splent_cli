@@ -66,6 +66,10 @@ class TestProductEnvMergeRefreshesTheProcess:
 
         monkeypatch.setattr(dynamic_imports, "_product_env_files", set())
         monkeypatch.setattr(dynamic_imports, "_product_env_changes", {})
+        # Run from a CLI that read a real product's .env, the variable was
+        # already set, the process environment's word, and the test passed
+        # only while that product happened to pin nginx v1.6.0.
+        monkeypatch.delenv("NGINX_FEATURE_HOST_DIR", raising=False)
         docker = product_workspace / "test_app" / "docker"
         (docker / ".env").write_text(
             "NGINX_FEATURE_HOST_DIR=/cache/splent_feature_nginx@v1.2.0\n"
