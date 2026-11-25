@@ -634,7 +634,7 @@ class TestReviewFixes:
     def test_the_default_forge_is_written_the_same_spelled_out_or_not(
         self, monkeypatch
     ):
-        """uvlhub's CI sets SPLENT_FORGE_HOST=git.splent.io and the workspace
+        """A product's CI sets SPLENT_FORGE_HOST=git.splent.io and the workspace
         leaves it empty: the bundle the workspace wrote lacked the build
         arguments, and the CI's check that it is current failed until the
         variable was passed by hand."""

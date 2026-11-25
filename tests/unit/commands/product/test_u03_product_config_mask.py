@@ -33,7 +33,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.delenv("SPLENT_ENV", raising=False)
     fake = MagicMock()
     fake.config = {
-        "SQLALCHEMY_DATABASE_URI": f"mysql+pymysql://innosoft:{DB_PASSWORD}@db:3306/x",
+        "SQLALCHEMY_DATABASE_URI": f"mysql+pymysql://acme:{DB_PASSWORD}@db:3306/x",
         "MAIL_PASSWORD": MAIL_PASSWORD,
         "MAIL_SERVER": "smtp.example.org",
         "TURNSTILE_SECRET_KEY": TURNSTILE,
@@ -55,7 +55,7 @@ def app(tmp_path, monkeypatch):
                 "action": "overwritten",
                 "prev_source": "framework",
                 "prev_value": f"mysql://u:{DB_PASSWORD}@old/x",
-                "value": f"mysql+pymysql://innosoft:{DB_PASSWORD}@db:3306/x",
+                "value": f"mysql+pymysql://acme:{DB_PASSWORD}@db:3306/x",
             },
         }
     }
@@ -74,7 +74,7 @@ def test_config_redacts_secrets(runner):
     assert result.exit_code == 0, result.output
     for secret in SECRETS:
         assert secret not in result.output
-    assert "mysql+pymysql://innosoft:****@db:3306/x" in result.output
+    assert "mysql+pymysql://acme:****@db:3306/x" in result.output
     # 15 characters: one shown at each end, never more than a quarter.
     assert "'h****w'" in _line(result.output, "MAIL_PASSWORD")
     assert "SECRET_KEY" in result.output  # --all still lists it, masked

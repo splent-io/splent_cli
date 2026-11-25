@@ -70,8 +70,8 @@ def release_targets(product: str, version: str, product_path: str, org: str):
     """The registries this release pushes the image to, from the product's pyproject.
 
     The image is named after the product, its [project].name as Docker takes
-    it, never after the folder it is checked out in (uvlhub_splent, not
-    uvlhub): every release before it is filed under that name.
+    it, never after the folder it is checked out in (hub_app, not
+    hub): every release before it is filed under that name.
     """
     try:
         registries, mirrors = image_registry.declared_registries(
@@ -525,7 +525,7 @@ def product_release(
         click.secho("  error: no product specified and SPLENT_APP not set", fg="red")
         raise SystemExit(1)
     # --product may name the product or its folder; the folder holds it, the
-    # name is what its releases are called (uvlhub_splent, in uvlhub/).
+    # name is what its releases are called (hub_app, in hub/).
     found = find_product(context.workspace(), product)
     if found is not None:
         product = found.folder

@@ -486,7 +486,7 @@ def test_the_environment_keeps_the_database_and_nothing_of_the_product(tmp_path)
         "MARIADB_HOSTNAME": "db",
         "MARIADB_TEST_DATABASE": "shop_db_test",
         "MEDIA_PUBLIC_GALLERY": "false",
-        "SITE_NAME": "uvlhub",
+        "SITE_NAME": "acmehub",
         "SPLENT_APP": "shop",
         "WORKING_DIR": "/workspace",
         "SPLENT_FEATURE_SOURCES": "x=/y",

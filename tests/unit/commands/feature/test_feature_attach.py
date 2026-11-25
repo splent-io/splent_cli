@@ -404,7 +404,7 @@ class TestNamespaceSpelling:
 
 
 class TestARepinKeepsTheEntryWhereItIs:
-    """release --attach moved each re-pinned entry to the end of uvlhub's
+    """release --attach moved each re-pinned entry to the end of a product's
     features list, away from its neighbours and the comment above them."""
 
     PYPROJECT = (

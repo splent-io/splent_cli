@@ -56,7 +56,7 @@ def spl_compare(product_a, product_b):
 
     \b
     Example:
-        splent spl:compare innosoft_app diversolab_app
+        splent spl:compare acme_app lab_app
     """
     a = _load_feature_map(product_a)
     b = _load_feature_map(product_b)

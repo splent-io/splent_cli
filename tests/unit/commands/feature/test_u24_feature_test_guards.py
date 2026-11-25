@@ -176,9 +176,9 @@ def test_unset_uri_is_refused(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "uri",
     [
-        "mysql+pymysql://tester:pw@db:3306/innosoft",
-        "mysql+pymysql://user:mytestpw@db:3306/innosoft",
-        "mysql+pymysql://user:pw@latest-db.internal:3306/innosoft",
+        "mysql+pymysql://tester:pw@db:3306/acme",
+        "mysql+pymysql://user:mytestpw@db:3306/acme",
+        "mysql+pymysql://user:pw@latest-db.internal:3306/acme",
     ],
 )
 def test_guard_ignores_test_in_credentials_and_host(monkeypatch, capsys, uri):
@@ -218,9 +218,9 @@ def test_a_test_database_passes(monkeypatch, capsys):
     _config(
         monkeypatch,
         TESTING=True,
-        SQLALCHEMY_DATABASE_URI="mysql+pymysql://innosoft:pw@innosoft_db:3306/innosoft_test",
+        SQLALCHEMY_DATABASE_URI="mysql+pymysql://acme:pw@acme_db:3306/acme_test",
     )
-    monkeypatch.setenv("MARIADB_DATABASE", "innosoft")
+    monkeypatch.setenv("MARIADB_DATABASE", "acme")
 
     feature_test._validate_testing_environment()
 
@@ -246,7 +246,7 @@ def test_guard_error_hides_password(monkeypatch, capsys):
     _config(
         monkeypatch,
         TESTING=True,
-        SQLALCHEMY_DATABASE_URI="mysql+pymysql://innosoft:S3cretPa55@innosoft_db:3306/prod",
+        SQLALCHEMY_DATABASE_URI="mysql+pymysql://acme:S3cretPa55@acme_db:3306/prod",
     )
     monkeypatch.delenv("MARIADB_DATABASE", raising=False)
 
@@ -256,7 +256,7 @@ def test_guard_error_hides_password(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "S3cret" not in out
     assert "prod" in out
-    assert "innosoft_db" in out
+    assert "acme_db" in out
 
 
 def test_cannot_connect_hides_password(monkeypatch, capsys):
@@ -266,7 +266,7 @@ def test_cannot_connect_hides_password(monkeypatch, capsys):
     def boom(key):
         raise RuntimeError(
             "(pymysql.err.OperationalError) Can't connect to "
-            "mysql+pymysql://innosoft:S3cretPa55@innosoft_db:3306/innosoft "
+            "mysql+pymysql://acme:S3cretPa55@acme_db:3306/acme "
             "(password An0therSecret rejected)"
         )
 
@@ -280,4 +280,4 @@ def test_cannot_connect_hides_password(monkeypatch, capsys):
     assert "Cannot connect to the test database" in out
     assert "S3cretPa55" not in out
     assert "An0therSecret" not in out
-    assert "innosoft_db" in out
+    assert "acme_db" in out

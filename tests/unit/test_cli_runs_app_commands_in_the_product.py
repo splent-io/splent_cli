@@ -3,7 +3,7 @@
 Building the app imports what the features declare, which the product's
 image installs and the CLI's does not. From the CLI container, db:upgrade,
 db:seed and the features' own commands died on the first such import
-(uvlhub's identities needs authlib).
+(a product's identities feature needs authlib).
 """
 
 import pytest

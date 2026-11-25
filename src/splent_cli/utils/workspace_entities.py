@@ -1,7 +1,7 @@
 """What each folder of a workspace is, read from what it holds.
 
-A folder's name says nothing. A repository called ``uvlhub`` holds the
-product ``uvlhub_splent``; one called ``OFELIA`` may hold a feature whose
+A folder's name says nothing. A repository called ``hub`` holds the
+product ``hub_app``; one called ``OFELIA`` may hold a feature whose
 package is ``ofelia``. So nothing here looks at a folder's name:
 
 * a **feature** has a ``pyproject.toml`` with ``[tool.splent.contract]``. Its

@@ -649,8 +649,7 @@ def _comment_text(text):
 
 class TestTheFeaturesServers:
     """The test job had MariaDB alone, so every product whose features need
-    redis or elasticsearch in their tests (diversolab, innosoft, uvlhub, the
-    wikis) got a red CI by default."""
+    redis or elasticsearch in their tests got a red CI by default."""
 
     @pytest.fixture
     def ws(self, product_workspace):

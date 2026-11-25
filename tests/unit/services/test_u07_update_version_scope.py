@@ -18,7 +18,7 @@ PRODUCT_PYPROJECT = """\
 requires = ["setuptools"]
 
 [project]
-name = "diversolab_app"
+name = "lab_app"
 version = "1.0.3"
 description = "demo"
 

@@ -347,13 +347,13 @@ class TestProductBuildCommand:
         """The product's file is configuration; the feature's is a default.
 
         Merging them in declaration order let the default overwrite the
-        choice: isia_wiki set COURSES_NAME_PREFIX=ISIA and the deploy
+        choice: blog_app set COURSES_NAME_PREFIX=BLOG and the deploy
         template came out empty, which would have created unnamed courses
         with no categories in production.
         """
         docker_dir = self._product_with_feature(
             product_workspace,
-            product_value="COURSES_NAME_PREFIX=ISIA\n",
+            product_value="COURSES_NAME_PREFIX=BLOG\n",
             feature_value="COURSES_NAME_PREFIX=\nCOURSES_PATH=cursos\n",
         )
 
@@ -361,7 +361,7 @@ class TestProductBuildCommand:
 
         assert result.exit_code == 0
         content = (docker_dir.parent / "deploy" / ".env.example").read_text()
-        assert "COURSES_NAME_PREFIX=ISIA" in content
+        assert "COURSES_NAME_PREFIX=BLOG" in content
         assert "COURSES_NAME_PREFIX=\n" not in content
         # A key the product says nothing about still comes from the feature.
         assert "COURSES_PATH=cursos" in content

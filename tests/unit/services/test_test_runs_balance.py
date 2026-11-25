@@ -64,7 +64,7 @@ def test_the_times_of_another_version_count(tmp_path):
         == "splent_io/splent_feature_x/tests/unit/test_a.py"
     )
 
-    kept = tmp_path / "uvlhub.json"
+    kept = tmp_path / "hub_app.json"
     kept.write_text(json.dumps({str((old / file).relative_to(tmp_path)): 3.5}))
     assert test_runs.load_timings(kept) == {
         "splent_io/splent_feature_x/tests/unit/test_a.py": 3.5

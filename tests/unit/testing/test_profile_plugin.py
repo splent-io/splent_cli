@@ -143,11 +143,11 @@ def test_without_the_variable_the_plugin_writes_nothing(tmp_path):
             "dataset",
         ),
         ("/workspace/OFELIA/src/acme/ofelia/tests/test_z.py", "ofelia"),
-        ("/workspace/uvlhub/tests/test_shell.py", "uvlhub (own tests)"),
+        ("/workspace/hub/tests/test_shell.py", "hub (own tests)"),
     ],
 )
 def test_the_feature_comes_from_where_its_tests_live(path, feature):
-    assert test_profile.feature_of(path, "uvlhub") == feature
+    assert test_profile.feature_of(path, "hub") == feature
 
 
 def test_timings_per_file_are_kept_and_merged(tmp_path):

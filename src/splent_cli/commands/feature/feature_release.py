@@ -2836,7 +2836,7 @@ def _build_bundle(
     Every channel installs what the tag holds: the snapshot in .splent_cache
     is a clone of it, pip builds a git+ install from it, and the wheel is
     built from the same tree. assets/dist is gitignored, so the tags of 13
-    of uvlhub's 14 webpack features carried no bundle. Development served it
+    of one product's 14 webpack features carried no bundle. Development served it
     from the working copy at the workspace root, and the forge CI and an
     image that installed from a tag answered 404. The release builds the
     bundle in production mode, into an emptied assets/dist, before the

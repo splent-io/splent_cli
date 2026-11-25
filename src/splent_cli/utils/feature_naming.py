@@ -1,6 +1,6 @@
 """A feature is named for what it does, never for the product that uses it.
 
-auth_uvlhub, signup_uvlhub, profile_planner... each holds what one product
+auth_acmehub, signup_acmehub, profile_planner... each holds what one product
 wanted from a base feature: a slot, a setting, its own markup, its texts.
 No other product can choose it, and while it exists the base never grows the
 extension point every product needed. What a product alone wants belongs in
@@ -19,8 +19,8 @@ GENERIC_WORDS = {"app", "splent", "product", "site", "web"}
 def product_brands(workspace: str | Path) -> dict[str, str]:
     """``{brand: product}`` for the products at the workspace root.
 
-    The brand is the product's name without its generic words: uvlhub for
-    uvlhub_splent, innosoft for innosoft_app, egc for egc_wiki.
+    The brand is the product's name without its generic words: acmehub for
+    acmehub_splent, acme for acme_app, wiki for wiki_app.
     """
     brands: dict[str, str] = {}
     root = Path(workspace)
@@ -38,7 +38,7 @@ def product_brands(workspace: str | Path) -> dict[str, str]:
 
 
 def product_suffix(feature_name: str, workspace: str | Path) -> str | None:
-    """The product a feature's name ends with (``auth_uvlhub``: uvlhub_splent),
+    """The product a feature's name ends with (``auth_acmehub``: acmehub_splent),
     or None. A name that is the brand alone (``marketplace``) is a domain."""
     short = feature_name.removeprefix("splent_feature_")
     head, sep, last = short.rpartition("_")

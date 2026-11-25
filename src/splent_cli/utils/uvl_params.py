@@ -40,7 +40,7 @@ A parameter no feature of the product declares selects nothing, and
 neither does a value the schema refuses, which phase 6 reports.
 
 The selection used to be the packages and their parents. With nodes like
-these in the model and a CLI that does not read them, uvlhub's selection is
+these in the model and a CLI that does not read them, a product's selection is
 unsatisfiable, since nothing selects captcha_on_signup. So a CLI that reads
 them is released before any model that has them.
 

@@ -196,8 +196,8 @@ class TestKeys:
         feature(workspace, "media", MEDIA)
         src = workspace / APP / "src" / APP
         src.mkdir(parents=True)
-        (src / "config.py").write_text('import os\nX = os.getenv("UVLHUB_BANNER")\n')
-        assert run(workspace, ["media"], 'UVLHUB_BANNER = "hi"\n').findings == []
+        (src / "config.py").write_text('import os\nX = os.getenv("ACME_BANNER")\n')
+        assert run(workspace, ["media"], 'ACME_BANNER = "hi"\n').findings == []
 
     def test_a_feature_without_a_local_copy(self, workspace):
         feature(workspace, "media", MEDIA)

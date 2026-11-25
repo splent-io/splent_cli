@@ -171,7 +171,7 @@ def feature_attach(feature_identifier, version, env_scope):
     if attaching:
         # A list that declares the feature keeps it where it is, so a new pin
         # does not move the entry away from its neighbours and its comment
-        # to the end of the list (uvlhub's, after each release --attach).
+        # to the end of the list (a product's, after each release --attach).
         # Only a list it is new to gets it at the end, and the lists it
         # leaves lose it.
         keep_in_place: dict[str, int] = {}

@@ -2,8 +2,8 @@
 
 A feature contributes commands through a ``commands`` module with a
 ``cli_commands`` list, and the CLI runs them as ``feature:<short> <name>``.
-A product had no such thing: what only it does (uvlhub's migrator of
-uvlhub.io) ran as ``python -m`` of its package, outside the CLI and the
+A product had no such thing: what only it does (its data migrator, for
+one) ran as ``python -m`` of its package, outside the CLI and the
 app. It declares them now as a feature does, and runs them as
 ``product:<name>``, in its app's context. The CLI's own product:* win.
 """

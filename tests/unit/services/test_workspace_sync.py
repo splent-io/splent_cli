@@ -433,13 +433,13 @@ def test_missing_repos_skips_what_is_there_and_the_kinds_not_wanted(tmp_path):
         ws.Missing("splent_feature_auth", ws.KIND_FEATURE, "o/splent_feature_auth"),
         ws.Missing("splent_feature_notes", ws.KIND_FEATURE, "o/splent_feature_notes"),
         ws.Missing("splent_feature_notes", ws.KIND_FEATURE, "o/splent_feature_notes"),
-        ws.Missing("diversolab_app", ws.KIND_PRODUCT, "o/diversolab_app"),
+        ws.Missing("lab_app", ws.KIND_PRODUCT, "o/lab_app"),
     ]
 
     everything = ws.missing_repos(tmp_path, offered, ws.KINDS)
     features = ws.missing_repos(tmp_path, offered, [ws.KIND_FEATURE])
 
-    assert [m.name for m in everything] == ["splent_feature_notes", "diversolab_app"]
+    assert [m.name for m in everything] == ["splent_feature_notes", "lab_app"]
     assert [m.name for m in features] == ["splent_feature_notes"]
 
 

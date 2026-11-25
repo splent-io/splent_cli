@@ -243,7 +243,7 @@ class TestExactFeature:
 
 
 class TestRefiners:
-    def _innosoft(self, world):
+    def _acme(self, world):
         world.feature("splent_feature_events", ["event"])
         world.feature(
             "splent_feature_editions",
@@ -258,7 +258,7 @@ class TestRefiners:
         world.feature("splent_feature_auth", ["user"])
 
     def test_drops_refiner_tables_and_reapplies_in_order(self, world):
-        self._innosoft(world)
+        self._acme(world)
 
         world.run(["events", "-y"])
 
@@ -278,7 +278,7 @@ class TestRefiners:
         assert "reset complete" in world.out
 
     def test_confirmation_lists_refiner_tables_and_declining_drops_nothing(self, world):
-        self._innosoft(world)
+        self._acme(world)
 
         world.run(["events"], input="n\n")
 

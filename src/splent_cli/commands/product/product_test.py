@@ -372,8 +372,8 @@ def product_test(
         products = (active,)
 
     workspace = str(context.workspace())
-    # A product may be named by its folder or by its name (uvlhub_splent,
-    # checked out in uvlhub/): every path below is the folder's.
+    # A product may be named by its folder or by its name (hub_app,
+    # checked out in hub/): every path below is the folder's.
     products = tuple(_folder_of(workspace, p) for p in products)
 
     levels = []

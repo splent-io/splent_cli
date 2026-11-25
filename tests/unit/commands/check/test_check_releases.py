@@ -70,7 +70,7 @@ def workspace(tmp_path, monkeypatch):
         _pkg(feature, "\n[tool.splent.contract]\n")
         (tmp_path / feature / "src" / "splent_io" / feature).mkdir(parents=True)
     _pkg("splent_cli")
-    _pkg("innosoft_app", "\n[tool.splent]\nfeatures = []\n")
+    _pkg("acme_app", "\n[tool.splent]\nfeatures = []\n")
     (tmp_path / "not_a_package").mkdir()
     return tmp_path
 
@@ -84,7 +84,7 @@ class TestDiscoverPackages:
             )
         ]
         assert names == [
-            "innosoft_app",
+            "acme_app",
             "splent_cli",
             "splent_feature_alpha",
             "splent_feature_beta",
@@ -98,7 +98,7 @@ class TestDiscoverPackages:
                 str(workspace), include_core=True, only=None
             )
         ]
-        assert "innosoft_app" in names
+        assert "acme_app" in names
 
     def test_products_can_be_excluded(self, workspace):
         names = [
@@ -107,16 +107,16 @@ class TestDiscoverPackages:
                 str(workspace), include_core=True, only=None, include_products=False
             )
         ]
-        assert "innosoft_app" not in names
+        assert "acme_app" not in names
 
     def test_only_accepts_a_product_name(self, workspace):
         names = [
             n
             for n, _ in mod.discover_packages(
-                str(workspace), include_core=True, only="innosoft_app"
+                str(workspace), include_core=True, only="acme_app"
             )
         ]
-        assert names == ["innosoft_app"]
+        assert names == ["acme_app"]
 
     def test_core_can_be_excluded(self, workspace):
         names = [
@@ -354,7 +354,7 @@ class TestCheckReleasesCommand:
                 "splent_feature_alpha": ["1.0.0"],
                 "splent_feature_beta": ["1.0.0"],
                 "splent_cli": ["1.0.0"],
-                "innosoft_app": ["1.0.0"],
+                "acme_app": ["1.0.0"],
             },
         )
         assert result.exit_code == 0

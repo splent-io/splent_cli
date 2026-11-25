@@ -55,8 +55,8 @@ def _installs(fake):
 def test_only_containers_running_the_checkout_are_refreshed(monkeypatch):
     monkeypatch.delenv("SPLENT_CONTAINER", raising=False)
     fake = FakeDocker(
-        ["uvlhub_splent_web", "filehub_splent_web", "uvlhub_splent_db"],
-        {"uvlhub_splent_web": "/workspace/splent_framework"},
+        ["hub_app_web", "filehub_splent_web", "hub_app_db"],
+        {"hub_app_web": "/workspace/splent_framework"},
     )
     monkeypatch.setattr(editable_refresh, "run", fake)
     given_back = []
@@ -68,15 +68,15 @@ def test_only_containers_running_the_checkout_are_refreshed(monkeypatch):
 
     refreshed = editable_refresh.refresh_editable_installs("splent_framework", "1.27.0")
 
-    assert refreshed == ["uvlhub_splent_web"]
+    assert refreshed == ["hub_app_web"]
     (install,) = _installs(fake)
-    assert install[:5] == ["docker", "exec", "-u", "root", "uvlhub_splent_web"]
+    assert install[:5] == ["docker", "exec", "-u", "root", "hub_app_web"]
     assert "--no-deps" in install and "--no-build-isolation" in install
     assert install[-2:] == ["-e", "/workspace/splent_framework"]
     # Nothing is asked of a database container.
-    assert not any("uvlhub_splent_db" in c for c in fake.calls)
+    assert not any("hub_app_db" in c for c in fake.calls)
     # What pip wrote into the checkout goes back to the workspace's owner.
-    assert given_back == [("uvlhub_splent_web", "/workspace/splent_framework")]
+    assert given_back == [("hub_app_web", "/workspace/splent_framework")]
 
 
 def test_the_cli_container_is_refreshed_by_its_hostname(monkeypatch):
@@ -95,15 +95,15 @@ def test_the_cli_container_is_refreshed_by_its_hostname(monkeypatch):
 def test_a_failed_refresh_says_how_to_do_it_and_never_fails(monkeypatch, capsys):
     monkeypatch.delenv("SPLENT_CONTAINER", raising=False)
     fake = FakeDocker(
-        ["uvlhub_splent_web"],
-        {"uvlhub_splent_web": "/workspace/splent_framework"},
-        failing=["uvlhub_splent_web"],
+        ["hub_app_web"],
+        {"hub_app_web": "/workspace/splent_framework"},
+        failing=["hub_app_web"],
     )
     monkeypatch.setattr(editable_refresh, "run", fake)
 
     assert editable_refresh.refresh_editable_installs("splent_framework", "1") == []
     out = capsys.readouterr().out
-    assert "docker exec -u root uvlhub_splent_web pip install" in out
+    assert "docker exec -u root hub_app_web pip install" in out
 
 
 def test_no_docker_is_no_refresh(monkeypatch):

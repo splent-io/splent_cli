@@ -4,7 +4,7 @@ services:
     build:
       context: /workspace
       # The folder the product is checked out in, which need not be its
-      # name: a repository called uvlhub holds the product uvlhub_splent.
+      # name: a repository called hub holds the product hub_app.
       args:
         SPLENT_APP_DIR: ${SPLENT_APP_DIR:-{{ product_name }}}
       dockerfile: /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/docker/Dockerfile.{{ product_name }}.dev

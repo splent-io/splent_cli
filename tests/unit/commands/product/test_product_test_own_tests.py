@@ -448,7 +448,7 @@ def test_the_guard_refusing_runs_nothing(runner, in_the_container, monkeypatch):
 # [tool.splent.test] env: what the caller hands the product's own tests
 # ---------------------------------------------------------------------------
 #
-# The migrator's tests of uvlhub need a throwaway MariaDB that the caller
+# A product's migrator tests need a throwaway MariaDB that the caller
 # starts and names in MIGRATION_V2_TEST_DB_HOST and its password. The exec
 # into the web container carried only SPLENT_APP, so under product:test they
 # always skipped.

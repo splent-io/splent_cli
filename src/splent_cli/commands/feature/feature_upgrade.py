@@ -203,7 +203,7 @@ def _editable_refusal(item: _Item, target: str, ws) -> str | None:
     """Why the editable copy cannot be pinned to *target*, or None when it can.
 
     Pinning drops what the copy has after the release: commits the tag does
-    not contain and uncommitted changes. innosoft's events had two commits
+    not contain and uncommitted changes. A product's events had two commits
     after v0.3.0, the slots editions renders into, and pinning it to v0.3.0
     took them away while product:validate still passed.
     """

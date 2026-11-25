@@ -1,10 +1,10 @@
 """product:release names the image after the product and publishes from the
 official repository, whatever the folder and the clone are called.
 
-uvlhub's 3.0.12 was released from a checkout in uvlhub/ cloned from its
-source mirror on GitHub: the release reached the mirror alone, and the image
-was named git.splent.io/diverso-lab/uvlhub, an organisation the registry
-does not know, instead of git.splent.io/splent-io/uvlhub_splent.
+A product was released from a checkout in hub/ cloned from its source
+mirror on GitHub: the release reached the mirror alone, and the image was
+named git.splent.io/acme/hub, an organisation the registry does not know,
+instead of git.splent.io/splent-io/hub_app.
 """
 
 import subprocess
@@ -15,7 +15,7 @@ from splent_cli.commands.product import product_release as module
 
 PYPROJECT = """\
 [project]
-name = "uvlhub_splent"
+name = "hub_app"
 version = "3.0.11"
 
 [tool.splent]
@@ -26,7 +26,7 @@ channels = ["forge", "docker"]
 registries = ["forge"]
 
 [tool.splent.release.source_mirror]
-url = "https://github.com/diverso-lab/uvlhub"
+url = "https://github.com/acme/hub"
 branches = ["main"]
 """
 
@@ -34,7 +34,7 @@ branches = ["main"]
 @pytest.fixture
 def product(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
-    path = tmp_path / "uvlhub"
+    path = tmp_path / "hub"
     path.mkdir()
     (path / "pyproject.toml").write_text(PYPROJECT)
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=path, check=True)
@@ -46,19 +46,19 @@ def _origin(path, url):
 
 
 def test_the_image_is_named_after_the_product_not_its_folder(product):
-    targets = module.release_targets("uvlhub", "3.0.12", str(product), "splent-io")
+    targets = module.release_targets("hub", "3.0.12", str(product), "splent-io")
 
     forge = next(t for t in targets if t.registry == "forge")
-    assert forge.repository.endswith("/splent-io/uvlhub_splent")
+    assert forge.repository.endswith("/splent-io/hub_app")
     assert "3.0.12" in forge.tags
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        "git@github.com:diverso-lab/uvlhub.git",
-        "https://github.com/diverso-lab/uvlhub.git",
-        "ssh://git@github.com/Diverso-Lab/uvlhub",
+        "git@github.com:acme/hub.git",
+        "https://github.com/acme/hub.git",
+        "ssh://git@github.com/Acme/hub",
     ],
 )
 def test_a_checkout_of_the_mirror_is_refused(product, url):
@@ -70,7 +70,7 @@ def test_a_checkout_of_the_mirror_is_refused(product, url):
 
 
 def test_the_official_repository_goes_on(product):
-    _origin(product, "ssh://git@git.splent.io:2223/splent-io/uvlhub_splent.git")
+    _origin(product, "ssh://git@git.splent.io:2223/splent-io/hub_app.git")
 
     module._refuse_a_mirror_as_origin(str(product))  # must not raise
 
@@ -79,13 +79,13 @@ def test_a_product_without_a_mirror_goes_on(product):
     (product / "pyproject.toml").write_text(
         PYPROJECT.split("[tool.splent.release.source_mirror]")[0]
     )
-    _origin(product, "git@github.com:diverso-lab/uvlhub.git")
+    _origin(product, "git@github.com:acme/hub.git")
 
     module._refuse_a_mirror_as_origin(str(product))  # must not raise
 
 
 def test_the_release_is_called_by_the_products_name(product, monkeypatch):
-    """Its commit says "release uvlhub_splent", as every release before it."""
+    """Its commit says "release hub_app", as every release before it."""
     from click.testing import CliRunner
 
     seen = {}
@@ -104,11 +104,11 @@ def test_the_release_is_called_by_the_products_name(product, monkeypatch):
     monkeypatch.setattr(module.release, "resolve_channels", lambda *a, **k: ["forge"])
     monkeypatch.setattr(module.release, "confirm_single_channel", lambda *a, **k: None)
 
-    # by its name, though its folder is uvlhub
+    # by its name, though its folder is hub
     result = CliRunner(mix_stderr=False).invoke(
         module.product_release,
-        ["3.0.13", "--product", "uvlhub_splent", "--no-docker", "--no-mirror"],
+        ["3.0.13", "--product", "hub_app", "--no-docker", "--no-mirror"],
     )
 
     assert result.exit_code == 0, result.output + result.stderr
-    assert seen == {"name": "uvlhub_splent", "path": str(product)}
+    assert seen == {"name": "hub_app", "path": str(product)}

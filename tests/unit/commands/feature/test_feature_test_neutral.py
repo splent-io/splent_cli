@@ -1,7 +1,7 @@
 """feature:test in a neutral app (SD-12, SD-13).
 
 A feature the active product does not declare used to be refused ("is not
-declared in uvlhub_splent"), so feature:release could not gate it. It now
+declared in hub_app"), so feature:release could not gate it. It now
 runs in a neutral app, automatically, and --neutral chooses that app for a
 feature the product declares.
 

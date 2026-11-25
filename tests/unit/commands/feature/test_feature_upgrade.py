@@ -500,7 +500,7 @@ class TestEditableEntry:
         assert pinned["state"] == "declared"
 
     def test_commits_after_the_release_are_refused(self, runner, notes):
-        """innosoft's events had 2 commits after v0.3.0, the slots editions
+        """a product's events had 2 commits after v0.3.0, the slots editions
         renders into. Pinning it to v0.3.0 dropped them silently."""
         shutil.rmtree(notes.ws / NOTES)
         git_checkout(editable_dir(notes.ws, NOTES), "v1.1.0", ahead=2)

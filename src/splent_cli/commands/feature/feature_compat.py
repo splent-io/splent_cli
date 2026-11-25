@@ -548,7 +548,7 @@ def network_findings(
 def naming_findings(
     workspace: str, product_dir: str, pyproject_path: str | None = None
 ) -> list[dict]:
-    """Features named after a product (auth_uvlhub). A warning, so the debt
+    """Features named after a product (auth_acmehub). A warning, so the debt
     shows in every validation until the product drops them."""
     from splent_cli.utils.feature_naming import product_suffix, product_suffix_message
 

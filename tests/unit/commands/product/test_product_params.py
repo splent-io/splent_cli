@@ -133,12 +133,12 @@ class TestTheCommand:
         return next(line for line in out.splitlines() if f" {key} " in line)
 
     def test_each_parameter_with_its_value_and_layer(self, ws):
-        product(ws, "MAIL_FOOTER = 'Sent by uvlhub'\n", "MAIL_PORT=587\n")
+        product(ws, "MAIL_FOOTER = 'Sent by acmehub'\n", "MAIL_PORT=587\n")
 
         result, out = self._run()
 
         assert result.exit_code == 0, out
-        assert "Sent by uvlhub" in self._row(out, "MAIL_FOOTER")
+        assert "Sent by acmehub" in self._row(out, "MAIL_FOOTER")
         assert "product" in self._row(out, "MAIL_FOOTER")
         assert "587" in self._row(out, "MAIL_PORT")
         assert "environment" in self._row(out, "MAIL_PORT")

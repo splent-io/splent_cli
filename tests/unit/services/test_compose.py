@@ -48,17 +48,17 @@ class TestProjectName:
 class TestFeatureProjectName:
     def test_contains_the_product(self):
         result = compose.feature_project_name(
-            "splent_io/splent_feature_elasticsearch@v0.1.0", "egc_wiki", "dev"
+            "splent_io/splent_feature_elasticsearch@v0.1.0", "wiki_app", "dev"
         )
-        assert result.startswith("egc_wiki_")
-        assert result == "egc_wiki_splent_io_splent_feature_elasticsearch_dev"
+        assert result.startswith("wiki_app_")
+        assert result == "wiki_app_splent_io_splent_feature_elasticsearch_dev"
 
     def test_two_products_differ_on_the_same_feature_version(self):
-        """The whole point: egc and isia must not share a container or a volume."""
+        """The whole point: two products must not share a container or a volume."""
         ref = "splent_io/splent_feature_elasticsearch@v0.1.0"
-        egc = compose.feature_project_name(ref, "egc_wiki", "dev")
-        isia = compose.feature_project_name(ref, "isia_wiki", "dev")
-        assert egc != isia
+        wiki = compose.feature_project_name(ref, "wiki_app", "dev")
+        blog = compose.feature_project_name(ref, "blog_app", "dev")
+        assert wiki != blog
 
     def test_a_version_bump_keeps_the_same_stack(self):
         """And therefore the same volume.
@@ -71,10 +71,10 @@ class TestFeatureProjectName:
         is the data.
         """
         older = compose.feature_project_name(
-            "splent_io/splent_feature_redis@v1.0.0", "egc_wiki", "dev"
+            "splent_io/splent_feature_redis@v1.0.0", "wiki_app", "dev"
         )
         newer = compose.feature_project_name(
-            "splent_io/splent_feature_redis@v2.0.0", "egc_wiki", "dev"
+            "splent_io/splent_feature_redis@v2.0.0", "wiki_app", "dev"
         )
         assert older == newer
 
@@ -82,10 +82,10 @@ class TestFeatureProjectName:
         """feature:unlock drops the @version, and unlocking a feature must
         not move a product onto a different volume."""
         pinned = compose.feature_project_name(
-            "splent_io/splent_feature_redis@v1.0.0", "egc_wiki", "dev"
+            "splent_io/splent_feature_redis@v1.0.0", "wiki_app", "dev"
         )
         editable = compose.feature_project_name(
-            "splent_io/splent_feature_redis", "egc_wiki", "dev"
+            "splent_io/splent_feature_redis", "wiki_app", "dev"
         )
         assert pinned == editable
 
@@ -100,7 +100,7 @@ class TestFeatureProjectName:
     def test_product_stack_name_is_unchanged(self):
         """Renaming the product's own stack would orphan every existing
         product container in every workspace, and it never had the bug."""
-        assert compose.project_name("egc_wiki", "dev") == "egc_wiki_dev"
+        assert compose.project_name("wiki_app", "dev") == "wiki_app_dev"
 
     def test_legacy_name_is_the_product_free_one(self):
         ref = "splent_io/splent_feature_elasticsearch@v0.1.0"
@@ -109,7 +109,7 @@ class TestFeatureProjectName:
         )
         assert compose.legacy_feature_project_name(
             ref, "dev"
-        ) != compose.feature_project_name(ref, "egc_wiki", "dev")
+        ) != compose.feature_project_name(ref, "wiki_app", "dev")
 
 
 # ---------------------------------------------------------------------------
@@ -119,52 +119,52 @@ class TestFeatureProjectName:
 
 class TestEnvFileArgs:
     def test_points_at_the_product_env_when_it_exists(self, tmp_path):
-        docker_dir = tmp_path / "egc_wiki" / "docker"
+        docker_dir = tmp_path / "wiki_app" / "docker"
         docker_dir.mkdir(parents=True)
         (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("ELASTICSEARCH_HOST_PORT=9604\n")
 
-        assert compose.env_file_args(str(tmp_path / "egc_wiki")) == [
+        assert compose.env_file_args(str(tmp_path / "wiki_app")) == [
             "--env-file",
             str(docker_dir / ".env"),
         ]
 
     def test_omitted_when_the_file_does_not_exist(self, tmp_path):
-        (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
-        assert compose.env_file_args(str(tmp_path / "egc_wiki")) == []
+        (tmp_path / "wiki_app" / "docker").mkdir(parents=True)
+        assert compose.env_file_args(str(tmp_path / "wiki_app")) == []
 
     def test_omitted_when_the_docker_dir_does_not_exist(self, tmp_path):
         assert compose.env_file_args(str(tmp_path / "never_derived")) == []
 
     def test_product_env_file_returns_none_when_absent(self, tmp_path):
-        assert compose.product_env_file(str(tmp_path / "egc_wiki")) is None
+        assert compose.product_env_file(str(tmp_path / "wiki_app")) is None
 
 
 class TestFeatureComposeCmd:
     def test_carries_project_and_env_file(self, tmp_path):
-        docker_dir = tmp_path / "egc_wiki" / "docker"
+        docker_dir = tmp_path / "wiki_app" / "docker"
         docker_dir.mkdir(parents=True)
         (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("ELASTICSEARCH_HOST_PORT=9604\n")
 
         cmd = compose.feature_compose_cmd(
-            "egc_wiki_splent_io_splent_feature_elasticsearch_v0_1_0_dev",
+            "wiki_app_splent_io_splent_feature_elasticsearch_v0_1_0_dev",
             "/feature/docker/docker-compose.dev.yml",
-            str(tmp_path / "egc_wiki"),
+            str(tmp_path / "wiki_app"),
         )
 
         assert cmd[:3] == ["docker", "compose", "-p"]
-        assert cmd[3] == "egc_wiki_splent_io_splent_feature_elasticsearch_v0_1_0_dev"
+        assert cmd[3] == "wiki_app_splent_io_splent_feature_elasticsearch_v0_1_0_dev"
         assert cmd[cmd.index("--env-file") + 1] == str(docker_dir / ".env")
         assert cmd[cmd.index("-f") + 1] == "/feature/docker/docker-compose.dev.yml"
 
     def test_omits_env_file_when_product_never_ran_product_env(self, tmp_path):
-        (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
+        (tmp_path / "wiki_app" / "docker").mkdir(parents=True)
 
         cmd = compose.feature_compose_cmd(
-            "egc_wiki_splent_io_splent_feature_redis_dev",
+            "wiki_app_splent_io_splent_feature_redis_dev",
             "/feature/docker/docker-compose.dev.yml",
-            str(tmp_path / "egc_wiki"),
+            str(tmp_path / "wiki_app"),
         )
 
         assert "--env-file" not in cmd
@@ -172,7 +172,7 @@ class TestFeatureComposeCmd:
             "docker",
             "compose",
             "-p",
-            "egc_wiki_splent_io_splent_feature_redis_dev",
+            "wiki_app_splent_io_splent_feature_redis_dev",
             "-f",
             "/feature/docker/docker-compose.dev.yml",
         ]
@@ -348,10 +348,10 @@ class TestPaths:
 
 class TestNetworkName:
     def test_it_is_derived_from_the_product(self):
-        assert compose.network_name("egc_wiki") == "egc_wiki_network"
+        assert compose.network_name("wiki_app") == "wiki_app_network"
 
     def test_two_products_never_share_one(self):
-        assert compose.network_name("egc_wiki") != compose.network_name("isia_wiki")
+        assert compose.network_name("wiki_app") != compose.network_name("blog_app")
 
 
 class TestEnsureNetwork:
@@ -363,7 +363,7 @@ class TestEnsureNetwork:
             return subprocess.CompletedProcess([], 0, "", "")
 
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            assert compose.ensure_network("egc_wiki_network") is True
+            assert compose.ensure_network("wiki_app_network") is True
 
         assert calls[0][:3] == ["docker", "network", "inspect"]
         assert not any(cmd[:3] == ["docker", "network", "create"] for cmd in calls)
@@ -377,9 +377,9 @@ class TestEnsureNetwork:
             return subprocess.CompletedProcess([], code, "", "")
 
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            assert compose.ensure_network("egc_wiki_network") is True
+            assert compose.ensure_network("wiki_app_network") is True
 
-        assert ["docker", "network", "create", "egc_wiki_network"] in calls
+        assert ["docker", "network", "create", "wiki_app_network"] in calls
 
     def test_docker_being_unreachable_is_not_an_exception(self):
         """A convenience must never be the reason a command dies. Without the
@@ -390,7 +390,7 @@ class TestEnsureNetwork:
             "splent_cli.services.compose.subprocess.run",
             side_effect=OSError("no docker"),
         ):
-            assert compose.ensure_network("egc_wiki_network") is False
+            assert compose.ensure_network("wiki_app_network") is False
 
 
 # ---------------------------------------------------------------------------
@@ -403,46 +403,46 @@ class TestEnvFileFollowsTheEnvironment:
         """product:env --merge --prod writes .env.deploy. Handing the
         development file to a production stack published nginx on the
         development port and gave the search node the development heap."""
-        docker_dir = tmp_path / "egc_wiki" / "docker"
+        docker_dir = tmp_path / "wiki_app" / "docker"
         docker_dir.mkdir(parents=True)
         (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("NGINX_HTTP_HOST_PORT=361\n")
         (docker_dir.parent / "deploy" / ".env").write_text("NGINX_HTTP_HOST_PORT=80\n")
 
-        product = str(tmp_path / "egc_wiki")
+        product = str(tmp_path / "wiki_app")
         assert compose.product_env_file(product, "dev") == str(docker_dir / ".env")
         assert compose.product_env_file(product, "prod") == str(
             docker_dir.parent / "deploy" / ".env"
         )
 
     def test_a_missing_deploy_file_is_not_silently_the_dev_one(self, tmp_path):
-        docker_dir = tmp_path / "egc_wiki" / "docker"
+        docker_dir = tmp_path / "wiki_app" / "docker"
         docker_dir.mkdir(parents=True)
         (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("X=1\n")
 
-        assert compose.env_file_args(str(tmp_path / "egc_wiki"), "prod") == []
+        assert compose.env_file_args(str(tmp_path / "wiki_app"), "prod") == []
 
 
 class TestMissingEnvFileNotice:
     def test_it_warns_when_the_merge_never_ran(self, tmp_path):
-        (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
-        notice = compose.missing_env_file_notice(str(tmp_path / "egc_wiki"))
+        (tmp_path / "wiki_app" / "docker").mkdir(parents=True)
+        notice = compose.missing_env_file_notice(str(tmp_path / "wiki_app"))
         assert notice is not None
         assert "product:env --merge --dev" in notice
 
     def test_it_names_the_prod_command_in_prod(self, tmp_path):
-        (tmp_path / "egc_wiki" / "docker").mkdir(parents=True)
-        notice = compose.missing_env_file_notice(str(tmp_path / "egc_wiki"), "prod")
+        (tmp_path / "wiki_app" / "docker").mkdir(parents=True)
+        notice = compose.missing_env_file_notice(str(tmp_path / "wiki_app"), "prod")
         assert "deploy/.env" in notice
         assert "--merge --prod" in notice
 
     def test_silent_when_the_file_is_there(self, tmp_path):
-        docker_dir = tmp_path / "egc_wiki" / "docker"
+        docker_dir = tmp_path / "wiki_app" / "docker"
         docker_dir.mkdir(parents=True)
         (docker_dir.parent / "deploy").mkdir(exist_ok=True)
         (docker_dir / ".env").write_text("X=1\n")
-        assert compose.missing_env_file_notice(str(tmp_path / "egc_wiki")) is None
+        assert compose.missing_env_file_notice(str(tmp_path / "wiki_app")) is None
 
 
 class TestDeployProjectName:
@@ -451,11 +451,11 @@ class TestDeployProjectName:
         directory holding the compose file. That is 'docker' in every product,
         so deploying a second product to a host recreated the first one's
         containers."""
-        assert compose.deploy_project_name("egc_wiki") == "egc_wiki_deploy"
+        assert compose.deploy_project_name("wiki_app") == "wiki_app_deploy"
 
     def test_two_products_on_one_host_do_not_collide(self):
-        assert compose.deploy_project_name("egc_wiki") != compose.deploy_project_name(
-            "isia_wiki"
+        assert compose.deploy_project_name("wiki_app") != compose.deploy_project_name(
+            "blog_app"
         )
 
 
@@ -463,9 +463,9 @@ class TestLegacyDeployProjectNotice:
     def test_it_reports_containers_under_the_shared_project(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = _docker_ps(
-                "abc123 /workspace/egc_wiki/docker/docker-compose.deploy.yml\ndef456 /workspace/egc_wiki/docker/docker-compose.deploy.yml\n"
+                "abc123 /workspace/wiki_app/docker/docker-compose.deploy.yml\ndef456 /workspace/wiki_app/docker/docker-compose.deploy.yml\n"
             )
-            notice = compose.legacy_deploy_project_notice("egc_wiki")
+            notice = compose.legacy_deploy_project_notice("wiki_app")
         assert "2 container(s)" in notice
         assert "docker compose -p docker" in notice
 
@@ -473,9 +473,9 @@ class TestLegacyDeployProjectNotice:
         """They still hold the volumes and the names the new project wants."""
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = _docker_ps(
-                "abc123 /workspace/egc_wiki/docker/docker-compose.deploy.yml\n"
+                "abc123 /workspace/wiki_app/docker/docker-compose.deploy.yml\n"
             )
-            compose.legacy_deploy_project_notice("egc_wiki")
+            compose.legacy_deploy_project_notice("wiki_app")
         assert "-a" in run.call_args[0][0]
 
     def test_other_projects_in_a_docker_dir_are_not_leftovers(self):
@@ -486,19 +486,19 @@ class TestLegacyDeployProjectNotice:
                 "cli123 /workspace/splent_cli/docker/docker-compose.yml\n"
                 "old456 /home/me/other/docker/docker-compose.dev.yml\n"
             )
-            assert compose.legacy_deploy_project_notice("egc_wiki") is None
+            assert compose.legacy_deploy_project_notice("wiki_app") is None
 
     def test_silent_when_there_is_nothing_to_report(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = _docker_ps("")
-            assert compose.legacy_deploy_project_notice("egc_wiki") is None
+            assert compose.legacy_deploy_project_notice("wiki_app") is None
 
     def test_silent_when_docker_cannot_be_asked(self):
         with patch(
             "splent_cli.services.compose.subprocess.run",
             side_effect=OSError("no docker"),
         ):
-            assert compose.legacy_deploy_project_notice("egc_wiki") is None
+            assert compose.legacy_deploy_project_notice("wiki_app") is None
 
 
 class TestAttachSelfToNetwork:
@@ -527,20 +527,20 @@ class TestAttachSelfToNetwork:
     def test_it_joins_the_products_network(self, monkeypatch):
         calls, fake = self._in_a_container(monkeypatch, ["splent_network"])
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            assert compose.attach_self_to_network("egc_wiki_network") is True
+            assert compose.attach_self_to_network("wiki_app_network") is True
         assert any(
-            cmd[:4] == ["docker", "network", "connect", "egc_wiki_network"]
+            cmd[:4] == ["docker", "network", "connect", "wiki_app_network"]
             for cmd in calls
         )
 
     def test_it_leaves_another_products_network(self, monkeypatch):
         calls, fake = self._in_a_container(
-            monkeypatch, ["splent_network", "isia_wiki_network"]
+            monkeypatch, ["splent_network", "blog_app_network"]
         )
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            compose.attach_self_to_network("egc_wiki_network")
+            compose.attach_self_to_network("wiki_app_network")
         assert any(
-            cmd[:4] == ["docker", "network", "disconnect", "isia_wiki_network"]
+            cmd[:4] == ["docker", "network", "disconnect", "blog_app_network"]
             for cmd in calls
         )
 
@@ -549,7 +549,7 @@ class TestAttachSelfToNetwork:
         where the CLI's own compose file put it."""
         calls, fake = self._in_a_container(monkeypatch, ["splent_network"])
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            compose.attach_self_to_network("egc_wiki_network")
+            compose.attach_self_to_network("wiki_app_network")
         assert not any(
             cmd[:4] == ["docker", "network", "disconnect", "splent_network"]
             for cmd in calls
@@ -557,16 +557,16 @@ class TestAttachSelfToNetwork:
 
     def test_already_attached_is_not_attached_again(self, monkeypatch):
         calls, fake = self._in_a_container(
-            monkeypatch, ["splent_network", "egc_wiki_network"]
+            monkeypatch, ["splent_network", "wiki_app_network"]
         )
         with patch("splent_cli.services.compose.subprocess.run", side_effect=fake):
-            assert compose.attach_self_to_network("egc_wiki_network") is True
+            assert compose.attach_self_to_network("wiki_app_network") is True
         assert not any(cmd[2] == "connect" for cmd in calls if len(cmd) > 2)
 
     def test_running_on_the_host_does_nothing(self, monkeypatch):
         monkeypatch.setattr("os.path.exists", lambda p: False)
         with patch("splent_cli.services.compose.subprocess.run") as run:
-            assert compose.attach_self_to_network("egc_wiki_network") is False
+            assert compose.attach_self_to_network("wiki_app_network") is False
         run.assert_not_called()
 
     def test_docker_being_unreachable_is_not_an_exception(self, monkeypatch):
@@ -575,7 +575,7 @@ class TestAttachSelfToNetwork:
             "splent_cli.services.compose.subprocess.run",
             side_effect=OSError("no docker"),
         ):
-            assert compose.attach_self_to_network("egc_wiki_network") is False
+            assert compose.attach_self_to_network("wiki_app_network") is False
 
 
 class TestSupersededVersionNotice:
@@ -592,30 +592,30 @@ class TestSupersededVersionNotice:
     def test_it_names_the_stacks_left_behind(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = self._projects(
-                "egc_wiki_splent_io_splent_feature_elasticsearch_v0_1_0_dev",
-                "egc_wiki_splent_io_splent_feature_elasticsearch_v0_1_1_dev",
+                "wiki_app_splent_io_splent_feature_elasticsearch_v0_1_0_dev",
+                "wiki_app_splent_io_splent_feature_elasticsearch_v0_1_1_dev",
                 # The current one, which is the version-free name.
-                "egc_wiki_splent_io_splent_feature_elasticsearch_dev",
+                "wiki_app_splent_io_splent_feature_elasticsearch_dev",
             )
             notice = compose.superseded_version_notice(
-                "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
             )
         assert "v0_1_0" in notice
         assert "v0_1_1" in notice
         # And never the one about to run, or the notice would tell somebody
         # to stop the stack they just started.
         assert (
-            "-p egc_wiki_splent_io_splent_feature_elasticsearch_dev down" not in notice
+            "-p wiki_app_splent_io_splent_feature_elasticsearch_dev down" not in notice
         )
 
     def test_another_products_stack_is_not_this_products_problem(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = self._projects(
-                "isia_wiki_splent_io_splent_feature_elasticsearch_v0_1_0_dev"
+                "blog_app_splent_io_splent_feature_elasticsearch_v0_1_0_dev"
             )
             assert (
                 compose.superseded_version_notice(
-                    "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                    "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
                 )
                 is None
             )
@@ -623,11 +623,11 @@ class TestSupersededVersionNotice:
     def test_the_other_environment_is_left_alone(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = self._projects(
-                "egc_wiki_splent_io_splent_feature_elasticsearch_v0_1_0_prod"
+                "wiki_app_splent_io_splent_feature_elasticsearch_v0_1_0_prod"
             )
             assert (
                 compose.superseded_version_notice(
-                    "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                    "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
                 )
                 is None
             )
@@ -635,11 +635,11 @@ class TestSupersededVersionNotice:
     def test_silent_when_only_the_current_stack_is_there(self):
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = self._projects(
-                "egc_wiki_splent_io_splent_feature_elasticsearch_dev"
+                "wiki_app_splent_io_splent_feature_elasticsearch_dev"
             )
             assert (
                 compose.superseded_version_notice(
-                    "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                    "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
                 )
                 is None
             )
@@ -650,7 +650,7 @@ class TestSupersededVersionNotice:
         with patch("splent_cli.services.compose.subprocess.run") as run:
             run.return_value = self._projects("")
             compose.superseded_version_notice(
-                "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
             )
         assert "-a" in run.call_args[0][0]
 
@@ -661,7 +661,7 @@ class TestSupersededVersionNotice:
         ):
             assert (
                 compose.superseded_version_notice(
-                    "splent_io/splent_feature_elasticsearch@v0.1.1", "egc_wiki", "dev"
+                    "splent_io/splent_feature_elasticsearch@v0.1.1", "wiki_app", "dev"
                 )
                 is None
             )

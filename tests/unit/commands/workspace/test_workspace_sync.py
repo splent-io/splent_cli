@@ -39,7 +39,7 @@ def sync(workspace, monkeypatch):
 
     def org_repos(org, index, *, jobs=8, problems):
         calls["orgs"].append(org)
-        return [ws.Missing("diversolab_app", ws.KIND_PRODUCT, f"{org}/diversolab_app")]
+        return [ws.Missing("lab_app", ws.KIND_PRODUCT, f"{org}/lab_app")]
 
     index = {
         "schema": 1,
@@ -67,7 +67,7 @@ def test_updates_everything_with_the_cli_last_and_clones_what_is_missing(runner,
         "splent_feature_auth",
         "splent_framework",
     ]
-    assert sync["clone"] == ["splent_feature_notes", "diversolab_app"]
+    assert sync["clone"] == ["splent_feature_notes", "lab_app"]
     assert sync["orgs"] == ["splent-io"]
     assert "3 updated, 2 cloned" in result.output
 
@@ -91,7 +91,7 @@ def test_no_pull_only_clones(runner, sync):
 
     assert result.exit_code == 0, result.output
     assert sync["update"] == []
-    assert sync["clone"] == ["splent_feature_notes", "diversolab_app"]
+    assert sync["clone"] == ["splent_feature_notes", "lab_app"]
 
 
 def test_both_opt_outs_together_are_refused(runner, sync):
@@ -182,7 +182,7 @@ def test_without_an_index_the_clone_half_says_what_it_skipped(
     result = runner.invoke(workspace_sync, ["--no-pull"])
 
     assert result.exit_code == 0, result.output
-    assert sync["clone"] == ["diversolab_app"]
+    assert sync["clone"] == ["lab_app"]
     assert "no marketplace index" in result.output
 
 

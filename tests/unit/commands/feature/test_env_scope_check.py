@@ -1,6 +1,6 @@
 """A feature confined to one environment cannot sit in a list for the other.
 
-uvlhub had mailhog and phpmyadmin, whose contracts say env = "dev", in the
+A product had mailhog and phpmyadmin, whose contracts say env = "dev", in the
 base list, so the production image installed them: phpMyAdmin with autologin
 to the database. product:build read the base list and said nothing.
 """

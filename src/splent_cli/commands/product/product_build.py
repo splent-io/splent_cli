@@ -923,7 +923,7 @@ def resolve_product_placeholders(value: str, product: str, *, prod: bool) -> str
     if prod:
         value = value.replace("__PRODUCT___web", web_container.name(product, "prod"))
     # *product* may be the folder, which need not be the product's name
-    # (uvlhub_splent checked out in uvlhub/): the CI, which checks it out
+    # (hub_app checked out in hub/): the CI, which checks it out
     # under its name, has to write the same deploy files.
     return value.replace("__PRODUCT__", context.docker_name(product) or product)
 
@@ -1565,7 +1565,7 @@ def write_deploy_artifacts(
     # The product's own file is CONFIGURATION and a feature's file is a
     # DEFAULT, so they are collected separately and the product is applied
     # last. Merging them in declaration order let a feature default overwrite
-    # the value the product had chosen: isia_wiki set COURSES_NAME_PREFIX=ISIA
+    # the value the product had chosen: blog_app set COURSES_NAME_PREFIX=BLOG
     # and the deploy template came out with it empty, which would have created
     # unnamed courses with no categories in production.
     product_env, tunable_keys = load_env_file_with_markers(product_env_file)

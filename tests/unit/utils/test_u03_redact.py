@@ -76,8 +76,8 @@ class TestIsSecretKey:
 
 class TestRedactUri:
     def test_drops_the_password_and_keeps_the_rest(self):
-        uri = "mysql+pymysql://innosoft:S3cr3tPw@db:3306/innosoft_db"
-        assert redact_uri(uri) == "mysql+pymysql://innosoft:****@db:3306/innosoft_db"
+        uri = "mysql+pymysql://acme:S3cr3tPw@db:3306/acme_db"
+        assert redact_uri(uri) == "mysql+pymysql://acme:****@db:3306/acme_db"
 
     def test_a_uri_inside_a_larger_text(self):
         text = "{'default': 'redis://:hunter2@redis:6379/0'}"

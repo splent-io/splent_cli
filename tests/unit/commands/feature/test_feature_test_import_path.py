@@ -106,7 +106,7 @@ class TestTheImportPath:
 
     def test_an_undeclared_working_copy_is_left_out(self, shop):
         ws = shop.workspace
-        _working_copy(ws, "splent_feature_auth_uvlhub")
+        _working_copy(ws, "splent_feature_auth_ldap")
         link = _pinned(ws, "splent_feature_auth@v1.20.0")
         shop.declared = ["splent_io/splent_feature_auth@v1.20.0"]
 
