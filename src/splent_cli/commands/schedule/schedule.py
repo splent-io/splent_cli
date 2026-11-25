@@ -10,6 +10,7 @@ runs (in production, in its web container).
 import json
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import click
 from flask import current_app
@@ -35,18 +36,27 @@ def _state():
     return app, schedule.state_of(app)
 
 
-def _when(timestamp) -> str:
+def _when(timestamp, timezone=None) -> str:
+    """``timestamp`` on the clock the next runs are shown on: the site's
+    time zone, or the container's with a framework before 1.37."""
     if not timestamp:
         return "never"
-    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+    zone = None
+    if timezone:
+        try:
+            zone = ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = None
+    return datetime.fromtimestamp(timestamp, zone).strftime("%Y-%m-%d %H:%M")
 
 
-def _last(row) -> str:
+def _last(row, timezone=None) -> str:
     last = row.get("last")
     if not last:
         return "never ran"
     code = "" if last.get("exit") in (None, 0) else f" ({last['exit']})"
-    return f"{last.get('status')}{code} {_when(last.get('started'))}, {last.get('seconds', 0):.0f} s"
+    started = _when(last.get("started"), timezone)
+    return f"{last.get('status')}{code} {started}, {last.get('seconds', 0):.0f} s"
 
 
 def _problems(shown, now: float) -> list[str]:
@@ -67,7 +77,10 @@ def _problems(shown, now: float) -> list[str]:
     for row in shown["jobs"]:
         last = row.get("last") or {}
         if last.get("status") not in (None, "ok"):
-            problems.append(f"{row['id']} did not end well last time: {_last(row)}.")
+            problems.append(
+                f"{row['id']} did not end well last time: "
+                f"{_last(row, shown.get('timezone'))}."
+            )
     return problems
 
 
@@ -126,7 +139,7 @@ def schedule_list(as_json, check):
             if row["declared_cron"]
             else ""
         )
-        state_text = "running" if row["running"] else _last(row)
+        state_text = "running" if row["running"] else _last(row, shown.get("timezone"))
         click.echo(
             f"  {row['id']:<{width}}  {row['cron']:<14}  next {row['next'].replace('T', ' ')}"
             f"  {state_text}{moved}"

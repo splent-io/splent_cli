@@ -274,3 +274,16 @@ def test_schedule_list_says_which_clock_the_times_are_on(app):
 
     assert result.exit_code == 0, result.output
     assert "times on America/New_York" in result.output
+
+
+def test_the_last_run_is_on_the_same_clock_as_the_next_one():
+    # The next runs were on the site's time zone and the last ones on the
+    # container's (UTC in production), an hour or more apart.
+    from splent_cli.commands.schedule.schedule import _last
+
+    row = {"last": {"status": "ok", "exit": 0, "started": 1795599900, "seconds": 2}}
+
+    assert _last(row, "America/New_York") == "ok 2026-11-25 04:45, 2 s"
+    assert _last(row, "UTC") == "ok 2026-11-25 09:45, 2 s"
+    # A zone nobody knows falls back to the container's clock, not a traceback.
+    assert _last(row, "Nowhere/Else").startswith("ok 2026-11-25 ")
