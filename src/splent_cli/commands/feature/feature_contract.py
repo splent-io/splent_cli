@@ -50,8 +50,29 @@ def update_contract(feature_path: str, namespace: str, feature_name: str) -> dic
     """
     contract = infer_contract(feature_path, namespace, feature_name)
     pyproject_path = os.path.join(feature_path, "pyproject.toml")
+    _refuse_unusable_jobs(pyproject_path, feature_name, contract.get("commands", []))
     write_contract(pyproject_path, contract, feature_name)
     return contract
+
+
+def _refuse_unusable_jobs(pyproject_path: str, feature_name: str, commands) -> None:
+    """Stop when [tool.splent.schedule] declares a job that cannot run: a
+    command the feature does not contribute, a cron that cannot be read.
+    The boot would leave it out with an error in the log, after a deploy."""
+    from splent_cli.utils.schedule_check import feature_problems
+
+    if not os.path.isfile(pyproject_path):
+        return
+    data = load_toml(pyproject_path, what="pyproject.toml")
+    splent = data.get("tool", {}).get("splent", {})
+    problems = feature_problems(
+        feature_name, splent if isinstance(splent, dict) else {}, commands
+    )
+    if problems:
+        raise click.ClickException(
+            "[tool.splent.schedule] declares jobs that cannot run:\n  "
+            + "\n  ".join(problems)
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

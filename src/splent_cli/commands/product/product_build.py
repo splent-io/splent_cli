@@ -1176,6 +1176,8 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
 
     A feature's [tool.splent.config_schema] goes in too, as
     ``config_schema``: the image resolves and checks its parameters from it.
+    So does its [tool.splent.schedule], as ``schedule``: the periodic jobs
+    the image's scheduler runs.
     Each default is filled in from [tool.splent.config], except a secret's,
     which never goes to a file baked into the image. A schema that cannot be
     used is left for the pre-flight to report; only its usable keys go in.
@@ -1207,6 +1209,8 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
                 item["config_schema"] = {
                     key: param.as_dict() for key, param in declared.params.items()
                 }
+            if isinstance(splent.get("schedule"), dict):
+                item["schedule"] = splent["schedule"]
         features[name] = item
     if missing:
         click.secho(

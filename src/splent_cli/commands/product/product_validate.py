@@ -15,7 +15,9 @@ product:validate checks a product in eight phases.
   6. Parameters ([tool.splent.config]). Does every key the product sets
      belong to one of its features, and does the value fit what that
      feature declares in [tool.splent.config_schema]? Do the model's
-     parameter nodes and the schemas' uvl = true parameters agree?
+     parameter nodes and the schemas' uvl = true parameters agree? Can
+     every periodic job the features declare in [tool.splent.schedule]
+     run, and does the product's own table name only jobs that exist?
   7. Frontend (bundles). Does the shell provide, at a version in range,
      what each feature with frontend/ takes from the page? Does each bundle
      match its manifest, ship what its licence allows and no singleton
@@ -558,6 +560,14 @@ def _run_params_check(workspace, product_dir, data, env=None, uvl_path=None):
     )
 
     check = check_product(workspace, product_dir, data, env)
+    # The periodic jobs are what the product decides too, under
+    # [tool.splent.schedule]: a job that cannot run, or a decision about
+    # one no feature declares (splent_cli.utils.schedule_check).
+    from splent_cli.utils.feature_params import ERROR
+    from splent_cli.utils.schedule_check import product_problems
+
+    for problem in product_problems(workspace, data, env):
+        check.add(ERROR, problem)
     features = product_features(workspace, data, env)
     if not uvl_path:
         if any(p.uvl for f in features for p in f.declared.params.values()):
