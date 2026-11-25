@@ -68,6 +68,30 @@ def _sync_splent_env(product_path: str, env: str) -> None:
     atomic_write(env_path, "".join(lines))
 
 
+def _merge_a_stale_env(workspace: str, product: str) -> None:
+    """Merge docker/.env again when the product's [tool.splent.config]
+    changed since it was merged (product_env.declared_config_drift), so the
+    stack starts with what the pyproject says and not with what it said."""
+    from splent_cli.commands.product.product_env import (
+        declared_config_drift,
+        product_env,
+    )
+
+    stale = declared_config_drift(workspace, product, "dev")
+    if not stale:
+        return
+    shown = ", ".join(stale[:4]) + (
+        f" and {len(stale) - 4} more" if len(stale) > 4 else ""
+    )
+    click.echo(
+        click.style("  env      ", dim=True)
+        + f"docker/.env predates [tool.splent.config] ({shown}): merging it again"
+    )
+    click.get_current_context().invoke(
+        product_env, generate=False, merge=True, env_name="dev", process_all=False
+    )
+
+
 def _get_feature_order(workspace, product_path, env):
     """Return features in the order the product loads them.
 
@@ -392,6 +416,9 @@ def product_up(dev, prod):
     product = context.require_app()
     workspace = str(context.workspace())
     product_path = compose.product_path(product, workspace)
+
+    if env == "dev":
+        _merge_a_stale_env(workspace, product)
 
     if compose.resolve_file(product_path, env) is None:
         click.secho(

@@ -474,6 +474,12 @@ def _left_out_flags(channels) -> list[str]:
     help="Skip the pre-release lint + tests gate (emergencies only).",
 )
 @click.option(
+    "--skip-ui-audit",
+    is_flag=True,
+    help="Leave out the UI audit of the pre-release tests; lint and every test "
+    "still run.",
+)
+@click.option(
     "--no-pypi",
     is_flag=True,
     help="Publish to the git forge only. The product will NOT exist on PyPI for this version.",
@@ -506,6 +512,7 @@ def product_release(
     version,
     product,
     skip_checks,
+    skip_ui_audit,
     no_pypi,
     no_forge,
     no_docker,
@@ -610,6 +617,7 @@ def product_release(
         kind="product",
         require_docker=release_gate.DOCKER in channels,
         skip_checks=skip_checks,
+        skip_ui_audit=skip_ui_audit,
         channels=channels,
         resume_target=resume_target,
         allow_unfinished=allow_unfinished,

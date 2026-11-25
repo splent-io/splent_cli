@@ -1364,7 +1364,9 @@ def _pytest_workers() -> list[str]:
     return ["-n", str(jobs)] if jobs > 1 else []
 
 
-def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> bool:
+def _test_entity(
+    kind: str, name: str, path: str, *, neutral: bool = False, ui_audit: bool = True
+) -> bool:
     """Run the released entity's test suite. True if it passes.
 
     Uses the project's own test runners so "passing tests" means the same here
@@ -1384,10 +1386,10 @@ def _test_entity(kind: str, name: str, path: str, *, neutral: bool = False) -> b
         return _test_feature(name.split("/")[-1], neutral)
     elif kind == "product":
         # The product being released, not whichever one is active.
-        result = run(
-            [sys.executable, "-m", "splent_cli", "product:test", "--product", name],
-            check=False,
-        )
+        cmd = [sys.executable, "-m", "splent_cli", "product:test", "--product", name]
+        if not ui_audit:
+            cmd.append("--no-ui-audit")
+        result = run(cmd, check=False)
     else:
         return True
     return result.returncode == 0
@@ -1427,14 +1429,15 @@ def give_back_root_files(path: str, *, quiet: bool = False) -> None:
 
 
 def run_pre_release_checks(
-    kind: str, name: str, path: str, *, neutral: bool = False
+    kind: str, name: str, path: str, *, neutral: bool = False, ui_audit: bool = True
 ) -> None:
     """Gate a release on lint + tests for the entity.
 
     Aborts with SystemExit(1) on any failure. Always called BEFORE the first
     irreversible step (version bump / commit / tag push / PyPI upload), so a
     failure leaves the repo and remotes untouched. NEUTRAL gates a feature
-    on its tests in a neutral app (see _test_feature).
+    on its tests in a neutral app (see _test_feature). Without UI_AUDIT a
+    product's tests leave out product:ui-audit, and only that.
     """
     click.echo()
     click.secho("  Pre-release checks (lint + tests)", bold=True)
@@ -1451,12 +1454,25 @@ def run_pre_release_checks(
         raise SystemExit(1)
 
     click.echo("  checks   tests...")
-    if _test_entity(kind, name, path, neutral=neutral):
+    if not ui_audit:
+        click.secho(
+            "  WARNING  leaving out the UI audit (--skip-ui-audit); lint and "
+            "every test still run.",
+            fg="yellow",
+        )
+    if _test_entity(kind, name, path, neutral=neutral, ui_audit=ui_audit):
         click.secho("  checks   tests OK", fg="green")
     else:
+        # A product's run ends with the UI audit, whose failure is not a
+        # failing test: say how to leave out that one alone, so a release
+        # held up by the look of a page does not skip every test with it.
+        hint = (
+            "or, when only the UI audit failed, re-run with --skip-ui-audit"
+            if kind == "product" and ui_audit
+            else "or re-run with --skip-checks"
+        )
         click.secho(
-            f"  error: tests failed for {name}. Fix them before releasing, "
-            "or re-run with --skip-checks.",
+            f"  error: tests failed for {name}. Fix them before releasing, {hint}.",
             fg="red",
         )
         raise SystemExit(1)
@@ -1553,6 +1569,7 @@ def run_release_pipeline(
     kind: str = "package",
     require_docker: bool = False,
     skip_checks: bool = False,
+    skip_ui_audit: bool = False,
     channels=None,
     resume_target: str | None = None,
     allow_unfinished: bool = False,
@@ -1709,7 +1726,9 @@ def run_release_pipeline(
             fg="yellow",
         )
     else:
-        run_pre_release_checks(kind, name, path, neutral=neutral)
+        run_pre_release_checks(
+            kind, name, path, neutral=neutral, ui_audit=not skip_ui_audit
+        )
 
     # Gate, pass 2: the binding one. It runs immediately before the first
     # mutation, so the answer acted on cannot have gone stale during the test

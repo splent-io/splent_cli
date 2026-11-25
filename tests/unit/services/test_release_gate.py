@@ -292,7 +292,7 @@ class TestTheFeatureGateInANeutralApp:
             patch.object(release, "_test_entity", return_value=True) as tests,
         ):
             release.run_pre_release_checks("feature", "ns/f", "/x", neutral=True)
-        assert tests.call_args.kwargs == {"neutral": True}
+        assert tests.call_args.kwargs == {"neutral": True, "ui_audit": True}
 
     def test_no_product_selected_declares_nothing(self, monkeypatch):
         monkeypatch.delenv("SPLENT_APP", raising=False)

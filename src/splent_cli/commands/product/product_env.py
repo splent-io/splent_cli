@@ -129,6 +129,64 @@ def _declared_config(pyproject_path: str, params: dict | None = None) -> dict:
     }
 
 
+def declared_config_drift(workspace: str, product: str, env_name: str) -> list[str]:
+    """The keys of the product's ``[tool.splent.config]`` whose value in its
+    merged development .env is not the one the pyproject declares now.
+
+    product:env --merge writes that block into docker/.env, and nothing
+    wrote it again when the pyproject changed: product:up kept starting the
+    stack with the old values. uvlhub's palette was made darker in its
+    pyproject, and a month later its development stack still drew the old
+    one, so the UI audit of the release measured colours the product no
+    longer had, and failed.
+
+    [] when there is nothing to compare: no docker/.env yet, or no template
+    to merge it from (the .env is then the product's own file). A key the
+    template states is the template's word, not the pyproject's, and is
+    left out.
+    """
+    from splent_cli.commands.product.product_build import (
+        load_env_file_with_markers,
+        resolve_product_placeholders,
+    )
+    from splent_cli.utils.feature_params import product_params
+
+    product_path = compose.product_path(product, workspace)
+    docker_dir = os.path.join(product_path, "docker")
+    target = os.path.join(docker_dir, ".env")
+    template = next(
+        (
+            path
+            for path in (
+                os.path.join(docker_dir, f".env.{env_name}.example"),
+                os.path.join(docker_dir, ".env.example"),
+            )
+            if os.path.isfile(path)
+        ),
+        None,
+    )
+    if template is None or not os.path.isfile(target):
+        return []
+    py_path = os.path.join(product_path, "pyproject.toml")
+    try:
+        data = load_toml(py_path, what="pyproject.toml")
+    except (SystemExit, click.ClickException):
+        return []
+
+    stated, _ = load_env_file_with_markers(template)
+    current, _ = load_env_file_with_markers(target)
+    declared = _declared_config(py_path, product_params(workspace, data, env_name))
+    drift = []
+    for key, value in declared.items():
+        if key in stated:
+            continue
+        if "__PRODUCT__" in value:
+            value = resolve_product_placeholders(value, product, prod=False)
+        if current.get(key) != value:
+            drift.append(key)
+    return sorted(drift)
+
+
 def _feature_pyproject(workspace: str, clean_ref: str) -> str:
     """Where a feature's own pyproject lives, editable or pinned."""
     return os.path.join(compose.feature_dir(workspace, clean_ref), "pyproject.toml")
