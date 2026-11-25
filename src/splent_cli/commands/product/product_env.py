@@ -135,10 +135,10 @@ def declared_config_drift(workspace: str, product: str, env_name: str) -> list[s
 
     product:env --merge writes that block into docker/.env, and nothing
     wrote it again when the pyproject changed: product:up kept starting the
-    stack with the old values. uvlhub's palette was made darker in its
-    pyproject, and a month later its development stack still drew the old
-    one, so the UI audit of the release measured colours the product no
-    longer had, and failed.
+    stack with the old values. A palette made darker in a product's
+    pyproject was still the old one in its development stack a month later,
+    so the UI audit of the release measured colours the product no longer
+    had, and failed.
 
     [] when there is nothing to compare: no docker/.env yet, or no template
     to merge it from (the .env is then the product's own file). A key the

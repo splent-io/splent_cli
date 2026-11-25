@@ -2,7 +2,7 @@
 changed is merged again by product:up, and a release held up by the UI
 audit alone can leave out that audit and nothing else.
 
-uvlhub made its palette darker in its pyproject, and a month later its
+A product made its palette darker in its pyproject, and a month later its
 development stack still drew the old one: product:up kept starting it with
 the docker/.env merged before. The release's UI audit measured that stack,
 failed on colours the product no longer had, and the only way out was
