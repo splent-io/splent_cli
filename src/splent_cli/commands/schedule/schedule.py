@@ -104,6 +104,9 @@ def schedule_list(as_json, check):
         else "off (SPLENT_SCHEDULER, or not the production profile)"
     )
     click.secho(f"  Scheduler {mode}", bold=True)
+    if shown.get("timezone"):
+        # A framework before 1.37 reads the times on the container's clock.
+        click.echo(click.style(f"  times on {shown['timezone']}", dim=True))
     if shown.get("store"):
         leader = shown.get("leader") or {}
         seen = (

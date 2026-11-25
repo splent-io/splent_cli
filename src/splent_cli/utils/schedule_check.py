@@ -65,4 +65,24 @@ def product_problems(workspace: str, data: dict, env: str | None = None) -> list
         commands[feature_short(name)] = _commands(splent)
     splent = data.get("tool", {}).get("splent", {})
     product = splent.get("schedule") if isinstance(splent, dict) else None
-    return build_schedule(declared, product, commands).errors
+    problems = list(build_schedule(declared, product, commands).errors)
+    problems += _timezone_problems(splent if isinstance(splent, dict) else {})
+    return problems
+
+
+def _timezone_problems(splent: dict) -> list[str]:
+    """SCHEDULE_TIMEZONE in [tool.splent.config], when the product sets one
+    the system does not know: the app would log it and run the jobs on UTC."""
+    config = splent.get("config")
+    name = config.get("SCHEDULE_TIMEZONE") if isinstance(config, dict) else None
+    if not name:
+        return []
+    try:
+        from splent_framework.schedule import TimezoneError, zone_named
+    except ImportError:  # a framework before 1.37 has no such setting
+        return []
+    try:
+        zone_named(str(name))
+    except TimezoneError as exc:
+        return [f"SCHEDULE_TIMEZONE in [tool.splent.config]: {exc}"]
+    return []

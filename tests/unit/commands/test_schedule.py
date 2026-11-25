@@ -124,6 +124,33 @@ def test_product_validate_checks_the_jobs_and_the_products_decisions(product_wor
     ]
 
 
+def test_product_validate_refuses_a_time_zone_nobody_knows(product_workspace):
+    ws = product_workspace
+    _cached_feature(ws, "splent_feature_notes", "v1.0.0", NOTES)
+    _product(
+        ws,
+        ["splent-io/splent_feature_notes@v1.0.0"],
+        '\n[tool.splent.config]\nSCHEDULE_TIMEZONE = "Madrid"\n',
+    )
+
+    (problem,) = product_problems(str(ws), _data(ws))
+
+    assert problem.startswith("SCHEDULE_TIMEZONE in [tool.splent.config]")
+    assert "IANA name" in problem
+
+
+def test_product_validate_takes_a_time_zone_it_knows(product_workspace):
+    ws = product_workspace
+    _cached_feature(ws, "splent_feature_notes", "v1.0.0", NOTES)
+    _product(
+        ws,
+        ["splent-io/splent_feature_notes@v1.0.0"],
+        '\n[tool.splent.config]\nSCHEDULE_TIMEZONE = "Europe/Madrid"\n',
+    )
+
+    assert product_problems(str(ws), _data(ws)) == []
+
+
 def test_a_release_refuses_a_job_that_cannot_run(tmp_path):
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
@@ -237,3 +264,13 @@ def test_an_older_framework_is_named_not_a_traceback(app, monkeypatch):
 
     assert result.exit_code != 0
     assert "came with splent_framework 1.36.0" in result.output
+
+
+def test_schedule_list_says_which_clock_the_times_are_on(app):
+    app.config["SCHEDULE_TIMEZONE"] = "America/New_York"
+    ScheduleManager.init_app(app, "development")
+
+    result = _invoke(app, schedule_list)
+
+    assert result.exit_code == 0, result.output
+    assert "times on America/New_York" in result.output
