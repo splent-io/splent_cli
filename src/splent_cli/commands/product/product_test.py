@@ -132,7 +132,9 @@ def _folder_of(workspace: str, product: str) -> str:
     return found.folder if found is not None else product
 
 
-def _run_product_tests(product, workspace, levels, verbose, jobs=None, ui=True):
+def _run_product_tests(
+    product, workspace, levels, verbose, jobs=None, ui=True, cov=False
+):
     """Run a product's tests, its features' then its own. Returns the exit code."""
     product_path = os.path.join(workspace, product)
 
@@ -167,6 +169,8 @@ def _run_product_tests(product, workspace, levels, verbose, jobs=None, ui=True):
             cmd.append("-v")
         if jobs:
             cmd += ["-j", str(jobs)]
+        if cov:
+            cmd.append("--cov")
 
         rc = run(cmd, check=False, env=env_vars).returncode
 
@@ -306,6 +310,12 @@ def _run_own_tests(product, verbose) -> None:
     "declares [tool.splent.ui_audit].",
 )
 @click.option(
+    "--cov",
+    "cov",
+    is_flag=True,
+    help="Measure the coverage of the features' code (see feature:test --cov).",
+)
+@click.option(
     "--own-tests",
     "own_tests",
     is_flag=True,
@@ -321,6 +331,7 @@ def product_test(
     verbose,
     jobs,
     no_ui_audit,
+    cov,
     own_tests,
 ):
     """Run the tests of one or more products: every feature's, then its own.
@@ -396,7 +407,7 @@ def product_test(
     failed = []
     for product in products:
         rc = _run_product_tests(
-            product, workspace, levels, verbose, jobs, ui=not no_ui_audit
+            product, workspace, levels, verbose, jobs, ui=not no_ui_audit, cov=cov
         )
         if rc != 0:
             failed.append(product)

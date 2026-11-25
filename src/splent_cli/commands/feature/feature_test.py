@@ -165,10 +165,12 @@ def run_tests_in_web_container(product: str, argv: list[str], env=()) -> int:
 
 
 def _passthrough_args(
-    feature_ref, keyword, verbose, levels_flags, with_features=(), jobs=None
+    feature_ref, keyword, verbose, levels_flags, with_features=(), jobs=None, cov=False
 ) -> list[str]:
     """This invocation's arguments, as the container should receive them."""
     argv = [feature_ref] if feature_ref else []
+    if cov:
+        argv.append("--cov")
     if keyword:
         argv += ["-k", keyword]
     if verbose:
@@ -873,7 +875,9 @@ def _plan_units(
     return units
 
 
-def _pytest_command(unit, keyword, verbose, python, color=False) -> list[str]:
+def _pytest_command(
+    unit, keyword, verbose, python, color=False, cov_rc=None
+) -> list[str]:
     cmd = [
         *([python, "-m", "pytest"] if python else ["pytest"]),
         *(str(d) for d in unit.dirs),
@@ -881,6 +885,11 @@ def _pytest_command(unit, keyword, verbose, python, color=False) -> list[str]:
         "-W",
         "ignore::DeprecationWarning",
     ]
+    if cov_rc is not None:
+        # The feature's own code, from the copy the tests import; its tests
+        # are left out by the rc file. No report per run: the runs of every
+        # feature are combined and reported once, at the end.
+        cmd += [f"--cov={unit.cwd}", f"--cov-config={cov_rc}", "--cov-report="]
     if color:
         cmd.append("--color=yes")
     if verbose:
@@ -917,6 +926,120 @@ def _timings() -> dict[str, float]:
     )
 
 
+COVERAGE_RC = """\
+[run]
+{data_file}omit =
+    */tests/*
+    */migrations/*
+    */conftest.py
+
+[report]
+skip_empty = true
+"""
+
+# A feature's file, wherever its copy is: src/<org>/<feature>/...
+_FEATURE_OF_PATH = re.compile(r"/src/[^/]+/([^/]+)/")
+
+
+def coverage_dir_for(workspace: Path, product: str | None) -> Path:
+    """Where feature:test --cov keeps the data and the report of PRODUCT."""
+    return Path(workspace) / ".splent_cache" / "coverage" / (product or "neutral")
+
+
+def _prepare_coverage(folder: Path) -> Path:
+    """FOLDER emptied of an earlier run's data, with the rc file in it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in [*folder.glob(".coverage*"), *folder.glob("coveragerc.*")]:
+        old.unlink()
+    rc = folder / "coveragerc"
+    rc.write_text(COVERAGE_RC.format(data_file=""))
+    return rc
+
+
+def _run_rc(folder: Path, number: int) -> Path:
+    """The rc file of run NUMBER, which names its data file: pytest-cov
+    writes where the rc file says, not where COVERAGE_FILE does, and the
+    runs going at once must not write the same file."""
+    rc = folder / f"coveragerc.{number}"
+    data = folder / f".coverage.{number}"
+    rc.write_text(COVERAGE_RC.format(data_file=f"data_file = {data}\n"))
+    return rc
+
+
+def coverage_by_feature(report: dict) -> dict[str, tuple[int, int]]:
+    """``{feature: (statements, missed)}`` from coverage.py's JSON report."""
+    totals: dict[str, list[int]] = {}
+    for path, info in report.get("files", {}).items():
+        found = _FEATURE_OF_PATH.findall(path.replace(os.sep, "/"))
+        if not found:
+            continue
+        feature = found[-1].split("@")[0]
+        summary = info.get("summary", {})
+        entry = totals.setdefault(feature, [0, 0])
+        entry[0] += summary.get("num_statements", 0)
+        entry[1] += summary.get("missing_lines", 0)
+    return {name: (stmts, missed) for name, (stmts, missed) in totals.items()}
+
+
+def _percent(statements: int, missed: int) -> float:
+    return 100.0 * (statements - missed) / statements if statements else 100.0
+
+
+def _report_coverage(folder: Path, python: str | None) -> None:
+    """Combine the runs' data in FOLDER and print the coverage per feature,
+    lowest first, with the total; the whole report stays there as JSON and
+    HTML."""
+    import json
+
+    exe = python or sys.executable
+    rc, data = folder / "coveragerc", folder / ".coverage"
+    parts = sorted(str(p) for p in folder.glob(".coverage.*"))
+    if not parts:
+        click.secho("  coverage: no data was written.", fg="yellow")
+        return
+    common = [f"--rcfile={rc}", f"--data-file={data}"]
+    steps = (
+        ["combine", "-q", *common, *parts],
+        ["json", "-q", *common, "-o", str(folder / "coverage.json")],
+        ["html", "-q", *common, "-d", str(folder / "html")],
+    )
+    for step in steps:
+        done = subprocess.run(
+            [exe, "-m", "coverage", *step], capture_output=True, text=True, check=False
+        )
+        if done.returncode != 0:
+            click.secho(
+                f"  coverage {step[0]} failed: {done.stderr.strip() or done.stdout.strip()}",
+                fg="yellow",
+            )
+            return
+
+    report = json.loads((folder / "coverage.json").read_text())
+    features = coverage_by_feature(report)
+    click.echo()
+    click.secho("  Coverage of the features' code (tests left out)", bold=True)
+    width = max((len(n.removeprefix("splent_feature_")) for n in features), default=0)
+    for name, (stmts, missed) in sorted(
+        features.items(), key=lambda item: _percent(*item[1])
+    ):
+        short = name.removeprefix("splent_feature_")
+        click.echo(
+            f"    {short:<{width}}  {_percent(stmts, missed):5.1f}%  "
+            + click.style(f"{stmts - missed}/{stmts} lines", dim=True)
+        )
+    stmts = sum(s for s, _ in features.values())
+    missed = sum(m for _, m in features.values())
+    click.secho(
+        f"    {'total':<{width}}  {_percent(stmts, missed):5.1f}%  "
+        f"{stmts - missed}/{stmts} lines",
+        bold=True,
+    )
+    click.echo(
+        click.style("  report   ", dim=True)
+        + f"{folder / 'html' / 'index.html'}, {folder / 'coverage.json'}"
+    )
+
+
 def _run_pytest(
     test_paths: list[tuple[str, Path, Path]],
     levels: tuple[str, ...],
@@ -926,8 +1049,13 @@ def _run_pytest(
     environment: dict | None = None,
     python: str | None = None,
     jobs: int = 1,
+    coverage_dir: Path | None = None,
 ):
     """Run the features' tests, JOBS runs at a time, and exit 1 if any failed.
+
+    With COVERAGE_DIR every run measures the coverage of its feature's code
+    into a data file of its own there, and the report per feature follows
+    the runs (_report_coverage).
 
     ENVIRONMENT, when given, is the whole environment of every run (the
     neutral app's). Otherwise each run gets this process's, with the import
@@ -951,6 +1079,12 @@ def _run_pytest(
     )
     runnable = test_runs.balance([u for u in units if u.dirs], jobs, _timings())
     workers = min(jobs, len(runnable))
+
+    run_rcs: dict[int, Path] = {}
+    if coverage_dir is not None:
+        _prepare_coverage(coverage_dir)
+        for number, unit in enumerate(runnable, start=1):
+            run_rcs[id(unit)] = _run_rc(coverage_dir, number)
 
     databases: list[str] = []
     if workers > 1:
@@ -990,7 +1124,9 @@ def _run_pytest(
         test_runs.run_parallel(
             runnable,
             databases,
-            lambda u: _pytest_command(u, keyword, verbose, python, color),
+            lambda u: _pytest_command(
+                u, keyword, verbose, python, color, run_rcs.get(id(u))
+            ),
             show,
         )
         # A feature whose levels all lacked test files still says so.
@@ -1005,7 +1141,9 @@ def _run_pytest(
             if not unit.dirs:
                 continue
             result = run(
-                _pytest_command(unit, keyword, verbose, python),
+                _pytest_command(
+                    unit, keyword, verbose, python, cov_rc=run_rcs.get(id(unit))
+                ),
                 check=False,
                 env=unit.env,
                 cwd=unit.cwd,
@@ -1015,6 +1153,9 @@ def _run_pytest(
                 ),
             )
             count(result.returncode)
+
+    if coverage_dir is not None and passed + failed:
+        _report_coverage(coverage_dir, python)
 
     click.echo()
     if passed + failed + skipped == 0:
@@ -1082,6 +1223,13 @@ def _run_pytest(
     help="Test runs at a time, each on its own test database. Defaults to "
     "SPLENT_TEST_JOBS, or every CPU but two, up to 12.",
 )
+@click.option(
+    "--cov",
+    "cov",
+    is_flag=True,
+    help="Measure the coverage of the features' code (their tests left out) "
+    "and print it per feature, with an HTML and a JSON report.",
+)
 # The neutral app as the CLI container resolved it, for the run in the
 # product's container, which then fetches nothing.
 @click.option("--neutral-member", "neutral_members", multiple=True, hidden=True)
@@ -1097,6 +1245,7 @@ def feature_test(
     with_features,
     neutral,
     jobs,
+    cov,
     neutral_members,
 ):
     """
@@ -1117,6 +1266,7 @@ def feature_test(
         splent feature:test profile --with auth  # profile's tests, auth's working copy
         splent feature:test recaptcha          # not in the product: a neutral app
         splent feature:test theme --neutral    # in the product, tested without it
+        splent feature:test --cov              # and the coverage per feature
 
     \b
     The app under test loads the feature whose tests run from the copy those
@@ -1152,7 +1302,7 @@ def feature_test(
         )
     if not _is_product_container():
         argv = _passthrough_args(
-            feature_ref, keyword, verbose, levels_flags, with_features, jobs
+            feature_ref, keyword, verbose, levels_flags, with_features, jobs, cov
         )
         if feature_ref and (neutral or declaring_product(feature_ref) is None):
             members = neutral_plan(feature_ref, with_features)
@@ -1163,6 +1313,11 @@ def feature_test(
 
     jobs = jobs or test_runs.default_jobs()
     if feature_ref and (neutral or declaring_product(feature_ref) is None):
+        if cov:
+            click.secho(
+                "  --cov measures a product's app; this neutral run is not measured.",
+                fg="yellow",
+            )
         _run_neutral(
             feature_ref,
             neutral_members,
@@ -1194,7 +1349,18 @@ def feature_test(
     level_labels = ", ".join(levels)
     click.secho(f"\n🧪 Running tests for {label} [{level_labels}]...", fg="cyan")
 
-    _run_pytest(test_paths, levels, keyword, verbose, extra_sources, jobs=jobs)
+    coverage_dir = (
+        coverage_dir_for(context.workspace(), context.active_app()) if cov else None
+    )
+    _run_pytest(
+        test_paths,
+        levels,
+        keyword,
+        verbose,
+        extra_sources,
+        jobs=jobs,
+        coverage_dir=coverage_dir,
+    )
 
 
 cli_command = feature_test
