@@ -17,9 +17,20 @@ from flask import current_app
 from splent_cli.services import context
 
 
-def _state():
-    from splent_framework import schedule
+def _schedule():
+    """splent_framework.schedule, or a clear refusal with an older framework."""
+    try:
+        from splent_framework import schedule
+    except ImportError:
+        raise click.ClickException(
+            "This product's splent_framework has no scheduled jobs: they came "
+            "with splent_framework 1.36.0. Pin that version or a later one."
+        ) from None
+    return schedule
 
+
+def _state():
+    schedule = _schedule()
     app = current_app._get_current_object()
     return app, schedule.state_of(app)
 
@@ -76,8 +87,7 @@ def schedule_list(as_json, check):
     """List the jobs the product's features declare, as the product decides
     them: when each runs next, how its last run ended, and which process of
     the web server leads."""
-    from splent_framework import schedule
-
+    schedule = _schedule()
     app, state = _state()
     shown = schedule.describe(app)
     problems = _problems(shown, time.time()) if check else []
@@ -147,8 +157,7 @@ def schedule_run(job_id):
     under the same lock as the scheduler: it does not start while another
     run of it is going on. Its output is printed and recorded as its last
     run. A job the product turned off runs too, since you asked for it."""
-    from splent_framework import schedule
-
+    schedule = _schedule()
     app, state = _state()
     job = state.schedule.find(job_id) if state else None
     if job is None:

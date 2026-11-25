@@ -220,3 +220,20 @@ def test_the_check_fails_when_the_scheduler_is_on_and_nobody_leads(app, monkeypa
 
     assert result.exit_code == 1
     assert "No scheduler has led" in result.output
+
+
+def test_an_older_framework_is_named_not_a_traceback(app, monkeypatch):
+    import builtins
+
+    real = builtins.__import__
+
+    def without_schedule(name, *args, **kwargs):
+        if name == "splent_framework" and "schedule" in (args[2] or ()):
+            raise ImportError("no schedule")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_schedule)
+    result = _invoke(app, schedule_list)
+
+    assert result.exit_code != 0
+    assert "came with splent_framework 1.36.0" in result.output
