@@ -70,7 +70,7 @@ class TestCloneOnForgejo:
 
         assert result.exit_code == 0, result.output
         url, env = seen[0]
-        assert url == "ssh://git@git.splent.io:2223/splent-io/x.git"
+        assert url == "ssh://git@git.splent.io:443/splent-io/x.git"
         assert env["GIT_CONFIG_KEY_0"] == "http.https://git.splent.io/.extraHeader"
         assert "tok_forgejo" not in result.output
 

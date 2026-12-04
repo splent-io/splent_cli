@@ -643,7 +643,7 @@ class TestReviewFixes:
         default = deploy_bundle.local_build(APP)
         monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
         monkeypatch.setenv("SPLENT_FORGE_SSH_HOST", "git.splent.io")
-        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "2223")
+        monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "443")
         monkeypatch.setenv("SPLENT_FORGE_API", "https://git.splent.io/api/v1/")
         assert deploy_bundle.local_build(APP) == default
         assert default["args"] == {"SPLENT_FORGE_HOST": "git.splent.io"}

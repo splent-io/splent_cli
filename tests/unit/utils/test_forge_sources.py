@@ -124,7 +124,7 @@ def test_urls_follow_the_feature(product):
         "ssh://git@git.lab.example:2222/lab/splent_feature_wiki.git"
     )
     assert forge.ssh_url("splent-io", "splent_feature_auth") == (
-        "ssh://git@git.splent.io:2223/splent-io/splent_feature_auth.git"
+        "ssh://git@git.splent.io:443/splent-io/splent_feature_auth.git"
     )
 
 

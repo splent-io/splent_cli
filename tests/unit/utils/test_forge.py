@@ -209,7 +209,7 @@ class TestDefaultForge:
 
     def test_the_default_host_brings_its_ssh_port(self, monkeypatch):
         monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
-        assert forge.ssh_port() == 2223
+        assert forge.ssh_port() == 443
 
     def test_another_host_keeps_port_22(self, monkeypatch):
         monkeypatch.setenv("SPLENT_FORGE_HOST", "git.example.org")

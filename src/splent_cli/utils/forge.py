@@ -57,8 +57,10 @@ GITLAB_HOST = "gitlab.com"
 
 # Where splent-io's features, framework and CLI live. Its SSH endpoint is not
 # on 22, so the port is part of the default rather than left to each user.
+# It answers SSH on 443, shared with HTTPS: 2223 only opens inside the
+# university network, so outside it every probe waited for a timeout.
 DEFAULT_HOST = "git.splent.io"
-DEFAULT_SSH_PORT = 2223
+DEFAULT_SSH_PORT = 443
 
 KIND_GITHUB = "github"
 KIND_FORGEJO = "forgejo"
