@@ -98,11 +98,15 @@ class TestOptions:
         assert "Add them with: splent product:missing --add" in result.output
         assert pyproject.read_bytes() == before
 
-    @pytest.mark.parametrize("args", [["--yes"], ["--default-org", "x"]])
-    def test_options_of_add_need_it(self, runner, product_workspace, args):
-        result = runner.invoke(product_missing, args)
+    def test_yes_needs_add(self, runner, product_workspace):
+        result = runner.invoke(product_missing, ["--yes"])
         assert result.exit_code == 2
-        assert "go with --add" in result.stderr
+        assert "goes with --add" in result.stderr
+
+    def test_there_is_no_default_org(self, runner, product_workspace):
+        result = runner.invoke(product_missing, ["--add", "--default-org", "x"])
+        assert result.exit_code == 2
+        assert "No such option" in result.stderr
 
     def test_fail_only_reports(self, runner, product_workspace):
         result = runner.invoke(product_missing, ["--add", "--fail"])

@@ -30,13 +30,8 @@ from splent_cli.utils.ci_workflow import keeps_ci_workflows
 )
 @click.option("--add", is_flag=True, help="Add them to pyproject.toml, after asking.")
 @click.option("--yes", is_flag=True, help="With --add, do not ask.")
-@click.option(
-    "--default-org",
-    default=None,
-    help="With --add, leave the org/ prefix out of the entries of this org.",
-)
 @keeps_ci_workflows
-def product_missing(pyproject, fail, add, yes, default_org):
+def product_missing(pyproject, fail, add, yes):
     """List the features the constraints of the model require and the active
     product does not declare. With --add, declare them.
 
@@ -48,10 +43,10 @@ def product_missing(pyproject, fail, add, yes, default_org):
     if add:
         if fail:
             raise click.UsageError("--fail only reports. Leave out --add.")
-        add_missing(pyproject, default_org, yes)
+        add_missing(pyproject, yes)
         return
-    if yes or default_org:
-        raise click.UsageError("--yes and --default-org go with --add.")
+    if yes:
+        raise click.UsageError("--yes goes with --add.")
     context.require_app()
     workspace = str(context.workspace())
     app_name = _read_splent_app(workspace=workspace)

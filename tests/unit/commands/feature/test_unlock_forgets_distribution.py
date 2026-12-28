@@ -27,6 +27,7 @@ def test_the_pypi_name_of_the_pinned_release_is_forgotten(tmp_path):
     assert 'splent_feature_auth = "splent-feature-auth-bob"' in text
 
 
-def test_force_is_not_offered_but_still_accepted():
-    help_text = CliRunner().invoke(feature_unlock.feature_edit, ["--help"]).output
-    assert "--force" not in help_text
+def test_there_is_no_force_option():
+    result = CliRunner().invoke(feature_unlock.feature_edit, ["notes", "--force"])
+    assert result.exit_code == 2
+    assert "No such option" in result.output

@@ -105,7 +105,7 @@ def feature_detach(feature_identifier, version, force):
         if state == "migrated":
             click.secho(
                 f"  {short} has migrations applied (state: {state}).\n"
-                f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"
+                f"  Roll them back first: splent db:rollback {feature_name} --to-base\n"
                 f"  Or use --force.",
                 fg="red",
             )

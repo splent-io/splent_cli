@@ -495,10 +495,10 @@ def product_upgrade(
     3. The whole plan is installed in the product's container, the database
        migrated from a copy of it, and the same checks run. When they pass,
        that is the result.
-    4. Otherwise the upgrades are tried one at a time, each after the
-       features it requires, from the product as it was and its database as
-       it was. Each one is kept only when everything passes with it and
-       with every one kept before it.
+    4. Otherwise the plan is split in halves, and each half that fails is
+       split again until every upgrade that fails is alone. Each try starts
+       from the product and the database as they were, plus what was kept,
+       and a feature is tried after the features it requires.
 
     \b
     The product ends running the upgrades that passed, or as it was when

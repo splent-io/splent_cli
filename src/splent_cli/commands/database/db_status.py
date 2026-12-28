@@ -173,7 +173,9 @@ def db_status(check):
             fg="red",
         )
         click.secho(
-            "  Run 'splent db:rollback <feature>' to clean up, or ignore if tables should be kept.",
+            "  Their tables are still there. To drop them, add the feature back and "
+            "run 'splent db:rollback <feature> --to-base'. Without adding it back, "
+            "db:rollback only forgets the entry.",
             fg="red",
         )
         click.echo()

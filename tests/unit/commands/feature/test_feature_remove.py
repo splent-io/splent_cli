@@ -345,3 +345,95 @@ class TestMigrationGuardOnPinnedFeature:
         assert result.exit_code == 0, result.output
         pyproject = (product_workspace / "test_app" / "pyproject.toml").read_text()
         assert "splent_feature_notes" not in pyproject
+
+
+# ---------------------------------------------------------------------------
+# Tables left behind
+# ---------------------------------------------------------------------------
+
+
+class TestTablesLeftBehind:
+    """Active blocks nothing, so removing a feature in use left its tables in
+    the database without a word."""
+
+    NAME = "splent_feature_notes"
+
+    def _use(self, product_workspace, state, version=None, migrations=True):
+        from splent_cli.utils.manifest import set_feature_state
+
+        leaf = f"{self.NAME}@{version}" if version else self.NAME
+        product = product_workspace / "test_app"
+        _declare(product_workspace, [f"splent-io/{leaf}"])
+        checkout = product_workspace / "checkouts" / leaf
+        versions = (
+            checkout / "src" / "splent_io" / self.NAME / "migrations" / "versions"
+        )
+        versions.mkdir(parents=True)
+        if migrations:
+            (versions / "0001_notes.py").write_text("")
+        link = product / "features" / "splent_io" / leaf
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(checkout)
+        set_feature_state(
+            str(product),
+            "test_app",
+            f"splent_io/{leaf}",
+            state,
+            namespace="splent_io",
+            name=self.NAME,
+            version=version,
+        )
+
+    def test_a_feature_in_use_says_so_and_how_to_drop_them(
+        self, runner, product_workspace
+    ):
+        self._use(product_workspace, "active")
+        result = runner.invoke(feature_remove, [self.NAME])
+        assert result.exit_code == 0, result.output
+        assert "tables it created stay in the database" in result.output
+        steps = [
+            "splent feature:add splent-io/splent_feature_notes",
+            "splent db:rollback splent_feature_notes --to-base",
+            "splent feature:remove splent-io/splent_feature_notes",
+        ]
+        places = [result.output.index(step) for step in steps]
+        assert places == sorted(places)
+
+    def test_a_pinned_one_is_attached_back_at_its_version(
+        self, runner, product_workspace
+    ):
+        self._use(product_workspace, "active", version="v1.0.0")
+        result = runner.invoke(feature_remove, [self.NAME])
+        assert (
+            "splent feature:attach splent-io/splent_feature_notes v1.0.0"
+            in result.output
+        )
+
+    def test_forcing_past_the_guard_says_it_too(self, runner, product_workspace):
+        self._use(product_workspace, "migrated")
+        result = runner.invoke(feature_remove, [self.NAME, "--force"])
+        assert result.exit_code == 0, result.output
+        assert "stay in the database" in result.output
+
+    @pytest.mark.parametrize("state", ["declared", "installed"])
+    def test_nothing_after_a_rollback(self, runner, product_workspace, state):
+        self._use(product_workspace, state)
+        result = runner.invoke(feature_remove, [self.NAME])
+        assert result.exit_code == 0, result.output
+        assert "stay in the database" not in result.output
+
+    def test_nothing_without_migrations(self, runner, product_workspace):
+        self._use(product_workspace, "active", migrations=False)
+        result = runner.invoke(feature_remove, [self.NAME])
+        assert result.exit_code == 0, result.output
+        assert "stay in the database" not in result.output
+
+    def test_no_message_recommends_more_steps_than_there_are(self):
+        """Alembic refuses to go back further than the first migration, so
+        --steps 999 never rolled anything back. --to-base does."""
+        from pathlib import Path
+
+        import splent_cli
+
+        source = Path(splent_cli.__file__).parent
+        assert [p for p in source.rglob("*.py") if "--steps 999" in p.read_text()] == []

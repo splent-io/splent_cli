@@ -81,9 +81,7 @@ def _parse_feature_metadata_from_uvl_text(uvl_text: str) -> dict[str, dict]:
     return meta
 
 
-def _dep_spec_from_meta(
-    feature_name: str, meta: dict[str, dict], default_org: str | None = None
-) -> str:
+def _dep_spec_from_meta(feature_name: str, meta: dict[str, dict]) -> str:
     """
     Build dependency string to put in pyproject optional-dependencies.features.
     Versions are managed via feature:attach, not stored in the UVL.
@@ -139,7 +137,7 @@ def _declared_names(data: dict) -> dict[str, str]:
 # -------------------------
 
 
-def add_missing(pyproject, default_org, yes) -> None:
+def add_missing(pyproject, yes) -> None:
     """Add to pyproject.toml the features the model requires and it lacks."""
     context.require_app()
     workspace = str(context.workspace())
@@ -216,7 +214,7 @@ def add_missing(pyproject, default_org, yes) -> None:
 
     to_add_specs = []
     for fname in addable:
-        spec = _dep_spec_from_meta(fname, meta, default_org=default_org)
+        spec = _dep_spec_from_meta(fname, meta)
         to_add_specs.append(spec)
 
     _print_uvl_header("complete", app_name, local_uvl, len(universe))

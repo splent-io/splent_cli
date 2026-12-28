@@ -13,6 +13,7 @@ from splent_cli.utils.feature_utils import (
     require_valid_feature_ref,
     set_feature_distribution,
 )
+from splent_cli.utils.archetype import has_migrations
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import (
@@ -22,6 +23,35 @@ from splent_cli.utils.manifest import (
     get_feature_state,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+
+
+def _keeps_tables(product_path: str, ns: str, name: str, version: str | None) -> bool:
+    """Whether the feature leaves tables behind: its migrations were applied
+    and never rolled back. Read before its link goes, which is where its
+    migrations are looked up. When they cannot be read the answer is yes, so
+    the reader hears of tables that may be there."""
+    state = get_feature_state(product_path, feature_key(ns, name, version))
+    if state not in ("migrated", "active"):
+        return False
+    leaf = f"{name}@{version}" if version else name
+    package = os.path.join(product_path, "features", ns, leaf, "src", ns, name)
+    return not os.path.isdir(package) or has_migrations(package)
+
+
+def _say_tables_stay(org: str, name: str, version: str | None) -> None:
+    add = (
+        f"splent feature:attach {org}/{name} {version}"
+        if version
+        else f"splent feature:add {org}/{name}"
+    )
+    click.secho(
+        "  ⚠ Any tables it created stay in the database, with their data.\n"
+        "    To drop them, add it back, roll it back and remove it again:\n"
+        f"      {add}\n"
+        f"      splent db:rollback {name} --to-base\n"
+        f"      splent feature:remove {org}/{name}",
+        fg="yellow",
+    )
 
 
 @click.command(
@@ -53,7 +83,8 @@ def feature_remove(feature_name, namespace, env_scope, force):
     Removes a feature from the current SPLENT product, pinned or editable:
     - Removes its entry from the feature lists in pyproject.toml
     - Removes its symlink under /workspace/<product>/features/<namespace>/
-    The checkout and the cached release stay on disk.
+    The checkout and the cached release stay on disk, and so do the tables
+    of a feature in use. Run splent db:rollback first to drop them.
 
     \b
     Without flags every list is searched (features, features_dev, features_prod).
@@ -140,7 +171,7 @@ def feature_remove(feature_name, namespace, env_scope, force):
             if state == "migrated":
                 click.secho(
                     f"  {short} has migrations applied (state: {state}).\n"
-                    f"  Roll them back first: splent db:rollback {feature_name} --steps 999\n"
+                    f"  Roll them back first: splent db:rollback {feature_name} --to-base\n"
                     f"  Or use --force.",
                     fg="red",
                 )
@@ -168,10 +199,13 @@ def feature_remove(feature_name, namespace, env_scope, force):
     # One per removed declaration, unless a surviving declaration points at the
     # same symlink (the same entry may be listed in features and features_dev).
     kept = {parse_feature_entry(entry)[1:] for _, entry in remaining}
+    tables_stay = None
     for _, entry in removed:
         _, entry_name, entry_version = parse_feature_entry(entry)
         if (entry_name, entry_version) in kept:
             continue
+        if _keeps_tables(product_path, org_safe, entry_name, entry_version):
+            tables_stay = (entry_name, entry_version)
         remove_feature_link(product_path, org_safe, entry_name, entry_version)
         remove_feature(
             product_path, product, feature_key(org_safe, entry_name, entry_version)
@@ -187,5 +221,8 @@ def feature_remove(feature_name, namespace, env_scope, force):
 
     # ── Hot uninstall from web container ──────────────────────────────
     hot_uninstall(product_path, feature_name)
+
+    if tables_stay:
+        _say_tables_stay(org, *tables_stay)
 
     click.secho("  done.", fg="green")

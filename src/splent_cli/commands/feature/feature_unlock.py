@@ -301,8 +301,6 @@ def _edit_one(
     product_path: str,
     pyproject_path: str,
     match: str,
-    *,
-    force: bool = False,
 ):
     """Convert one pyproject feature entry to editable. Returns True on success."""
 
@@ -425,14 +423,8 @@ def _edit_one(
     is_flag=True,
     help="Convert all versioned features to editable.",
 )
-@click.option(
-    "--force",
-    is_flag=True,
-    hidden=True,
-    help="Accepted for scripts that pass it; there is no check to bypass.",
-)
 @keeps_ci_workflows
-def feature_edit(feature_name, edit_all, force):
+def feature_edit(feature_name, edit_all):
     workspace = str(context.workspace())
     product = context.require_app()
 
@@ -478,9 +470,7 @@ def feature_edit(feature_name, edit_all, force):
             raise SystemExit(1)
 
         click.echo()
-        converted = _edit_one(
-            workspace, product_path, pyproject_path, match, force=force
-        )
+        converted = _edit_one(workspace, product_path, pyproject_path, match)
         click.echo()
         if not converted:
             raise SystemExit(1)
@@ -508,7 +498,7 @@ def feature_edit(feature_name, edit_all, force):
     click.echo()
     ok = 0
     for match in versioned:
-        if _edit_one(workspace, product_path, pyproject_path, match, force=force):
+        if _edit_one(workspace, product_path, pyproject_path, match):
             ok += 1
         click.echo()
 
