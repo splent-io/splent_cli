@@ -549,12 +549,16 @@ class ThreadSafeGrid(FakeGrid):
         self._ids = itertools.count()
         self._lock = threading.Lock()
         self.most_at_once = 0
+        self.together = threading.Event()  # set once two sessions are open
+        self.together.set()
 
     def open(self, width, height):
         with self._lock:
             session = f"t{next(self._ids)}-{width}"
             self.open_sessions.append(session)
             self.most_at_once = max(self.most_at_once, len(self.open_sessions))
+            if self.most_at_once > 1:
+                self.together.set()
         return session
 
     def close(self, session):
@@ -567,7 +571,8 @@ class ThreadSafeGrid(FakeGrid):
         with self._lock:
             self.visited.append(url)
             self.at[session] = url
-        real_time.sleep(0.002)  # long enough for sessions to overlap
+        real_time.sleep(0.002)
+        self.together.wait(10)  # for the second session, however slow the machine
 
 
 SITE = {
@@ -594,6 +599,7 @@ def _key(record):
 def test_several_sessions_give_the_report_one_session_gives(tmp_path):
     one = _run(tmp_path, ThreadSafeGrid(SITE), 1)
     grid = ThreadSafeGrid(SITE)
+    grid.together.clear()
     many = _run(tmp_path, grid, 6)
 
     assert [_key(r) for r in many.results] == [_key(r) for r in one.results]

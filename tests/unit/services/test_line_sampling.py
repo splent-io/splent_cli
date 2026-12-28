@@ -1,6 +1,8 @@
 """The sample product:test-matrix takes from a line's model."""
 
+import collections
 import itertools
+import random
 
 import click
 import pytest
@@ -169,3 +171,82 @@ def test_a_line_without_choices_has_one_configuration(tmp_path):
     sample = line_sampling.sample(line_sampling.load(str(file)))
     assert [c.features for c in sample.configurations] == [{"auth"}]
     assert sample.coverage == 1
+
+
+NOISY = UVL.replace(
+    "\t\t\tdigest {",
+    "\t\t\textras\n\t\t\t\toptional\n\t\t\t\t\tcolour\n\t\t\t\t\tshape\n\t\t\tdigest {",
+)
+
+
+def test_the_products_are_counted_once_whatever_their_other_nodes(tmp_path):
+    from splent_cli.commands.uvl.uvl_utils import flama_model
+
+    file = tmp_path / "noisy.uvl"
+    file.write_text(NOISY)
+    model = line_sampling.load(str(file))
+    assert flama_model(str(file)).configurations_number() > len(_all_valid())
+    assert model.products() == len(_all_valid())
+    assert line_sampling.sample(model).total == len(_all_valid())
+    assert line_sampling.within(model, "digest").products() == sum(
+        "digest" in c for c in _all_valid()
+    )
+
+
+def test_random_takes_every_product_as_often_as_any_other(tmp_path):
+    """Chi-squared over the products, with nodes that are no feature in the
+    model, which would favour some of them."""
+    file = tmp_path / "noisy.uvl"
+    file.write_text(NOISY)
+    model = line_sampling.load(str(file))
+    runs = 2000
+    times = collections.Counter(
+        line_sampling.sample(model, "random", 1, seed=seed).configurations[0].features
+        for seed in range(runs)
+    )
+    valid = _all_valid()
+    assert set(times) == valid
+    expected = runs / len(valid)
+    distance = sum((times[c] - expected) ** 2 / expected for c in valid)
+    freedom = len(valid) - 1
+    assert distance < freedom + 4 * (2 * freedom) ** 0.5
+
+
+def test_random_leaves_the_shared_generator_as_it_was(model):
+    random.seed(5)
+    first = random.random()
+    random.seed(5)
+    line_sampling.sample(model, "random", 3, seed=9)
+    assert random.random() == first
+
+
+def test_random_of_a_part_of_the_line_stays_in_it(model):
+    found = line_sampling.sample(model, "random", 500, including="digest")
+    assert {c.features for c in found.configurations} == {
+        c for c in _all_valid() if "digest" in c
+    }
+    assert found.total == len(found.configurations)
+
+
+def test_a_parameter_at_its_default_leaves_out_what_it_forbids(path):
+    with open(path, "w") as f:
+        f.write(UVL + "\tdigest_daily => redis\n")
+    on = [{"node": "digest_daily", "feature": "digest", "default": True}]
+    model = line_sampling.load(path, on)
+    found = line_sampling.sample(model, "random", 500)
+    valid = {c for c in _all_valid() if "digest" not in c or "redis" in c}
+    assert {c.features for c in found.configurations} == valid
+    assert found.total == len(valid)
+
+
+def test_the_diagram_goes_away_in_silence(path, capfd):
+    """dd writes to the terminal when a BDD dies before its nodes, which would
+    end up in the middle of --json."""
+    import gc
+
+    model = line_sampling.load(path)
+    line_sampling.sample(model, "random", 3)
+    line_sampling.sample(model, "random", 3, including="digest")
+    del model
+    gc.collect()
+    assert "referenced" not in "".join(capfd.readouterr())

@@ -34,7 +34,6 @@ class Line:
     uvl: str
     tree: object
     model: line_sampling.LineModel
-    total: int | None
     index: dict
     #: Working copies tested instead of releases, by package.
     copies: dict[str, Path] = field(default_factory=dict)
@@ -70,7 +69,7 @@ def load(
     workspace: Path, name: str, index: dict, copies: dict[str, Path] | None = None
 ) -> Line:
     """The line NAME: its model in the workspace, else its published one."""
-    from splent_cli.commands.uvl.uvl_utils import flama_model, read_model_tree
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
     from splent_cli.utils.uvl_params import defaults
 
     pin = spl_store.read_pin(str(workspace), name)
@@ -90,7 +89,6 @@ def load(
         uvl=Path(path).read_text(encoding="utf-8"),
         tree=tree,
         model=line_sampling.load(path, nodes),
-        total=flama_model(path).configurations_number(),
         index=index,
         copies=copies,
     )

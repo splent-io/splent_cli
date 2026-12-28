@@ -9,12 +9,13 @@ apart and not together.
 """
 
 import json
+import math
 import time
 
 import click
 
 from splent_cli.services import context, failure_causes, line_matrix, line_sampling
-from splent_cli.services import test_lab
+from splent_cli.services import line_statistics, test_lab
 
 LEVELS = ("unit", "integration", "functional")
 _MARK = {"pass": "green", "FAIL": "red", "skip": "bright_black", "-": "bright_black"}
@@ -44,9 +45,62 @@ def _seconds(value: float) -> str:
     )
 
 
-def _print_sample(sample, core, strategy) -> None:
+def _percent(share: float, *, up: bool) -> str:
+    """A part of the line, rounded to the side that does not promise more
+    than the sample says."""
+    if share in (0, 1):
+        return f"{share:.0%}"
+    side = math.ceil if up else math.floor
+    return f"{side(1000 * share) / 10:.1f}%"
+
+
+def _estimate(sample, results, confidence) -> dict | None:
+    """The part of the line that fails, from a uniform sample of it."""
+    tested = [r for r in results if not (r.error or r.missing)]
+    if not tested or not sample.total:
+        return None
+    failed = sum(not r.ok for r in tested)
+    fewest, most = line_statistics.failing_products(
+        sample.total, len(tested), failed, confidence / 100
+    )
+    return {
+        "confidence": confidence,
+        "tested": len(tested),
+        "failed": failed,
+        "from": fewest / sample.total,
+        "to": most / sample.total,
+    }
+
+
+def _print_estimate(estimate, including, total) -> None:
+    of = "the products" + (f" with {including}" if including else " of the line")
+    low, high = estimate["from"], estimate["to"]
+    sure = f"with {estimate['confidence']:g}% confidence"
+    if estimate["tested"] == total:
+        text = f"Every one of {of} was tested, and {_percent(low, up=False)} fail."
+    elif not estimate["failed"]:
+        text = f"None failed. At most {_percent(high, up=True)} of {of} fail, {sure}."
+    elif estimate["failed"] == estimate["tested"]:
+        text = f"All failed. At least {_percent(low, up=False)} of {of} fail, {sure}."
+    else:
+        text = f"Between {_percent(low, up=False)} and {_percent(high, up=True)} of {of} fail, {sure}."
+    click.echo()
+    click.secho(f"  {text}", bold=True)
+
+
+def _print_sample(sample, core, strategy, confidence) -> None:
     total = f" of {sample.total:,}" if sample.total else ""
-    click.echo(f"  {len(sample.configurations)} configurations{total}, {strategy}")
+    size = len(sample.configurations)
+    how = "uniform random" if strategy == "random" else strategy
+    click.echo(f"  {size} configurations{total}, {how}")
+    if strategy == "random" and sample.total and size < sample.total:
+        _, most = line_statistics.failing_products(
+            sample.total, size, 0, confidence / 100
+        )
+        click.echo(
+            f"  Finds a failure that affects {_percent((most + 1) / sample.total, up=True)} of "
+            f"the products or more, with {confidence:g}% confidence"
+        )
     if sample.pairs:
         click.echo(
             f"  {sample.covered:,} of the {sample.pairs:,} pairs of choices "
@@ -149,7 +203,7 @@ def _print_failure(failure, numbers) -> None:
         )
 
 
-def _as_json(name, sample, core, results, found) -> str:
+def _as_json(name, sample, core, results, found, estimate=None) -> str:
     def literals(cause):
         return [{"feature": n, "present": p} for n, p in cause]
 
@@ -159,6 +213,7 @@ def _as_json(name, sample, core, results, found) -> str:
             "total": sample.total,
             "pairs": {"possible": sample.pairs, "covered": sample.covered},
             "core": core,
+            "estimate": estimate,
             "configurations": [
                 {
                     "features": sorted(c.features),
@@ -214,7 +269,8 @@ def _as_json(name, sample, core, results, found) -> str:
     type=click.Choice(line_sampling.STRATEGIES),
     default="pairwise",
     show_default=True,
-    help="pairwise has every possible pair of choices at least once.",
+    help="pairwise has every possible pair of choices at least once. random takes "
+    "every product with the same probability, and says what part of the line fails.",
 )
 @click.option(
     "--max",
@@ -222,7 +278,24 @@ def _as_json(name, sample, core, results, found) -> str:
     type=click.IntRange(min=1),
     default=None,
     help="At most this many configurations. Without it, all the pairwise "
-    f"sample needs, {line_sampling.ALL_LIMIT} for all and 10 for random.",
+    f"sample needs, {line_sampling.ALL_LIMIT} for all and "
+    f"{line_sampling.RANDOM_SIZE} for random.",
+)
+@click.option(
+    "--failing",
+    type=click.FloatRange(min=0.1, max=100),
+    default=None,
+    metavar="PERCENT",
+    help="With --strategy random, take the products needed to find a failure "
+    "that affects this part of the line or more.",
+)
+@click.option(
+    "--confidence",
+    type=click.FloatRange(min=50, max=100, max_open=True),
+    default=95,
+    show_default=True,
+    metavar="PERCENT",
+    help="How sure --failing and the estimate of --strategy random are.",
 )
 @click.option(
     "--level",
@@ -266,6 +339,8 @@ def product_test_matrix(
     spl_name,
     strategy,
     limit,
+    failing,
+    confidence,
     levels,
     including,
     with_features,
@@ -291,12 +366,26 @@ def product_test_matrix(
     another run with that one choice changed confirms it.
 
     \b
+    With --strategy random every product is as likely as any other, so the
+    result is an estimate of the whole line: what part of it fails, and with
+    what margin.
+
+    \b
     Examples:
         splent product:test-matrix sample_splent_spl
         splent product:test-matrix sample_splent_spl --list
         splent product:test-matrix cms_spl --max 10 --level integration
+        splent product:test-matrix cms_spl --strategy random --failing 5
         splent product:test-matrix --feature notes --with notes
     """
+    given = click.get_current_context().get_parameter_source("confidence")
+    if strategy != "random" and (failing or given.name != "DEFAULT"):
+        raise click.UsageError("--failing and --confidence go with --strategy random.")
+    if failing and limit:
+        raise click.UsageError(
+            "--failing works out how many products to test, and --max sets it. "
+            "Give one of the two."
+        )
     workspace = context.workspace()
     name = _line_of(spl_name)
     say = (lambda *a, **k: None) if as_json else click.secho
@@ -307,13 +396,14 @@ def product_test_matrix(
     )
     if including:
         including = including.removeprefix("splent_feature_")
+    if failing:
+        limit = line_statistics.size_to_find(
+            line_sampling.within(line.model, including).products(),
+            failing / 100,
+            confidence / 100,
+        )
     sample = line_sampling.sample(
-        line.model,
-        strategy,
-        limit,
-        seed=seed,
-        including=including,
-        total=line.total,
+        line.model, strategy, limit, seed=seed, including=including
     )
     configurations = sample.configurations
     choices = line.model.optional()
@@ -327,7 +417,7 @@ def product_test_matrix(
     say("")
     say(f"  product:test-matrix  {name}", bold=True)
     if not as_json:
-        _print_sample(sample, core, strategy)
+        _print_sample(sample, core, strategy, confidence)
     if only_list:
         if as_json:
             click.echo(_as_json(name, sample, core, None, []))
@@ -373,8 +463,9 @@ def product_test_matrix(
     passed = sum(r.ok for r in results)
     untested = sum(bool(r.error or r.missing) for r in results)
     failed = len(results) - passed - untested
+    estimate = _estimate(sample, results, confidence) if strategy == "random" else None
     if as_json:
-        click.echo(_as_json(name, sample, core, results, found))
+        click.echo(_as_json(name, sample, core, results, found, estimate))
     else:
         if found:
             click.echo()
@@ -382,6 +473,8 @@ def product_test_matrix(
             for failure in found:
                 click.echo()
                 _print_failure(failure, {n: n + 1 for n in range(len(results))})
+        if estimate:
+            _print_estimate(estimate, including, sample.total)
         parts = [f"{passed} passed"]
         parts += [f"{failed} failed"] if failed else []
         parts += [f"{untested} not tested"] if untested else []

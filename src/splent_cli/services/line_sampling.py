@@ -6,17 +6,23 @@ one feature being there or not, or from two together, so a sample in which
 every possible pair of choices appears at least once finds them with a few
 dozen configurations (pairwise, or 2-wise, testing).
 
-Everything here is read from the model with the SAT solver flamapy already
-builds, and the same model always gives the same
-sample, so a run can be repeated and compared.
+That says which choices break something, not how much of the line is broken.
+For that the sample has to be uniform, every product as likely as any other,
+and then what happens in it is an estimate of the whole line
+(line_statistics).
+
+Everything here is read from the model with the SAT solver and the BDD
+flamapy builds, and the same model always gives the same sample, so a run
+can be repeated and compared.
 """
 
 from __future__ import annotations
 
 import itertools
 import random
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 
 import click
 
@@ -24,6 +30,8 @@ STRATEGIES = ("pairwise", "all", "random")
 
 #: Configurations ``--strategy all`` takes without a --max.
 ALL_LIMIT = 200
+#: Products ``--strategy random`` takes without a --max or a --failing.
+RANDOM_SIZE = 10
 #: Configurations compared for each one the pairwise sample takes.
 CANDIDATES = 40
 
@@ -42,7 +50,7 @@ class Configuration:
 @dataclass
 class Sample:
     configurations: list[Configuration]
-    total: int | None  # valid configurations of the line, parameters aside
+    total: int | None  # different products to choose from
     pairs: int  # pairs of choices some configuration has
     covered: int  # the ones this sample has
 
@@ -66,11 +74,16 @@ class LineModel:
     variables: dict[str, int]
     features: list[str]
     fixed: list[tuple[str, str]] = field(default_factory=list)
+    #: flamapy's BDD of the whole model, made when it is first needed.
+    bdd: Callable[[], object] | None = None
+    #: Features every product has to have, for a sample of a part of the line.
+    required: tuple[str, ...] = ()
 
     def __post_init__(self):
         from pysat.solvers import Solver
 
         clauses = [list(c) for c in self.clauses]
+        clauses += [[self.variables[name]] for name in self.required]
         for node, feature in self.fixed:
             var = self.variables.get(node)
             if var is None:
@@ -86,6 +99,55 @@ class LineModel:
                 "The model has no valid configuration"
                 + (" with the default values of its parameters." if self.fixed else ".")
             )
+
+    @cached_property
+    def diagram(self):
+        """The BDD of the products: the model's, with the parameters at their
+        defaults and only the features left as variables.
+
+        A node without a package can be there or not in the same product, and
+        a parameter has values the product does not take. Sampling the model
+        as it is would count that product once for each, and take it more
+        often than the others.
+        """
+        from flamapy.metamodels.bdd_metamodel.models import BDDModel
+
+        whole = self.bdd()
+        bdd, names, root = whole.bdd, whole.features_vars, whole.root
+        for node, feature in self.fixed:
+            if node not in names:
+                continue
+            value = bdd.var(names[node])
+            if feature in names:
+                root &= bdd.apply("equiv", value, bdd.var(names[feature]))
+            else:
+                root &= ~value
+        for name in self.required:
+            root &= bdd.var(names[name])
+        kept = {names[name] for name in self.features}
+        root = bdd.exist([v for v in names.values() if v not in kept], root)
+
+        # flamapy orders the variables differently each time it runs. In one
+        # order, the same seed gives the same sample.
+        # The model's own keeps a feature near its group, and the BDD small.
+        order = [names[f] for f in sorted(self.features, key=self.variables.get)]
+        ordered = type(bdd)()
+        ordered.configure(reordering=False)
+        ordered.declare(*order)
+        products = BDDModel()
+        products.bdd = ordered
+        products.root = bdd.copy(root, ordered)
+        products.vars_order = order
+        products.features_vars = {name: names[name] for name in self.features}
+        products.vars_features = {names[name]: name for name in self.features}
+        return products
+
+    def products(self) -> int | None:
+        """How many different products there are, None without a BDD."""
+        if self.bdd is None:
+            return None
+        diagram = self.diagram
+        return _count(diagram.root, {v: n for n, v in enumerate(diagram.vars_order)})
 
     def _lit(self, literal: tuple[str, bool]) -> int:
         name, present = literal
@@ -136,6 +198,37 @@ class LineModel:
         return self.complete(chosen)
 
 
+def _count(root, level: dict[str, int]) -> int:
+    """The solutions under ROOT, exact. dd's own count is a float, and a line
+    can have more products than a float tells apart."""
+    return _below(root, level, {}) << _level(root, level)
+
+
+def _level(node, level: dict[str, int]) -> int:
+    return len(level) if node.var is None else level[node.var]
+
+
+def _below(node, level: dict[str, int], known: dict) -> int:
+    """Solutions over the variables from the node's on.
+
+    A function of its own and not one inside _count: that one would refer to
+    itself, and the nodes it keeps would outlive their BDD, which complains
+    on the terminal."""
+    plain = ~node if node.negated else node
+    at = _level(plain, level)
+    if plain not in known:
+        known[plain] = (
+            1
+            if plain.var is None
+            else sum(
+                _below(child, level, known) << (_level(child, level) - at - 1)
+                for child in (plain.low, plain.high)
+            )
+        )
+    found = known[plain]
+    return (1 << (len(level) - at)) - found if node.negated else found
+
+
 def load(uvl_path: str, defaults: Sequence[dict] = ()) -> LineModel:
     """The model at *uvl_path*. *defaults* is what each parameter node is
     when nothing is configured (uvl_params.defaults)."""
@@ -161,6 +254,7 @@ def load(uvl_path: str, defaults: Sequence[dict] = ()) -> LineModel:
         variables=dict(sat.variables),
         features=sorted(n for n in tree.attributes if tree.package(n)),
         fixed=fixed,
+        bdd=lambda: analysis._backend("bdd"),
     )
 
 
@@ -225,28 +319,40 @@ def _every(model: LineModel, optional: Sequence[str]):
     yield from walk([], optional)
 
 
-def _random(model: LineModel, optional: Sequence[str], seed: int):
-    """Different configurations, each feature decided by a coin in an order
-    of its own. Ends when a long run of tries gives nothing new."""
-    coin = random.Random(seed)
-    seen: set[Configuration] = set()
-    stale = 0
-    while stale < 200:
-        order = list(optional)
-        coin.shuffle(order)
-        chosen: list = []
-        for name in order:
-            literal = (name, coin.random() < 0.5)
-            if not model.allows([*chosen, literal]):
-                literal = (name, not literal[1])
-            chosen.append(literal)
-        configuration = model.complete(chosen)
-        if configuration in seen:
-            stale += 1
-            continue
-        stale = 0
-        seen.add(configuration)
-        yield configuration
+def _uniform(model: LineModel, size: int, seed: int) -> list[Configuration]:
+    """SIZE different products, or every one if there are fewer, all of them
+    equally likely. This is flamapy's uniform random sampling, which counts
+    the solutions under each branch of the model's BDD (Heradio et al. 2022,
+    Uniform and scalable sampling of highly configurable systems)."""
+    from flamapy.metamodels.bdd_metamodel.operations import BDDSampling
+
+    operation = BDDSampling()
+    operation.set_sample_size(size)
+    operation.set_with_replacement(False)
+    # flamapy draws from Python's shared generator, given back as it was.
+    state = random.getstate()
+    random.seed(seed)
+    try:
+        drawn = operation.execute(model.diagram).get_result()
+    finally:
+        random.setstate(state)
+    return [
+        Configuration(frozenset(name for name, there in c.items() if there))
+        for c in drawn
+    ]
+
+
+def within(model: LineModel, including: str | None) -> LineModel:
+    """The part of the line that has the feature, or all of it."""
+    if not including:
+        return model
+    if including not in model.features:
+        raise click.ClickException(f"The line has no feature {including}.")
+    if not model.allows([(including, True)]):
+        raise click.ClickException(
+            f"No valid configuration of the line has {including}."
+        )
+    return replace(model, required=(including,))
 
 
 def sample(
@@ -256,34 +362,21 @@ def sample(
     *,
     seed: int = 0,
     including: str | None = None,
-    total: int | None = None,
 ) -> Sample:
     """The configurations to test. *including* keeps those with a feature."""
-    if including:
-        if including not in model.features:
-            raise click.ClickException(f"The line has no feature {including}.")
-        if not model.allows([(including, True)]):
-            raise click.ClickException(
-                f"No valid configuration of the line has {including}."
-            )
-        model = LineModel(
-            clauses=[*model.clauses, [model.variables[including]]],
-            variables=model.variables,
-            features=model.features,
-            fixed=model.fixed,
-        )
+    model = within(model, including)
     optional = model.optional()
     pairs = _pairs(model, optional)
     if strategy == "all":
         found = _every(model, optional)
         limit = limit or ALL_LIMIT
     elif strategy == "random":
-        found = _random(model, optional, seed)
-        limit = limit or 10
+        limit = limit or RANDOM_SIZE
+        found = _uniform(model, limit, seed)
     else:
         found = _pairwise(model, pairs) if pairs else _every(model, optional)
     chosen = list(itertools.islice(found, limit))
     covered = set()
     for configuration in chosen:
         covered |= _covered(pairs, configuration)
-    return Sample(chosen, total, len(pairs), len(covered))
+    return Sample(chosen, model.products(), len(pairs), len(covered))

@@ -253,3 +253,77 @@ def test_json_is_only_json(lab, monkeypatch):
     assert failure["confirmed"] == [{"feature": "cache", "present": False}]
     assert failure["constraint"] == "digest => cache"
     assert json.loads(_run("--json", "--list").output)["failures"] == []
+
+
+def test_random_with_every_product_says_what_part_fails(lab, monkeypatch):
+    monkeypatch.setattr(lab, "breaks", staticmethod(_needs_cache))
+    result = _run("--strategy", "random", "--max", "50")
+    assert "8 configurations of 8, uniform random" in result.output
+    assert "Every one of the products of the line was tested, and 25.0% fail." in (
+        result.output
+    )
+
+
+def test_random_gives_the_part_of_the_line_that_fails_with_its_margin(lab, monkeypatch):
+    monkeypatch.setattr(lab, "breaks", staticmethod(lambda features, spec: []))
+    result = _run("--strategy", "random", "--max", "4")
+    assert result.exit_code == 0, result.output
+    assert "None failed. At most 37.5% of the products of the line fail" in (
+        result.output
+    )
+    assert "with 95% confidence" in result.output
+
+
+def test_failing_works_out_how_many_to_test(lab):
+    result = _run("--strategy", "random", "--failing", "25", "--list")
+    assert "6 configurations of 8, uniform random" in result.output
+    less = _run(
+        *("--strategy", "random", "--failing", "25"),
+        *("--confidence", "80", "--list"),
+    )
+    assert "5 configurations of 8, uniform random" in less.output
+    assert "25.0% of the products or more, with 80% confidence" in less.output
+
+
+def test_the_estimate_of_a_feature_is_of_the_products_with_it(lab):
+    result = _run("--strategy", "random", "--feature", "splent_feature_digest")
+    assert "4 configurations of 4" in result.output
+    assert "Every one of the products with digest was tested, and 0% fail." in (
+        result.output
+    )
+
+
+def test_what_the_lab_could_not_test_is_not_in_the_estimate(lab, monkeypatch):
+    monkeypatch.setattr(lab, "error", "the lab stopped")
+    result = _run("--strategy", "random", "--json")
+    assert json.loads(result.output)["estimate"] is None
+
+
+def test_json_has_the_estimate_of_random_only(lab):
+    args = ("--strategy", "random", "--max", "4", "--json")
+    estimate = json.loads(_run(*args).output)["estimate"]
+    assert estimate == {
+        "confidence": 95,
+        "tested": 4,
+        "failed": 0,
+        "from": 0,
+        "to": 0.375,
+    }
+    assert json.loads(_run("--json").output)["estimate"] is None
+
+
+@pytest.mark.parametrize(
+    "args, said",
+    [
+        (["--failing", "5"], "go with --strategy random"),
+        (["--confidence", "90"], "go with --strategy random"),
+        (["--strategy", "random", "--failing", "5", "--max", "3"], "one of the two"),
+        (["--strategy", "random", "--failing", "0"], "0"),
+        (["--strategy", "random", "--confidence", "100"], "100"),
+    ],
+)
+def test_options_of_random_that_do_not_fit_are_refused(lab, args, said):
+    result = _run(*args)
+    assert result.exit_code == 2
+    assert said in result.output
+    assert not lab.ran
