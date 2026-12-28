@@ -1,4 +1,4 @@
-"""The sample product:test-matrix takes from a line's model."""
+"""The sample spl:test takes from a line's model."""
 
 import collections
 import itertools

@@ -2,7 +2,7 @@
 
 The parts live elsewhere: line_sampling picks the configurations, test_lab
 derives and tests each, failure_causes compares the ones that fail with the
-ones that pass. Here they are put together, for product:test-matrix.
+ones that pass. Here they are put together, for spl:test.
 """
 
 from __future__ import annotations

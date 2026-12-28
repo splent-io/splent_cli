@@ -1,5 +1,5 @@
 """
-product:test-matrix, Test a sample of the configurations of a product line.
+spl:test, Test a sample of the configurations of a product line.
 
 product:validate proves that a configuration satisfies the model. This
 derives a sample of the configurations the model allows, runs their tests,
@@ -27,7 +27,7 @@ def _line_of(name: str | None) -> str:
         return name
     if not context.active_app():
         raise click.UsageError(
-            "Name the line, such as splent product:test-matrix sample_splent_spl, "
+            "Name the line, such as splent spl:test sample_splent_spl, "
             "or select a product to test its line."
         )
     from splent_cli.utils.feature_utils import load_product_pyproject
@@ -260,7 +260,7 @@ def _as_json(name, sample, core, results, found, estimate=None) -> str:
 
 
 @click.command(
-    "product:test-matrix",
+    "spl:test",
     short_help="Test a sample of the configurations of a product line.",
 )
 @click.argument("spl_name", required=False)
@@ -335,7 +335,7 @@ def _as_json(name, sample, core, results, found, estimate=None) -> str:
     help="Leave out the extra runs that confirm what a failure depends on.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
-def product_test_matrix(
+def spl_test(
     spl_name,
     strategy,
     limit,
@@ -372,11 +372,11 @@ def product_test_matrix(
 
     \b
     Examples:
-        splent product:test-matrix sample_splent_spl
-        splent product:test-matrix sample_splent_spl --list
-        splent product:test-matrix cms_spl --max 10 --level integration
-        splent product:test-matrix cms_spl --strategy random --failing 5
-        splent product:test-matrix --feature notes --with notes
+        splent spl:test sample_splent_spl
+        splent spl:test sample_splent_spl --list
+        splent spl:test cms_spl --max 10 --level integration
+        splent spl:test cms_spl --strategy random --failing 5
+        splent spl:test --feature notes --with notes
     """
     given = click.get_current_context().get_parameter_source("confidence")
     if strategy != "random" and (failing or given.name != "DEFAULT"):
@@ -415,7 +415,7 @@ def product_test_matrix(
     extras = [_extra(c, choices) for c in configurations]
 
     say("")
-    say(f"  product:test-matrix  {name}", bold=True)
+    say(f"  spl:test  {name}", bold=True)
     if not as_json:
         _print_sample(sample, core, strategy, confidence)
     if only_list:
@@ -430,7 +430,7 @@ def product_test_matrix(
     jobs = min(jobs or test_lab.default_jobs(), len(configurations))
     inner = test_lab.test_jobs(jobs)
     trials = [line_matrix.trial(line, c, levels, inner) for c in configurations]
-    logs = test_lab.log_dir(workspace, "test_matrix", name)
+    logs = test_lab.log_dir(workspace, "spl_test", name)
     started = time.monotonic()
     say(f"  Preparing the lab, then {jobs} configuration(s) at a time", dim=True)
     say(f"  Logs in {logs}", dim=True)
@@ -489,4 +489,4 @@ def product_test_matrix(
         raise SystemExit(1)
 
 
-cli_command = product_test_matrix
+cli_command = spl_test

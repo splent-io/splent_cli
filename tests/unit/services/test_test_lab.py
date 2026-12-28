@@ -1,4 +1,4 @@
-"""The containers product:test-matrix and feature:impact --products test in."""
+"""The containers spl:test and feature:impact --products test in."""
 
 import io
 import subprocess

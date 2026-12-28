@@ -1,11 +1,12 @@
-"""product:test-matrix, from the command line to the report."""
+"""spl:test, from the command line to the report."""
 
 import json
 
+import click
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.product.product_test_matrix import product_test_matrix
+from splent_cli.commands.spl.spl_test import spl_test
 from splent_cli.services import line_matrix, spl_store, test_lab
 from splent_cli.services.test_lab import Result
 
@@ -113,7 +114,7 @@ def lab(tmp_path, monkeypatch):
 
 
 def _run(*args):
-    return CliRunner().invoke(product_test_matrix, ["shop_spl", *args])
+    return CliRunner().invoke(spl_test, ["shop_spl", *args])
 
 
 def _needs_cache(features, spec):
@@ -239,7 +240,7 @@ def test_a_feature_without_a_release_says_what_to_do(lab, monkeypatch):
 
 
 def test_without_a_line_or_a_product_it_asks_for_one(lab):
-    result = CliRunner().invoke(product_test_matrix, [])
+    result = CliRunner().invoke(spl_test, [])
     assert result.exit_code == 2
     assert "Name the line" in result.output
 
@@ -327,3 +328,11 @@ def test_options_of_random_that_do_not_fit_are_refused(lab, args, said):
     assert result.exit_code == 2
     assert said in result.output
     assert not lab.ran
+
+
+def test_the_line_is_tested_by_a_command_of_spl():
+    from splent_cli.cli import cli
+
+    context = click.Context(cli)
+    assert cli.get_command(context, "spl:test") is not None
+    assert cli.get_command(context, "product:test-matrix") is None

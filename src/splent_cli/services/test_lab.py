@@ -1,6 +1,6 @@
 """Products put together and tested in containers of their own, then deleted.
 
-product:test-matrix tests configurations nobody derived yet, and
+spl:test tests configurations nobody derived yet, and
 feature:impact --products tests products that are not in the workspace. Both
 need a product with its features installed, a database and the servers its
 features talk to, many times over, and none of it may touch the workspace or

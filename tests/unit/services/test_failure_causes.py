@@ -1,4 +1,4 @@
-"""What product:test-matrix says a failure depends on."""
+"""What spl:test says a failure depends on."""
 
 import pytest
 
