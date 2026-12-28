@@ -74,6 +74,16 @@ class TestConfigureLoggingIsIdempotent:
         assert capsys.readouterr().err.count("hello once") == 1
 
 
+class TestHowMuchIsLogged:
+    @pytest.mark.parametrize(
+        "debug, level", [(True, logging.DEBUG), (False, logging.INFO)]
+    )
+    def test_debug_lines_are_for_development(self, product_logging, app, debug, level):
+        app.debug = debug
+        product_logging.configure_logging(app)
+        assert app.logger.level == level
+
+
 class TestNoRotationAcrossWorkers:
     def test_no_file_handler_by_default(self, product_logging, app):
         product_logging.configure_logging(app)
