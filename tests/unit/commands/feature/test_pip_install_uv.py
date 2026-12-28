@@ -165,3 +165,15 @@ def test_pip_index_settings_reach_uv(product, uv, monkeypatch):
     for cmd in uv.runs:
         assert cmd[cmd.index("--index-url") + 1] == "https://mirror.example/simple"
         assert cmd[cmd.index("--extra-index-url") + 1] == "https://extra.example/simple"
+
+
+def test_a_framework_taken_along_is_said_with_what_asked_for_it(monkeypatch, capsys):
+    move = module.core_moves.Move(
+        "splent_framework", "1.18.2", "1.38.0", ["splent_feature_a 1.3.1 needs >=1.30"]
+    )
+    monkeypatch.setattr(module.core_moves, "moves", lambda before: [move])
+    module._say_core_moved({"splent_framework": "1.18.2"})
+    said = capsys.readouterr().out
+    assert "splent_framework moved from 1.18.2 to 1.38.0." in said
+    assert "splent_feature_a 1.3.1 needs >=1.30" in said
+    assert "[tool.splent.runtime]" in said

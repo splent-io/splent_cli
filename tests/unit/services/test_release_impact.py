@@ -155,3 +155,14 @@ def test_a_product_of_the_workspace_brings_its_working_copies(tmp_path):
     assert target.clone is None
     assert target.copies == {"": product, "splent_feature_notes": notes}
     assert workspace_targets(tmp_path, "splent_feature_auth") == []
+
+
+def test_only_the_move_the_version_causes_is_reported():
+    def moved(package):
+        return {"package": package, "before": "1", "after": "2", "because": []}
+
+    after, before = _result("t1"), _result()
+    after.moved = [moved("splent_framework"), moved("splent_cli")]
+    before.moved = [moved("splent_cli")]
+    assert _impact(after, before).moved == ["splent_framework moved from 1 to 2"]
+    assert _impact(before).moved == ["splent_cli moved from 1 to 2"]

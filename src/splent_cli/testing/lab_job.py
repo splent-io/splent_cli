@@ -211,6 +211,8 @@ class Job:
     def _install(self) -> None:
         """The features, as the image installs them, then the working copies,
         which feature:pip-install would look for on PyPI."""
+        from splent_cli.utils import core_moves
+
         started = time.monotonic()
         env = self._constraints()
         path = self.product / "pyproject.toml"
@@ -230,16 +232,21 @@ class Job:
                             if e.rsplit("/", 1)[-1].split("@", 1)[0] not in copies
                         ]
                 write_toml(str(path), data)
-            commands = [*self._runtime(), ["splent", "feature:pip-install"]]
+            runtime = self._runtime()
+            commands = [*runtime, ["splent", "feature:pip-install"]]
             for package in copies:
                 commands.append(
                     ["uv", "pip", "install", "--system", "-e", str(WORKSPACE / package)]
                 )
-            for cmd in commands:
+            core: dict = {}
+            for number, cmd in enumerate(commands):
+                if runtime and number == len(runtime):
+                    core = core_moves.installed()
                 code, tail = self.run(cmd, env=env)
                 if code:
                     self.note("install", False, why(tail), started)
                     raise Failed("install")
+            self.extra["moved"] = [m.as_dict() for m in core_moves.moves(core)]
         finally:
             path.write_text(declared)
         self.note("install", True, "", started)

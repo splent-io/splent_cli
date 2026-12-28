@@ -97,6 +97,8 @@ class Result:
     tests: list[dict] = field(default_factory=list)
     #: Servers its features need and the lab cannot run.
     missing: list[str] = field(default_factory=list)
+    #: The framework or the CLI a feature changed (utils/core_moves.py).
+    moved: list[dict] = field(default_factory=list)
     #: Why the lab itself could not finish, which says nothing of the product.
     error: str = ""
     seconds: float = 0.0
@@ -501,6 +503,7 @@ class Lab:
         result.steps = found["steps"]
         result.tests = found.get("tests", [])
         result.missing = found.get("missing", [])
+        result.moved = found.get("moved", [])
         return found
 
     def _wait(self, containers: Sequence[str]) -> None:

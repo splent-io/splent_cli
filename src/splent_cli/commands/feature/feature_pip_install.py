@@ -64,6 +64,7 @@ import click
 import tomllib
 
 from splent_cli.services import context, remote
+from splent_cli.utils import core_moves
 from splent_cli.utils.dependency_overrides import read_overrides, without_overridden
 from splent_cli.utils.feature_utils import (
     feature_distribution,
@@ -569,8 +570,10 @@ def feature_pip_install(pypi_only):
         for entry in features
         if not _parse_feature_entry(entry)[2]
     ]
+    core = core_moves.installed()
     together = _install_together(features, data, pypi_only)
     if together is not None:
+        _say_core_moved(core)
         _summary(features, unpinned, together, [])
         return
 
@@ -617,7 +620,26 @@ def feature_pip_install(pypi_only):
             )
             failed.append(spec)
 
+    _say_core_moved(core)
     _summary(features, unpinned, from_git, failed)
+
+
+def _say_core_moved(before: dict[str, str]) -> None:
+    """Warn when a feature brought another framework or CLI with it."""
+    for move in core_moves.moves(before):
+        click.echo()
+        click.secho(
+            f"  ⚠ {move.package} moved from {move.before} to {move.after}.",
+            fg="yellow",
+        )
+        for reason in move.because:
+            click.echo(f"      {reason}")
+        click.secho(
+            "    Every feature now runs on it, not only the one that asked for it. "
+            f"Test the product with {move.after} and pin that in "
+            f"[tool.splent.runtime], or pin releases that work with {move.before}.",
+            fg="yellow",
+        )
 
 
 def _summary(features, unpinned, from_git, failed) -> None:

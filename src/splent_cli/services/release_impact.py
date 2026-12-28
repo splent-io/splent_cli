@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from splent_cli.services.test_lab import Lab, Result, Trial
+from splent_cli.utils import core_moves
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 
 SAFE = "safe"
@@ -120,6 +121,13 @@ class Impact:
         if self.verdict == SAFE:
             return f"at random, fails and passes: {_named(failing)}"
         return _named(failing)
+
+    @property
+    def moved(self) -> list[str]:
+        """The framework or the CLI the version changes under the product. What
+        the product already does on its own is not the version's doing."""
+        was = self.before.moved if self.before else []
+        return [core_moves.sentence(m) for m in self.result.moved if m not in was]
 
     def check(self, name: str) -> str:
         """``pass``, ``FAIL`` or ``-`` for a column of the report."""

@@ -167,3 +167,33 @@ def test_json_is_only_json(lab, monkeypatch):
     assert data["version"] == "v3.0.0"
     verdicts = {p["product"]: p["verdict"] for p in data["products"]}
     assert verdicts == {"hub": "safe", "wiki": "broken"}
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_version_that_changes_the_framework_says_so(lab, monkeypatch, fails):
+    move = {
+        "package": "splent_framework",
+        "before": "1.18.2",
+        "after": "1.38.0",
+        "because": ["splent_feature_mail 3.0.0 needs >=1.30.0"],
+    }
+    run_all = lab.run_all
+
+    def moving(self, trials, on_done=None):
+        found = run_all(self, trials, on_done)
+        for trial, result in zip(trials, found):
+            if trial.spec["replace"] and trial.label == "wiki":
+                result.moved = [move]
+        return found
+
+    monkeypatch.setattr(lab, "run_all", moving)
+    monkeypatch.setattr(lab, "after", ("wiki",) if fails else ())
+    result = _run()
+    said = (
+        "splent_framework moved from 1.18.2 to 1.38.0, "
+        "splent_feature_mail 3.0.0 needs >=1.30.0"
+    )
+    assert result.output.count(said) == 1
+    assert ("may come from that move" in result.output) is fails
+    products = json.loads(_run("--json").output)["products"]
+    assert {p["product"]: p["moved"] for p in products} == {"wiki": [said], "hub": []}

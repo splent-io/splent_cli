@@ -148,6 +148,7 @@ def _impact_json(package, label, found) -> dict:
                 "checks": {c: i.check(c) for c in _COLUMNS},
                 "verdict": i.verdict,
                 "why": i.why,
+                "moved": i.moved,
                 "failed": i.new_failures,
                 "log": str(i.result.log or ""),
             }
@@ -157,6 +158,8 @@ def _impact_json(package, label, found) -> dict:
 
 
 def _print_impact(found) -> None:
+    from splent_cli.services.release_impact import BROKEN
+
     width = max(len(i.target.name) for i in found) + 2
     pinned = max(len(i.target.pinned or "working copy") for i in found) + 2
     head = f"  {'Product':<{width}}{'Now':<{pinned}}"
@@ -177,6 +180,15 @@ def _print_impact(found) -> None:
         click.echo(line)
         if i.why:
             click.secho(f"    {i.why}", fg="bright_black")
+        for moved in i.moved:
+            click.secho(f"    ⚠ {moved}", fg="yellow")
+    if any(i.moved and i.verdict == BROKEN for i in found):
+        click.echo()
+        click.secho(
+            "  ⚠ What fails there may come from that move and not from the "
+            "feature.\n    Move the product to that version first, and ask again.",
+            fg="yellow",
+        )
     click.echo()
 
 
