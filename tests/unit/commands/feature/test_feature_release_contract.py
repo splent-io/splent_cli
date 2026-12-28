@@ -61,6 +61,22 @@ class TestExtractRoutes:
     def test_missing_file_returns_empty(self, tmp_path):
         assert _extract_routes(tmp_path / "nonexistent.py") == []
 
+    def test_a_group_s_routes_carry_its_path(self, tmp_path):
+        f = tmp_path / "routes.py"
+        f.write_text(
+            "@notes_bp.route('/notes')\ndef index(): pass\n"
+            "admin = notes_bp.group(\n    '/admin/notes', role_required('admin')\n)\n"
+            "@admin.get('')\ndef admin_index(): pass\n"
+            "@admin.route('/new', methods=['GET', 'POST'])\ndef admin_new(): pass\n"
+            "@admin.post('/<int:id>/delete')\ndef admin_delete(id): pass\n"
+        )
+        assert _extract_routes(f) == [
+            "/admin/notes",
+            "/admin/notes/<int:id>/delete",
+            "/admin/notes/new",
+            "/notes",
+        ]
+
     def test_file_with_no_routes(self, tmp_path):
         f = tmp_path / "routes.py"
         f.write_text("# nothing here\n")

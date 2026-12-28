@@ -56,6 +56,8 @@ def test_detect_archetype_stub_service_is_config(tmp_path):
 def test_route_pattern_covers_add_url_rule():
     assert ROUTE_PATTERN.search("state.app.add_url_rule('/x', view_func=f)")
     assert ROUTE_PATTERN.search("@bp.route('/x')")
+    assert ROUTE_PATTERN.search('@admin.get("")')
+    assert ROUTE_PATTERN.search("@admin.post('/x')")
     assert not ROUTE_PATTERN.search("def route(): pass")
 
 

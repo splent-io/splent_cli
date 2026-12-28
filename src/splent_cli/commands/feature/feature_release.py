@@ -170,7 +170,17 @@ def _extract_routes(routes_path: Path) -> list[str]:
     if not routes_path.exists():
         return []
     text = routes_path.read_text()
-    return sorted(set(re.findall(r"""@\w+\.route\s*\(\s*['"]([^'"]+)['"]""", text)))
+    # A group's screens say what follows its path:
+    #   admin = notes_bp.group("/admin/notes", ...)
+    #   @admin.get("/new")  ->  /admin/notes/new
+    groups = {
+        name: path.rstrip("/")
+        for name, path in re.findall(
+            r"""(\w+)\s*=\s*\w+\.group\s*\(\s*['"]([^'"]*)['"]""", text
+        )
+    }
+    found = re.findall(r"""@(\w+)\.(?:route|get|post)\s*\(\s*['"]([^'"]*)['"]""", text)
+    return sorted({groups.get(name, "") + rule for name, rule in found} - {""})
 
 
 def _extract_blueprints(init_path: Path) -> list[str]:

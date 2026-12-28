@@ -28,7 +28,7 @@ ARCHETYPE_LABELS = {
 # paths come from configuration has to build them at registration time
 # instead. Those are routes too, and missing them labelled a wiki's archive
 # feature as config, which reads as "serves nothing".
-ROUTE_PATTERN = re.compile(r"@\w+\.route\s*\(|add_url_rule\s*\(")
+ROUTE_PATTERN = re.compile(r"@\w+\.(?:route|get|post)\s*\(|add_url_rule\s*\(")
 
 
 def _read(path: str) -> str:
