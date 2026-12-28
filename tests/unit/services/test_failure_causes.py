@@ -33,6 +33,21 @@ def test_two_features_together_are_found():
     assert found[0].causes == [(("cache", True), ("mail", True))]
 
 
+def test_either_of_two_features_is_enough():
+    """Two features that need something the line does not have."""
+    sets = [{"digest"}, {"digest", "mail"}, {"digest", "cache"}, set(CHOICES)]
+    [found] = _group(sets, {1, 2, 3})
+    assert found.causes == []
+    assert found.either == [("cache", "mail")]
+
+
+def test_a_feature_that_adds_nothing_is_not_an_alternative():
+    sets = [{"digest"}, {"digest", "mail"}, {"digest", "mail", "cache"}]
+    [found] = _group(sets, {1, 2})
+    assert found.causes == [(("mail", True),)]
+    assert found.either == []
+
+
 def test_the_feature_itself_is_never_its_own_cause():
     found = _group([{"digest"}, {"digest", "mail"}], {0})
     assert all(name != "digest" for c in found[0].causes for name, _ in c)

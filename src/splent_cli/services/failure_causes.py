@@ -36,6 +36,8 @@ class Failure:
     passing: list[int]
     #: Choices, or pairs of them, only the failing configurations have.
     causes: list[tuple[Literal, ...]] = field(default_factory=list)
+    #: Without causes, pairs of features either of which is enough.
+    either: list[tuple[str, str]] = field(default_factory=list)
     #: The one a run without it proved.
     confirmed: tuple[Literal, ...] | None = None
 
@@ -71,6 +73,29 @@ def candidates(
     ]
 
 
+def alternatives(
+    failing: Sequence[Configuration],
+    passing: Sequence[Configuration],
+    choices: Iterable[str],
+) -> list[tuple[str, str]]:
+    """The pairs of features either of which is enough to fail: every failing
+    configuration has one of the two and no passing one has any. Two features
+    that lack the same thing look like this."""
+    if not failing or not passing:
+        return []
+    never_passes = [
+        name for name in sorted(choices) if not any(name in c.features for c in passing)
+    ]
+    return [
+        (x, y)
+        for x, y in itertools.combinations(never_passes, 2)
+        if all(x in c.features or y in c.features for c in failing)
+        # Each has to explain something the other does not.
+        and any(x not in c.features for c in failing)
+        and any(y not in c.features for c in failing)
+    ]
+
+
 def group(
     results: Mapping[int, Mapping[tuple[str, str, str], tuple[bool, str]]],
     configurations: Mapping[int, Configuration],
@@ -94,18 +119,21 @@ def group(
         passing = sorted(n for n, (ok, _) in outcomes.items() if ok)
         key = (feature, where, tuple(failing), tuple(passing))
         if key not in grouped:
+            compared = (
+                [configurations[n] for n in failing],
+                [configurations[n] for n in passing],
+                # A feature's own presence says nothing of its tests.
+                [c for c in choices if c != feature],
+            )
+            causes = candidates(*compared)
             grouped[key] = Failure(
                 feature,
                 where,
                 {},
                 failing,
                 passing,
-                candidates(
-                    [configurations[n] for n in failing],
-                    [configurations[n] for n in passing],
-                    # A feature's own presence says nothing of its tests.
-                    [c for c in choices if c != feature],
-                ),
+                causes,
+                [] if causes else alternatives(*compared),
             )
         grouped[key].tests[test] = outcomes[failing[0]][1]
     return sorted(grouped.values(), key=lambda f: (-len(f.failing), f.feature, f.where))

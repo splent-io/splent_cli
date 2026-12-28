@@ -131,6 +131,12 @@ def _print_failure(failure, numbers) -> None:
         options = ", or ".join(failure_causes.describe(c) for c in failure.causes[:3])
         click.echo(f"    Fails in {where}. What they share: {options}.")
         cause = failure.causes[0] if len(failure.causes) == 1 else None
+    elif failure.either:
+        options = ", or ".join(f"with {x} or with {y}" for x, y in failure.either[:3])
+        click.echo(
+            f"    Fails in {where}. What they share: {options}. Either one is enough."
+        )
+        cause = None
     else:
         click.echo(f"    Fails in {where}. No one or two features explain it.")
         cause = None
@@ -185,6 +191,7 @@ def _as_json(name, sample, core, results, found) -> str:
                     "failing": [n + 1 for n in f.failing],
                     "passing": [n + 1 for n in f.passing],
                     "causes": [literals(c) for c in f.causes],
+                    "either": [list(pair) for pair in f.either],
                     "confirmed": literals(f.confirmed) if f.confirmed else None,
                     "constraint": failure_causes.constraint(f.feature, f.confirmed)
                     if f.confirmed
