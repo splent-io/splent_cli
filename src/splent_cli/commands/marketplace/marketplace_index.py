@@ -11,6 +11,7 @@ marketplace when the developer is logged in, and publishing an SPL is
 doubt, rebuild.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -36,6 +37,15 @@ def _sources_from_registry_file(
     repos = [r for r in reg.get("repos", []) if isinstance(r, str) and "/" in r]
     products = [p for p in reg.get("products", []) if isinstance(p, str) and "/" in p]
     return orgs, repos, products
+
+
+def _products_written(target: Path) -> list[dict]:
+    """The products of the index about to be replaced, or none."""
+    try:
+        products = json.loads(target.read_text(encoding="utf-8")).get("products")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [p for p in products or [] if isinstance(p, dict)]
 
 
 @click.command(
@@ -132,6 +142,7 @@ def marketplace_index(
     listed: list[str] = []
     products: list[dict] = []
     marketplace_url = None
+    target = Path(output) if output else marketplace.index_cache_path(workspace)
 
     if local:
         click.echo("  source   workspace (editable features)")
@@ -171,7 +182,10 @@ def marketplace_index(
                 progress=_progress,
             )
             products, product_problems = marketplace.build_remote_products(
-                org_list, product_list, progress=_progress
+                org_list,
+                product_list,
+                previous=_products_written(target),
+                progress=_progress,
             )
             problems.extend(product_problems)
         except remote.BadReference as e:
@@ -228,7 +242,6 @@ def marketplace_index(
         products=products,
     )
 
-    target = Path(output) if output else marketplace.index_cache_path(workspace)
     marketplace.save_index(index, target)
 
     click.echo()

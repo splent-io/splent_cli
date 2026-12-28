@@ -1,8 +1,10 @@
 """The products of the index: found by what they declare, never listed by hand."""
 
+import subprocess
+
 import pytest
 
-from splent_cli.services import marketplace, registry
+from splent_cli.services import marketplace, registry, remote
 
 PRODUCT = """
 [project]
@@ -138,21 +140,68 @@ def test_an_organisation_that_does_not_answer_stops_the_build(monkeypatch):
         marketplace.build_remote_products(["nobody"])
 
 
-def test_a_product_outside_the_organisations_is_named(monkeypatch):
-    _wire(
-        monkeypatch,
-        repos=[],
-        tags={"my_app": ["v0.2.0"]},
-        files={**_released(), ("lib", "pyproject.toml", None): "[project]\n"},
-    )
+@pytest.fixture
+def elsewhere(tmp_path, monkeypatch):
+    """Repositories of another host, as folders git can clone."""
+
+    def _git(folder, *args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=folder,
+            check=True,
+            capture_output=True,
+        )
+
+    def _repo(name, pyproject, *, tag=None):
+        folder = tmp_path / name
+        folder.mkdir()
+        _git(folder, "init", "-q")
+        (folder / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        (folder / "README.md").write_text("an older text", encoding="utf-8")
+        _git(folder, "add", ".")
+        _git(folder, "commit", "-qm", "one")
+        if tag:
+            _git(folder, "tag", tag)
+        (folder / "README.md").write_text(README, encoding="utf-8")
+        _git(folder, "commit", "-qam", "two")
+
     monkeypatch.setattr(
-        registry,
-        "fetch_repo",
-        lambda org, repo, token=None: None if repo == "gone" else {"name": repo},
+        remote.Repository,
+        "https_url",
+        property(lambda self: (tmp_path / self.name).as_uri()),
     )
+    # Its API is never asked.
+    for call in ("fetch_repo", "fetch_file", "list_tags"):
+        monkeypatch.setattr(registry, call, lambda *a, **k: pytest.fail("API"))
+    monkeypatch.setattr(registry, "list_org_repos", lambda org, token=None: [])
+    return _repo
+
+
+def test_a_product_outside_the_organisations_is_named(elsewhere):
+    elsewhere("my_app", PRODUCT % "A demo site", tag="v0.2.0")
+    elsewhere("lib", "[project]\n")
+    elsewhere("unreleased", PRODUCT % "A demo site")
     entries, problems = marketplace.build_remote_products(
-        ["splent-io"], ["acme/my_app", "acme/lib", "acme/gone", "acme/my_app"]
+        ["splent-io"],
+        [f"github.com/acme/{n}" for n in ("my_app", "lib", "unreleased", "my_app")],
     )
-    assert [(e["org"], e["name"]) for e in entries] == [("acme", "my_app")]
-    assert any("acme/lib" in p and "not a product" in p for p in problems)
-    assert any("acme/gone" in p and "not found" in p for p in problems)
+    (entry,) = entries
+    assert (entry["ref"], entry["version"]) == ("github.com/acme/my_app", "v0.2.0")
+    assert entry["readme"] == README
+    assert entry["repository"]["url"] == "https://github.com/acme/my_app"
+    assert len(problems) == 2
+    assert "acme/lib: not a product" in problems[0]
+    assert "acme/unreleased: no released tags" in problems[1]
+
+
+def test_an_outside_product_that_does_not_answer_keeps_its_entry(elsewhere):
+    ref = "github.com/acme/gone"
+    old = {"name": "gone", "ref": ref}
+    entries, problems = marketplace.build_remote_products(
+        ["splent-io"], [ref], previous=[old]
+    )
+    assert entries == [old]
+    assert "its last entry stays" in problems[0]
+    entries, problems = marketplace.build_remote_products(["splent-io"], [ref])
+    assert entries == []
+    assert "could not be read" in problems[0]
