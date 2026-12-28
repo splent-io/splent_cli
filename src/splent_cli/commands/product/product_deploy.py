@@ -285,7 +285,7 @@ def report_sync(sync: TemplateSync, env_file: str) -> None:
 # Env vars whose value is a directory the running app writes to. Their contents
 # only survive a redeploy if a volume in the compose file mounts that exact
 # path, so product:deploy warns when one is set without a matching mount.
-PERSISTENCE_DIR_VARS = ("PROTECTED_UPLOADS_DIR", "ARCHIVE_DIR")
+PERSISTENCE_DIR_VARS = ("SPLENT_STORAGE_DIR", "PROTECTED_UPLOADS_DIR", "ARCHIVE_DIR")
 
 # ${VAR} and ${VAR:-default} as they appear in compose mount targets.
 _COMPOSE_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}")
@@ -348,8 +348,15 @@ def _warn_unmounted_persistence_dirs(compose_path: str, env_vars: dict) -> None:
             f"deploy/docker-compose.yml mounts that path.\n"
             f"  Files written there are lost on every redeploy. Add a named "
             f"volume for it to the product's docker/docker-compose.prod.yml "
-            f"and run 'splent product:build' again,\n"
-            f"  or remove {var} from deploy/.env if the app does not use it.",
+            f"and run 'splent product:build' again"
+            # Every feature keeps its files in the storage: without the
+            # variable they would go to another folder that no volume keeps.
+            + (
+                "."
+                if var == "SPLENT_STORAGE_DIR"
+                else f",\n  or remove {var} from deploy/.env if the app does "
+                "not use it."
+            ),
             fg="yellow",
         )
 
