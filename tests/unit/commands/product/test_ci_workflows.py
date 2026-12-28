@@ -40,6 +40,13 @@ class TestValidateWorkflow:
         triggers = wf.get("on", wf.get(True))
         assert "push" in triggers and "pull_request" in triggers
 
+    def test_a_push_that_only_changes_the_readme_runs_nothing(self):
+        wf = _workflow(VALIDATE)
+        triggers = wf.get("on", wf.get(True))
+        # The root one alone: deploy/README.md is generated and checked.
+        assert triggers["push"]["paths-ignore"] == ["README.md"]
+        assert triggers["pull_request"]["paths-ignore"] == ["README.md"]
+
     def test_a_push_to_main_never_cancels_the_run_before_it(self):
         """The forge cancels the previous run of a workflow on the same
         branch unless told otherwise, and a push to main stopped the test
@@ -120,7 +127,7 @@ class TestValidateBranch:
     def test_pushes_to_main_by_default(self):
         wf = _workflow(VALIDATE)
         triggers = wf.get("on", wf.get(True))
-        assert triggers["push"] == {"branches": ["main"]}
+        assert triggers["push"]["branches"] == ["main"]
 
     def test_the_branch_comes_from_the_product(self, product_workspace):
         pyproject = product_workspace / "test_app" / "pyproject.toml"
@@ -129,7 +136,7 @@ class TestValidateBranch:
         )
         wf = _workflow(VALIDATE)
         triggers = wf.get("on", wf.get(True))
-        assert triggers["push"] == {"branches": ["master"]}
+        assert triggers["push"]["branches"] == ["master"]
 
 
 class TestUpgradeWorkflow:
