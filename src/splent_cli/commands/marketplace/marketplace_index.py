@@ -89,6 +89,8 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
       - every SPL line the marketplace publishes, at the DOI it publishes
         (or every SPL model the workspace knows, with --local): UVL
         structure and constraints
+      - [tool.splent] of each product of the organisations at its latest
+        release: its line and its features, with the README of its repository
       - computed relations: used_by (reverse deps) and provides collisions
 
     \b
@@ -114,6 +116,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
 
     problems: list[str] = []
     listed: list[str] = []
+    products: list[dict] = []
     marketplace_url = None
 
     if local:
@@ -153,6 +156,10 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
                 check_pypi=not no_pypi,
                 progress=_progress,
             )
+            products, product_problems = marketplace.build_remote_products(
+                org_list, progress=_progress
+            )
+            problems.extend(product_problems)
         except remote.BadReference as e:
             click.secho(f"  {e}", fg="red")
             click.secho("  Index NOT written.", fg="red")
@@ -203,6 +210,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
             "workspace": local,
             "marketplace": marketplace_url,
         },
+        products=products,
     )
 
     target = Path(output) if output else marketplace.index_cache_path(workspace)
@@ -211,6 +219,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
     click.echo()
     click.echo(f"  features   {len(index['features'])}")
     click.echo(f"  spls       {len(index['spls'])}")
+    click.echo(f"  products   {len(index['products'])}")
     if index["collisions"]:
         click.secho(
             f"  collisions {len(index['collisions'])} "

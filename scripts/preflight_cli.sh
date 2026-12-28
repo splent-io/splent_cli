@@ -143,7 +143,7 @@ SSH_DIR="${HOME}/.ssh"
 if [ -d "$GITCONFIG" ]; then
     warn "~/.gitconfig is a DIRECTORY, not a file, git will fail inside the container."
     hint "Fix it on the host:"
-    hint "rm -rf ~/.gitconfig && touch ~/.gitconfig"
+    hint "rmdir ~/.gitconfig && touch ~/.gitconfig"
     hint "git config --global user.name \"Your Name\""
     hint "git config --global user.email \"you@example.com\""
 elif [ ! -e "$GITCONFIG" ]; then

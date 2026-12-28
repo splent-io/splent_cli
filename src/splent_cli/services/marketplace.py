@@ -15,6 +15,7 @@ Layout of the index document (schema 1)::
       "sources": {"orgs": [...], "repos": [...], "workspace": bool},
       "features": [ {feature entry}, ... ],
       "spls": [ {spl entry}, ... ],
+      "products": [ {product entry}, ... ],
       "collisions": [ {"kind": "route", "item": "/x", "features": [...]}, ... ]
     }
 
@@ -32,6 +33,10 @@ SPL entries carry the pointer to the published model (``uvl``) and the
 model itself (``model``): its features, groups and constraints, its UVL
 text and the default of each parameter node, so a configurator can solve
 it (spl_model).
+
+Product entries carry what a product declares at its latest release: the
+line it was derived from (``spl``) and its features with the version of
+each. Their ``description`` and ``readme`` are the ones the repository shows.
 """
 
 import json
@@ -333,6 +338,175 @@ def build_remote_features(
         if entry is not None:
             entries.append(entry)
 
+    return entries, problems
+
+
+# A product that has not been described still carries the scaffold's sentence.
+_SCAFFOLD_DESCRIPTION = "is an app built with SPLENT"
+
+
+def _product_feature(ref: str) -> dict | None:
+    """``splent_io/splent_feature_auth@v1.2.3`` as the index says it."""
+    path, _, version = ref.partition("@")
+    org, _, package = path.rpartition("/")
+    if not package.startswith(FEATURE_PREFIX):
+        return None
+    return {
+        "short": package.removeprefix(FEATURE_PREFIX),
+        "org": org.replace("_", "-"),
+        "package": package,
+        "version": version or None,
+    }
+
+
+def _product_description(pyproject_text: str, repo_meta: dict) -> str:
+    """The product's own sentence, or the repository's when it has none yet."""
+    project = tomllib.loads(pyproject_text).get("project", {})
+    description = project.get("description") or ""
+    if _SCAFFOLD_DESCRIPTION in description:
+        description = ""
+    return description or repo_meta.get("description") or ""
+
+
+def product_entry_from_pyproject(
+    pyproject_text: str,
+    *,
+    org: str,
+    repo: str,
+    host: str,
+    ref: str,
+    version: str,
+    repository: dict,
+    description: str = "",
+    readme: str | None = None,
+) -> dict | None:
+    """The index entry of a product, or None when the project is not one.
+
+    A product is a project that lists features under ``[tool.splent]``. A
+    feature carries a contract there instead, and the CLI, the framework and
+    every other repository carry neither.
+    """
+    data = tomllib.loads(pyproject_text)
+    splent = data.get("tool", {}).get("splent", {})
+    if not isinstance(splent.get("features"), list) or "contract" in splent:
+        return None
+
+    features: dict[str, dict] = {}
+    for key, env in (
+        ("features", None),
+        ("features_dev", "dev"),
+        ("features_prod", "prod"),
+    ):
+        for item in splent.get(key) or []:
+            feature = _product_feature(item) if isinstance(item, str) else None
+            if feature:
+                features.setdefault(feature["short"], {**feature, "env": env})
+
+    line = splent.get("spl")
+    pin = splent.get("spl_model")
+    pin = pin if isinstance(pin, dict) else {}
+    return {
+        "id": f"{org}/{repo}",
+        "name": repo,
+        "org": org,
+        "host": host,
+        "ref": ref,
+        "version": version,
+        "description": description,
+        "spl": (
+            {
+                "name": line,
+                "doi": pin.get("doi") or None,
+                "version": str(pin.get("version") or "") or None,
+            }
+            if isinstance(line, str) and line
+            else None
+        ),
+        "features": [features[short] for short in sorted(features)],
+        "cli_version": splent.get("cli_version"),
+        # The repository's own page, so what the marketplace shows of a product
+        # is never a second text to keep up to date.
+        "readme": readme,
+        "repository": repository,
+    }
+
+
+def build_remote_products(
+    orgs: list[str], *, progress=None
+) -> tuple[list[dict], list[str]]:
+    """Index every released product of *orgs*, found by what it declares.
+
+    Nobody lists a product by hand: every repository that is not a feature is
+    asked for its ``pyproject.toml``. Returns ``(entries, problems)``. An
+    organisation or a host that does not answer raises, as it does for the
+    features, so a partial catalog never replaces a whole one.
+    """
+    from splent_cli.services import registry, remote
+
+    entries: list[dict] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+    for org in orgs:
+        ns = remote.namespace(org)
+        repos = ns.repositories()
+        if repos is None:
+            raise IndexSourceMissing([org])
+        for meta in repos:
+            name = meta.get("name", "")
+            if name.startswith(FEATURE_PREFIX) or meta.get("archived"):
+                continue
+            repo = ns.repository(name)
+            if repo.ref in seen:
+                continue
+            seen.add(repo.ref)
+            # Most of these repositories are not products, and only a product
+            # is worth a problem, so the default branch says which it is.
+            current = repo.read_file("pyproject.toml")
+            if current is None:
+                continue
+            identity = {
+                "org": repo.namespace,
+                "repo": repo.name,
+                "host": repo.host,
+                "ref": repo.ref,
+                "repository": {
+                    "url": meta.get("html_url") or repo.web_url,
+                    "description": meta.get("description"),
+                },
+            }
+            try:
+                if (
+                    product_entry_from_pyproject(current, version="", **identity)
+                    is None
+                ):
+                    continue
+                if progress:
+                    progress(f"indexing {repo.ref}")
+                ordered = registry.semver_sorted(repo.tags(max_pages=1))
+                if not ordered:
+                    problems.append(
+                        f"{repo.ref}: no released tags, skipped (release it first)"
+                    )
+                    continue
+                version = ordered[0]
+                released = repo.read_file("pyproject.toml", version)
+                entry = released and product_entry_from_pyproject(
+                    released,
+                    version=version,
+                    # What the product says of itself comes from the default
+                    # branch, the text its repository shows today. What it is
+                    # made of comes from the release.
+                    description=_product_description(current, meta),
+                    readme=repo.read_file("README.md"),
+                    **identity,
+                )
+            except tomllib.TOMLDecodeError as e:
+                problems.append(f"{repo.ref}: invalid pyproject.toml ({e})")
+                continue
+            if not entry:
+                problems.append(f"{repo.ref}@{version}: not a product at that tag")
+                continue
+            entries.append(entry)
     return entries, problems
 
 
@@ -715,7 +889,12 @@ def build_published_spls(
 # ── Assemble / persist / load ─────────────────────────────────────────
 
 
-def assemble_index(features: list[dict], spls: list[dict], sources: dict) -> dict:
+def assemble_index(
+    features: list[dict],
+    spls: list[dict],
+    sources: dict,
+    products: list[dict] = (),
+) -> dict:
     compute_used_by(features)
     features = sorted(features, key=lambda e: e["short"])
     from splent_cli.utils.running_version import cli_version
@@ -727,6 +906,7 @@ def assemble_index(features: list[dict], spls: list[dict], sources: dict) -> dic
         "sources": sources,
         "features": features,
         "spls": spls,
+        "products": sorted(products, key=lambda e: e["name"]),
         "collisions": compute_collisions(features),
     }
 

@@ -233,6 +233,9 @@ class TestRegistryFile:
         monkeypatch.setattr(
             "splent_cli.services.marketplace.build_remote_features", _fake_build
         )
+        monkeypatch.setattr(
+            marketplace, "build_remote_products", lambda *a, **k: ([], [])
+        )
         result = CliRunner().invoke(
             marketplace_index,
             [
@@ -329,9 +332,27 @@ class TestIndexRemoteSpls:
             marketplace, "build_remote_features", lambda *a, **k: ([], [])
         )
         monkeypatch.setattr(
+            marketplace, "build_remote_products", lambda *a, **k: ([], [])
+        )
+        monkeypatch.setattr(
             marketplace_api.MarketplaceClient, "list_spls", lambda self: list_spls()
         )
         monkeypatch.setattr(spl_store, "fetch_uvl", lambda *a, **k: None)
+
+    def test_the_products_reach_the_index(self, tmp_path, monkeypatch):
+        self._wire(tmp_path, monkeypatch, lambda: [self.LINE])
+        monkeypatch.setattr(
+            marketplace,
+            "build_remote_products",
+            lambda *a, **k: ([{"name": "my_app"}], ["other_app: no released tags"]),
+        )
+
+        result = CliRunner().invoke(marketplace_index, [])
+
+        assert result.exit_code == 0, result.output
+        index = json.loads(marketplace.index_cache_path(str(tmp_path)).read_text())
+        assert [p["name"] for p in index["products"]] == ["my_app"]
+        assert "other_app: no released tags" in result.output
 
     def test_the_lines_come_from_the_marketplace(self, tmp_path, monkeypatch):
         self._wire(tmp_path, monkeypatch, lambda: [self.LINE])
@@ -382,6 +403,9 @@ class TestListedFeatures:
             return [], []
 
         monkeypatch.setattr(marketplace, "build_remote_features", _fake_build)
+        monkeypatch.setattr(
+            marketplace, "build_remote_products", lambda *a, **k: ([], [])
+        )
         return captured
 
     def test_the_listings_are_indexed(self, tmp_path, monkeypatch):
