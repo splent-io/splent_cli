@@ -72,6 +72,9 @@ def feature_ws(product_workspace, monkeypatch):
     monkeypatch.setenv("GIT_COMMITTER_NAME", "t")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@example.com")
     _git(feat, "init", "-q", "-b", "main")
+    # A commit leaves `git maintenance` running in the background, which takes
+    # its lock in .git/objects while a test compares the tree before and after.
+    _git(feat, "config", "maintenance.auto", "false")
     _git(feat, "add", "-A")
     _git(feat, "commit", "-q", "-m", "initial")
     _git(
