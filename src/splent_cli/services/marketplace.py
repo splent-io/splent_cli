@@ -431,21 +431,11 @@ def product_entry_from_pyproject(
     }
 
 
-def build_remote_products(
-    orgs: list[str], *, progress=None
-) -> tuple[list[dict], list[str]]:
-    """Index every released product of *orgs*, found by what it declares.
+def _product_candidates(orgs, extra_products, problems):
+    """``(repository, metadata, named)`` for every repository that may be a
+    product: the organisations' own, and the ones somebody named."""
+    from splent_cli.services import remote
 
-    Nobody lists a product by hand: every repository that is not a feature is
-    asked for its ``pyproject.toml``. Returns ``(entries, problems)``. An
-    organisation or a host that does not answer raises, as it does for the
-    features, so a partial catalog never replaces a whole one.
-    """
-    from splent_cli.services import registry, remote
-
-    entries: list[dict] = []
-    problems: list[str] = []
-    seen: set[str] = set()
     for org in orgs:
         ns = remote.namespace(org)
         repos = ns.repositories()
@@ -453,60 +443,89 @@ def build_remote_products(
             raise IndexSourceMissing([org])
         for meta in repos:
             name = meta.get("name", "")
-            if name.startswith(FEATURE_PREFIX) or meta.get("archived"):
-                continue
-            repo = ns.repository(name)
-            if repo.ref in seen:
-                continue
-            seen.add(repo.ref)
-            # Most of these repositories are not products, and only a product
-            # is worth a problem, so the default branch says which it is.
+            if not name.startswith(FEATURE_PREFIX) and not meta.get("archived"):
+                yield ns.repository(name), meta, False
+    for ref in extra_products:
+        try:
+            repo = remote.lookup(ref)
+        except remote.BadReference as e:
+            problems.append(f"{ref}: {e}")
+            continue
+        meta = repo.info()
+        if meta is None:
+            problems.append(f"{ref}: repo not found")
+            continue
+        yield repo, meta, True
+
+
+def build_remote_products(
+    orgs: list[str], extra_products: list[str] = (), *, progress=None
+) -> tuple[list[dict], list[str]]:
+    """Index every released product of *orgs*, found by what it declares.
+
+    Nobody lists a product of an organisation by hand: every repository that
+    is not a feature is asked for its ``pyproject.toml``. ``extra_products``
+    are the ones that live elsewhere, as ``github.com/acme/my_app``. Returns
+    ``(entries, problems)``. An organisation or a host that does not answer
+    raises, as it does for the features, so a partial catalog never replaces a
+    whole one.
+    """
+    from splent_cli.services import registry
+
+    entries: list[dict] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+    for repo, meta, named in _product_candidates(orgs, extra_products, problems):
+        if repo.ref in seen:
+            continue
+        seen.add(repo.ref)
+        identity = {
+            "org": repo.namespace,
+            "repo": repo.name,
+            "host": repo.host,
+            "ref": repo.ref,
+            "repository": {
+                "url": meta.get("html_url") or repo.web_url,
+                "description": meta.get("description"),
+            },
+        }
+        try:
+            # Most repositories of an organisation are not products, which is
+            # no problem, so the default branch says first which one is.
             current = repo.read_file("pyproject.toml")
-            if current is None:
+            if current is None or not product_entry_from_pyproject(
+                current, version="", **identity
+            ):
+                if named:
+                    problems.append(f"{repo.ref}: not a product")
                 continue
-            identity = {
-                "org": repo.namespace,
-                "repo": repo.name,
-                "host": repo.host,
-                "ref": repo.ref,
-                "repository": {
-                    "url": meta.get("html_url") or repo.web_url,
-                    "description": meta.get("description"),
-                },
-            }
-            try:
-                if (
-                    product_entry_from_pyproject(current, version="", **identity)
-                    is None
-                ):
-                    continue
-                if progress:
-                    progress(f"indexing {repo.ref}")
-                ordered = registry.semver_sorted(repo.tags(max_pages=1))
-                if not ordered:
-                    problems.append(
-                        f"{repo.ref}: no released tags, skipped (release it first)"
-                    )
-                    continue
-                version = ordered[0]
-                released = repo.read_file("pyproject.toml", version)
-                entry = released and product_entry_from_pyproject(
-                    released,
-                    version=version,
-                    # What the product says of itself comes from the default
-                    # branch, the text its repository shows today. What it is
-                    # made of comes from the release.
-                    description=_product_description(current, meta),
-                    readme=repo.read_file("README.md"),
-                    **identity,
+            if progress:
+                progress(f"indexing {repo.ref}")
+            ordered = registry.semver_sorted(repo.tags(max_pages=1))
+            if not ordered:
+                problems.append(
+                    f"{repo.ref}: no released tags, skipped (release it first)"
                 )
-            except tomllib.TOMLDecodeError as e:
-                problems.append(f"{repo.ref}: invalid pyproject.toml ({e})")
                 continue
-            if not entry:
-                problems.append(f"{repo.ref}@{version}: not a product at that tag")
-                continue
-            entries.append(entry)
+            version = ordered[0]
+            released = repo.read_file("pyproject.toml", version)
+            entry = released and product_entry_from_pyproject(
+                released,
+                version=version,
+                # What the product says of itself comes from the default
+                # branch, the text its repository shows today. What it is
+                # made of comes from the release.
+                description=_product_description(current, meta),
+                readme=repo.read_file("README.md"),
+                **identity,
+            )
+        except tomllib.TOMLDecodeError as e:
+            problems.append(f"{repo.ref}: invalid pyproject.toml ({e})")
+            continue
+        if not entry:
+            problems.append(f"{repo.ref}@{version}: not a product at that tag")
+            continue
+        entries.append(entry)
     return entries, problems
 
 

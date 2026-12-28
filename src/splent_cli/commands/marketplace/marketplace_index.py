@@ -21,8 +21,10 @@ from splent_cli.services.marketplace_url import InvalidRegistryURL, resolve_regi
 from splent_cli.utils.io_utils import load_toml
 
 
-def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
-    """Read orgs/repos from a registry.toml ([registry] orgs = [...], repos = [...]).
+def _sources_from_registry_file(
+    path: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """Read orgs, repos and products from the [registry] table of a registry.toml.
 
     Organisations named here are read in full. Third-party features need not
     be named: a release lists them in the marketplace, and the index reads
@@ -32,7 +34,8 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     reg = data.get("registry", {})
     orgs = [o for o in reg.get("orgs", []) if isinstance(o, str)]
     repos = [r for r in reg.get("repos", []) if isinstance(r, str) and "/" in r]
-    return orgs, repos
+    products = [p for p in reg.get("products", []) if isinstance(p, str) and "/" in p]
+    return orgs, repos, products
 
 
 @click.command(
@@ -54,10 +57,17 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     "for third-party features).",
 )
 @click.option(
+    "--product",
+    "product_repos",
+    multiple=True,
+    help="Product outside the organisations, as org/repo or host/org/repo "
+    "(repeatable).",
+)
+@click.option(
     "--registry",
     "registry_file",
     default=None,
-    help="registry.toml listing orgs/repos to index (curated source list).",
+    help="registry.toml listing the orgs, repos and products to index (curated source list).",
 )
 @click.option(
     "--local",
@@ -77,7 +87,9 @@ def _sources_from_registry_file(path: str) -> tuple[list[str], list[str]]:
     is_flag=True,
     help="Skip the PyPI publication check (faster, fewer network calls).",
 )
-def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
+def marketplace_index(
+    orgs, repos, product_repos, registry_file, local, output, no_pypi
+):
     """
     Build index.json for the SPLENT marketplace.
 
@@ -105,10 +117,12 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
 
     org_list = list(orgs)
     repo_list = list(repos)
+    product_list = list(product_repos)
     if registry_file:
-        reg_orgs, reg_repos = _sources_from_registry_file(registry_file)
+        reg_orgs, reg_repos, reg_products = _sources_from_registry_file(registry_file)
         org_list.extend(o for o in reg_orgs if o not in org_list)
         repo_list.extend(r for r in reg_repos if r not in repo_list)
+        product_list.extend(p for p in reg_products if p not in product_list)
 
     click.echo()
     click.echo(click.style("  marketplace:index", bold=True))
@@ -157,7 +171,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
                 progress=_progress,
             )
             products, product_problems = marketplace.build_remote_products(
-                org_list, progress=_progress
+                org_list, product_list, progress=_progress
             )
             problems.extend(product_problems)
         except remote.BadReference as e:
@@ -206,6 +220,7 @@ def marketplace_index(orgs, repos, registry_file, local, output, no_pypi):
         sources={
             "orgs": org_list if not local else [],
             "repos": repo_list if not local else [],
+            "products": product_list if not local else [],
             "listed": listed,
             "workspace": local,
             "marketplace": marketplace_url,

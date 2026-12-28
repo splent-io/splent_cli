@@ -136,3 +136,23 @@ def test_an_organisation_that_does_not_answer_stops_the_build(monkeypatch):
     monkeypatch.setattr(registry, "list_org_repos", lambda org, token=None: None)
     with pytest.raises(marketplace.IndexSourceMissing):
         marketplace.build_remote_products(["nobody"])
+
+
+def test_a_product_outside_the_organisations_is_named(monkeypatch):
+    _wire(
+        monkeypatch,
+        repos=[],
+        tags={"my_app": ["v0.2.0"]},
+        files={**_released(), ("lib", "pyproject.toml", None): "[project]\n"},
+    )
+    monkeypatch.setattr(
+        registry,
+        "fetch_repo",
+        lambda org, repo, token=None: None if repo == "gone" else {"name": repo},
+    )
+    entries, problems = marketplace.build_remote_products(
+        ["splent-io"], ["acme/my_app", "acme/lib", "acme/gone", "acme/my_app"]
+    )
+    assert [(e["org"], e["name"]) for e in entries] == [("acme", "my_app")]
+    assert any("acme/lib" in p and "not a product" in p for p in problems)
+    assert any("acme/gone" in p and "not found" in p for p in problems)
