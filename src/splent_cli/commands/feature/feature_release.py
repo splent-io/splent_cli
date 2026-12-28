@@ -2091,7 +2091,7 @@ def _default_service_map() -> dict[str, str]:
 #: workspace, and the facts of the features in reach they are built from.
 #: Each one reads the sources and templates of every feature in reach, and a
 #: command that infers many contracts would build it once per feature: the
-#: stale-contract refresh of feature:xray, export:puml and check:product
+#: stale-contract refresh of feature:xray, product:diagram and check:product
 #: updates every stale editable feature, and feature:refine the features it
 #: touches.
 _MAPS: dict[tuple[object, str], object] = {}

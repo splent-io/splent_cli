@@ -840,7 +840,7 @@ def _plan_units(
                 note = f"     {level}  skipped, no test_*.py files"
                 if level == "load":
                     short = pkg.removeprefix("splent_feature_")
-                    note += f". Run the Locust file with splent locust {short}"
+                    note += f". Run the Locust file with splent product:locust {short}"
                 notes.append(note)
                 continue
             chosen.append((level, level_dir))
@@ -1198,7 +1198,7 @@ def _run_pytest(
 @click.option(
     "--load",
     is_flag=True,
-    help="Run only test_*.py files under tests/load (Locust files run with 'splent locust').",
+    help="Run only test_*.py files under tests/load (Locust files run with 'splent product:locust').",
 )
 @click.option(
     "--with",

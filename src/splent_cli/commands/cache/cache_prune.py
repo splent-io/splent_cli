@@ -77,8 +77,9 @@ def _get_all_product_refs(workspace: Path) -> set:
 @click.command(
     "cache:prune", short_help="Remove orphaned cache entries not used by any product."
 )
+@click.option("--dry-run", is_flag=True, help="List them and delete nothing.")
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-def cache_prune(yes):
+def cache_prune(dry_run, yes):
     """
     Removes cache entries that no product references in its pyproject.toml,
     then cleans up broken symlinks in products.
@@ -107,6 +108,9 @@ def cache_prune(yes):
         click.echo(f"  - {_label(e)}")
 
     click.echo()
+    if dry_run:
+        click.echo("Nothing deleted. Run cache:prune without --dry-run to remove them.")
+        return
     if not yes and not click.confirm("Remove all of the above?"):
         click.echo("❎ Cancelled.")
         raise SystemExit(0)

@@ -1,6 +1,6 @@
-"""Regression net for check:deps and check:product diagnostics.
+"""Regression net for the imports phase of product:validate and check:product.
 
-These two commands are *diagnostics*: they must degrade gracefully when a
+They are *diagnostics*: they must degrade gracefully when a
 tool / file / network dependency is missing — reporting FAIL / WARN cleanly
 without ever leaking a Python traceback. They must also surface real
 problems (missing UVL, dependency violations, missing env vars, broken
@@ -14,8 +14,8 @@ environment, which exercises the graceful-degradation branches directly.
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.check.check_deps import check_deps
 from splent_cli.commands.check.check_product import check_product
+from splent_cli.commands.product.product_validate import _run_deps_check
 
 
 @pytest.fixture
@@ -47,59 +47,7 @@ def _write_uvl(product_dir, uvl_filename, text):
 
 
 # ===========================================================================
-# check:deps — hardened / graceful-degradation behaviors
-# ===========================================================================
-
-
-class TestCheckDepsGuards:
-    def test_no_splent_app_exits_clean(self, runner, workspace):
-        # SPLENT_APP unset (workspace fixture deletes it).
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 1
-        assert "SPLENT_APP" in result.output
-        _clean(result)
-
-    def test_missing_pyproject_reports_fail_no_traceback(
-        self, runner, workspace, monkeypatch
-    ):
-        monkeypatch.setenv("SPLENT_APP", "test_app")
-        # Product dir does not even exist → PyprojectReader raises
-        # FileNotFoundError, which must be caught and reported cleanly.
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 1
-        assert "Cannot read pyproject.toml" in result.output
-        _clean(result)
-
-    def test_no_uvl_configured_reports_fail(self, runner, workspace, monkeypatch):
-        monkeypatch.setenv("SPLENT_APP", "test_app")
-        product_dir = workspace / "test_app"
-        product_dir.mkdir()
-        # Valid pyproject but no [tool.splent].spl and no [tool.splent.uvl].file
-        (product_dir / "pyproject.toml").write_text(
-            '[project]\nname = "test_app"\nversion = "1.0.0"\n[tool.splent]\n'
-        )
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 1
-        assert "No UVL configured" in result.output
-        _clean(result)
-
-    def test_uvl_file_missing_reports_fail(self, runner, workspace, monkeypatch):
-        monkeypatch.setenv("SPLENT_APP", "test_app")
-        product_dir = workspace / "test_app"
-        product_dir.mkdir()
-        # Legacy UVL config pointing at a file that does not exist on disk.
-        (product_dir / "pyproject.toml").write_text(
-            '[project]\nname = "test_app"\nversion = "1.0.0"\n'
-            '[tool.splent.uvl]\nfile = "model.uvl"\n'
-        )
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 1
-        assert "UVL file not found" in result.output
-        _clean(result)
-
-
-# ===========================================================================
-# check:deps — core happy-path / violation behaviors
+# product:validate --only deps — core happy-path / violation behaviors
 # ===========================================================================
 
 
@@ -147,10 +95,9 @@ class TestCheckDepsBehavior:
             "from splent_io.splent_feature_auth import something\n",
         )
         _make_feature_src(workspace, "splent_feature_auth", "x = 1\n")
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 0
-        assert "consistent with UVL" in result.output
-        _clean(result)
+        violations, ok = _run_deps_check(str(workspace), "test_app")
+        assert violations == []
+        assert ok == 2
 
     def test_inverted_dependency_fails(self, runner, workspace, monkeypatch):
         monkeypatch.setenv("SPLENT_APP", "test_app")
@@ -168,11 +115,9 @@ class TestCheckDepsBehavior:
             "from splent_io.splent_feature_profile import x\n",
         )
         _make_feature_src(workspace, "splent_feature_profile", "y = 1\n")
-        result = runner.invoke(check_deps)
-        assert result.exit_code == 1
-        assert "violation" in result.output.lower()
-        assert "INVERTED" in result.output
-        _clean(result)
+        violations, _ = _run_deps_check(str(workspace), "test_app")
+        assert len(violations) == 1
+        assert "INVERTED" in violations[0]
 
 
 # ===========================================================================

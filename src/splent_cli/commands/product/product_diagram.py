@@ -1,5 +1,5 @@
 """
-export:puml, Generate PlantUML diagrams of the product's feature model.
+product:diagram, Generate PlantUML diagrams of the product's feature model.
 
 Two diagram modes:
   - Feature model (default): component diagram with UVL tree + contracts
@@ -868,7 +868,7 @@ def _render_exports(
 
 
 @click.command(
-    "export:puml",
+    "product:diagram",
     short_help="Export the product feature model as a PlantUML diagram.",
 )
 @click.option(
@@ -895,7 +895,7 @@ def _render_exports(
 @click.option(
     "-o", "--output", default=None, help="Output filename (without extension)."
 )
-def export_puml(
+def product_diagram(
     mode_classes, mode_deps, mode_deployment, export_pdf, export_png, export_svg, output
 ):
     """
@@ -910,11 +910,11 @@ def export_puml(
 
     \b
     Examples:
-        splent export:puml
-        splent export:puml --classes --pdf
-        splent export:puml --deps --png
-        splent export:puml --deployment --svg
-        splent export:puml -o docs/model --pdf
+        splent product:diagram
+        splent product:diagram --classes --pdf
+        splent product:diagram --deps --png
+        splent product:diagram --deployment --svg
+        splent product:diagram -o docs/model --pdf
     """
     modes = [
         flag
@@ -1107,4 +1107,4 @@ def export_puml(
         _render_exports(puml_path, base, export_pdf, export_png, export_svg)
 
 
-cli_command = export_puml
+cli_command = product_diagram

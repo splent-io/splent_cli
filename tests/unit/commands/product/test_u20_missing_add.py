@@ -1,4 +1,4 @@
-"""product:auto-require reads every feature list and never writes a duplicate.
+"""product:missing --add reads every feature list and never writes a duplicate.
 
 The selection follows product:validate (base plus features_<SPLENT_ENV>, dev
 when unset). Before writing, a required feature whose bare name is declared in
@@ -11,7 +11,8 @@ import tomllib
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.product import product_auto_require as ar
+from splent_cli.commands.product.product_missing import product_missing
+from splent_cli.services import missing_features as ar
 
 UVL = """features
     Root
@@ -64,9 +65,7 @@ def _bare_names(*lists):
 
 
 class TestEnvironmentLists:
-    def test_auto_require_counts_env_lists(
-        self, runner, product_workspace, monkeypatch
-    ):
+    def test_add_counts_env_lists(self, runner, product_workspace, monkeypatch):
         monkeypatch.delenv("SPLENT_ENV", raising=False)
         pyproject = _setup(
             product_workspace,
@@ -76,13 +75,13 @@ class TestEnvironmentLists:
         )
         before = pyproject.read_bytes()
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert "nothing to add" in result.output
         assert pyproject.read_bytes() == before
 
-    def test_auto_require_does_not_duplicate_env_lists(
+    def test_add_does_not_duplicate_env_lists(
         self, runner, product_workspace, monkeypatch
     ):
         # Under dev, b (declared only for prod) is missing from the selection,
@@ -95,7 +94,7 @@ class TestEnvironmentLists:
             prod=["splent-io/splent_feature_b@v1.0.0"],
         )
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output + result.stderr
         base, dev, prod = _lists(pyproject)
@@ -117,7 +116,7 @@ class TestEnvironmentLists:
         )
         before = pyproject.read_bytes()
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert pyproject.read_bytes() == before
@@ -134,7 +133,7 @@ class TestEnvironmentLists:
             dev=["splent-io/splent_feature_b"],
         )
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output + result.stderr
         base, dev, _ = _lists(pyproject)

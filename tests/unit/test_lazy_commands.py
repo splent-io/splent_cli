@@ -39,14 +39,6 @@ def test_the_first_run_loads_everything_and_the_next_only_names(cache):
     assert "db:console" not in second.lazy_commands
 
 
-def test_old_names_resolve_from_the_index(cache):
-    command_loader.install_commands(_group())
-    group = _group()
-    command_loader.install_commands(group)
-    alias = group._builtin("feature:hook:add")
-    assert alias.name == "feature:hook:add" and alias.hidden
-
-
 def test_an_edited_command_module_makes_a_new_index(tmp_path, monkeypatch, cache):
     root = tmp_path / "commands"
     root.mkdir()

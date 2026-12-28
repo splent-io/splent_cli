@@ -299,5 +299,5 @@ class TestEnumeratesTheRunningPackage:
         command_loader.load_commands(group)
 
         assert "lint" in group.commands
-        assert "export:puml" in group.commands
+        assert "product:diagram" in group.commands
         assert "version" in group.commands

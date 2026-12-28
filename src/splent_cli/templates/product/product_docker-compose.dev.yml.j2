@@ -36,7 +36,7 @@ services:
     ports:
       - "{{ web_port }}:5000"
       # Locust web interface, served from inside this container by
-      # 'splent locust'.
+      # 'splent product:locust'.
       - "{{ locust_port }}:8089"
     depends_on:
       {{ product_docker }}_db:

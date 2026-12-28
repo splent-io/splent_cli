@@ -8,7 +8,7 @@ def _forge_section(acct: remote.Account) -> None:
     click.secho(f"  {acct.token_var}", fg="cyan", bold=True)
     if acct.is_default:
         click.echo("  Used by: feature:release, feature:versions, feature:upgrade,")
-        click.echo("           feature:search, check:forge")
+        click.echo("           marketplace:search, check:forge")
     else:
         click.echo(f"  Used to read private features on {acct.name}")
     click.echo()
@@ -24,10 +24,10 @@ def _forge_section(acct: remote.Account) -> None:
 
 
 @click.command(
-    "tokens:setup",
+    "env:tokens",
     short_help="Print setup instructions for the forge and PyPI tokens.",
 )
-def tokens():
+def env_tokens():
     """
     Show instructions for obtaining and configuring the tokens required
     by splent feature:release, check:forge and check:pypi.
@@ -86,4 +86,4 @@ def tokens():
     click.echo()
 
 
-cli_command = tokens
+cli_command = env_tokens

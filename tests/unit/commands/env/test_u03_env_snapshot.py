@@ -1,14 +1,10 @@
-"""env:show and env:list compare .env against the shell, not against themselves.
+"""env:list compares .env against the shell, not against itself.
 
 cli.py (and framework modules it imports) run load_dotenv() before any
-command, so every .env key was already in os.environ when env:show asked a
-bash child for it or env:list read os.environ. 'not loaded', the '·'
-indicator and --unset could never report anything. The CLI now keeps the
-environment it was started with (splent_cli.SHELL_ENV), taken before any
-.env is read, and both commands compare against that.
-
-env:show also ran every key as shell code (bash -c "echo $KEY") and stripped
-only double quotes. It now parses the file with python-dotenv and runs nothing.
+command, so every .env key was already in os.environ when env:list read it.
+The '·' indicator and --unset could never report anything. The CLI now keeps
+the environment it was started with (splent_cli.SHELL_ENV), taken before any
+.env is read, and compares against that.
 """
 
 import os
@@ -83,17 +79,6 @@ class TestThroughTheRealGroup:
         assert "U03_FILE_ONLY" in result.output.split()
         assert "All variables are set" not in result.output
 
-    def test_env_show_reports_not_loaded_after_load_dotenv(
-        self, runner, real_cli, workspace, monkeypatch
-    ):
-        (workspace / ".env").write_text("U03_FILE_ONLY=from_file\n")
-        _loaded_by_dotenv(monkeypatch, U03_FILE_ONLY="from_file")
-
-        result = runner.invoke(real_cli, ["env:show"])
-
-        assert result.exit_code == 0, result.output
-        assert "U03_FILE_ONLY not loaded" in result.output
-
 
 def test_the_snapshot_is_taken_before_any_env_file_is_loaded(tmp_path):
     """End to end in a child process: the real import chain (cli.py, the
@@ -133,72 +118,51 @@ def test_the_snapshot_is_taken_before_any_env_file_is_loaded(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# env:show parses the file and runs nothing
+# env:list parses the file and runs nothing
 # ---------------------------------------------------------------------------
 
 
-class TestEnvShowParsing:
-    def _invoke(self, runner, workspace, content, shell, values):
-        from splent_cli.commands.env.env_show import env_show
+class TestEnvListParsing:
+    def _line(self, runner, workspace, content, shell, values, key):
+        from splent_cli.commands.env.env_list import env_list
 
         (workspace / ".env").write_text(content)
         shell(values)
-        return runner.invoke(env_show, [])
+        result = runner.invoke(env_list, [])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        at = next(n for n, line in enumerate(lines) if f" {key} " in line)
+        return lines[at], lines[at + 1]
 
-    def test_env_show_never_executes_keys(self, runner, workspace, shell):
+    def test_it_never_executes_keys(self, runner, workspace, shell):
         marker = workspace / "PWNED"
-        result = self._invoke(
-            runner,
-            workspace,
-            f"A$(touch {marker})=1\nGOOD=1\n",
-            shell,
-            {"GOOD": "1"},
-        )
-        assert result.exit_code == 0, result.output
+        content = f"A$(touch {marker})=1\nGOOD=1\n"
+        line, _ = self._line(runner, workspace, content, shell, {"GOOD": "1"}, "GOOD")
         assert not marker.exists()
-        assert "✅ GOOD = 1" in result.output
+        assert "✔" in line
 
-    def test_non_identifier_key_is_skipped(self, runner, workspace, shell):
-        result = self._invoke(
-            runner, workspace, "ODD-KEY=1\nGOOD=1\n", shell, {"GOOD": "1"}
-        )
-        assert result.exit_code == 0, result.output
-        assert "Skipping 'ODD-KEY'" in result.output
-        assert "ODD-KEY not loaded" not in result.output
+    @pytest.mark.parametrize(
+        "content, value",
+        [
+            ("NAME='abc'\n", "abc"),
+            ('NAME="x y"\n', "x y"),
+            ("export NAME=bar\n", "bar"),
+            ('NAME="a  b   *"\n', "a  b   *"),
+        ],
+    )
+    def test_a_quoted_or_exported_value_matches(
+        self, runner, workspace, shell, content, value
+    ):
+        line, _ = self._line(runner, workspace, content, shell, {"NAME": value}, "NAME")
+        assert "✔" in line
+        assert value in line
 
-    def test_env_show_single_quoted_value_matches(self, runner, workspace, shell):
-        result = self._invoke(
-            runner,
-            workspace,
-            "SQ='abc'\nDQ=\"x y\"\n",
-            shell,
-            {"SQ": "abc", "DQ": "x y"},
+    def test_a_value_that_differs_shows_both(self, runner, workspace, shell):
+        line, below = self._line(
+            runner, workspace, "APP_ENV=dev\n", shell, {"APP_ENV": "prod"}, "APP_ENV"
         )
-        assert result.exit_code == 0, result.output
-        assert "✅ SQ = abc" in result.output
-        assert "✅ DQ = x y" in result.output
-        assert "differs" not in result.output
-
-    def test_export_prefix_is_read_as_the_key(self, runner, workspace, shell):
-        result = self._invoke(
-            runner, workspace, "export FOO=bar\n", shell, {"FOO": "bar"}
-        )
-        assert "✅ FOO = bar" in result.output
-        assert "export FOO" not in result.output
-
-    def test_a_value_with_spaces_is_not_word_split(self, runner, workspace, shell):
-        result = self._invoke(
-            runner, workspace, 'MSG="a  b   *"\n', shell, {"MSG": "a  b   *"}
-        )
-        assert "differs" not in result.output
-
-    def test_differs_shows_both_values(self, runner, workspace, shell):
-        result = self._invoke(
-            runner, workspace, "APP_ENV=dev\n", shell, {"APP_ENV": "prod"}
-        )
-        assert "APP_ENV loaded but differs" in result.output
-        assert "shell: prod" in result.output
-        assert ".env : dev" in result.output
+        assert "≠" in line and "dev" in line
+        assert below.strip() == "in the shell, prod"
 
 
 # ---------------------------------------------------------------------------
@@ -212,19 +176,6 @@ def _shown(length: int) -> int:
 
 
 @pytest.mark.parametrize("length", [1, 6, 8, 9, 11, 12, 16, 40])
-def test_env_show_never_prints_a_secret(runner, workspace, shell, length):
-    from splent_cli.commands.env.env_show import env_show
-
-    secret = "Zq7Hunter2Hunt9xYwVb3Kp0LmNo4RsTu5Wv6XyAb1C"[:length]
-    (workspace / ".env").write_text(f"MAIL_PASSWORD={secret}\nAPI_KEY=other{secret}\n")
-    shell({"API_KEY": "shell" + secret})
-    result = runner.invoke(env_show, [])
-    assert result.exit_code == 0, result.output
-    assert secret not in result.output
-    assert secret[: _shown(length) + 2] not in result.output
-
-
-@pytest.mark.parametrize("length", [1, 6, 8, 9, 11, 12, 16, 40])
 def test_env_list_never_prints_a_secret(runner, workspace, shell, length):
     from splent_cli.commands.env.env_list import env_list
 
@@ -232,7 +183,7 @@ def test_env_list_never_prints_a_secret(runner, workspace, shell, length):
     (workspace / ".env").write_text(
         f"DB_PASSWORD={secret}\nREDIS_URL=redis://u:{secret}@redis:6379/0\n"
     )
-    shell({})
+    shell({"DB_PASSWORD": "shell" + secret})
     result = runner.invoke(env_list, [])
     assert result.exit_code == 0, result.output
     assert secret not in result.output

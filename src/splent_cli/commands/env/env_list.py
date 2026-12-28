@@ -121,6 +121,9 @@ def env_list(filter, keys_only, no_mask, unset):
             else:
                 indicator = click.style("≠", fg="yellow")  # loaded but differs
             click.echo(f"    {indicator} {k:<{col}} {display}")
+            if in_env and in_env != v:
+                shown = in_env if no_mask else redact(k, in_env)
+                click.secho(f"      in the shell, {shown}", fg="yellow")
         click.echo()
 
     note = f"  {total} variable(s) in {env_file}"

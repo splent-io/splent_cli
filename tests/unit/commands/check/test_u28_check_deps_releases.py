@@ -1,7 +1,7 @@
-"""check:deps on a half-cloned feature and check:releases on a name that
+"""The imports phase of product:validate on a half-cloned feature and check:releases on a name that
 matches nothing.
 
-check:deps used to raise FileNotFoundError on a feature directory without
+It used to raise FileNotFoundError on a feature directory without
 src/ (an interrupted clone), and check:releases --feature <typo> exited 0
 saying the workspace had nothing to release, which a release script reads as
 "in sync".
@@ -11,7 +11,8 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.check import check_releases as releases_mod
-from splent_cli.commands.check.check_deps import _scan_feature_imports, check_deps
+from splent_cli.commands.product.product_validate import _run_deps_check
+from splent_cli.services.feature_imports import _scan_feature_imports
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ class TestCheckDepsWithoutSrc:
             str(tmp_path / "splent_feature_auth"), "splent_feature_auth", set()
         ) == (set(), set())
 
-    def test_feature_without_src_is_skipped_not_a_crash(self, runner, deps_product):
+    def test_feature_without_src_is_skipped_not_a_crash(self, deps_product):
         org = deps_product / "features" / "splent_io"
         # auth was interrupted mid-clone: the directory exists, src/ does not.
         (org / "splent_feature_auth").mkdir(parents=True)
@@ -63,16 +64,10 @@ class TestCheckDepsWithoutSrc:
         profile_src.mkdir(parents=True)
         (profile_src / "code.py").write_text("x = 1\n")
 
-        result = runner.invoke(check_deps)
+        violations, ok = _run_deps_check(str(deps_product.parent), "test_app")
 
-        assert result.exception is None or isinstance(result.exception, SystemExit)
-        assert "Traceback" not in result.output + result.stderr
-        assert result.exit_code == 0
-        lines = result.output.splitlines()
-        assert any("auth" in line and "(no src/, skipped)" in line for line in lines), (
-            result.output
-        )
-        assert "profile, no cross-feature dependencies" in result.output
+        assert violations == []
+        assert ok == 2
 
 
 class TestCheckReleasesUnknownFeature:

@@ -4,7 +4,7 @@ from splent_cli.services import remote
 from splent_cli.utils.redact import mask_value
 from splent_cli.utils.check_tally import Tally
 
-_SETUP = "   Run 'splent tokens:setup' for setup instructions."
+_SETUP = "   Run 'splent env:tokens' for setup instructions."
 
 
 # Only printed: nothing reads its counts.
@@ -47,12 +47,12 @@ def _check_account(acct: remote.Account) -> bool:
         if e.status == 401:
             _tally.fail(
                 "Token invalid or expired (401 Unauthorized)",
-                "   Run 'splent tokens:setup' for instructions on obtaining a valid token.",
+                "   Run 'splent env:tokens' for instructions on obtaining a valid token.",
             )
         elif e.status == 403 and not e.rate_limited:
             _tally.fail(
                 "Token lacks required permissions (403 Forbidden)",
-                f"   Run 'splent tokens:setup', the token needs the "
+                f"   Run 'splent env:tokens', the token needs the "
                 f"'{acct.write_scope}' scope.",
             )
         elif e.status is None:
@@ -130,12 +130,4 @@ def check_forge():
     _check_all()
 
 
-# The name it had before features moved off a single vendor. Kept so scripts
-# and older docs keep working, but out of the help listing.
-@click.command("check:github", hidden=True)
-def check_forge_alias():
-    """Alias of check:forge."""
-    _check_all()
-
-
-cli_commands = [check_forge, check_forge_alias]
+cli_command = check_forge

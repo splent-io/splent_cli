@@ -1,4 +1,3 @@
-import copy
 import hashlib
 import importlib
 import json
@@ -35,15 +34,6 @@ def _commands_root() -> str:
     import splent_cli.commands
 
     return os.path.dirname(os.path.abspath(splent_cli.commands.__file__))
-
-
-def old_name(name: str, command: click.Command) -> click.Command:
-    """COMMAND under the name it used to have, out of the help listing, so the
-    scripts and CI workflows already written against that name keep working."""
-    alias = copy.copy(command)
-    alias.name = name
-    alias.hidden = True
-    return alias
 
 
 def _module_names(commands_path: str) -> list[str]:

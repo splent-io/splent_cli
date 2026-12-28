@@ -17,7 +17,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.check.check_contracts import _exists_remotely
-from splent_cli.commands.check.check_github import check_forge
+from splent_cli.commands.check.check_forge import check_forge
 from splent_cli.commands.check.check_pypi import check_pypi
 from splent_cli.services import registry
 

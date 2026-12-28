@@ -233,12 +233,11 @@ class SPLENTCLI(click.Group):
         # "feature:<short>" belongs to the feature called <short> whenever the
         # product installs one. Built-ins win everywhere else.
         #
-        # Without this rule a feature can be silently unreachable: the CLI
-        # ships feature:search for finding features in the marketplace, and a
-        # product installing splent_feature_search got that command instead of
-        # its own, with nothing said. The feature's name is not something the
-        # CLI gets to reserve, and the built-in has an unambiguous name of its
-        # own (marketplace:search) for the case where it loses.
+        # Without this rule a feature can be silently unreachable: a product
+        # installing a feature called like one of the CLI's own commands, such
+        # as splent_feature_status, got that command instead of the feature's,
+        # with nothing said. The feature's name is not something the CLI gets
+        # to reserve.
         if self._may_belong_to_a_feature(cmd_name):
             feat_cmds = self._load_feature_commands()
             if cmd_name in feat_cmds:
@@ -466,19 +465,14 @@ class SPLENTCLI(click.Group):
             "🧱 Database": [cmd for cmd in all_cmds if cmd.startswith("db:")],
             "💾 Cache": [cmd for cmd in all_cmds if cmd.startswith("cache:")],
             "🔍 Checks": [cmd for cmd in all_cmds if cmd.startswith("check:")],
-            "📦 Export": [cmd for cmd in all_cmds if cmd.startswith("export:")],
             "🚀 Release": [cmd for cmd in all_cmds if cmd.startswith("release:")],
             "🧰 Utilities": [
                 cmd
                 for cmd in all_cmds
                 if cmd.startswith(("clear:", "command:", "env:", "env"))
-                or cmd in ("doctor", "tokens:setup", "version")
+                or cmd in ("doctor", "version")
             ],
-            "🐍 Development & QA": [
-                cmd
-                for cmd in all_cmds
-                if cmd in ("lint", "coverage", "selenium", "locust", "locust:stop")
-            ],
+            "🐍 Development & QA": [cmd for cmd in all_cmds if cmd == "lint"],
             "🔌 Feature Commands": [cmd for cmd in all_cmds if cmd in feat_cmds],
             "🔌 Product Commands": [cmd for cmd in all_cmds if cmd in own_cmds],
         }

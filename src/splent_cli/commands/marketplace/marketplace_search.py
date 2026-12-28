@@ -1,5 +1,5 @@
 """
-feature:search, Find features in the marketplace index (or live on their forge).
+marketplace:search, Find features in the marketplace index (or live on their forge).
 
 With an index available (built via `marketplace:index` or fetched from
 SPLENT_INDEX_URL) the search is instant, works offline, and can filter by
@@ -192,7 +192,7 @@ def _index_search(index, origin, query, category, archetype, tag, provides, requ
 @click.option(
     "--refresh", is_flag=True, help="Re-fetch the index from SPLENT_INDEX_URL."
 )
-def feature_search(
+def marketplace_search(
     query, org, show_all, category, archetype, tag, provides, requires, refresh
 ):
     """
@@ -204,12 +204,12 @@ def feature_search(
 
     \b
     Examples:
-        splent feature:search
-        splent feature:search auth
-        splent feature:search --archetype service
-        splent feature:search --provides MediaService
-        splent feature:search --requires auth
-        splent feature:search --org my-org        # live forge listing
+        splent marketplace:search
+        splent marketplace:search auth
+        splent marketplace:search --archetype service
+        splent marketplace:search --provides MediaService
+        splent marketplace:search --requires auth
+        splent marketplace:search --org my-org        # live forge listing
     """
     # Explicit --org / --all always means the live forge listing.
     if org or show_all:
@@ -232,21 +232,4 @@ def feature_search(
     _index_search(index, origin, query, category, archetype, tag, provides, requires)
 
 
-# Two names, and the reason is a collision that had no good answer.
-#
-# This command searches the MARKETPLACE for features, so marketplace:search
-# is what it should always have been called, next to marketplace:index.
-# feature:search stays because it is in everybody's fingers and in scripts,
-# and it keeps working in every product that does not install a feature
-# actually called "search". Where one is installed, feature:search is that
-# feature's own namespace and this command answers to its proper name.
-marketplace_search = feature_search
-feature_search_alias = click.Command(
-    name="feature:search",
-    callback=feature_search.callback,
-    params=feature_search.params,
-    help=feature_search.help,
-    short_help="Alias of marketplace:search.",
-)
-
-cli_commands = [marketplace_search, feature_search_alias]
+cli_command = marketplace_search

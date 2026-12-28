@@ -1,15 +1,15 @@
-"""spl:info, spl:deps and spl:compare, which had no tests at all.
+"""spl:info, spl:deps and product:compare, which had no tests at all.
 
 spl:deps answered '- (none)' for a name the model does not have, the same
 output it documents for "nothing to report", so a typo or a package name
-read as "nothing depends on it". spl:compare read only [tool.splent].features
+read as "nothing depends on it". product:compare read only [tool.splent].features
 and missed what products share in features_dev and features_prod.
 """
 
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.spl.spl_compare import spl_compare
+from splent_cli.commands.product.product_compare import product_compare
 from splent_cli.commands.spl.spl_deps import spl_deps
 from splent_cli.commands.spl.spl_info import spl_info
 from tests.conftest import make_spl_working_copy
@@ -175,7 +175,7 @@ class TestSplInfo:
 
 
 # ---------------------------------------------------------------------------
-# spl:compare
+# product:compare
 # ---------------------------------------------------------------------------
 
 
@@ -201,7 +201,7 @@ class TestSplCompare:
             ],
         )
 
-        result = runner.invoke(spl_compare, ["a_app", "b_app"])
+        result = runner.invoke(product_compare, ["a_app", "b_app"])
 
         assert result.exit_code == 0, _out(result)
         out = result.output
@@ -225,7 +225,7 @@ class TestSplCompare:
             prod=["splent-io/splent_feature_cloudflare@v1.0.0"],
         )
 
-        result = runner.invoke(spl_compare, ["a_app", "b_app"])
+        result = runner.invoke(product_compare, ["a_app", "b_app"])
 
         assert result.exit_code == 0, _out(result)
         out = result.output
@@ -238,7 +238,7 @@ class TestSplCompare:
     def test_an_unknown_product_is_a_clean_error(self, workspace, runner, no_network):
         _product(workspace, "a_app", features=[])
 
-        result = runner.invoke(spl_compare, ["a_app", "ghost_app"])
+        result = runner.invoke(product_compare, ["a_app", "ghost_app"])
 
         assert result.exit_code == 1
         assert "Product not found: 'ghost_app'" in _out(result)

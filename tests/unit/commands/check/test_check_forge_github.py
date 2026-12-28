@@ -1,5 +1,5 @@
 """
-Tests for check:forge and its hidden alias check:github.
+Tests for check:forge on a GitHub host.
 
 All HTTP calls are mocked, no real host is contacted.
 """
@@ -10,7 +10,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from click.testing import CliRunner
 
-from splent_cli.commands.check.check_github import check_forge_alias as check_github
+from splent_cli.commands.check.check_forge import check_forge
 
 
 @pytest.fixture
@@ -47,14 +47,14 @@ class TestMissingCredentials:
     def test_exits_when_no_github_user(self, runner, monkeypatch):
         monkeypatch.delenv("GITHUB_USER", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-        result = runner.invoke(check_github, [])
+        result = runner.invoke(check_forge, [])
         assert result.exit_code == 1
         assert "GITHUB_USER" in result.output
 
     def test_exits_when_no_token(self, runner, monkeypatch):
         monkeypatch.setenv("GITHUB_USER", "testuser")
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-        result = runner.invoke(check_github, [])
+        result = runner.invoke(check_forge, [])
         assert result.exit_code == 1
         assert "GITHUB_TOKEN" in result.output
 
@@ -70,7 +70,7 @@ class TestSuccessfulAuth:
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
 
         with patch("urllib.request.urlopen", return_value=_mock_response("testuser")):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert result.exit_code == 0
         assert "OK" in result.output
 
@@ -79,7 +79,7 @@ class TestSuccessfulAuth:
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
 
         with patch("urllib.request.urlopen", return_value=_mock_response("testuser")):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert "testuser" in result.output
 
     def test_token_user_mismatch_is_a_warning_not_a_failure(self, runner, monkeypatch):
@@ -87,7 +87,7 @@ class TestSuccessfulAuth:
         monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
 
         with patch("urllib.request.urlopen", return_value=_mock_response("otheruser")):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert result.exit_code == 0, result.output
         assert "Token belongs to 'otheruser', but GITHUB_USER is 'myuser'" in (
             result.output
@@ -105,7 +105,7 @@ class TestSuccessfulAuth:
                 "splent_cli.services.registry.github_rate_limit", return_value=limits
             ),
         ):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert "Plan: free" in result.output
         assert "Rate limit: 4999/5000 remaining" in result.output
 
@@ -122,7 +122,7 @@ class TestHttpErrors:
 
         err = urllib.error.HTTPError("url", 401, "Unauthorized", {}, None)
         with patch("urllib.request.urlopen", side_effect=err):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert result.exit_code == 1
         assert "401" in result.output or "invalid" in result.output.lower()
 
@@ -132,7 +132,7 @@ class TestHttpErrors:
 
         err = urllib.error.HTTPError("url", 403, "Forbidden", {}, None)
         with patch("urllib.request.urlopen", side_effect=err):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert result.exit_code == 1
 
     def test_exits_1_on_network_error(self, runner, monkeypatch):
@@ -141,7 +141,7 @@ class TestHttpErrors:
 
         err = urllib.error.URLError("Network unreachable")
         with patch("urllib.request.urlopen", side_effect=err):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert result.exit_code == 1
         assert "Network" in result.output or "error" in result.output.lower()
 
@@ -158,8 +158,6 @@ class TestCheckForge:
             monkeypatch.delenv(var, raising=False)
 
     def test_names_the_forge_variables_when_unset(self, runner, monkeypatch):
-        from splent_cli.commands.check.check_github import check_forge
-
         self._forge(monkeypatch)
         monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
         result = runner.invoke(check_forge, [])
@@ -167,8 +165,6 @@ class TestCheckForge:
         assert "SPLENT_FORGE_USER not set" in result.output
 
     def test_reads_splent_forge_user_and_token(self, runner, monkeypatch):
-        from splent_cli.commands.check.check_github import check_forge
-
         self._forge(monkeypatch)
         monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
@@ -179,8 +175,6 @@ class TestCheckForge:
         assert "Authenticated as alice" in result.output
 
     def test_github_user_still_works_as_a_fallback(self, runner, monkeypatch):
-        from splent_cli.commands.check.check_github import check_forge
-
         self._forge(monkeypatch)
         monkeypatch.setenv("GITHUB_USER", "alice")
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
@@ -191,8 +185,6 @@ class TestCheckForge:
     def test_forgejo_uses_full_name_and_hides_github_only_lines(
         self, runner, monkeypatch
     ):
-        from splent_cli.commands.check.check_github import check_forge
-
         self._forge(monkeypatch)
         monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
@@ -217,8 +209,6 @@ class TestCheckForge:
         assert "Credentials for git.example.org OK." in result.output
 
     def test_forgejo_403_names_write_repository_scope(self, runner, monkeypatch):
-        from splent_cli.commands.check.check_github import check_forge
-
         self._forge(monkeypatch)
         monkeypatch.setenv("SPLENT_FORGE_USER", "alice")
         monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t" * 40)
@@ -234,17 +224,8 @@ class TestCheckForge:
         monkeypatch.setenv("GITHUB_TOKEN", "bad_token_value")
         err = urllib.error.HTTPError("url", 403, "Forbidden", {}, None)
         with patch("urllib.request.urlopen", side_effect=err):
-            result = runner.invoke(check_github, [])
+            result = runner.invoke(check_forge, [])
         assert "the token needs the 'repo' scope" in result.output
-
-    def test_check_github_is_a_hidden_alias(self):
-        from splent_cli.commands.check import check_github as mod
-
-        names = {c.name: c for c in mod.cli_commands}
-        assert mod.check_forge_alias.name == "check:github"
-        assert set(names) == {"check:forge", "check:github"}
-        assert names["check:github"].hidden
-        assert not names["check:forge"].hidden
 
 
 # ---------------------------------------------------------------------------
@@ -266,8 +247,6 @@ class TestEveryAccount:
         return acct
 
     def test_checks_each_host(self, runner):
-        from splent_cli.commands.check.check_github import check_forge
-
         a = self._account("git.splent.io", default=True)
         b = self._account("git.other.org", default=False)
         with patch("splent_cli.services.remote.accounts", return_value=[a, b]):
@@ -279,8 +258,6 @@ class TestEveryAccount:
         b.whoami.assert_called_once()
 
     def test_another_host_without_a_token_only_warns(self, runner):
-        from splent_cli.commands.check.check_github import check_forge
-
         a = self._account("git.splent.io", default=True)
         b = self._account("git.other.org", default=False, token=None)
         with patch("splent_cli.services.remote.accounts", return_value=[a, b]):
@@ -290,7 +267,6 @@ class TestEveryAccount:
         b.whoami.assert_not_called()
 
     def test_a_failing_second_host_fails_the_check(self, runner):
-        from splent_cli.commands.check.check_github import check_forge
         from splent_cli.services import remote
 
         a = self._account("git.splent.io", default=True)

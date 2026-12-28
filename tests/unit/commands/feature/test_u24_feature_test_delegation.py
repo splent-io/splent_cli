@@ -263,7 +263,7 @@ def test_load_level_with_only_locustfile_warns(workspace, capsys):
     out = capsys.readouterr().out
     assert calls == []
     assert "no test_*.py files" in out
-    assert "splent locust notes" in out
+    assert "splent product:locust notes" in out
     # Nothing ran, so nothing may read as a green "0 passed".
     assert "0 passed" not in out
     assert "No tests ran" in out
@@ -279,7 +279,7 @@ def test_an_empty_selected_level_is_reported(workspace, capsys):
     out = capsys.readouterr().out
     assert len(calls) == 1
     assert "integration" in out and "no test_*.py files" in out
-    assert "splent locust" not in out
+    assert "splent product:locust" not in out
     assert "Test runs: 1 passed." in out
 
 

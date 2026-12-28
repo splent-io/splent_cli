@@ -221,8 +221,9 @@ constraints
 
 
 class TestProductCommands:
-    def test_product_auto_require(self, runner, product_workspace, monkeypatch):
-        from splent_cli.commands.product import product_auto_require as ar
+    def test_product_missing_add(self, runner, product_workspace, monkeypatch):
+        from splent_cli.commands.product.product_missing import product_missing
+        from splent_cli.services import missing_features as ar
 
         uvl = product_workspace / "model.uvl"
         uvl.write_text(UVL)
@@ -234,7 +235,7 @@ class TestProductCommands:
         )
         path = _product(product_workspace, "splent-io/splent_feature_a")
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output
         splent = _check(path)

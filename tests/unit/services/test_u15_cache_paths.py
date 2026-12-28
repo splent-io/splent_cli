@@ -89,7 +89,7 @@ def test_fetch_refuses_a_cache_root_that_leads_elsewhere(tmp_path, downloads):
 
 
 def test_check_deps_refuses_pin_that_escapes_cache(tmp_path, downloads):
-    """product_uvl(allow_fetch=True), the path check:deps takes."""
+    """product_uvl(allow_fetch=True), the path product:validate takes."""
     product = tmp_path / "app"
     product.mkdir()
     (product / "pyproject.toml").write_text(

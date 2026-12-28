@@ -1,12 +1,12 @@
 """A feature's tests are not the feature.
 
 auth's and admin's tests import spl_registry to build a scenario (an account
-that owns a product line), and check:deps and product:validate phase 3 read
+that owns a product line), and product:validate read
 those imports as dependencies, so the marketplace failed validation with
 'auth imports spl_registry (INVERTED)'.
 """
 
-from splent_cli.commands.check.check_deps import _scan_feature_imports
+from splent_cli.services.feature_imports import _scan_feature_imports
 
 PACKAGES = {"splent_feature_auth", "splent_feature_spl_registry"}
 

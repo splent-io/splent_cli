@@ -1,5 +1,7 @@
 """
-check:deps, Validate that feature code imports respect UVL dependency constraints.
+What each feature imports from others, and what the model lets it import.
+
+Read by the third phase of product:validate.
 
 Cross-checks:
   - UVL constraints (A => B means A depends on B, so A may import from B)
@@ -13,11 +15,8 @@ Detects:
 import os
 import re
 
-import click
 
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
-from splent_cli.services import context
-from splent_framework.utils.pyproject_reader import PyprojectReader
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +130,10 @@ def _bare_imports(source: str) -> set[str]:
 _IMPORTS_FROM = (
     __file__,
     os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "feature", "feature_release.py"
+        os.path.dirname(os.path.dirname(__file__)),
+        "commands",
+        "feature",
+        "feature_release.py",
     ),
 )
 
@@ -279,174 +281,3 @@ def _resolve_feature_paths(
                 result[name] = entry_path
 
     return result
-
-
-# ---------------------------------------------------------------------------
-# Command
-# ---------------------------------------------------------------------------
-
-
-@click.command(
-    "check:deps",
-    short_help="Validate that feature imports respect UVL dependency constraints.",
-)
-def check_deps():
-    """
-    Cross-check feature source code imports against UVL constraints.
-
-    \b
-    For each feature, scans all .py files for imports of other features
-    and verifies they are allowed by the UVL dependency model.
-
-    \b
-    Detects:
-      - Inverted dependencies (importing a feature that depends on you)
-      - Undeclared dependencies (importing without a UVL constraint)
-    """
-    workspace = str(context.workspace())
-    product = context.require_app()
-    product_dir = os.path.join(workspace, product)
-
-    # Read the UVL: the named SPL model, or the legacy in-product file
-    from splent_cli.services import spl_store
-
-    try:
-        reader = PyprojectReader.for_product(product_dir)
-        spl_name = reader.splent_config.get("spl")
-        if spl_name:
-            uvl_path = spl_store.product_uvl(workspace, product, allow_fetch=True)
-            if not uvl_path:
-                click.secho(
-                    "  [x] " + spl_store.missing_model_message(workspace, spl_name),
-                    fg="red",
-                )
-                raise SystemExit(1)
-        else:
-            # 2. Legacy: [tool.splent.uvl].file
-            uvl_file = reader.uvl_config.get("file")
-            if not uvl_file:
-                click.secho(
-                    "  [x] No UVL configured. Set [tool.splent].spl or [tool.splent.uvl].file.",
-                    fg="red",
-                )
-                raise SystemExit(1)
-            uvl_path = os.path.join(product_dir, "uvl", uvl_file)
-    except (FileNotFoundError, RuntimeError) as e:
-        click.secho(f"  [x] Cannot read pyproject.toml: {e}", fg="red")
-        raise SystemExit(1)
-
-    if not os.path.isfile(uvl_path):
-        click.secho(f"  [x] UVL file not found: {uvl_path}", fg="red")
-        raise SystemExit(1)
-
-    package_map, allowed_deps = _parse_uvl_deps(uvl_path)
-    all_packages = set(package_map.values())
-
-    # Reverse map: package → short name (for display)
-    pkg_to_short = {v: k for k, v in package_map.items()}
-
-    # Resolve feature paths
-    feature_paths = _resolve_feature_paths(workspace, product, [])
-
-    click.echo()
-
-    violations = 0
-    ok = 0
-
-    for pkg_name in sorted(all_packages):
-        short = pkg_to_short.get(pkg_name, pkg_name)
-        fpath = feature_paths.get(pkg_name)
-
-        if not fpath:
-            click.echo(
-                click.style(f"  {short}", bold=True)
-                + click.style("  (not in cache, skipped)", fg="bright_black")
-            )
-            continue
-
-        if not os.path.isdir(os.path.join(fpath, "src")):
-            click.echo(
-                click.style(f"  {short}", bold=True)
-                + click.style("  (no src/, skipped)", fg="bright_black")
-            )
-            continue
-
-        py_imports, tpl_deps = _scan_feature_imports(fpath, pkg_name, all_packages)
-        allowed = allowed_deps.get(pkg_name, set())
-        optional = _optional_features(fpath)
-        all_deps = py_imports | tpl_deps
-
-        if not all_deps:
-            click.echo(
-                click.style("  [✔] ", fg="green")
-                + click.style(f"{short}", bold=True)
-                + ", no cross-feature dependencies"
-            )
-            ok += 1
-            continue
-
-        for imp in sorted(all_deps):
-            imp_short = pkg_to_short.get(imp, imp)
-            source = "imports" if imp in py_imports else "references (template)"
-
-            if imp in allowed:
-                click.echo(
-                    click.style("  [✔] ", fg="green")
-                    + click.style(f"{short}", bold=True)
-                    + f" {source} {imp_short}"
-                    + click.style(
-                        f"  (allowed: {short} => {imp_short})", fg="bright_black"
-                    )
-                )
-                ok += 1
-            elif imp in optional:
-                click.echo(
-                    click.style("  [✔] ", fg="green")
-                    + click.style(f"{short}", bold=True)
-                    + f" {source} {imp_short}"
-                    + click.style(
-                        f"  (optional: {short}'s contract lists it in features_optional)",
-                        fg="bright_black",
-                    )
-                )
-                ok += 1
-            else:
-                reverse_allowed = allowed_deps.get(imp, set())
-                if pkg_name in reverse_allowed:
-                    click.echo(
-                        click.style("  [✖] ", fg="red")
-                        + click.style(f"{short}", bold=True)
-                        + f" {source} {imp_short}"
-                        + click.style(
-                            f"  INVERTED, UVL says {imp_short} => {short}, not the reverse",
-                            fg="red",
-                        )
-                    )
-                else:
-                    click.echo(
-                        click.style("  [✖] ", fg="red")
-                        + click.style(f"{short}", bold=True)
-                        + f" {source} {imp_short}"
-                        + click.style(
-                            f"  UNDECLARED, no UVL constraint between {short} and {imp_short}",
-                            fg="red",
-                        )
-                    )
-                violations += 1
-
-    click.echo()
-    if violations:
-        click.secho(
-            f"  {violations} violation(s) found. Fix the code or update the UVL.",
-            fg="red",
-        )
-        raise SystemExit(1)
-    else:
-        click.secho(
-            f"  ✅ All cross-feature imports are consistent with UVL ({ok} checks passed).",
-            fg="green",
-        )
-    click.echo()
-
-
-cli_command = check_deps

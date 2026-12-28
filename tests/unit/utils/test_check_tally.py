@@ -47,9 +47,9 @@ def test_labels_and_indent_are_the_callers():
 def test_a_hint_goes_on_the_line_below():
     tally = Tally(indent="")
 
-    out, _ = _output(lambda: tally.fail("token not set", "   Run tokens:setup."))
+    out, _ = _output(lambda: tally.fail("token not set", "   Run env:tokens."))
 
-    assert out.splitlines() == ["[✖] token not set", "   Run tokens:setup."]
+    assert out.splitlines() == ["[✖] token not set", "   Run env:tokens."]
 
 
 def test_exit_if_failed_says_how_many_and_exits_1():

@@ -200,7 +200,7 @@ class TestCheckAndRefreshScope:
     def test_on_a_terminal_the_default_still_offers_the_refresh(
         self, tmp_path, monkeypatch
     ):
-        """feature:xray and export:puml rely on the prompt when run by hand."""
+        """feature:xray and product:diagram rely on the prompt when run by hand."""
         from splent_cli.utils import contract_freshness as cf
 
         monkeypatch.setattr(cf, "_stdin_is_tty", lambda: True)

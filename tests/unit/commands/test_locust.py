@@ -1,4 +1,4 @@
-"""splent locust resolves a feature's locustfile from the product directory.
+"""splent product:locust resolves a feature's locustfile from the product directory.
 
 Features of a composed product live at
 <workspace>/<product>/features/<namespace>/<feature>[@<version>], usually as
@@ -11,7 +11,7 @@ import shlex
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands import locust as mod
+from splent_cli.commands.product import product_locust as mod
 
 
 def _make_feature(workspace, product, leaf, locustfile="tests/load/locustfile.py"):
@@ -91,7 +91,7 @@ class TestPatterns:
 
 
 class FakeDocker:
-    """Stands in for proc.run: answers the docker exec calls splent locust makes.
+    """Stands in for proc.run: answers the docker exec calls splent product:locust makes.
 
     ``pgrep`` is the sequence of return codes for the process probes (before
     the start and after it); the preflight and the log tail are configurable.
@@ -147,7 +147,7 @@ class TestLocustCommand:
     ):
         _make_feature(workspace, product, "splent_feature_x@v1.0.0")
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, ["splent_feature_x"])
+        result = runner.invoke(mod.product_locust, ["splent_feature_x"])
 
         assert result.exit_code == 0, result.output + result.stderr
         env_value = self._locustfiles(docker)
@@ -168,7 +168,7 @@ class TestLocustCommand:
         assert mod._feature_has_locustfile(str(workspace / product), "splent_feature_x")
 
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, ["splent_feature_x"])
+        result = runner.invoke(mod.product_locust, ["splent_feature_x"])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert (
@@ -184,7 +184,7 @@ class TestLocustCommand:
     ):
         _make_feature(workspace, product, "splent_feature_x@v1.0.0")
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [argument])
+        result = runner.invoke(mod.product_locust, [argument])
 
         assert result.exit_code == 0, result.output + result.stderr
         patterns = self._locustfiles(docker).split("=", 1)[1].split(",")
@@ -196,7 +196,7 @@ class TestLocustCommand:
 
     def test_missing_locustfile_is_a_clean_error(self, workspace, product, docker):
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, ["splent_feature_x"])
+        result = runner.invoke(mod.product_locust, ["splent_feature_x"])
 
         assert result.exit_code == 1
         assert "No locustfile found for feature 'splent_feature_x' in test_app" in (
@@ -206,7 +206,7 @@ class TestLocustCommand:
 
     def test_no_argument_keeps_framework_discovery(self, workspace, product, docker):
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert not any("SPLENT_LOCUSTFILES=" in str(a) for c in docker.calls for a in c)
@@ -216,7 +216,7 @@ class TestLocustCommand:
     ):
         monkeypatch.setattr(mod, "_container_running", lambda name: False)
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 1
         assert (
@@ -230,7 +230,7 @@ class TestLocustCommand:
     ):
         monkeypatch.setattr(mod, "_locust_installed", lambda name: False)
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 1
         assert "locust is not installed in 'test_app_web'" in result.stderr
@@ -240,7 +240,7 @@ class TestLocustCommand:
     def test_already_running_starts_nothing(self, workspace, product, docker):
         docker.pgrep = [0]
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert "Locust is already running in the product container." in result.output
@@ -250,7 +250,7 @@ class TestLocustCommand:
     def test_probe_matches_only_the_bootstrap_process(self, workspace, product, docker):
         """No sh wrapper and no bare 'locust' pattern that matches other processes."""
         runner = CliRunner(mix_stderr=False)
-        runner.invoke(mod.locust, [])
+        runner.invoke(mod.product_locust, [])
 
         probes = [c for c in docker.calls if "pgrep" in c]
         assert probes
@@ -266,7 +266,7 @@ class TestLocustCommand:
 
     def test_exec_command_shape(self, workspace, product, docker):
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 0, result.output + result.stderr
         start = docker.starts()[-1]
@@ -297,15 +297,15 @@ class TestLocustCommand:
             'services:\n  web:\n    ports:\n      - "8680:8089"\n'
         )
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert "Locust is running at http://localhost:8680" in result.output
-        assert "Stop it with: splent locust:stop" in result.output
+        assert "Stop it with: splent product:locust --stop" in result.output
 
     def test_missing_port_warning(self, workspace, product, docker):
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 0, result.output + result.stderr
         assert (
@@ -321,7 +321,7 @@ class TestLocustCommand:
             "ValueError: No Locust user classes found.",
         )
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 1
         assert "Locust could not load the locustfiles" in result.stderr
@@ -334,7 +334,7 @@ class TestLocustCommand:
         docker.pgrep = [1, 1]
         docker.tail = "OSError: [Errno 98] Address already in use"
         runner = CliRunner(mix_stderr=False)
-        result = runner.invoke(mod.locust, [])
+        result = runner.invoke(mod.product_locust, [])
 
         assert result.exit_code == 1
         assert "Locust exited right after it started" in result.stderr

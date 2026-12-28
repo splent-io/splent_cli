@@ -2,7 +2,7 @@
 
 import pytest
 
-from splent_cli.commands.product.product_auto_require import (
+from splent_cli.services.missing_features import (
     _build_req_graph,
     _closure_requires,
     _dep_spec_from_meta,
@@ -202,13 +202,13 @@ class TestReadFeaturesFromData:
 # The merge logic the command applies before writing back
 #
 # Replaces the old regex-rewrite orchestration (_rewrite_pyproject_features_block):
-# append missing specs, dedup, preserve order. This mirrors product_auto_require
+# append missing specs, dedup, preserve order. This mirrors missing_features
 # lines that build `new_features` from the current list + specs to add.
 # ---------------------------------------------------------------------------
 
 
 def _merge_features(current, to_add):
-    """Mirror of the merge in product_auto_require.product_complete."""
+    """Mirror of the merge in missing_features.add_missing."""
     existing = set(current)
     new_features = list(current)
     for spec in to_add:

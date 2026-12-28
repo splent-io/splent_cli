@@ -7,7 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.marketplace.marketplace_index import marketplace_index
-from splent_cli.commands.feature.feature_search import feature_search
+from splent_cli.commands.marketplace.marketplace_search import marketplace_search
 from splent_cli.commands.feature.feature_info import feature_info
 from splent_cli.services import marketplace
 
@@ -131,27 +131,27 @@ class TestSearchOverIndex:
 
     def test_search_by_query(self, tmp_path, monkeypatch):
         self._build(tmp_path, monkeypatch)
-        result = CliRunner().invoke(feature_search, ["contact"])
+        result = CliRunner().invoke(marketplace_search, ["contact"])
         assert result.exit_code == 0, result.output
         assert "contact" in result.output
         assert "mail" not in result.output.replace("contact", "")
 
     def test_search_filter_archetype(self, tmp_path, monkeypatch):
         self._build(tmp_path, monkeypatch)
-        result = CliRunner().invoke(feature_search, ["--archetype", "service"])
+        result = CliRunner().invoke(marketplace_search, ["--archetype", "service"])
         assert result.exit_code == 0, result.output
         assert "mail" in result.output
         assert "auth" not in result.output
 
     def test_search_filter_provides(self, tmp_path, monkeypatch):
         self._build(tmp_path, monkeypatch)
-        result = CliRunner().invoke(feature_search, ["--provides", "MailService"])
+        result = CliRunner().invoke(marketplace_search, ["--provides", "MailService"])
         assert result.exit_code == 0, result.output
         assert "mail" in result.output
 
     def test_search_filter_requires(self, tmp_path, monkeypatch):
         self._build(tmp_path, monkeypatch)
-        result = CliRunner().invoke(feature_search, ["--requires", "mail"])
+        result = CliRunner().invoke(marketplace_search, ["--requires", "mail"])
         assert result.exit_code == 0, result.output
         assert "contact" in result.output
 

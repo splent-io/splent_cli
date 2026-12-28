@@ -16,17 +16,42 @@ from splent_cli.commands.uvl.uvl_utils import (
     parameter_nodes_of as _parameter_nodes_of,
     parameters_to_set as _parameters_to_set,
 )
+from splent_cli.services.missing_features import add_missing
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 @click.command(
     "product:missing",
-    short_help="List features required by UVL but missing from pyproject.toml.",
+    short_help="List the features the model requires and the product lacks, or add them.",
 )
 @click.option("--pyproject", default=None, help="Override pyproject.toml path")
 @click.option(
     "--fail", is_flag=True, help="Exit with code 2 if missing dependencies are found"
 )
-def product_missing(pyproject, fail):
+@click.option("--add", is_flag=True, help="Add them to pyproject.toml, after asking.")
+@click.option("--yes", is_flag=True, help="With --add, do not ask.")
+@click.option(
+    "--default-org",
+    default=None,
+    help="With --add, leave the org/ prefix out of the entries of this org.",
+)
+@keeps_ci_workflows
+def product_missing(pyproject, fail, add, yes, default_org):
+    """List the features the constraints of the model require and the active
+    product does not declare. With --add, declare them.
+
+    \b
+    Examples:
+        splent product:missing
+        splent product:missing --add
+    """
+    if add:
+        if fail:
+            raise click.UsageError("--fail only reports. Leave out --add.")
+        add_missing(pyproject, default_org, yes)
+        return
+    if yes or default_org:
+        raise click.UsageError("--yes and --default-org go with --add.")
     context.require_app()
     workspace = str(context.workspace())
     app_name = _read_splent_app(workspace=workspace)
@@ -97,6 +122,7 @@ def product_missing(pyproject, fail):
     click.echo()
     if missing_features:
         click.echo(f"Missing features to add: {', '.join(sorted(missing_features))}")
+        click.echo("Add them with: splent product:missing --add")
     if missing_values:
         to_set = _parameters_to_set(missing_values, nodes, workspace, data, env)
         click.echo(f"Values to set in [tool.splent.config]: {', '.join(to_set)}")

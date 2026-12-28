@@ -17,7 +17,6 @@ from splent_cli.services import frontend
 from splent_cli.commands.feature.feature_npm import editable_frontend_root
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.template_drift import feature_ctx, render_template
-from splent_cli.utils.command_loader import old_name
 
 # The SPLENT-owned files of a feature with frontend/, written as
 # feature:sync-template would write them.
@@ -309,7 +308,4 @@ def feature_frontend_init(feature_ref, adopt_vendor):
     click.echo()
 
 
-cli_commands = [
-    feature_frontend_init,
-    old_name("feature:frontend:init", feature_frontend_init),
-]
+cli_command = feature_frontend_init

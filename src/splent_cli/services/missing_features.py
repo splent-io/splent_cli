@@ -18,7 +18,6 @@ from splent_cli.commands.uvl.uvl_utils import (
     parameter_nodes_of as _parameter_nodes_of,
     parameters_to_set as _parameters_to_set,
 )
-from splent_cli.utils.ci_workflow import keeps_ci_workflows
 
 
 # -------------------------
@@ -140,22 +139,8 @@ def _declared_names(data: dict) -> dict[str, str]:
 # -------------------------
 
 
-@click.command(
-    "product:auto-require",
-    short_help="Auto-add missing required features to pyproject.toml from UVL constraints.",
-)
-@click.option("--pyproject", default=None, help="Override pyproject.toml path")
-@click.option(
-    "--default-org",
-    default=None,
-    help="If set, omit org/ prefix for that org when writing deps",
-)
-@click.option("--yes", is_flag=True, help="Apply changes without prompting")
-@click.option(
-    "--dry-run", is_flag=True, help="Only show what would change; do not modify files"
-)
-@keeps_ci_workflows
-def product_complete(pyproject, default_org, yes, dry_run):
+def add_missing(pyproject, default_org, yes) -> None:
+    """Add to pyproject.toml the features the model requires and it lacks."""
     context.require_app()
     workspace = str(context.workspace())
     app_name = _read_splent_app(workspace=workspace)
@@ -258,11 +243,6 @@ def product_complete(pyproject, default_org, yes, dry_run):
         click.echo(f"- {s}")
     click.echo()
 
-    if dry_run:
-        click.echo("Dry-run (use --yes or confirm prompt to modify pyproject.toml).")
-        click.echo()
-        return
-
     do_apply = yes
     if not yes:
         do_apply = click.confirm("Add these entries to pyproject.toml?", default=False)
@@ -304,6 +284,3 @@ def product_complete(pyproject, default_org, yes, dry_run):
     write_toml(pyproject_path, current_data)
     click.echo(f"Updated: {pyproject_path}")
     click.echo()
-
-
-cli_command = product_complete

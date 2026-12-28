@@ -60,7 +60,7 @@ DEFAULT_CHANNELS: tuple[str, ...] = (FORGE, PYPI)
 
 _LABELS = {FORGE: "forge", PYPI: "pypi", DOCKER: "docker"}
 
-_TOKENS_HINT = "Run 'splent tokens:setup' for instructions on obtaining tokens."
+_TOKENS_HINT = "Run 'splent env:tokens' for instructions on obtaining tokens."
 
 
 class ChannelDeclarationError(Exception):

@@ -1,4 +1,4 @@
-"""splent locust, load testing for the active product.
+"""splent product:locust, load testing for the active product.
 
 Locust runs inside the product's web container, which already has
 splent_framework and every installed feature importable, so no extra image is
@@ -54,7 +54,7 @@ BOOTSTRAP_SNIPPET = f"locust -f {_BOOTSTRAP_FILE} --web-host 0.0.0.0 >{LOCUST_LO
 # loads, which the detached run would only report to a log nobody reads.
 PREFLIGHT_SNIPPET = f"locust -f {_BOOTSTRAP_FILE} --list"
 
-# Matches the process splent locust starts (the bootstrap path is on its
+# Matches the process splent product:locust starts (the bootstrap path is on its
 # command line) and nothing else, such as the dev reloader of a product whose
 # name contains "locust".
 PROCESS_PATTERN = "locustfile_bootstrap"
@@ -190,11 +190,20 @@ def _locust_host_port(product_dir: str) -> int | None:
 
 
 @click.command(
-    "locust", short_help="Run Locust load tests inside the product web container."
+    "product:locust",
+    short_help="Start or stop Locust load tests in the product's web container.",
 )
 @click.argument("feature", required=False)
+@click.option("--stop", is_flag=True, help="Stop the Locust that is running.")
 @context.requires_product
-def locust(feature):
+def product_locust(feature, stop):
+    """Start Locust in the web container, with the load tests of every feature
+    or only FEATURE's, and print the address of its page."""
+    if stop:
+        if feature:
+            raise click.UsageError("--stop stops Locust whole, without a FEATURE.")
+        _stop()
+        return
     require_docker()
     container = _web_container()
 
@@ -273,14 +282,10 @@ def locust(feature):
                 f"Locust is running at http://localhost:{host_port}", fg="green"
             )
         )
-    click.echo("Stop it with: splent locust:stop")
+    click.echo("Stop it with: splent product:locust --stop")
 
 
-@click.command(
-    "locust:stop", short_help="Stop the Locust process in the product web container."
-)
-@context.requires_product
-def locust_stop():
+def _stop() -> None:
     require_docker()
     container = _web_container()
 
@@ -303,3 +308,6 @@ def locust_stop():
             f"Could not stop Locust in '{container}'.\n"
             + (_output_of(result) or f"pkill exit code {result.returncode}")
         )
+
+
+cli_command = product_locust

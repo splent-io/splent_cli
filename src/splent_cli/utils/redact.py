@@ -1,6 +1,6 @@
 """One rule for printing values that may be secrets.
 
-Every command that shows a credential (check:forge, check:pypi, env:show,
+Every command that shows a credential (check:forge, check:pypi, env:list,
 env:list, product:config) masks it with these helpers, so output pasted into
 an issue or a CI log never carries a token, a password or the password inside
 a database URI. The rule is deliberately stingy at the short end, where the

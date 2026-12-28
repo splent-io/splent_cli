@@ -1,4 +1,4 @@
-"""When feature:xray and export:puml may ask about stale contracts.
+"""When feature:xray and product:diagram may ask about stale contracts.
 
 They ask when an answer can be read without blocking: a terminal, or input
 that a script already piped in (the docs e2e runner answers this way). They

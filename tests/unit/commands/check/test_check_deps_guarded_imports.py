@@ -2,12 +2,11 @@
 
 dataset_api imports dataset_transfer in the module of its transfers inside a
 try that tolerates ImportError, and loads that module only in a product with
-dataset_transfer, which the model leaves optional. check:deps and
-product:validate phase 3 read the import as text and took it for an
+dataset_transfer, which the model leaves optional. product:validate read the import as text and took it for an
 undeclared dependency, while feature:release already read it as optional.
 """
 
-from splent_cli.commands.check.check_deps import _scan_feature_imports
+from splent_cli.services.feature_imports import _scan_feature_imports
 
 PACKAGES = {"splent_feature_api", "splent_feature_transfer"}
 

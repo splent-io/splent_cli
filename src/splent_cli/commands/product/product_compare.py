@@ -41,13 +41,13 @@ def _print_block(title: str, color: str, keys: list[tuple[str, str]]) -> None:
 
 
 @click.command(
-    "spl:compare",
+    "product:compare",
     short_help="Compare the features of two products (shared vs product-specific)",
 )
 @click.argument("product_a")
 @click.argument("product_b")
 @context.requires_detached
-def spl_compare(product_a, product_b):
+def product_compare(product_a, product_b):
     """Compare two products in the workspace by their feature sets.
 
     Reports the features they SHARE and the features SPECIFIC to each one.
@@ -56,7 +56,7 @@ def spl_compare(product_a, product_b):
 
     \b
     Example:
-        splent spl:compare acme_app lab_app
+        splent product:compare acme_app lab_app
     """
     a = _load_feature_map(product_a)
     b = _load_feature_map(product_b)
@@ -88,4 +88,4 @@ def spl_compare(product_a, product_b):
     _print_block(f"Only in {product_b}", "magenta", only_b)
 
 
-cli_command = spl_compare
+cli_command = product_compare

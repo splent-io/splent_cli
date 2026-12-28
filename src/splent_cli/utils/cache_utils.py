@@ -173,8 +173,8 @@ def rmtree_force(path) -> None:
 
 # ── Cache entries versus product references ──────────────────────────────
 #
-# cache:orphans and cache:prune must agree on what an orphan is, so both
-# build their comparison keys here. A key is ``(namespace, name, version)``
+# What an orphan is for cache:prune is decided on the comparison keys built
+# here. A key is ``(namespace, name, version)``
 # with the namespace normalised (``splent-io`` and ``splent_io`` are the
 # same) and ``version`` None for an editable entry.
 

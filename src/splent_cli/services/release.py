@@ -73,7 +73,7 @@ def validate_release_env(
             click.echo(f"    - {m}")
         click.echo()
         click.secho(
-            "  Run 'splent tokens:setup' for instructions on how to obtain them.",
+            "  Run 'splent env:tokens' for instructions on how to obtain them.",
             fg="bright_black",
         )
         raise SystemExit(1)

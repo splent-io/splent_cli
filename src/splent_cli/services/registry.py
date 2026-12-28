@@ -3,7 +3,7 @@
 Every command that needs "the latest tag of a feature", "all tags", "the
 repos of an org", "a file at a ref" or "the PyPI releases of a package"
 goes through this module, previously each command carried its own copy
-of this logic (feature:clone, feature:install, feature:search,
+of this logic (feature:clone, feature:install, marketplace:search,
 feature:versions, feature:outdated/upgrade and the release pipeline all
 diverged slightly).
 

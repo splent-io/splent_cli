@@ -209,7 +209,7 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
     model and the features are the ones that file names, and ``uvl_path``
     a model to check against instead (--model).
     """
-    from splent_cli.commands.check.check_deps import (
+    from splent_cli.services.feature_imports import (
         _optional_features,
         _parse_uvl_deps,
         _resolve_feature_paths,
@@ -1033,7 +1033,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
         try:
             # The candidate's features and model when one is given, else
             # the product's own (and its features/ links) as before.
-            from splent_cli.commands.check.check_deps import keeping_imports
+            from splent_cli.services.feature_imports import keeping_imports
 
             with keeping_imports():
                 violations, ok_count = _run_deps_check(

@@ -1,4 +1,4 @@
-"""splent locust:stop stops only the Locust process splent locust started.
+"""splent product:locust --stop stops only the Locust process splent product:locust started.
 
 The command used to run ``sh -c "pkill -f 'locust' || true"``: the
 ``|| true`` made every run report "Locust stopped.", the broad pattern also
@@ -10,7 +10,7 @@ the bootstrap's name, and its return code says what happened.
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands import locust as mod
+from splent_cli.commands.product import product_locust as mod
 
 
 class Done:
@@ -42,7 +42,7 @@ def docker(monkeypatch):
 
 
 def test_stop_runs_pkill_directly_with_a_specific_pattern(product, docker):
-    result = CliRunner(mix_stderr=False).invoke(mod.locust_stop, [])
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["--stop"])
 
     assert result.exit_code == 0, result.output + result.stderr
     assert docker["calls"] == [
@@ -52,7 +52,7 @@ def test_stop_runs_pkill_directly_with_a_specific_pattern(product, docker):
 
 def test_stopped_process_is_reported(product, docker):
     docker["rc"] = 0
-    result = CliRunner(mix_stderr=False).invoke(mod.locust_stop, [])
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["--stop"])
 
     assert result.exit_code == 0
     assert "Locust stopped." in result.output
@@ -62,7 +62,7 @@ def test_stopped_process_is_reported(product, docker):
 def test_nothing_running_is_reported(product, docker):
     """pkill exits 1 when no process matched."""
     docker["rc"] = 1
-    result = CliRunner(mix_stderr=False).invoke(mod.locust_stop, [])
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["--stop"])
 
     assert result.exit_code == 0
     assert "No Locust process was running." in result.output
@@ -72,7 +72,7 @@ def test_nothing_running_is_reported(product, docker):
 def test_pkill_error_is_an_error(product, docker):
     docker["rc"] = 126
     docker["stderr"] = "OCI runtime exec failed"
-    result = CliRunner(mix_stderr=False).invoke(mod.locust_stop, [])
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["--stop"])
 
     assert result.exit_code == 1
     assert "Could not stop Locust in 'test_app_web'" in result.stderr
@@ -82,10 +82,17 @@ def test_pkill_error_is_an_error(product, docker):
 
 def test_container_down_has_nothing_to_stop(product, docker, monkeypatch):
     monkeypatch.setattr(mod, "_container_running", lambda name: False)
-    result = CliRunner(mix_stderr=False).invoke(mod.locust_stop, [])
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["--stop"])
 
     assert result.exit_code == 0
     assert "Container 'test_app_web' is not running; nothing to stop." in (
         result.output
     )
+    assert docker["calls"] == []
+
+
+def test_stop_takes_no_feature(product, docker):
+    result = CliRunner(mix_stderr=False).invoke(mod.product_locust, ["x", "--stop"])
+
+    assert result.exit_code == 2
     assert docker["calls"] == []

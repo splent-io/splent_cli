@@ -1,4 +1,4 @@
-"""product:auto-require says which list it writes to.
+"""product:missing --add says which list it writes to.
 
 It writes [tool.splent].features and used to announce
 [project.optional-dependencies].features, the legacy location it migrates
@@ -13,7 +13,8 @@ import tomllib
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.product import product_auto_require as ar
+from splent_cli.commands.product.product_missing import product_missing
+from splent_cli.services import missing_features as ar
 
 UVL = """features
     Root
@@ -52,7 +53,7 @@ class TestAnnouncedList:
     ):
         _setup(product_workspace, monkeypatch)
 
-        result = runner.invoke(ar.product_complete, ["--dry-run"])
+        result = runner.invoke(product_missing, ["--add"], input="n\n")
 
         assert result.exit_code == 0, result.output
         assert "Will add to pyproject [tool.splent].features" in result.output
@@ -64,7 +65,7 @@ class TestAnnouncedList:
     ):
         pyproject = _setup(product_workspace, monkeypatch)
 
-        result = runner.invoke(ar.product_complete, ["--yes"])
+        result = runner.invoke(product_missing, ["--add", "--yes"])
 
         assert result.exit_code == 0, result.output
         with open(pyproject, "rb") as f:
@@ -73,3 +74,36 @@ class TestAnnouncedList:
             "splent-io/splent_feature_a",
             "splent-io/splent_feature_b",
         ]
+
+
+class TestOptions:
+    def test_without_add_nothing_is_written(
+        self, runner, product_workspace, monkeypatch
+    ):
+        from splent_cli.commands.product import product_missing as missing_module
+
+        pyproject = _setup(product_workspace, monkeypatch)
+        uvl = str(product_workspace / "model.uvl")
+        monkeypatch.setattr(missing_module, "_resolve_uvl_path", lambda *a: uvl)
+        monkeypatch.setattr(
+            missing_module,
+            "_list_all_features_from_uvl",
+            lambda path: (["Root", "a", "b"], "Root"),
+        )
+        before = pyproject.read_bytes()
+
+        result = runner.invoke(product_missing, [])
+
+        assert result.exit_code == 0, result.output
+        assert "Add them with: splent product:missing --add" in result.output
+        assert pyproject.read_bytes() == before
+
+    @pytest.mark.parametrize("args", [["--yes"], ["--default-org", "x"]])
+    def test_options_of_add_need_it(self, runner, product_workspace, args):
+        result = runner.invoke(product_missing, args)
+        assert result.exit_code == 2
+        assert "go with --add" in result.stderr
+
+    def test_fail_only_reports(self, runner, product_workspace):
+        result = runner.invoke(product_missing, ["--add", "--fail"])
+        assert result.exit_code == 2

@@ -3,7 +3,7 @@
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.feature.feature_search import feature_search
+from splent_cli.commands.marketplace.marketplace_search import marketplace_search
 from splent_cli.commands.feature.feature_versions import feature_versions
 from splent_cli.services import registry
 
@@ -43,7 +43,7 @@ def test_search_on_another_host_names_its_token(no_tokens, monkeypatch):
         registry, "latest_semver_tag", lambda org, repo, token=None, **kw: "v1.0.0"
     )
 
-    result = CliRunner().invoke(feature_search, ["--org", "gitlab.com/acme"])
+    result = CliRunner().invoke(marketplace_search, ["--org", "gitlab.com/acme"])
 
     assert result.exit_code == 0, result.output
     assert "splent_feature_billing" in result.output

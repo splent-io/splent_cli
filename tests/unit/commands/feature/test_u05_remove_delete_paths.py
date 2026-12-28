@@ -1,6 +1,6 @@
-"""feature:remove and feature:delete stay inside their own directories.
+"""feature:remove and cache:clear stay inside their own directories.
 
-* feature:delete with a version holding '..' used to rmtree the workspace.
+* Deleting a version holding '..' used to rmtree the workspace.
 * feature:remove with '..' in the name used to unlink the workspace .env.
 * feature:remove of a name declared under another namespace used to
   pip-uninstall it from the web container anyway.
@@ -13,7 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 import splent_cli.commands.feature.feature_remove as remove_module
-from splent_cli.commands.feature.feature_delete import feature_delete
+from splent_cli.commands.cache.cache_clear import cache_clear
 from splent_cli.commands.feature.feature_remove import feature_remove
 from splent_cli.utils.feature_utils import (
     feature_ref_error,
@@ -284,7 +284,7 @@ class TestRemoveDependencyGuard:
 
 
 # ---------------------------------------------------------------------------
-# feature:delete
+# cache:clear, which deletes one version
 # ---------------------------------------------------------------------------
 
 
@@ -292,25 +292,25 @@ class TestDeleteStaysInTheCache:
     def _cache(self, ws):
         snap = ws / ".splent_cache" / "features" / "splent_io"
         (snap / "splent_feature_auth@v1.0.0").mkdir(parents=True)
+        (snap / "splent_feature_auth@v2.0.0").mkdir()
         (ws / "precious.txt").write_text("keep me")
         return snap
 
     @pytest.mark.parametrize(
-        "args",
+        "ref",
         [
-            ["splent_feature_auth", "v1.0.0/../../../.."],
-            ["splent_feature_auth", "v1.0.0/../.."],
-            ["splent-io/../../..", "v1.0.0"],
-            ["splent_io/../splent_feature_auth", "v1.0.0"],
+            "splent_feature_auth@v1.0.0/../../../..",
+            "splent_feature_auth@v1.0.0/../..",
+            "splent-io/../../..@v1.0.0",
+            "splent_io/../splent_feature_auth@v1.0.0",
         ],
     )
-    def test_traversal_is_refused(self, workspace, args):
+    def test_traversal_is_refused(self, workspace, ref):
         snap = self._cache(workspace)
 
-        result = CliRunner().invoke(feature_delete, args + ["--force"])
+        result = CliRunner().invoke(cache_clear, ["--feature", ref, "--yes"])
 
-        assert result.exit_code == 1
-        assert "Invalid" in result.output
+        assert result.exit_code == 2
         assert (workspace / "precious.txt").read_text() == "keep me"
         assert (snap / "splent_feature_auth@v1.0.0").is_dir()
 
@@ -321,20 +321,52 @@ class TestDeleteStaysInTheCache:
         snap.mkdir(parents=True)
         (snap / "splent_feature_auth@v1.0.0").symlink_to(outside)
 
-        result = CliRunner().invoke(
-            feature_delete, ["splent_feature_auth", "v1.0.0", "--force"]
+        CliRunner().invoke(
+            cache_clear, ["--feature", "splent_feature_auth@v1.0.0", "--yes"]
         )
 
-        assert result.exit_code == 1
         assert (outside / "data.txt").read_text() == "keep me"
 
-    def test_a_valid_version_is_deleted(self, workspace):
+    def test_only_that_version_is_deleted(self, workspace):
         snap = self._cache(workspace)
 
         result = CliRunner().invoke(
-            feature_delete, ["splent-io/splent_feature_auth", "v1.0.0", "--force"]
+            cache_clear, ["--feature", "splent-io/splent_feature_auth@v1.0.0", "--yes"]
         )
 
         assert result.exit_code == 0, result.output
         assert not (snap / "splent_feature_auth@v1.0.0").exists()
+        assert (snap / "splent_feature_auth@v2.0.0").is_dir()
         assert Path(workspace / "precious.txt").exists()
+
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            ["--feature", "splent_feature_auth@v1.0.0"],
+            ["--feature", "splent_feature_auth"],
+            ["--namespace", "splent-io"],
+            [],
+        ],
+    )
+    def test_it_says_which_products_use_it_before_asking(
+        self, product_workspace, scope
+    ):
+        snap = self._cache(product_workspace)
+        _write_features(product_workspace, ["splent-io/splent_feature_auth@v1.0.0"])
+
+        result = CliRunner().invoke(cache_clear, scope, input="n\n")
+
+        assert "splent_io/splent_feature_auth@v1.0.0 by test_app" in result.output
+        assert "@v2.0.0 by" not in result.output
+        assert "Get them back with: splent product:resolve" in result.output
+        assert (snap / "splent_feature_auth@v1.0.0").is_dir()
+
+    def test_nothing_is_said_of_a_version_nobody_uses(self, product_workspace):
+        self._cache(product_workspace)
+        _write_features(product_workspace, ["splent-io/splent_feature_auth@v1.0.0"])
+
+        result = CliRunner().invoke(
+            cache_clear, ["--feature", "splent_feature_auth@v2.0.0", "--yes"]
+        )
+
+        assert "In use" not in result.output

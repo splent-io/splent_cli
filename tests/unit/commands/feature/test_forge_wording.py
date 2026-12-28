@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.feature.feature_outdated import feature_outdated
-from splent_cli.commands.feature.feature_search import feature_search
+from splent_cli.commands.marketplace.marketplace_search import marketplace_search
 from splent_cli.commands.feature.feature_upgrade import feature_upgrade
 from splent_cli.commands.feature.feature_versions import feature_versions
 from splent_cli.commands.marketplace.marketplace_index import marketplace_index
@@ -32,7 +32,7 @@ def forgejo(tmp_path, monkeypatch):
         feature_versions,
         feature_upgrade,
         feature_outdated,
-        feature_search,
+        marketplace_search,
         marketplace_index,
         product_sync,
     ],
@@ -58,7 +58,9 @@ class TestLiveSearchHints:
 
         monkeypatch.setattr(registry, "list_org_repos", _limited)
 
-        result = CliRunner(mix_stderr=False).invoke(feature_search, ["--org", "my-org"])
+        result = CliRunner(mix_stderr=False).invoke(
+            marketplace_search, ["--org", "my-org"]
+        )
 
         assert result.exit_code == 1
         assert "SPLENT_FORGE_TOKEN" in result.output

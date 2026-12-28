@@ -1,6 +1,6 @@
-"""Tests for PlantUML generator functions in export_puml.py."""
+"""Tests for PlantUML generator functions in product_diagram.py."""
 
-from splent_cli.commands.export.export_puml import (
+from splent_cli.commands.product.product_diagram import (
     _generate_class_puml,
     _generate_deps_puml,
     _generate_feature_puml,

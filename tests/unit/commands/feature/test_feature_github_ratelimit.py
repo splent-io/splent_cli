@@ -1,5 +1,5 @@
 """GitHub 403 rate-limit handling for feature:upgrade / feature:versions /
-feature:search.
+marketplace:search.
 
 Hardened behavior under test: when the GitHub API answers with HTTP 403
 (typically rate-limiting an unauthenticated request), each command must:
@@ -22,7 +22,7 @@ from click.testing import CliRunner
 
 from splent_cli.commands.feature.feature_upgrade import feature_upgrade
 from splent_cli.commands.feature.feature_versions import feature_versions
-from splent_cli.commands.feature.feature_search import feature_search
+from splent_cli.commands.marketplace.marketplace_search import marketplace_search
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
@@ -189,7 +189,7 @@ class TestVersions403:
         assert "GITHUB_TOKEN" in result.output
 
 
-# ── feature:search ──────────────────────────────────────────────────────────
+# ── marketplace:search ──────────────────────────────────────────────────────────
 
 
 class TestSearch403:
@@ -205,7 +205,7 @@ class TestSearch403:
                 "splent_cli.services.registry.urllib.request.urlopen",
                 _raise_403(remaining="0"),
             )
-            result = runner.invoke(feature_search, [])
+            result = runner.invoke(marketplace_search, [])
 
         # 403 rate-limit → clean SystemExit(1), token hint, no traceback.
         assert result.exit_code == 1
@@ -228,7 +228,7 @@ class TestSearch403:
                 "splent_cli.services.registry.urllib.request.urlopen",
                 _raise_403(remaining=None),
             )
-            result = runner.invoke(feature_search, ["auth"])
+            result = runner.invoke(marketplace_search, ["auth"])
 
         assert result.exit_code == 1
         _no_traceback(result.output)
@@ -286,7 +286,7 @@ class TestHappyPath:
                 "splent_cli.services.registry.latest_semver_tag",
                 lambda org, repo, token=None, **kw: "v1.2.3",
             )
-            result = runner.invoke(feature_search, [])
+            result = runner.invoke(marketplace_search, [])
 
         assert result.exit_code == 0
         assert "splent_feature_auth" in result.output

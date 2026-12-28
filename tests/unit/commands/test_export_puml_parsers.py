@@ -1,6 +1,6 @@
-"""Tests for pure parser functions in export_puml.py."""
+"""Tests for pure parser functions in product_diagram.py."""
 
-from splent_cli.commands.export.export_puml import (
+from splent_cli.commands.product.product_diagram import (
     _parse_models,
     _parse_uvl,
     _read_contract,

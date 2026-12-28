@@ -17,7 +17,6 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
-from splent_cli.utils.command_loader import old_name
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -404,4 +403,4 @@ def feature_hook_add(feature_ref, slot, function_name):
     click.echo()
 
 
-cli_commands = [feature_hook_add, old_name("feature:hook:add", feature_hook_add)]
+cli_command = feature_hook_add

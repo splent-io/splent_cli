@@ -17,7 +17,6 @@ from splent_cli.commands.feature.feature_hook_add import (
     rewrite_provides_hooks,
 )
 from splent_cli.utils.io_utils import atomic_write
-from splent_cli.utils.command_loader import old_name
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -175,7 +174,4 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
     click.echo()
 
 
-cli_commands = [
-    feature_hook_remove,
-    old_name("feature:hook:remove", feature_hook_remove),
-]
+cli_command = feature_hook_remove

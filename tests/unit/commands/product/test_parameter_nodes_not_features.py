@@ -2,7 +2,7 @@
 
 CLI 1.40 gave the model nodes without a package that stand for a parameter
 or one of its values (splent_cli.utils.uvl_params), and product:validate
-selects them from the product's values. product:missing, product:auto-require
+selects them from the product's values. product:missing, product:missing --add
 and product:configure still read every node as a feature: a constraint that
 asked for one offered it as a feature to add (auto-require then stopped on
 "UVL metadata missing 'package'"), the configurator asked "Include
@@ -16,7 +16,6 @@ import pytest
 from click.testing import CliRunner
 
 from splent_cli.commands.product import product_configure as pc
-from splent_cli.commands.product.product_auto_require import product_complete
 from splent_cli.commands.product.product_missing import product_missing
 
 APP = "test_app"
@@ -143,7 +142,7 @@ class TestAutoRequire:
         )
         before = pyproject.read_text()
 
-        result, out = run(product_complete, "--dry-run")
+        result, out = run(product_missing, "--add")
 
         assert result.exit_code == 0, out
         assert "- splent-io/splent_feature_rating" in out
@@ -157,7 +156,7 @@ class TestAutoRequire:
     def test_only_values_missing_adds_nothing(self, ws):
         product(ws, ["signup", "captcha"])
 
-        result, out = run(product_complete, "--dry-run")
+        result, out = run(product_missing, "--add")
 
         assert result.exit_code == 0, out
         assert "OK: nothing to add" in out

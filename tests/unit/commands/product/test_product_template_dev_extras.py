@@ -2,7 +2,7 @@
 
 Dockerfile.dev installs <product>[dev]; the e2e tests a feature scaffolds
 import splent_framework.selenium.common, which imports selenium and
-webdriver_manager, and 'splent locust' needs locust. Nothing else installs
+webdriver_manager, and 'splent product:locust' needs locust. Nothing else installs
 them, so a product scaffolded today must declare all three.
 """
 

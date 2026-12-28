@@ -8,6 +8,7 @@ from splent_cli.utils.feature_utils import (
     local_ref,
     normalize_namespace,
     parse_feature_entry,
+    workspace_feature_entries,
 )
 
 # A namespace, feature name or version is a single path component: it can
@@ -62,6 +63,28 @@ def _matches(entry_name: str, name: str, version: str | None) -> bool:
     return entry_name.split("@", 1)[0] == name
 
 
+def _used(targets: list[Path], workspace: Path) -> dict[str, list[str]]:
+    """The entries among TARGETS, or inside them, that some product declares,
+    each with the products."""
+    used: dict[str, list[str]] = {}
+    for product, entries in workspace_feature_entries(workspace).items():
+        for entry in entries:
+            namespace, name, version = parse_feature_entry(entry)
+            leaf = f"{name}@{version}" if version else name
+            for target in targets:
+                same = normalize_namespace(target.name) == namespace
+                inside = same and (target / leaf).is_dir()
+                itself = (
+                    target.name == leaf
+                    and normalize_namespace(target.parent.name) == namespace
+                )
+                if inside or itself:
+                    products = used.setdefault(f"{namespace}/{leaf}", [])
+                    if product not in products:
+                        products.append(product)
+    return used
+
+
 def _delete(target: Path, cache_root: Path) -> None:
     """Delete one cache entry or namespace, refusing anything that is not a
     real directory directly under ``cache_root`` or one of its namespaces.
@@ -113,6 +136,9 @@ def cache_clear(namespace, feature, yes):
       --feature splent-io/splent_feature_auth → that feature in one namespace
       --namespace splent_io                  → the entire namespace folder
       (no options)                           → the entire feature cache
+
+    Says which products use what it is about to delete. They stop working
+    until splent product:resolve downloads it again.
     """
     if feature is not None and feature["namespace"] is not None:
         if namespace is not None and namespace != feature["namespace"]:
@@ -161,6 +187,14 @@ def cache_clear(namespace, feature, yes):
     else:
         targets = sorted(cache_root.iterdir())
         description = "entire feature cache"
+
+    used = _used(targets, workspace)
+    if used:
+        click.secho("⚠️  In use:", fg="yellow")
+        for entry, products in sorted(used.items()):
+            click.echo(f"  - {entry} by {', '.join(sorted(products))}")
+        click.echo("   Get them back with: splent product:resolve")
+        click.echo()
 
     if not yes and not click.confirm(
         f"⚠️  This will permanently delete the {description}. Continue?"

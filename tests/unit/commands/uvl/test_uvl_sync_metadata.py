@@ -1,6 +1,6 @@
 """Tests for uvl_sync metadata parsing — single and double quote support."""
 
-from splent_cli.commands.product.product_auto_require import (
+from splent_cli.services.missing_features import (
     _parse_feature_metadata_from_uvl_text,
 )
 

@@ -1,11 +1,11 @@
-"""Rendering of export:puml diagrams (PlantUML and rsvg-convert stubbed)."""
+"""Rendering of product:diagram diagrams (PlantUML and rsvg-convert stubbed)."""
 
 import os
 import subprocess
 
 import pytest
 
-from splent_cli.commands.export import export_puml as mod
+from splent_cli.commands.product import product_diagram as mod
 
 
 class FakeTools:

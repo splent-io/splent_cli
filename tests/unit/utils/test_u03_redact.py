@@ -1,9 +1,9 @@
 """One masking rule for every command that prints a secret.
 
-check:forge, check:pypi, env:show, env:list and product:config each had a mask
+check:forge, check:pypi, env:list and product:config each had a mask
 of their own, and the short end of every one of them leaked: check:forge
 printed a token of eight characters or fewer whole, check:pypi showed eight of
-nine, env:show ten of eleven. They now share utils/redact.py.
+nine. They now share utils/redact.py.
 """
 
 import pytest

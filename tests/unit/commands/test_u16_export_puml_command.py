@@ -1,4 +1,4 @@
-"""export:puml command through CliRunner, on a temporary workspace.
+"""product:diagram command through CliRunner, on a temporary workspace.
 
 Docker, network and PlantUML are never reached: the SPL model is a working
 copy on disk (or deliberately absent), subprocess.run is stubbed and the
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.export.export_puml import export_puml
+from splent_cli.commands.product.product_diagram import product_diagram
 
 UVL = """features
 \tdemo_spl
@@ -90,7 +90,7 @@ def ws(tmp_path, monkeypatch, refresh_seen):
 
 
 def _invoke(*args):
-    return CliRunner().invoke(export_puml, list(args))
+    return CliRunner().invoke(product_diagram, list(args))
 
 
 def test_default_mode_writes_feature_model(ws):

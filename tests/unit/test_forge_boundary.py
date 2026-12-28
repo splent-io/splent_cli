@@ -59,7 +59,6 @@ VENDOR = re.compile(r"github|gitlab|gitea|forgejo", re.IGNORECASE)
 ALLOWED_STRINGS = {
     # Old spellings kept as hidden aliases so existing scripts keep working.
     "--no-github",
-    "check:github",
     "github",
     "note: --no-github is now --no-forge. The old name still works.",
 }

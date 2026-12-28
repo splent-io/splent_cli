@@ -211,3 +211,23 @@ class TestFeatureListsAreRead:
         assert result.exit_code == 1
         assert "broken_app" in result.output + result.stderr
         assert entry.exists()
+
+
+class TestDryRun:
+    def test_it_lists_the_orphans_and_deletes_nothing(self, runner, workspace):
+        kept = _make_cache(workspace, "splent_io", "splent_feature_auth", "v1.0.0")
+        orphan = _make_cache(workspace, "alice", "splent_feature_auth", "v1.0.0")
+        _make_product(workspace, "app", ["splent-io/splent_feature_auth@v1.0.0"])
+
+        result = runner.invoke(cache_prune, ["--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "alice/splent_feature_auth@v1.0.0" in result.output
+        assert "splent_io/splent_feature_auth" not in result.output
+        assert "Nothing deleted" in result.output
+        assert kept.is_dir() and orphan.is_dir()
+
+    def test_with_yes_it_still_deletes_nothing(self, runner, workspace):
+        orphan = _make_cache(workspace, "alice", "splent_feature_auth", "v1.0.0")
+        runner.invoke(cache_prune, ["--dry-run", "--yes"])
+        assert orphan.is_dir()

@@ -62,7 +62,7 @@ FEATURE_PREFIX = "splent_feature_"
 CONFIG_TABLE = ("tool", "splent", "config")
 REQUIRED_VALUE = "<SET>"
 
-# Feeds feature:search / feature:info when no explicit path is given.
+# Feeds marketplace:search / feature:info when no explicit path is given.
 INDEX_URL_ENV = "SPLENT_INDEX_URL"
 
 # The name of a published SPL line, the same rule product names follow. It

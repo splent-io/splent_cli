@@ -2,13 +2,13 @@
 
 A shell's header linked a citation page only when the product had it
 (``{% if has_endpoint('citation.cite_us') %}``), and its contract listed
-citation in requires.features_optional. check:deps and product:validate
+citation in requires.features_optional. product:validate
 phase 3 still read the url_for as a dependency with no constraint
 ('hub_shell imports citation (UNDECLARED)'), although the model rightly
 leaves citation optional.
 """
 
-from splent_cli.commands.check.check_deps import _optional_features
+from splent_cli.services.feature_imports import _optional_features
 
 
 def _feature(tmp_path, requires):
