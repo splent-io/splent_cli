@@ -49,7 +49,7 @@ from pathlib import Path
 import click
 from splent_framework.utils import product_line
 
-from splent_cli.services import line_release
+from splent_cli.services import line_history, line_release
 from splent_cli.utils.feature_requirements import (
     requirement_name,
     requirement_names,
@@ -856,8 +856,11 @@ def _spl_entry(pin, uvl_path: str | None, features: list[dict] | None = None) ->
     return entry
 
 
-def release_entry(release: dict, before: dict | None) -> dict:
-    """What the index says of a release of a line, and of what it changed."""
+def release_entry(history: list[dict]) -> dict:
+    """What the index says of the newest release of *history*: what it has,
+    since when, and what it changed."""
+    release, before = history[0], history[1] if len(history) > 1 else None
+    brought = line_history.blame(history)
     entry = {
         "version": release["line"]["version"],
         "date": release["line"].get("date"),
@@ -870,8 +873,9 @@ def release_entry(release: dict, before: dict | None) -> dict:
                 "always": bool(feature.get("always")),
                 "needs": list(feature.get("needs", ())),
                 "env": feature.get("env"),
+                "since": line_history.number(brought[name]),
             }
-            for _, feature in sorted(release["features"].items())
+            for name, feature in sorted(release["features"].items())
         ],
         "changes": None,
     }
@@ -895,20 +899,12 @@ def line_releases(name: str, previous: list[dict] = ()) -> tuple[list[dict], str
     A release is a tag of the line's repository, and splent.line.toml at it.
     When the repository does not answer, *previous* stays.
     """
-    from splent_cli.services import registry, remote, spl_store
+    from splent_cli.services import remote
 
-    repo = remote.lookup(f"splent-io/{spl_store.working_copy_dirname(name)}")
+    repo = line_history.repository(name)
     try:
-        found = []
-        for tag in registry.semver_sorted(repo.tags()):
-            text = repo.read_file(product_line.LINE_FILE, tag)
-            # A line has tags of its model too, from before it had releases.
-            if text is not None:
-                found.append(tomllib.loads(text))
-        return [
-            release_entry(release, before)
-            for release, before in zip(found, [*found[1:], None])
-        ], ""
+        found = line_history.read(name)
+        return [release_entry(found[n:]) for n in range(len(found))], ""
     except remote.RemoteError as e:
         if getattr(e, "status", None) == 404:
             return [], ""

@@ -271,6 +271,12 @@ def test_a_line_says_its_releases_and_what_each_changed(monkeypatch):
         "always": True,
         "needs": [],
         "env": None,
+        "since": "1.0.0",
+    }
+    assert {f["short"]: f["since"] for f in newest["features"]} == {
+        "auth": "1.10.0",
+        "mail": "1.2.0",
+        "search": "1.0.0",
     }
 
 

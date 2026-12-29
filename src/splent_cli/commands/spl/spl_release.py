@@ -164,7 +164,12 @@ def _largest(tester, configurations, had, changed, failing):
         changed, {short_name(k[0]) for keys in failing.values() for k in keys if k[0]}
     )
     ordered = upgrade_trial.dependency_order(changed, last=points_at)
-    kept, left = upgrade_trial.largest_passing(ordered, tries)
+
+    def say(group, ok, _):
+        said = ", ".join(f"{u.name} {u.new}" for u in group)
+        click.secho(f"  {'good' if ok else 'bad '}  {said}", fg=None if ok else "red")
+
+    kept, left = upgrade_trial.largest_passing(ordered, tries, on_step=say)
     return kept, left, known
 
 
@@ -305,7 +310,9 @@ def _release(spl_name, sources, only_list, jobs) -> None:
                 n: before["features"].get(n, {}).get("version") or v
                 for n, v in versions.items()
             }
-            click.echo("  Something breaks. Looking for the upgrade that does it")
+            click.echo(
+                f"  Something breaks. Bisecting {len(changed.upgrades)} upgrades"
+            )
             _, left, _ = _largest(
                 tester, configurations, had, changed.upgrades, failing
             )
