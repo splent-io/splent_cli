@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import tempfile
-import tomllib
 
 import click
 
@@ -25,6 +24,7 @@ from splent_cli.utils import proc
 from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_framework.utils.pyproject_reader import PyprojectReader
+from splent_cli.utils import project_toml
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +145,7 @@ def _read_contract(feature_path: str) -> dict | None:
     if not os.path.isfile(pyproject):
         return None
     with open(pyproject, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
     return data.get("tool", {}).get("splent", {}).get("contract")
 
 
@@ -941,7 +941,7 @@ def product_diagram(
     pyproject_path = os.path.join(product_dir, "pyproject.toml")
     if os.path.isfile(pyproject_path):
         with open(pyproject_path, "rb") as f:
-            pydata = tomllib.load(f)
+            pydata = project_toml.load(f)
         spl_name = pydata.get("tool", {}).get("splent", {}).get("spl")
         if spl_name:
             from splent_cli.services import spl_store
@@ -1030,7 +1030,7 @@ def product_diagram(
             if not os.path.isfile(pyproject_path):
                 continue
             with open(pyproject_path, "rb") as f:
-                feat_data = tomllib.load(f)
+                feat_data = project_toml.load(f)
             extends = (
                 feat_data.get("tool", {})
                 .get("splent", {})

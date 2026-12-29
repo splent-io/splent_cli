@@ -10,6 +10,7 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
     parse_feature_entry,
 )
+from splent_cli.utils import project_toml
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -28,7 +29,7 @@ def _products_declaring_editable(workspace, feature_name, ns_safe) -> list[str]:
             continue
         try:
             with open(pyproject_path, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
         except (OSError, tomllib.TOMLDecodeError):
             continue
         for _, entry in find_feature_entries(data, feature_name, namespace=ns_safe):

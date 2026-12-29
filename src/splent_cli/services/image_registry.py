@@ -24,6 +24,7 @@ import os
 import tomllib
 
 from splent_cli.services import remote
+from splent_cli.utils import project_toml
 
 FORGE = "forge"
 DOCKERHUB = "dockerhub"
@@ -61,7 +62,7 @@ def declared_registries(pyproject_path: str) -> tuple[tuple[str, ...], tuple[str
     """``(registries, mirrors)`` from the product's ``[tool.splent.release]``."""
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return DEFAULT_REGISTRIES, ()
     section = data.get("tool", {}).get("splent", {}).get("release")

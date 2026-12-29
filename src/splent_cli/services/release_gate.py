@@ -43,6 +43,7 @@ import tomllib
 import click
 
 from splent_cli.services import registry, remote
+from splent_cli.utils import project_toml
 
 
 FORGE = "forge"
@@ -209,7 +210,7 @@ def declared_channels(pyproject_path: str) -> tuple[str, ...]:
     """
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return DEFAULT_CHANNELS
 

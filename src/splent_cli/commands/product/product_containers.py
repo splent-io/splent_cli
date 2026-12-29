@@ -1,13 +1,13 @@
 import os
 import subprocess
 import json
-import tomllib
 
 import click
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.proc import require_docker
 from splent_cli.services import web_container
+from splent_cli.utils import project_toml
 
 # Bound on one 'docker compose ps': doctor runs this command, also with
 # --fast, and a wedged daemon must not hang it.
@@ -204,7 +204,7 @@ def product_docker(env_dev, env_prod):
         pyproject_path = os.path.join(product_path, "pyproject.toml")
         if os.path.exists(pyproject_path):
             with open(pyproject_path, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
             features = read_features_from_data(data, env)
             env_args = compose.env_file_args(product_path, env)
 

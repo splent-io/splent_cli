@@ -1,7 +1,6 @@
 import glob
 import importlib
 import os
-import tomllib
 
 import click
 from flask import current_app
@@ -23,6 +22,7 @@ from splent_framework.utils.feature_utils import get_features_from_pyproject
 from splent_framework.utils.path_utils import PathUtils
 from splent_cli.commands.clear.clear_uploads import clear_product_uploads
 from splent_cli.commands.database.db_upgrade import _collect_alembic_errors
+from splent_cli.utils import project_toml
 
 
 # =====================================================================
@@ -72,7 +72,7 @@ def _refiners_of(feature_full: str, product_path: str) -> list[str]:
     for pp in glob.glob(pattern):
         try:
             with open(pp, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
         except Exception:
             continue
         ref = data.get("tool", {}).get("splent", {}).get("refinement", {})

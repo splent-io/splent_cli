@@ -16,6 +16,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils import project_toml
 
 
 def _splent_list(data: dict, key: str) -> list[str]:
@@ -109,7 +110,7 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
 
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except tomllib.TOMLDecodeError as e:
         click.secho(f"❌ Invalid pyproject.toml: {e}", fg="red")
         click.secho(f"   File: {pyproject_path}", fg="red", dim=True)

@@ -9,6 +9,7 @@ import tomllib
 
 from splent_cli.utils.proc import run
 from splent_cli.utils.workspace_entities import package_of
+from splent_cli.utils import project_toml
 
 
 def hot_reinstall(product_path: str, install_path: str, name: str):
@@ -360,7 +361,7 @@ def _known_feature_names(root: str, pyproject: str, _stamps: tuple) -> frozenset
     if pyproject and os.path.isfile(pyproject):
         try:
             with open(pyproject, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
             for key in FEATURE_LIST_KEYS:
                 for entry in read_feature_list(data, key):
                     names.add(parse_feature_entry(entry)[1])
@@ -650,13 +651,12 @@ def load_product_pyproject(product_dir: str) -> dict:
     Raises FileNotFoundError if the file does not exist.
     """
     import os
-    import tomllib
 
     path = os.path.join(product_dir, "pyproject.toml")
     if not os.path.isfile(path):
         raise FileNotFoundError(f"pyproject.toml not found: {path}")
     with open(path, "rb") as f:
-        return tomllib.load(f)
+        return project_toml.load(f)
 
 
 def load_product_features(product_dir: str, env: str | None = None) -> list[str]:
@@ -839,7 +839,7 @@ def read_project_name(feature_dir: str) -> str | None:
 
     try:
         with open(os.path.join(feature_dir, "pyproject.toml"), "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     name = data.get("project", {}).get("name")

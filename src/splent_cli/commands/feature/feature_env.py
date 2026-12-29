@@ -1,6 +1,5 @@
 import os
 import shutil
-import tomllib
 import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
@@ -8,6 +7,7 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
     read_features_from_data,
 )
+from splent_cli.utils import project_toml
 
 
 @click.command(
@@ -47,7 +47,7 @@ def feature_env(feature_name, generate, env_name):
         raise SystemExit(1)
 
     with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     # 2️⃣ Determinar entorno (antes de leer features, para incluir features_dev/prod)
     env_from_var = os.getenv("SPLENT_ENV")

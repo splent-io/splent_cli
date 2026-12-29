@@ -1,12 +1,12 @@
 import os
 import subprocess
 import click
-import tomllib
 from splent_cli.services import compose, context
 from splent_cli.commands.product.product_build import host_deploy_dir_env
 from splent_cli.services import deploy_bundle
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.proc import require_docker
+from splent_cli.utils import project_toml
 
 
 @click.command(
@@ -181,7 +181,7 @@ def product_down(dev, prod, v):
             click.echo("⚠️ pyproject.toml not found.")
             return
         with open(py, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         for feat in read_features_from_data(data, env):
             clean = compose.normalize_feature_ref(feat)
             feat_docker = compose.feature_docker_dir(workspace, clean)

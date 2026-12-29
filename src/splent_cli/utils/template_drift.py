@@ -16,6 +16,7 @@ import click
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from splent_cli.utils.running_version import cli_version
+from splent_cli.utils import project_toml
 
 CLI_VERSION = cli_version()
 
@@ -136,15 +137,13 @@ def product_ctx(product_folder: str) -> dict:
     workspace = None
     data: dict = {}
     try:
-        import tomllib
-
         from splent_cli.utils.path_utils import PathUtils
 
         workspace = PathUtils.get_working_dir()
         pyproject = os.path.join(workspace, product_folder, "pyproject.toml")
         try:
             with open(pyproject, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
         except OSError:
             data = {}
         spl_name = data.get("tool", {}).get("splent", {}).get("spl", "")
@@ -261,10 +260,8 @@ def count_changed_lines(diff: list[str]) -> int:
 def get_stored_cli_version(pyproject_path: Path) -> str | None:
     """Read the cli_version stored in [tool.splent] from a pyproject.toml."""
     try:
-        import tomllib
-
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         return data.get("tool", {}).get("splent", {}).get("cli_version")
     except Exception:
         return None
@@ -298,7 +295,7 @@ def not_a_product_reason(product_dir: Path) -> str | None:
         return "it has no pyproject.toml"
     try:
         with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return "its pyproject.toml cannot be read"
     splent = data.get("tool", {}).get("splent")

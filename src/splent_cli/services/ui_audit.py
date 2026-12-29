@@ -27,12 +27,12 @@ import os
 import re
 import threading
 import time
-import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from splent_cli.utils import project_toml
 
 CONFIG_TABLE = "ui_audit"
 LOGIN_PATH = "/login"
@@ -127,7 +127,7 @@ def declared(product_path) -> bool:
 def _splent_table(product_path) -> dict:
     try:
         with open(Path(product_path) / "pyproject.toml", "rb") as f:
-            return tomllib.load(f).get("tool", {}).get("splent", {})
+            return project_toml.load(f).get("tool", {}).get("splent", {})
     except FileNotFoundError:
         return {}
 

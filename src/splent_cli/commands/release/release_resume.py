@@ -48,6 +48,7 @@ from splent_cli.services import (
 )
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.utils.git import git, git_out, is_ancestor
+from splent_cli.utils import project_toml
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -137,7 +138,7 @@ def _declares_a_product(pyproject: str) -> bool:
 
     try:
         with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return False
     splent = data.get("tool", {}).get("splent", {})

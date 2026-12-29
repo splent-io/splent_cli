@@ -19,6 +19,7 @@ from splent_cli.utils.lifecycle import state_rank
 from splent_cli.utils.manifest import feature_key, get_feature_state
 from splent_cli.utils.git import git
 from splent_cli.utils.check_tally import Tally
+from splent_cli.utils import project_toml
 
 
 def _pkg_installed(name: str) -> bool:
@@ -49,7 +50,7 @@ def check_features():
 
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except tomllib.TOMLDecodeError as e:
         tally.fail(f"pyproject.toml is not valid TOML: {e}")
         raise SystemExit(1)

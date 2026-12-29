@@ -27,6 +27,7 @@ import tomllib
 from collections.abc import Iterable, Sequence
 
 import click
+from splent_cli.utils import project_toml
 
 # Next to docker/requirements.lock, and versioned with it.
 OVERRIDES_FILE = "requirements.overrides"
@@ -45,7 +46,7 @@ def declared_overrides(pyproject_path: str) -> list[str]:
     """``[tool.uv] override-dependencies`` of one pyproject.toml, or []."""
     try:
         with open(pyproject_path, "rb") as fh:
-            data = tomllib.load(fh)
+            data = project_toml.load(fh)
     except (OSError, tomllib.TOMLDecodeError):
         return []
     entries = data.get("tool", {}).get("uv", {}).get("override-dependencies") or []
@@ -161,7 +162,7 @@ def overrides_for_env(workspace: str, product: str, env: str | None) -> list[str
 
     try:
         with open(os.path.join(workspace, product, "pyproject.toml"), "rb") as fh:
-            data = tomllib.load(fh)
+            data = project_toml.load(fh)
     except (OSError, tomllib.TOMLDecodeError):
         return []
     try:

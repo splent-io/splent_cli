@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
-import tomllib
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, read_features_from_data
+from splent_cli.utils import project_toml
 
 DEFAULT_UVLHUB_URL = "https://www.uvlhub.io"
 
@@ -227,7 +227,7 @@ def load_pyproject(pyproject_path: str) -> dict:
     if not p.exists():
         raise click.ClickException(f"Missing {pyproject_path}")
     with open(p, "rb") as f:
-        return tomllib.load(f)
+        return project_toml.load(f)
 
 
 def get_uvl_cfg(data: dict) -> dict:

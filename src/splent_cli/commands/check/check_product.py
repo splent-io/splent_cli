@@ -22,13 +22,14 @@ from splent_cli.utils.feature_utils import (
     load_product_features,
     parse_feature_entry,
 )
+from splent_cli.utils import project_toml
 
 
 def _load_feature_toml(path, counters):
     """Parse one feature pyproject.toml, or report it as a failure."""
     try:
         with open(path, "rb") as f:
-            return tomllib.load(f)
+            return project_toml.load(f)
     except tomllib.TOMLDecodeError as e:
         reason = f"not valid TOML: {e}"
     except OSError as e:

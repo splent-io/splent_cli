@@ -9,7 +9,6 @@ In production it restarts the web container, whose command is the entrypoint.
 import os
 import subprocess
 import time
-import tomllib
 
 import click
 
@@ -24,6 +23,7 @@ from splent_cli.commands.product.product_shell import _running_container
 from splent_cli.utils import dag
 from splent_cli.utils.proc import require_docker, run
 from splent_cli.services import web_container
+from splent_cli.utils import project_toml
 
 
 # ── Feature change detection ─────────────────────────────────────────
@@ -74,7 +74,7 @@ def _declared_features(workspace: str, product: str, env: str) -> list[dict]:
         return []
 
     with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     entries = read_features_from_data(data, env)
 

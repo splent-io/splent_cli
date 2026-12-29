@@ -17,6 +17,7 @@ import re
 
 
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
+from splent_cli.utils import project_toml
 
 
 # ---------------------------------------------------------------------------
@@ -242,7 +243,7 @@ def _optional_features(feature_path: str) -> set[str]:
 
     try:
         with open(os.path.join(feature_path, "pyproject.toml"), "rb") as fh:
-            data = tomllib.load(fh)
+            data = project_toml.load(fh)
     except (OSError, tomllib.TOMLDecodeError):
         return set()
     requires = (

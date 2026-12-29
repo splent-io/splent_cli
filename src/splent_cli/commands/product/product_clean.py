@@ -1,9 +1,9 @@
 import os
 import click
-import tomllib
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.proc import run, require_docker
+from splent_cli.utils import project_toml
 
 
 def _docker_down(name: str, base_path: str, env: str, product_path: str | None = None):
@@ -92,7 +92,7 @@ def product_clean(env_dev, env_prod, yes):
     features = []
     if os.path.exists(pyproject_path):
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         features = read_features_from_data(data, env)
 
     ok = _docker_down(product, product_path, env)

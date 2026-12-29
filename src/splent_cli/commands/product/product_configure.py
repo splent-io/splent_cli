@@ -31,6 +31,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.uvl_params import PARAM, VALUE
+from splent_cli.utils import project_toml
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -907,7 +908,7 @@ def _parameter_selection(
             continue
         try:
             with open(os.path.join(root, "pyproject.toml"), "rb") as f:
-                declared = read_pyproject(feat.package, tomllib.load(f))
+                declared = read_pyproject(feat.package, project_toml.load(f))
         except (OSError, tomllib.TOMLDecodeError):
             continue
         for key, param in declared.params.items():
@@ -944,7 +945,7 @@ def _read_contract_env(
         if os.path.isfile(path):
             try:
                 with open(path, "rb") as f:
-                    data = tomllib.load(f)
+                    data = project_toml.load(f)
                 env = (
                     data.get("tool", {})
                     .get("splent", {})
@@ -989,7 +990,7 @@ def product_configure():
         raise click.ClickException(f"Product not found: {product}")
 
     with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     spl_name = data.get("tool", {}).get("splent", {}).get("spl")
     if not spl_name:

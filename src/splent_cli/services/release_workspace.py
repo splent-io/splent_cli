@@ -30,6 +30,7 @@ from splent_cli.utils.feature_utils import (
     read_feature_list,
 )
 from splent_cli.utils.git import git
+from splent_cli.utils import project_toml
 
 PYPROJECT = "pyproject.toml"
 
@@ -56,7 +57,7 @@ def in_development_mode(product_path: str) -> bool:
     if head.returncode != 0:
         return False
     try:
-        return not editable_features(tomllib.loads(head.stdout))
+        return not editable_features(project_toml.loads(head.stdout, product_path))
     except tomllib.TOMLDecodeError:
         return False
 
@@ -87,7 +88,8 @@ def settings_left_out(product_path: str) -> list[str]:
     head = git(product_path, "show", f"HEAD:{PYPROJECT}")
     try:
         return _only_in_checkout(
-            load_product_pyproject(product_path), tomllib.loads(head.stdout)
+            load_product_pyproject(product_path),
+            project_toml.loads(head.stdout, product_path),
         )
     except tomllib.TOMLDecodeError:
         return []

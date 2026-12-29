@@ -9,7 +9,6 @@ is, because a product that already fails is not broken by the version.
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +16,7 @@ from pathlib import Path
 from splent_cli.services.test_lab import Lab, Result, Trial
 from splent_cli.utils import core_moves
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
+from splent_cli.utils import project_toml
 
 SAFE = "safe"
 BROKEN = "broken"
@@ -184,7 +184,7 @@ def workspace_targets(workspace: Path, package: str) -> list[Target]:
     for product in scan(workspace).products:
         path = Path(workspace) / product.folder
         with open(path / "pyproject.toml", "rb") as f:
-            splent = tomllib.load(f).get("tool", {}).get("splent", {})
+            splent = project_toml.load(f).get("tool", {}).get("splent", {})
         entries = [
             e
             for key in ("features", "features_dev", "features_prod")

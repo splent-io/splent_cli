@@ -50,6 +50,7 @@ import re
 import tomllib
 from typing import Iterable, Mapping
 from urllib.parse import quote
+from splent_cli.utils import project_toml
 
 GITHUB_HOST = "github.com"
 GITHUB_API = "https://api.github.com"
@@ -657,7 +658,7 @@ def _state() -> _ProductState:
         return cached[1]
     try:
         with open(path, "rb") as fh:
-            state = product_state(tomllib.load(fh))
+            state = product_state(project_toml.load(fh))
     except (OSError, tomllib.TOMLDecodeError, ForgeConfigError):
         state = _EMPTY
     _cache[path] = (mtime, state)

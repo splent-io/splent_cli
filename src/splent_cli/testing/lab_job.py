@@ -29,6 +29,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
+from splent_cli.utils import project_toml
 
 LAB = Path("/lab")
 SPEC = LAB / "spec.json"
@@ -140,7 +141,7 @@ class Job:
         if code:
             raise Failed(why(tail))
         path = self.product / "pyproject.toml"
-        data = tomllib.loads(path.read_text())
+        data = project_toml.loads(path.read_text(), self.product)
         for key in ("features", "features_dev", "features_prod"):
             write_features_to_data(data, self.spec["features"].get(key, []), key=key)
         write_toml(str(path), data)
@@ -166,7 +167,9 @@ class Job:
             self.product.rename(WORKSPACE / own)
             self._called(own)
         path = self.product / "pyproject.toml"
-        splent = tomllib.loads(text).get("tool", {}).get("splent", {})
+        splent = (
+            project_toml.loads(text, self.product).get("tool", {}).get("splent", {})
+        )
         moved = {}
         for package, entry in self.spec.get("replace", {}).items():
             for key in ("features", "features_dev", "features_prod"):
@@ -179,7 +182,9 @@ class Job:
 
     def _pins(self) -> set[str]:
         """The releases the product declares, as the cache names them."""
-        data = tomllib.loads((self.product / "pyproject.toml").read_text())
+        data = project_toml.loads(
+            (self.product / "pyproject.toml").read_text(), self.product
+        )
         splent = data["tool"]["splent"]
         return {
             entry.rsplit("/", 1)[-1]
@@ -198,7 +203,9 @@ class Job:
         its CI and its image run on. A new product runs on the lab's."""
         if self.spec.get("line"):
             return []
-        data = tomllib.loads((self.product / "pyproject.toml").read_text())
+        data = project_toml.loads(
+            (self.product / "pyproject.toml").read_text(), self.product
+        )
         runtime = data.get("tool", {}).get("splent", {}).get("runtime") or {}
         wanted = []
         for name, extra in (("splent_framework", "[dev]"), ("splent_cli", "")):
@@ -222,7 +229,7 @@ class Job:
             if copies:
                 from splent_cli.utils.toml_edit import write_toml
 
-                data = tomllib.loads(declared)
+                data = project_toml.loads(declared, self.product)
                 splent = data["tool"]["splent"]
                 for key in ("features", "features_dev", "features_prod"):
                     if key in splent:
@@ -255,7 +262,9 @@ class Job:
         """The servers the features need, for the lab to start."""
         from splent_cli.utils.ci_services import plan_ci_services
 
-        data = tomllib.loads((self.product / "pyproject.toml").read_text())
+        data = project_toml.loads(
+            (self.product / "pyproject.toml").read_text(), self.product
+        )
         plan = plan_ci_services(WORKSPACE, self.name, data)
         forced = data["tool"]["splent"].get("ci", {}).get("tests") is True
         self.extra["servers"] = [

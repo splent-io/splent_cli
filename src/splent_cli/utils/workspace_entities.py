@@ -27,6 +27,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from splent_cli.utils import project_toml
 
 FEATURE = "feature"
 PRODUCT = "product"
@@ -49,7 +50,7 @@ def docker_name(name: str) -> str:
 def _toml(path: Path) -> dict | None:
     try:
         with open(path, "rb") as f:
-            return tomllib.load(f)
+            return project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
 

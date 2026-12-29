@@ -11,6 +11,7 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
 )
 from splent_cli.utils.running_version import installed_version
+from splent_cli.utils import project_toml
 
 
 def _pkg_version(name: str) -> str | None:
@@ -29,7 +30,7 @@ def _pyproject_version(pyproject_path: str) -> str | None:
         return None
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         return data.get("project", {}).get("version")
     except (OSError, tomllib.TOMLDecodeError):
         return None
@@ -53,7 +54,7 @@ def _product_version(app_path: str) -> str | None:
         return None
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         return data.get("project", {}).get("version")
     except (OSError, tomllib.TOMLDecodeError):
         return None

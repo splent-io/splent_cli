@@ -5,12 +5,12 @@ check:pyproject, Validate the active product's pyproject.toml.
 import os
 
 import click
-import tomllib
 from packaging.requirements import InvalidRequirement, Requirement
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.check_tally import Tally
+from splent_cli.utils import project_toml
 
 
 def _requirement_names(deps: list) -> tuple[list[str], list[str]]:
@@ -70,7 +70,7 @@ def check_pyproject():
 
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         tally.ok("pyproject.toml parsed successfully")
     except Exception as e:
         tally.fail(f"Invalid pyproject.toml: {e}")

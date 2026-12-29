@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 import click
+from splent_cli.utils import project_toml
 
 # An escaped double quote or backslash inside a double-quoted .env value.
 _ENV_ESCAPE_RE = re.compile(r'\\(["\\])')
@@ -36,6 +37,8 @@ def load_toml(path: str | os.PathLike, *, what: str | None = None) -> dict:
         raise click.ClickException(f"{label} not found at: {p}")
     try:
         with p.open("rb") as f:
+            if p.name == "pyproject.toml":
+                return project_toml.load(f)
             return tomllib.load(f)
     except tomllib.TOMLDecodeError as e:
         raise click.ClickException(f"{label} is not valid TOML ({p}):\n  {e}")

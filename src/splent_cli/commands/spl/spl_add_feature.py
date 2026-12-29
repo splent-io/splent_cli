@@ -15,6 +15,7 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
 )
 from splent_cli.utils.io_utils import atomic_write, backup_file
+from splent_cli.utils import project_toml
 
 FEATURE_PREFIX = "splent_feature_"
 DEFAULT_ORG = "splent-io"
@@ -166,10 +167,8 @@ def _scan_feature_deps(
     pyproject_path = os.path.join(feature_path, "pyproject.toml")
     if os.path.isfile(pyproject_path):
         try:
-            import tomllib
-
             with open(pyproject_path, "rb") as fh:
-                pydata = tomllib.load(fh)
+                pydata = project_toml.load(fh)
             refines = (
                 pydata.get("tool", {})
                 .get("splent", {})

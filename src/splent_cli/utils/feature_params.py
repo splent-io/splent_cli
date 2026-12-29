@@ -52,6 +52,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
 )
 from splent_cli.utils.git import git
+from splent_cli.utils import project_toml
 
 ERROR = "error"
 WARNING = "warning"
@@ -94,7 +95,7 @@ def read_feature(workspace: str, entry: str) -> FeatureDeclaration:
     path = os.path.join(root, "pyproject.toml")
     try:
         with open(path, "rb") as handle:
-            data = tomllib.load(handle)
+            data = project_toml.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return FeatureDeclaration(clean, name, root, False, FeatureParams(feature=name))
     splent = data.get("tool", {}).get("splent", {})
@@ -548,7 +549,7 @@ def release_compatibility(feature_path: str, feature_name: str) -> ReleaseCompat
     try:
         old = read_pyproject(feature_name, tomllib.loads(shown.stdout))
         with open(os.path.join(feature_path, "pyproject.toml"), "rb") as handle:
-            new = read_pyproject(feature_name, tomllib.load(handle))
+            new = read_pyproject(feature_name, project_toml.load(handle))
     except (OSError, tomllib.TOMLDecodeError):
         return ReleaseCompatibility(previous)
     return ReleaseCompatibility(previous, breaking_changes(old.params, new.params))

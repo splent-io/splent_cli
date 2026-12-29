@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import click
+from splent_cli.utils import project_toml
 
 #: The pid of the process whose outermost wrapped command says what
 #: happened to the workflows, for the commands it runs in other processes.
@@ -92,7 +93,6 @@ def expected_ci_files(product: str) -> Expected:
     Raises when the product's pyproject.toml cannot be read: product_ctx
     would then render the workflows of a product without features.
     """
-    import tomllib
 
     from splent_cli.utils.template_drift import (
         PRODUCT_GROUPS,
@@ -103,7 +103,7 @@ def expected_ci_files(product: str) -> Expected:
 
     workspace = _workspace() or Path(os.getenv("WORKING_DIR", "/workspace"))
     with open(workspace / product / "pyproject.toml", "rb") as f:
-        tomllib.load(f)
+        project_toml.load(f)
     ctx = product_ctx(product)
     return Expected(
         files={

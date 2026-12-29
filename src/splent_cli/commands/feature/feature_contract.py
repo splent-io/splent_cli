@@ -33,6 +33,7 @@ from splent_cli.utils.feature_resolution import package_identifier, resolve_feat
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils import project_toml
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -590,7 +591,7 @@ def _check_declared_config(feature_path, inferred):
     pyproject = feature_path / "pyproject.toml"
     try:
         with open(pyproject, "rb") as handle:
-            data = tomllib.load(handle)
+            data = project_toml.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return
 
@@ -664,7 +665,7 @@ def _report_params(feature_path, name):
     pyproject = feature_path / "pyproject.toml"
     try:
         with open(pyproject, "rb") as handle:
-            declared = read_pyproject(name, tomllib.load(handle))
+            declared = read_pyproject(name, project_toml.load(handle))
     except (OSError, tomllib.TOMLDecodeError):
         return
     if not declared.declared:

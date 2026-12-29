@@ -61,7 +61,6 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import click
-import tomllib
 
 from splent_cli.services import context, remote
 from splent_cli.utils import core_moves
@@ -73,6 +72,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.proc import run
 from splent_cli.utils.git import git
+from splent_cli.utils import project_toml
 
 
 def _parse_feature_entry(entry: str) -> tuple[str, str, str | None, str | None]:
@@ -541,7 +541,7 @@ def feature_pip_install(pypi_only):
         raise SystemExit(1)
 
     with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     splent = data.get("tool", {}).get("splent", {})
     features = splent.get("features", [])

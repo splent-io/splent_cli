@@ -55,6 +55,7 @@ import click
 import tomli_w
 
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils import project_toml
 
 
 class TomlEditError(click.ClickException):
@@ -835,6 +836,7 @@ def write_toml(path: str | os.PathLike, data: dict) -> None:
     # are written back byte for byte.
     with open(path, encoding="utf-8", newline="") as f:
         text = f.read()
+    data = project_toml.as_written(data, text, os.path.dirname(os.fspath(path)))
     try:
         result = edit_toml(text, data)
     except TomlEditError as e:

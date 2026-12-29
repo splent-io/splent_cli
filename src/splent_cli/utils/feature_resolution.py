@@ -25,6 +25,7 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     read_feature_list,
 )
+from splent_cli.utils import project_toml
 
 
 def product_pin(workspace: Path, ns_fs: str, feature_name: str) -> str | None:
@@ -37,7 +38,7 @@ def product_pin(workspace: Path, ns_fs: str, feature_name: str) -> str | None:
         return None
     try:
         with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     for key in FEATURE_LIST_KEYS:

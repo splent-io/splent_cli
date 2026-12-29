@@ -28,6 +28,7 @@ import click
 from splent_cli.services import compose, context, frontend
 from splent_cli.utils.frontend_check import LOCK_FILE, read_lock
 from splent_cli.utils.npm_semver import satisfies
+from splent_cli.utils import project_toml
 
 DEFAULT_REGISTRY = "https://registry.npmjs.org"
 ADVISORIES = "/-/npm/v1/security/advisories/bulk"
@@ -314,7 +315,7 @@ def _product_version(product_dir: str) -> str:
 
     try:
         with open(os.path.join(product_dir, "pyproject.toml"), "rb") as handle:
-            data = tomllib.load(handle)
+            data = project_toml.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return "unknown"
     return str(data.get("project", {}).get("version") or "unknown")

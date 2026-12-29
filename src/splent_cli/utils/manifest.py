@@ -41,6 +41,7 @@ import click
 from splent_cli.utils.feature_requirements import requirement_name
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 from splent_cli.utils.io_utils import atomic_write, load_json
+from splent_cli.utils import project_toml
 
 MANIFEST_FILENAME = "splent.manifest.json"
 SCHEMA_VERSION = "1"
@@ -225,7 +226,7 @@ def get_dependents(product_path: str, feature_name: str) -> list[str]:
 
         try:
             with open(pyproject_path, "rb") as f:
-                data = tomllib.load(f)
+                data = project_toml.load(f)
             requires = (
                 data.get("tool", {})
                 .get("splent", {})

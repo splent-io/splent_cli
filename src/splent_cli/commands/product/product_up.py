@@ -6,7 +6,6 @@ import tempfile
 from typing import NamedTuple
 
 import click
-import tomllib
 import yaml
 
 from splent_cli.services import compose, context
@@ -14,6 +13,7 @@ from splent_cli.utils import dag
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.proc import require_docker
+from splent_cli.utils import project_toml
 
 ENVIRONMENTS = ("dev", "prod")
 
@@ -116,7 +116,7 @@ def _feature_plan(workspace, product_path, env):
         raise SystemExit(1)
 
     with open(py, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     features = read_features_from_data(data, env)
 

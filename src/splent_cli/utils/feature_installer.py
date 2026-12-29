@@ -6,6 +6,7 @@ import click
 from splent_cli.utils.feature_utils import get_features_from_pyproject
 from splent_cli.utils.path_utils import PathUtils
 from splent_cli.utils.proc import run
+from splent_cli.utils import project_toml
 
 
 def _workspace_root() -> Path:
@@ -36,7 +37,7 @@ def get_package_name(feature_path: Path) -> str | None:
         return None
     try:
         with pyproject_path.open("rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         return data.get("project", {}).get("name")
     except (OSError, tomllib.TOMLDecodeError):
         return None

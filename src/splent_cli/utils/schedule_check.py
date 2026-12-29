@@ -18,6 +18,7 @@ from splent_cli.utils.feature_utils import (
     read_all_feature_entries,
     read_features_from_data,
 )
+from splent_cli.utils import project_toml
 
 
 def _commands(splent: dict) -> list[str]:
@@ -54,7 +55,7 @@ def product_problems(workspace: str, data: dict, env: str | None = None) -> list
         path = os.path.join(compose.feature_dir(workspace, clean), "pyproject.toml")
         try:
             with open(path, "rb") as handle:
-                feature = tomllib.load(handle)
+                feature = project_toml.load(handle)
         except (OSError, tomllib.TOMLDecodeError):
             continue  # its declarations are said missing by the other checks
         splent = feature.get("tool", {}).get("splent", {})

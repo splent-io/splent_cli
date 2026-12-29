@@ -30,6 +30,7 @@ import click
 
 from splent_cli.services import release_gate, remote
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, is_ancestor
+from splent_cli.utils import project_toml
 
 CHANNEL = "mirror"
 TOKEN_VAR = "SPLENT_SOURCE_MIRROR_TOKEN"
@@ -65,7 +66,7 @@ def declared(pyproject_path: str) -> SourceMirror | None:
     """The mirror the product's pyproject.toml declares, or None."""
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     section = (

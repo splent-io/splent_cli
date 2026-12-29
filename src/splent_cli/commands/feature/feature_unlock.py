@@ -1,6 +1,5 @@
 import os
 import subprocess
-import tomllib
 from urllib.parse import urlsplit, urlunsplit
 
 import click
@@ -12,6 +11,7 @@ from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, GIT_TIMEOUT, git
+from splent_cli.utils import project_toml
 
 
 # =====================================================================
@@ -442,7 +442,7 @@ def feature_edit(feature_name, edit_all):
         raise click.UsageError("Cannot use --all with a feature name.")
 
     with open(pyproject_path, "rb") as f:
-        data = tomllib.load(f)
+        data = project_toml.load(f)
 
     # Look across all feature lists (features, features_dev, features_prod) so
     # that dev/prod-only features (e.g. admin) can also be unlocked, not just

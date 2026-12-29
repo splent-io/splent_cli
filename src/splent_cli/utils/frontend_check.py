@@ -60,6 +60,7 @@ from splent_cli.services import compose, frontend
 from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.npm_semver import is_range, satisfies
 from splent_cli.utils.workspace_entities import package_of
+from splent_cli.utils import project_toml
 
 ERROR = "error"
 WARNING = "warning"
@@ -240,7 +241,7 @@ def _split_entry(entry: str) -> tuple[str, str, str | None]:
 def _pyproject(root: str) -> dict:
     try:
         with open(os.path.join(root, "pyproject.toml"), "rb") as handle:
-            return tomllib.load(handle)
+            return project_toml.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
 

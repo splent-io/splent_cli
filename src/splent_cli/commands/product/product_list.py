@@ -1,8 +1,8 @@
-import tomllib
 import click
 from pathlib import Path
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import read_features_from_data
+from splent_cli.utils import project_toml
 
 
 def _product_info(product_dir: Path) -> dict | None:
@@ -11,7 +11,7 @@ def _product_info(product_dir: Path) -> dict | None:
         return None
     try:
         with open(pyproject, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
         name = data.get("project", {}).get("name", product_dir.name)
         version = data.get("project", {}).get("version", "?")
         n_features = len(read_features_from_data(data))

@@ -14,6 +14,7 @@ from splent_cli.utils.io_utils import (
     load_toml,
     parse_env_line,
 )
+from splent_cli.utils import project_toml
 
 
 # Kept under its old name: the merge and its tests use it.
@@ -109,7 +110,7 @@ def _declared_config(pyproject_path: str, params: dict | None = None) -> dict:
     """
     try:
         with open(pyproject_path, "rb") as handle:
-            data = tomllib.load(handle)
+            data = project_toml.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return {}
 

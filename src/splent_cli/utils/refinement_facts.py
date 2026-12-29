@@ -47,6 +47,7 @@ from pathlib import Path
 
 from splent_framework.refinement import conflicts as rules
 from splent_framework.refinement.conflicts import Conflict, MixinAttribute
+from splent_cli.utils import project_toml
 
 # ---------------------------------------------------------------------------
 # What the reader recognises
@@ -1083,7 +1084,7 @@ class FeatureSource:
         tomllib.TOMLDecodeError when it cannot be read."""
         if self._data is None:
             with open(self.root / "pyproject.toml", "rb") as f:
-                self._data = tomllib.load(f)
+                self._data = project_toml.load(f)
         splent = self._data.get("tool", {}).get("splent", {})
         return splent if isinstance(splent, dict) else {}
 
