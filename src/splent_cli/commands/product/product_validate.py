@@ -751,13 +751,88 @@ def _report_security(scan) -> bool:
     return scan.ok
 
 
+# ── Phase 9: Templates ───────────────────────────────────────────────
+
+
+def _run_templates_check(workspace, product_dir, data):
+    """Phase 9, the product's own templates against the versions DATA pins.
+    Returns a template_scan.TemplateScan."""
+    from splent_cli.services import template_scan
+
+    paths = _declared_feature_paths(workspace, product_dir, data)
+    return template_scan.scan(product_dir, data, paths)
+
+
+def _newer_global_message(found, framework) -> str:
+    return (
+        f"{found.path}:{found.line} calls {found.name}(), which needs "
+        f"splent_framework {found.since}, and the product pins {framework}"
+    )
+
+
+def _report_templates(scan) -> bool:
+    """Print phase 9. Returns True when it passed.
+
+    A call to a global the pinned framework lacks is an error, since the
+    page answers 500 where that framework runs. A copy whose original
+    changed is a warning, the page still works.
+    """
+    from splent_cli.services.security_scan import short_name
+
+    for found in scan.newer:
+        click.secho(f"     ❌ {_newer_global_message(found, scan.framework)}", fg="red")
+        click.secho(
+            "        Pin a later splent_framework in [tool.splent.runtime], or "
+            "write the template without it",
+            fg="bright_black",
+        )
+    for copy in scan.copies:
+        feature = short_name(copy.feature)
+        if copy.changed:
+            click.secho(
+                f"     ⚠️  {copy.path} was copied from {copy.recorded}, and "
+                f"{feature} has changed it since",
+                fg="yellow",
+            )
+        elif copy.recorded is None:
+            click.secho(
+                f"     ⚠️  {copy.path} replaces the one of {feature} and does not "
+                "say which version it was copied from",
+                fg="yellow",
+            )
+        else:
+            continue
+        click.secho(
+            f"        Compare them, then splent product:override {copy.path} "
+            f"--feature {feature} --reviewed",
+            fg="bright_black",
+        )
+    for path in scan.unparsed:
+        click.secho(f"     ⚠️  {path} was not checked, it does not parse", fg="yellow")
+    if scan.templates and scan.framework is None:
+        click.secho(
+            "     ⚠️  The globals were not checked, [tool.splent.runtime] pins no "
+            "splent_framework",
+            fg="yellow",
+        )
+    elif scan.ok and scan.templates:
+        click.secho(
+            f"     ✅ The product's {_plural(scan.templates, 'template')} can run on "
+            f"splent_framework {scan.framework}",
+            fg="green",
+        )
+    elif not scan.templates and not scan.unparsed:
+        click.secho("     ✅ The product has no templates of its own", fg="green")
+    return scan.ok
+
+
 # ── Command ──────────────────────────────────────────────────────────
 
 
 @click.command(
     "product:validate",
     short_help="Validate the product's UVL selection, contracts, imports, refiners, "
-    "parameters, frontend and security.",
+    "parameters, frontend, security and templates.",
 )
 @click.option(
     "--features",
@@ -792,13 +867,15 @@ def _report_security(scan) -> bool:
             "params",
             "frontend",
             "security",
+            "templates",
         ],
         case_sensitive=False,
     ),
     default=None,
     help="Run only one phase, config (UVL SAT), compat (contracts), deps (imports), "
     "refinement (refiners), menus (layout keys), params ([tool.splent.config]), "
-    "frontend (bundles) or security (SQL and XSS sinks).",
+    "frontend (bundles), security (SQL and XSS sinks) or templates (the product's "
+    "own).",
 )
 @click.option(
     "--strict",
@@ -810,7 +887,7 @@ def _report_security(scan) -> bool:
 )
 def product_validate(feature_list, pyproject, model, print_config, only, strict):
     """
-    Validate the active product in eight phases.
+    Validate the active product in nine phases.
 
     \b
     1. Configuration (UVL). Is the feature selection satisfiable? A
@@ -852,9 +929,14 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
        handler, an inline script without a nonce or a javascript: URL. A
        reviewed exception says so on its line, # splent: allow <rule> in
        Python and {# splent: allow <rule> #} in a template.
+    9. Templates (the product's own). None may call a global that the
+       splent_framework pinned in [tool.splent.runtime] does not have. A
+       copy of a feature's template that the feature has changed since, or
+       that does not say which version it came from, is a warning
+       (splent product:override).
 
     \b
-    Phases 1 to 4 and 6 to 8 must pass for the product to be valid. Phase 5
+    Phases 1 to 4 and 6 to 9 must pass for the product to be valid. Phase 5
     warns, and with --strict it must pass too. A [tool.splent.layout.menu]
     the boot refuses fails phase 5 even without --strict, since the product
     would not start.
@@ -869,6 +951,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
       splent product:validate --only params
       splent product:validate --only frontend
       splent product:validate --only security
+      splent product:validate --only templates
 
     \b
     --pyproject validates another pyproject.toml, such as a candidate one,
@@ -901,6 +984,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
     run_params = only is None or only == "params"
     run_frontend = only is None or only == "frontend"
     run_security = only is None or only == "security"
+    run_templates = only is None or only == "templates"
 
     click.echo()
     click.echo(click.style(f"  Validating {app_name}...", bold=True))
@@ -1208,6 +1292,27 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             failed = True
         else:
             if not _report_security(security):
+                failed = True
+
+        click.echo()
+
+    # ── Phase 9: Templates (the product's own) ───────────────────────
+    if run_templates:
+        click.echo(
+            click.style("  9. Templates", bold=True)
+            + click.style(
+                "  (the product's own, splent product:validate --only templates)  ",
+                dim=True,
+            )
+        )
+
+        try:
+            templates = _run_templates_check(workspace, product_dir, data)
+        except Exception as e:
+            click.secho(f"     ❌ The template check crashed: {e}", fg="red")
+            failed = True
+        else:
+            if not _report_templates(templates):
                 failed = True
 
         click.echo()

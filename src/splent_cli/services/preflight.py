@@ -479,6 +479,26 @@ def run_preflight(
                 )
             failed = True
 
+    # Phase 2e: Templates, product:validate phase 9. The image installs the
+    # framework the product pins, so a template that calls a later global
+    # answers 500 there. Development mounts its own framework.
+    if build_mode:
+        from splent_cli.commands.product.product_validate import (
+            _newer_global_message,
+            _run_templates_check,
+        )
+
+        templates = _run_templates_check(workspace, product_dir, data)
+        if not templates.ok:
+            if interactive:
+                for found in templates.newer:
+                    click.secho(
+                        "  templates "
+                        + _newer_global_message(found, templates.framework),
+                        fg="red",
+                    )
+            failed = True
+
     # Phase 3: Feature readiness (build/deploy only)
     if build_mode:
         if not _check_features_ready(workspace, product_dir, interactive):
