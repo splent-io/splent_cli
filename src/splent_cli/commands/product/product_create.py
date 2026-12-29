@@ -1,19 +1,22 @@
 import keyword
-from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 import os
 import re
-from pathlib import Path
 import shutil
 import stat
 import tempfile
+import zlib
+from pathlib import Path
+
 import click
 import yaml
-import zlib
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from splent_cli.services import context, spl_store
+from splent_cli.utils.ci_services import ci_test_context
+from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 from splent_cli.utils.io_utils import give_tree_to_its_owner
 from splent_cli.utils.path_utils import PathUtils
-from splent_cli.services import context, spl_store
+from splent_cli.utils.running_version import cli_version as _running_cli_version
 from splent_cli.utils.template_drift import (
     CI_RUFF_VERSION,
     DEFAULT_CI_BRANCH,
@@ -22,10 +25,8 @@ from splent_cli.utils.template_drift import (
     is_reserved_repo_name,
     not_a_product_reason,
 )
-from splent_cli.utils.ci_services import ci_test_context
 from splent_cli.utils.template_drift import _forge_host as _template_forge_host
-
-from splent_cli.utils.running_version import cli_version as _running_cli_version
+from splent_cli.utils.workspace_entities import package_of
 
 _CLI_VERSION = _running_cli_version()
 
@@ -358,6 +359,46 @@ def app_package_files(name: str) -> tuple[dict[str, str], dict[str, str]]:
         f"src/{name}/templates/base_template.html": "product/product_base_template.html",
     }
     return rendered, copied
+
+
+def leave_shell_to_features(product_dir: str | Path) -> list[str]:
+    """Delete the shell product:create wrote when a feature brings its own.
+
+    The product's templates come first, so its base_template.html would hide
+    the feature's, and its app.js would load Bootstrap twice. A file somebody
+    changed is the product's and stays, with all that goes with it.
+    """
+    from splent_cli.services.template_scan import feature_templates
+
+    product_dir = Path(product_dir)
+    shipped = {
+        page.name
+        for feature in (product_dir / "features").glob("*/*")
+        for folder in feature_templates(feature)
+        for page in folder.glob("*.html")
+    }
+    if "base_template.html" not in shipped:
+        return []
+    package = package_of(product_dir)
+    templates = Path(PathUtils.get_splent_cli_templates_dir())
+    own = {
+        product_dir / path: (templates / template).read_bytes()
+        for path, template in app_package_files(package)[1].items()
+    }
+    folder = product_dir / "src" / package
+    base = folder / "templates" / "base_template.html"
+    if not base.is_file() or base.read_bytes() != own[base]:
+        return []
+    pages = [
+        folder / "templates" / name
+        for name in ("base_template.html", "400.html", "401.html")
+    ]
+    gone = [p for p in pages if p.name in shipped]
+    gone += [folder / "static" / "js" / "app.js", folder / "static" / "css" / "app.css"]
+    gone = [p for p in gone if p.is_file() and p.read_bytes() == own[p]]
+    for path in gone:
+        path.unlink()
+    return [p.relative_to(product_dir).as_posix() for p in gone]
 
 
 def _write_product(env, name, base_path, template_ctx):

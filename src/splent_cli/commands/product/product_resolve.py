@@ -1,12 +1,20 @@
 import os
-import tomllib
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 
 import click
-from splent_cli.utils.refs import short_name
-from splent_cli.services import context
+import tomllib
+
 from splent_cli.commands.feature.feature_clone import feature_clone
+from splent_cli.services import context
+from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import (
+    cache_dir,
+    features_cache,
+    make_feature_writable,
+    restore_snapshot,
+)
+from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.feature_utils import (
     entry_host,
     local_ref,
@@ -15,10 +23,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
     with_host,
 )
-from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
-from splent_cli.utils.ci_workflow import keeps_ci_workflows
-from splent_cli.utils import project_toml
-from splent_cli.utils.cache_utils import cache_dir, features_cache
+from splent_cli.utils.refs import short_name
 
 
 def _splent_list(data: dict, key: str) -> list[str]:
@@ -248,8 +253,8 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
     click.echo()
 
     # ── Manifest cleanup ───────────────────────────────────
+    from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
     from splent_cli.utils.manifest import cleanup_stale_entries, get_feature_state
-    from splent_cli.utils.lifecycle import resolve_feature_key_from_entry, advance_state
 
     active_keys = set()
     all_entries = remote_features + local_features
@@ -274,6 +279,16 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
                 name=name,
                 version=version,
             )
+
+    from splent_cli.commands.product.product_create import leave_shell_to_features
+
+    gone = leave_shell_to_features(product_path)
+    if gone:
+        click.secho(
+            "  A feature brings the shell of the pages, so the one of the "
+            f"template goes: {', '.join(gone)}",
+            fg="yellow",
+        )
 
     total = len(local_features) + len(remote_features)
     if not failed:
