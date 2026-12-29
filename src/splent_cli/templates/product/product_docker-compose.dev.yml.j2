@@ -26,6 +26,10 @@ services:
       SPLENT_APP: {{ product_name }}
       SPLENT_APP_DIR: ${SPLENT_APP_DIR:-{{ product_name }}}
       PYTHONPATH: /workspace/${SPLENT_APP_DIR:-{{ product_name }}}/src
+      # The tests' server below. It is named here and not in .env.dev.example,
+      # which product:sync-template writes in products whose compose has no
+      # such server.
+      MARIADB_TEST_HOSTNAME: {{ product_docker }}_db_test
       # Wire the e2e layer to the grid below. The target URL is resolved by
       # the browser, so it must name a host the browser container can reach.
       SELENIUM_GRID_URL: http://{{ product_docker }}_selenium_hub:4444

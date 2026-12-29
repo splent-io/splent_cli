@@ -125,10 +125,14 @@ def test_the_tests_have_a_database_server_in_memory():
     assert web["depends_on"][f"{APP}_db_test"]["condition"] == "service_healthy"
 
 
-def test_the_product_env_names_the_tests_server():
-    env = _render("product_.env.dev.example.j2")
+def test_the_file_that_has_the_tests_server_names_it():
+    # product:sync-template updates .env.dev.example and never the compose, so
+    # a name in the first one reached products without the server.
+    compose = yaml.safe_load(_render("product_docker-compose.dev.yml.j2"))
+    named = compose["services"][f"{APP}_web"]["environment"]["MARIADB_TEST_HOSTNAME"]
 
-    assert f"MARIADB_TEST_HOSTNAME={APP}_db_test" in env
+    assert named in compose["services"]
+    assert "MARIADB_TEST_HOSTNAME" not in _render("product_.env.dev.example.j2")
 
 
 def test_the_test_database_is_created_on_the_tests_server():
