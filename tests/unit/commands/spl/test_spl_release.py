@@ -49,12 +49,15 @@ def line(lab, tmp_path, monkeypatch):  # noqa: F811
                 version
             )
 
-        def follower(self, name, *shorts, release="1.0.0"):
+        def follower(self, name, *shorts, release="1.0.0", version="v1.0.0"):
             index["products"].append(
                 {
                     "name": name,
                     "spl": {"name": "shop_spl", "release": release},
-                    "features": [{"package": f"splent_feature_{s}"} for s in shorts],
+                    "features": [
+                        {"package": f"splent_feature_{s}", "version": version}
+                        for s in shorts
+                    ],
                 }
             )
 
@@ -189,3 +192,28 @@ def test_the_published_products_that_follow_the_line_are_tested_too(line):
     result = line.run("--list")
     assert result.exit_code == 0, result.output
     assert "far_shop among them" in result.output
+
+
+def test_it_says_what_no_product_has_and_who_goes_its_own_way(line):
+    line.run()
+    assert "Not at the release" not in line.run("--list").output
+    line.follower("good_shop", "auth", "cache")
+    line.follower("old_shop", "auth", release="0.9.0")
+    line.follower("free_shop", "auth", release=None)
+    line.follower("hasty_shop", "auth", "cache", version="v1.0.9")
+    output = line.run("--list").output
+    unused, apart = output.split("Not at the release of the line")
+    assert "In no product" in unused and "digest" in unused
+    assert "cache" not in unused and "auth" not in unused
+    assert "old_shop is at 0.9.0" in apart
+    assert "free_shop follows no release" in apart
+    assert "hasty_shop has its own auth v1.0.9, cache v1.0.9" in apart
+    assert "good_shop" not in apart
+
+
+def test_a_major_release_asks_for_the_steps_by_hand(line):
+    line.run()
+    line.publish("cache", "v1.1.0")
+    assert "by hand" not in line.run().output
+    line.publish("cache", "v2.0.0")
+    assert "by hand" in line.run().output

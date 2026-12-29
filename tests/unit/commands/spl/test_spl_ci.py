@@ -1,5 +1,7 @@
 """spl:ci, the workflow that tests a line and releases it."""
 
+import io
+import json
 import os
 import subprocess
 
@@ -52,6 +54,48 @@ def test_the_same_again_changes_nothing_and_an_edit_is_kept(line):
     assert line.read_text().endswith("# mine\n")
     assert _run("--force").exit_code == 0
     assert "# mine" not in line.read_text()
+
+
+@pytest.mark.parametrize("owner", ["ana", None])
+def test_the_pull_request_is_for_the_owner_of_the_line(line, tmp_path, owner):
+    """The script of the step, with the forge replaced."""
+    _run()
+    script = _step(line, "line", "Open a pull request")["run"]
+    code = script.split("<<'PY'\n")[1].split("\nPY")[0]
+    said = []
+
+    class Answer:
+        def __init__(self, request):
+            said.append((request.method, json.loads(request.data or b"null")))
+
+        def __enter__(self):
+            return io.BytesIO(b"[]")
+
+        def __exit__(self, *_):
+            pass
+
+    folder = line.parents[2]
+    if owner:
+        with (folder / "metadata.toml").open("a") as f:
+            f.write(f'owner = "{owner}"\n')
+    (tmp_path / "release.log").write_text("1/1  pass\n")
+    env = dict(
+        API="https://forge/api/v1/repos",
+        GITHUB_REPOSITORY="acme/shop",
+        FORGE_TOKEN="t",
+        VERSION="1.1.0",
+        BASE="main",
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(folder)
+        patch.setattr("urllib.request.urlopen", Answer)
+        for key, value in env.items():
+            patch.setenv(key, value)
+        exec(compile(code, "step", "exec"), {})
+    method, data = said[-1]
+    assert method == "POST" and data["title"] == "Release 1.1.0"
+    assert "1/1  pass" in data["body"]
+    assert data.get("assignees") == ([owner] if owner else None)
 
 
 def test_without_the_line_it_says_so(tmp_path, monkeypatch):

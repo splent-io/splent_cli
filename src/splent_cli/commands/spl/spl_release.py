@@ -66,18 +66,59 @@ class _Candidate:
             if package in self.name_of
         ]
 
+    def published(self) -> list[tuple[str, str | None, dict]]:
+        """The products of the line in the marketplace, with the release each
+        one follows and its versions."""
+        return [
+            (
+                p["name"],
+                p["spl"].get("release"),
+                {
+                    self.name_of[f["package"]]: f.get("version")
+                    for f in p["features"]
+                    if f["package"] in self.name_of
+                },
+            )
+            for p in self.line.index.get("products", [])
+            if (p.get("spl") or {}).get("name") == self.line.pin.name
+        ]
+
     def followers(self) -> dict[str, list]:
         """The published products that follow the line, by name."""
         return {
-            p["name"]: [
-                (self.name_of[f["package"]], None)
-                for f in p["features"]
-                if f["package"] in self.name_of
-            ]
-            for p in self.line.index.get("products", [])
-            if (p.get("spl") or {}).get("name") == self.line.pin.name
-            and p["spl"].get("release")
+            name: [(f, None) for f in versions]
+            for name, release, versions in self.published()
+            if release
         }
+
+    def unused(self) -> list[str]:
+        """The features a product can choose and none has."""
+        used = {n for fs in self.products.values() for n, _ in fs}
+        for _, _, versions in self.published():
+            used |= versions.keys()
+        always, _ = line_release.always_and_needs(self.line.model)
+        return sorted(set(self.package) - used - always)
+
+    def apart(self) -> list[str]:
+        """The published products that are not at the release of the line."""
+        if not self.before:
+            return []
+        now, had = self.before["line"]["version"], self.before["features"]
+        rows = []
+        for name, release, versions in self.published():
+            if not release:
+                rows.append(f"{name} follows no release")
+            elif release != now:
+                rows.append(f"{name} is at {release}")
+            else:
+                own = [
+                    f"{f} {v}"
+                    for f, v in sorted(versions.items())
+                    if v and v != had.get(f, {}).get("version")
+                ]
+                if own:
+                    rows.append(f"{name} has its own {', '.join(own)}")
+        return rows
 
     def release(self, version: str, versions: dict[str, str]) -> dict:
         orders = (
@@ -225,8 +266,12 @@ def spl_release(spl_name, sources, only_list, jobs):
     \b
     The release has the newest version of every feature that passes. The sample
     of spl:test and the products of the line, published or in the workspace,
-    are derived with them and tested. When something breaks, the upgrade that breaks it stays at the
-    version it had and the others go in.
+    are derived with them and tested. When something breaks, the upgrade that
+    breaks it stays at the version it had and the others go in.
+
+    \b
+    It also says which features no product has and which products are not at
+    the release of the line.
 
     \b
     The number follows from what changes. Fixes give a patch, something new a
@@ -292,10 +337,12 @@ def _release(spl_name, sources, only_list, jobs) -> None:
     repository = _repository(folder)
     click.echo()
     click.secho(f"  spl:release  {spl_name}", bold=True)
+    _show("In no product", candidate.unused(), "yellow")
+    _show("Not at the release of the line", candidate.apart(), "yellow")
     if before:
         changed = line_release.changes(before, release)
         if not changed:
-            click.echo(f"  {before['line']['version']} has the newest of everything.")
+            click.echo(f"\n  {before['line']['version']} has the newest of everything.")
             return
         _show("Upgrades", [f"{u.name} {u.old} -> {u.new}" for u in changed.upgrades])
         _show(
@@ -361,6 +408,11 @@ def _release(spl_name, sources, only_list, jobs) -> None:
     atomic_write(str(path), line_release.render(release))
     click.echo()
     click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)
+    if before and changed.bump == "major":
+        click.secho(
+            "  Products may need something by hand. Say what in the message.",
+            fg="yellow",
+        )
     click.echo("  Every configuration passes. Review it, commit it and tag it:")
     click.secho(
         f"    cd {folder}\n    git add {LINE_FILE}\n"

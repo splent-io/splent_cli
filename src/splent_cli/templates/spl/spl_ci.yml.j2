@@ -89,6 +89,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import tomllib
           import urllib.request
 
           pulls = f"{os.environ['API']}/{os.environ['GITHUB_REPOSITORY']}/pulls"
@@ -112,6 +113,10 @@ jobs:
               "body": "Every configuration below passes. Merging this tags the "
               f"release.\n\n```\n{log[-60000:]}\n```\n",
           }
+          with open("metadata.toml", "rb") as metadata:
+              owner = tomllib.load(metadata)["spl"].get("owner")
+          if owner:
+              said["assignees"] = [owner]
           head = "splent/next-release"
           for pull in call("GET", f"{pulls}?state=open&limit=50"):
               if pull["head"]["ref"] == head:
