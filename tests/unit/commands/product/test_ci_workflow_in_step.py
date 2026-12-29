@@ -38,6 +38,12 @@ LDAP_COMPOSE = """services:
 """
 
 
+@pytest.fixture(autouse=True)
+def _on_the_forge(monkeypatch):
+    """These are about the workflows of git.splent.io."""
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
+
+
 @pytest.fixture
 def runner():
     return CliRunner(mix_stderr=False)

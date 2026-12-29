@@ -1,6 +1,6 @@
 """Keep a product's forge workflows in step with its features.
 
-The test job of ``.forgejo/workflows/splent-validate.yml`` runs the servers
+The test job of ``splent-validate.yml`` runs the servers
 the product's features declare (see :mod:`splent_cli.utils.ci_services`), so
 the workflow product:create writes, for a product with no features yet, is
 out of date as soon as features come in. Every command that changes the
@@ -95,8 +95,8 @@ def expected_ci_files(product: str) -> Expected:
     """
 
     from splent_cli.utils.template_drift import (
-        PRODUCT_GROUPS,
-        product_ctx,
+        product_ci_ctx,
+        product_groups,
         render_template,
         resolve_product_rel,
     )
@@ -104,11 +104,11 @@ def expected_ci_files(product: str) -> Expected:
     workspace = _workspace() or Path(os.getenv("WORKING_DIR", "/workspace"))
     with open(workspace / product / "pyproject.toml", "rb") as f:
         project_toml.load(f)
-    ctx = product_ctx(product)
+    ctx = product_ci_ctx(product)
     return Expected(
         files={
             resolve_product_rel(rel, product): render_template(tpl, ctx)
-            for rel, tpl in PRODUCT_GROUPS["ci"].items()
+            for rel, tpl in product_groups(product)["ci"].items()
         },
         unresolved=tuple(ctx.get("ci_unresolved") or ()),
         unresolved_editable=tuple(ctx.get("ci_unresolved_editable") or ()),
@@ -117,10 +117,10 @@ def expected_ci_files(product: str) -> Expected:
 
 
 def _present(product_path: Path) -> dict[str, Path]:
-    from splent_cli.utils.template_drift import PRODUCT_GROUPS, resolve_product_rel
+    from splent_cli.utils.template_drift import product_groups, resolve_product_rel
 
     found = {}
-    for rel_tpl in PRODUCT_GROUPS["ci"]:
+    for rel_tpl in product_groups(product_path.name)["ci"]:
         rel = resolve_product_rel(rel_tpl, product_path.name)
         if (product_path / rel).is_file():
             found[rel] = product_path / rel
@@ -155,14 +155,13 @@ def snapshot(product: str | None = None) -> Expected | None:
     )
 
 
-def _waiting_line(after: Expected) -> str:
+def _waiting_line(after: Expected, workflow: str) -> str:
     """What brings in the features the workflow waits for."""
     from splent_cli.utils.ci_services import (
         joined,
         resolve_hint,
         unresolved_label,
     )
-    from splent_cli.utils.template_drift import VALIDATE_WORKFLOW
 
     cloned = {ref.rsplit("/", 1)[-1]: ref for ref in after.unresolved_editable}
     pinned = [name for name in after.unresolved if name not in cloned]
@@ -173,7 +172,7 @@ def _waiting_line(after: Expected) -> str:
         f"splent feature:install {ref} --editable clones {name} at the workspace root"
         for name, ref in cloned.items()
     ]
-    return f"  {VALIDATE_WORKFLOW} is updated once {joined(clauses)}."
+    return f"  {workflow} is updated once {joined(clauses)}."
 
 
 def keep_in_step(
@@ -194,7 +193,7 @@ def keep_in_step(
     are written without a word, for the command that ran this one.
     """
     from splent_cli.utils.io_utils import atomic_write
-    from splent_cli.utils.template_drift import VALIDATE_WORKFLOW, generated_untouched
+    from splent_cli.utils.template_drift import generated_untouched, validate_workflow
 
     workspace = _workspace()
     product = product or _product()
@@ -206,6 +205,7 @@ def keep_in_step(
         return
 
     after = expected_ci_files(product)
+    workflow = validate_workflow(product)
     said = _said if _said is not None else set()
     # The files whose rendering the command changed, the only ones it may
     # write or warn about, less what was already said about them.
@@ -236,10 +236,10 @@ def keep_in_step(
             kept.append((rel, state))
 
     if after.unresolved:
-        if VALIDATE_WORKFLOW in to_write or VALIDATE_WORKFLOW in written_under:
-            said.add(_key(present[VALIDATE_WORKFLOW], after.files[VALIDATE_WORKFLOW]))
+        if workflow in to_write or workflow in written_under:
+            said.add(_key(present[workflow], after.files[workflow]))
             if report:
-                click.secho(_waiting_line(after), fg="yellow")
+                click.secho(_waiting_line(after, workflow), fg="yellow")
         return
 
     for rel, expected in to_write.items():
@@ -258,7 +258,7 @@ def keep_in_step(
         # Why the test job is left out, runs without a server, or with a
         # CLI that skips the product's own tests, as product:sync-template
         # --ci says it.
-        if VALIDATE_WORKFLOW in written:
+        if workflow in written:
             for line in after.messages:
                 click.secho(f"  {line}", fg="yellow")
 

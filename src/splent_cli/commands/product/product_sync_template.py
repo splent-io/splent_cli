@@ -1,17 +1,18 @@
 import click
 from pathlib import Path
 
-from splent_cli.services import context
+from splent_cli.services import context, host_ci
 from splent_cli.utils.io_utils import atomic_write, load_toml
 from splent_cli.utils.template_drift import (
     CLI_VERSION,
-    PRODUCT_GROUPS,
     count_changed_lines,
     file_diff,
-    product_ctx,
+    product_ci_ctx,
+    product_groups,
     render_template,
     resolve_product_dir,
     resolve_product_rel,
+    validate_workflow,
 )
 from splent_cli.utils.toml_edit import write_toml
 
@@ -41,6 +42,7 @@ def _waiting_message(ctx: dict, product_name: str, *, again: bool) -> str:
     )
 
     absent = ctx["ci_unresolved"]
+    workflow = Path(validate_workflow(product_name))
     editable = ctx.get("ci_unresolved_editable") or []
     names = [ref.rsplit("/", 1)[-1] for ref in editable]
     note = ""
@@ -51,9 +53,9 @@ def _waiting_message(ctx: dict, product_name: str, *, again: bool) -> str:
         )
     return (
         f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
-        "not in the workspace, so the servers splent-validate.yml has to run "
-        "for their tests are not known, and .forgejo/workflows/ was left as "
-        f"it is.{note} Run {joined(fetch_commands(absent, editable))}, then "
+        "not in the workspace, so the servers "
+        f"{workflow.name} has to run for their tests are not known, and "
+        f"{workflow.parent.as_posix()}/ was left as it is.{note} Run {joined(fetch_commands(absent, editable))}, then "
         f"splent product:sync-template {product_name} --ci"
         f"{' again' if again else ''}."
     )
@@ -86,7 +88,7 @@ def _waiting_message(ctx: dict, product_name: str, *, again: bool) -> str:
     "--ci",
     "only_ci",
     is_flag=True,
-    help="Update only the forge workflows in .forgejo/workflows/.",
+    help="Update only the CI files, for the host the product lives on.",
 )
 @click.option(
     "--dry-run",
@@ -126,17 +128,18 @@ def product_sync_template(
 
     # Select which groups to process
     filter_active = only_scripts or only_entrypoints or only_docker or only_ci
+    groups = product_groups(product_name)
     groups_to_run: dict[str, dict] = {}
     if not filter_active or only_scripts:
-        groups_to_run["scripts"] = PRODUCT_GROUPS["scripts"]
+        groups_to_run["scripts"] = groups["scripts"]
     if not filter_active or only_entrypoints:
-        groups_to_run["entrypoints"] = PRODUCT_GROUPS["entrypoints"]
+        groups_to_run["entrypoints"] = groups["entrypoints"]
     if not filter_active or only_docker:
-        groups_to_run["docker"] = PRODUCT_GROUPS["docker"]
+        groups_to_run["docker"] = groups["docker"]
     if not filter_active or only_ci:
-        groups_to_run["ci"] = PRODUCT_GROUPS["ci"]
+        groups_to_run["ci"] = groups["ci"]
 
-    ctx = product_ctx(product_name)
+    ctx = product_ci_ctx(product_name)
 
     # The test job runs the servers of the features' compose files. With a
     # feature not fetched yet they cannot be read, and writing the workflow
@@ -214,6 +217,8 @@ def product_sync_template(
         # Atomic: an interrupted run never leaves a half-written script.
         atomic_write(abs_path, expected)
         click.secho(f"  ✔  {rel_path}", fg="green")
+    if "ci" in groups_to_run and (note := host_ci.connect(product_path)):
+        click.echo(f"  {note}")
     if not filter_active and waiting is None:
         _record_cli_version(product_path)
 

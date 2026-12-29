@@ -128,9 +128,7 @@ def test_the_templates_name_the_product_and_never_its_folder(sailors, monkeypatc
         resolve_product_rel,
     )
 
-    monkeypatch.setattr(
-        "splent_cli.utils.template_drift._forge_host", lambda: "forge.example"
-    )
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "forge.example")
     ctx = product_ctx("POPEYE")
 
     assert ctx["product_name"] == "Popeye_App"

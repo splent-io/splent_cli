@@ -3,6 +3,7 @@ Shared utilities for template drift detection and sync (product:drift,
 product:sync-template, feature:drift, feature:sync-template).
 """
 
+from splent_cli.services import host_ci
 from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 import difflib
 import hashlib
@@ -104,12 +105,6 @@ _CI_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 CI_RUFF_VERSION = "0.11.8"
 
 
-def _forge_host() -> str:
-    from splent_cli.services import remote
-
-    return remote.account().host
-
-
 def _name_of(folder: str) -> str:
     """The name of the product checked out in *folder*: its [project].name."""
     from pathlib import Path
@@ -174,7 +169,7 @@ def product_ctx(product_folder: str) -> dict:
         "cli_version": CLI_VERSION,
         "network_name": "splent_network",
         "spl_name": spl_name,
-        "forge_host": _forge_host(),
+        **host_ci.context(),
         "upgrade_schedule": upgrade_schedule,
         "ci_branch": ci_branch,
         **ci_context,
@@ -187,6 +182,21 @@ def product_ctx(product_folder: str) -> dict:
         "protected_uploads_dir": f"/workspace/{product_name}/protected_uploads",
         "archive_dir": f"/workspace/{product_name}/archive",
     }
+
+
+def product_ci_ctx(product_folder: str) -> dict:
+    """:func:`product_ctx` for the CI files, which are those of the host the
+    product lives on. That takes asking git, and no other file needs it."""
+    return {
+        **product_ctx(product_folder),
+        **host_ci.context(_ci_host_of(product_folder)),
+    }
+
+
+def _ci_host_of(product_folder: str):
+    from splent_cli.utils.path_utils import PathUtils
+
+    return host_ci.host_of(Path(PathUtils.get_working_dir() or ".") / product_folder)
 
 
 def feature_ctx(org_safe: str, feature_name: str, frontend: bool = False) -> dict:
@@ -370,25 +380,29 @@ PRODUCT_GROUPS: dict[str, dict[str, str]] = {
         "docker/.env.dev.example": "product/product_.env.dev.example.j2",
         "docker/.env.prod.example": "product/product_.env.prod.example.j2",
     },
-    # Continuous integration on the forge (Forgejo Actions). Validation on
-    # every push, and a scheduled pull request with feature upgrades.
-    "ci": {
-        ".forgejo/workflows/splent-validate.yml": "product/product_ci_validate.yml.j2",
-        ".forgejo/workflows/splent-upgrade.yml": "product/product_ci_upgrade.yml.j2",
-    },
 }
 
-#: The templates whose files carry the generated mark.
-STAMPED_TEMPLATES = frozenset(PRODUCT_GROUPS["ci"].values())
 
-#: The workflow whose test job follows the features.
-VALIDATE_WORKFLOW = ".forgejo/workflows/splent-validate.yml"
+def product_groups(product_folder: str) -> dict[str, dict[str, str]]:
+    """Every group of files SPLENT owns in the product, with the CI files of
+    the host it lives on."""
+    ci = host_ci.product_files(_ci_host_of(product_folder))
+    return {**PRODUCT_GROUPS, "ci": ci}
+
+
+def validate_workflow(product_folder: str) -> str:
+    """The CI file whose test job follows the features."""
+    return next(iter(host_ci.product_files(_ci_host_of(product_folder))))
+
+
+#: The templates whose files carry the generated mark.
+STAMPED_TEMPLATES = host_ci.TEMPLATES
 
 GROUP_LABELS = {
     "scripts": "scripts/",
     "entrypoints": "entrypoints/",
     "docker": "docker/",
-    "ci": ".forgejo/workflows/",
+    "ci": "CI",
 }
 
 

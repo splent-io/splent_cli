@@ -1,0 +1,163 @@
+{%- import "product/product_ci_steps.j2" as steps -%}
+# Written by splent (product:create, product:sync-template --ci). While
+# it stays as written, which the line above records, the commands that
+# change the product's features rewrite it. Once edited it is left
+# alone, and product:sync-template --ci shows and applies the difference.
+# .gitlab-ci.yml includes it, and is yours.
+#
+# Every push to {{ ci_branch }} and every merge request is checked as a
+# configuration of the product line, and its tests run in it. A schedule
+# (Build, Pipeline schedules) looks for newer releases of the features and
+# opens a merge request with them. Nothing is released or deployed from here.
+
+.splent:
+  image: python:3.13-bookworm
+  variables:
+    WORKING_DIR: /workspace
+    SPLENT_APP: {{ product_name }}
+    SPLENT_FORGE_HOST: {{ forge_host }}
+    # The features are public, so they are cloned anonymously.
+    SPLENT_FORGE_TOKEN: ""
+    GITHUB_TOKEN: ""
+    SPLENT_CLONE_TRANSPORT: https
+    # With the tags, which say whether the product has a release.
+    GIT_DEPTH: "0"
+  before_script:
+    # The product by its own name, whatever the repository is called.
+    - mkdir -p "$WORKING_DIR" && cp -R "$CI_PROJECT_DIR" "$WORKING_DIR/{{ product_name }}" && cd "$WORKING_DIR"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "{{ ci_branch }}" && $CI_PIPELINE_SOURCE != "schedule"
+
+splent-validate:
+  extends: .splent
+  script:
+    - |
+      {{ steps.install_cli(cli_overrides)|indent(6) }}
+    - splent product:resolve --prod --strict
+    - splent product:validate
+    - splent product:build --no-image
+    # Said and not failed: a newer release of the feature pins the image.
+    - splent check:images --strict || echo "An image of the product is not pinned by digest."
+    # A change to the features or the configuration needs product:build.
+    - |
+      cd {{ product_name }}
+      {{ steps.deploy_is_generated()|indent(6) }}
+      cd ..
+    - splent product:frontend-audit --sbom "$CI_PROJECT_DIR/frontend.sbom.cdx.json"
+    # The features of development are resolved last, so that the build saw
+    # those of production alone.
+    - splent product:resolve --dev --strict
+    - splent check:vendor
+  artifacts:
+    when: always
+    paths: [frontend.sbom.cdx.json]
+
+splent-lint:
+  extends: .splent
+  script:
+    - pip install --quiet --upgrade splent_cli splent_framework "ruff=={{ ruff_version }}"
+    - splent lint --target app
+{%- if ci_tests %}
+
+# The migrations of every feature, applied to an empty database, the tests of
+# the features and then the product's own. tests = false under
+# [tool.splent.ci] leaves the job out.
+{%- if ci_notes %}
+#
+{%- for line in ci_notes %}
+# {{ line|safe }}
+{%- endfor %}
+{%- endif %}
+splent-test:
+  extends: .splent
+  needs: [splent-validate]
+  services:
+    - name: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
+      alias: db
+      variables:
+        MARIADB_ROOT_PASSWORD: {{ product_name }}_db_root_password
+        MARIADB_DATABASE: {{ product_name }}_db_test
+        MARIADB_USER: {{ product_name }}_db_user
+        MARIADB_PASSWORD: {{ product_name }}_db_password
+{%- for service in ci_services %}
+    - name: {{ service.image|safe }}
+      alias: {{ service.name }}
+{%- if service.env %}
+      variables:
+{%- for key, value in service.env %}
+        {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+  variables:
+    # The job and its servers share a network, where each one has its name.
+    FF_NETWORK_PER_BUILD: "true"
+    SPLENT_ENV: dev
+    SPLENT_CONTAINER: product
+    MARIADB_HOSTNAME: db
+    MARIADB_DATABASE: {{ product_name }}_db
+    MARIADB_TEST_DATABASE: {{ product_name }}_db_test
+    MARIADB_USER: {{ product_name }}_db_user
+    MARIADB_PASSWORD: {{ product_name }}_db_password
+    MARIADB_ROOT_PASSWORD: {{ product_name }}_db_root_password
+{%- for key, value in ci_env %}
+    {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
+  script:
+    - |
+      {{ steps.install_runtime(product_name)|indent(6) }}
+    - splent product:resolve --dev --strict
+    - |
+      {{ steps.install_features(product_name)|indent(6) }}
+{%- if spl_name %}
+    # The line's model orders the features, and so their migrations.
+    - SPLENT_APP="" splent spl:fetch {{ spl_name }}
+{%- endif %}
+    - |
+      {{ steps.wait_for_database()|indent(6) }}
+    - |
+      {{ steps.apply_migrations()|indent(6) }}
+    - splent product:test
+{%- elif ci_notes %}
+{% for line in ci_notes %}
+# {{ line|safe }}
+{%- endfor %}
+{%- endif %}
+
+splent-upgrade:
+  extends: .splent
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - |
+      {{ steps.install_cli(cli_overrides)|indent(6) }}
+    - splent product:resolve --prod --strict
+    - splent feature:upgrade --yes
+    # Writes again what follows from the versions.
+    - splent product:resolve --prod --strict
+    # A push that opens the merge request, with a project access token that
+    # may write to the repository.
+    - |
+      cd {{ product_name }}
+      if git diff --quiet -- pyproject.toml splent.line.toml; then
+        echo "Every feature is at its newest compatible release."
+        exit 0
+      fi
+      if [ -z "${SPLENT_CI_TOKEN:-}" ]; then
+        echo "There are newer releases. Add a project access token with the"
+        echo "scope write_repository as the CI/CD variable SPLENT_CI_TOKEN, and"
+        echo "this job opens the merge request."
+        exit 1
+      fi
+      git config user.name "splent-ci"
+      git config user.email "ci@$CI_SERVER_HOST"
+      git checkout -B splent/feature-upgrades
+      git add -u
+      git commit -m "Upgrade the pinned features"
+      git push --force \
+        -o merge_request.create \
+        -o merge_request.target="$CI_DEFAULT_BRANCH" \
+        -o merge_request.title="Upgrade the pinned features" \
+        -o merge_request.description="Newer releases that install together and keep the product valid in its line. The plan is in $CI_JOB_URL" \
+        "https://oauth2:${SPLENT_CI_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" splent/feature-upgrades

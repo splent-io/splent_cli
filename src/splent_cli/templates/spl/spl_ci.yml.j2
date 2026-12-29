@@ -23,9 +23,18 @@ env:
 {% endraw %}  SPLENT_FORGE_HOST: {{ forge_host }}
   SPLENT_FORGE_TOKEN: ""
   GITHUB_TOKEN: ""
+{%- if on_github %}
+  # Reads the features on this host, and is sent to no other.
+  {{ host_token_var }}: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+{%- endif %}
   # The runner has no SSH key, so clones go straight to HTTPS.
   SPLENT_CLONE_TRANSPORT: https
-
+{% if on_github %}
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+{% endif %}
 jobs:
   # The products are put together in containers, so this one needs a runner
   # that gives its jobs Docker.
@@ -73,7 +82,7 @@ jobs:
         env:
 {% raw %}          FORGE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ github.ref_name }}
-{% endraw %}          API: https://{{ forge_host }}/api/v1/repos
+{% endraw %}          API: {{ ci_api }}/repos
         run: |
           if [ -z "$(git status --porcelain -- splent.line.toml)" ]; then
             echo "There is no new release."
@@ -81,7 +90,7 @@ jobs:
           fi
           export VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' splent.line.toml | head -1)"
           git config user.name "splent-ci"
-          git config user.email "ci@{{ forge_host }}"
+          git config user.email "ci@{{ ci_host }}"
           git checkout -B splent/next-release
           git add splent.line.toml
           git commit -m "Release $VERSION"
@@ -153,7 +162,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+      - uses: {% if not on_github %}https://git.splent.io/{% endif %}splent-io/splent_ci_alert@v1
         with:
 {% raw %}          needs: ${{ toJSON(needs) }}
 {% endraw %}

@@ -15,13 +15,19 @@ from splent_cli.commands.product.product_drift import product_drift
 from splent_cli.commands.product.product_sync_template import product_sync_template
 from splent_cli.utils.template_drift import (
     DEFAULT_UPGRADE_SCHEDULE,
-    PRODUCT_GROUPS,
     product_ctx,
+    product_groups,
     render_template,
 )
 
 VALIDATE = "product/product_ci_validate.yml.j2"
 UPGRADE = "product/product_ci_upgrade.yml.j2"
+
+
+@pytest.fixture(autouse=True)
+def _on_the_forge(monkeypatch):
+    """These are about the workflows of git.splent.io."""
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
 
 
 def _workflow(template, product="test_app"):
@@ -202,7 +208,7 @@ class TestFailureAlerts:
 
 class TestDelivery:
     def test_they_form_the_ci_group(self):
-        assert set(PRODUCT_GROUPS["ci"]) == {
+        assert set(product_groups("test_app")["ci"]) == {
             ".forgejo/workflows/splent-validate.yml",
             ".forgejo/workflows/splent-upgrade.yml",
         }

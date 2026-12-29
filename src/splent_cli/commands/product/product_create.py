@@ -11,7 +11,7 @@ import click
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from splent_cli.services import context, spl_store
+from splent_cli.services import context, host_ci, spl_store
 from splent_cli.utils.ci_services import ci_test_context
 from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 from splent_cli.utils.io_utils import give_tree_to_its_owner
@@ -25,7 +25,6 @@ from splent_cli.utils.template_drift import (
     is_reserved_repo_name,
     not_a_product_reason,
 )
-from splent_cli.utils.template_drift import _forge_host as _template_forge_host
 from splent_cli.utils.workspace_entities import package_of
 
 _CLI_VERSION = _running_cli_version()
@@ -275,7 +274,7 @@ def make_product(name, spl_name, spl_doi, features_file, force, no_select):
         "spl_file": pin.file or "",
         # The forge workflows. The same values product:sync-template --ci
         # renders, so a new product does not start out drifted.
-        "forge_host": _template_forge_host(),
+        **host_ci.context(),
         "upgrade_schedule": DEFAULT_UPGRADE_SCHEDULE,
         "ci_branch": DEFAULT_CI_BRANCH,
         # A new product has no features yet, so its test job runs with the
@@ -440,8 +439,8 @@ def _write_product(env, name, base_path, template_ctx):
         "scripts/05_0_start_app_dev.sh": "product/product_05_0_start_app_dev.sh.j2",
         "scripts/05_1_start_app_prod.sh": "product/product_05_1_start_app_prod.sh.j2",
         ".gitignore": "product/product_.gitignore.j2",
-        ".forgejo/workflows/splent-validate.yml": "product/product_ci_validate.yml.j2",
-        ".forgejo/workflows/splent-upgrade.yml": "product/product_ci_upgrade.yml.j2",
+        # The product has no repository yet, so the ones of the default host.
+        **host_ci.product_files(),
         "package.json": "product/product_package.json.j2",
         "pyproject.toml": "product/product_pyproject.toml.j2",
         "README.md": "product/product_README.md.j2",
@@ -456,6 +455,8 @@ def _write_product(env, name, base_path, template_ctx):
     for rel_path, tpl in raw_files.items():
         abs_path = os.path.join(base_path, rel_path)
         copy_raw_file(tpl, abs_path)
+
+    host_ci.connect(Path(base_path))
 
     # chmod keeps owner write so the generated tree stays editable.
     dir_mode = stat.S_IRWXU | stat.S_IRWXG | stat.S_IROTH | stat.S_IXOTH

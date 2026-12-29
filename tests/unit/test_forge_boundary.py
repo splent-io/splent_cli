@@ -19,10 +19,12 @@ import splent_cli
 SRC = Path(splent_cli.__file__).parent
 
 #: The facade and what it hides. ``feature_utils`` reads and writes feature
-#: references, so it may split the host off one; ``proc`` hands every
+#: references, so it may split the host off one; ``host_ci`` writes the CI
+#: files each host reads; ``proc`` hands every
 #: subprocess the credentials of all hosts.
 BEHIND_THE_FACADE = {
     "services/remote.py",
+    "services/host_ci.py",
     "services/registry.py",
     "utils/forge.py",
     "utils/git_url.py",

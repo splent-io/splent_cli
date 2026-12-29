@@ -3,7 +3,7 @@ import re
 
 import click
 
-from splent_cli.services import context, forking, remote
+from splent_cli.services import context, forking, host_ci, remote
 from splent_cli.utils import toml_edit
 from splent_cli.utils.feature_utils import split_ref
 from splent_cli.utils.git import git
@@ -94,6 +94,9 @@ def product_fork(product, folder, org):
     click.echo(f"   splent product:select {folder}")
     click.echo("   splent product:resolve")
     click.echo("   splent product:derive --dev")
+    if not (target / host_ci.folder(host_ci.host_of(target))).is_dir():
+        # The original's CI is the one of its own host.
+        click.echo(f"   splent product:sync-template {folder} --ci")
     click.echo()
     click.echo("To bring in what changes in the original")
     click.echo(f"   git fetch {UPSTREAM} && git merge {UPSTREAM}/{branch}")

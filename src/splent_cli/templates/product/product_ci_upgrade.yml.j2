@@ -1,3 +1,4 @@
+{%- import "product/product_ci_steps.j2" as steps -%}
 # Written by splent (product:create, product:sync-template --ci). While
 # it stays as written, which the line above records, the commands that
 # change the product's features rewrite it. Once edited it is left
@@ -17,7 +18,12 @@ on:
   schedule:
     - cron: "{{ upgrade_schedule }}"
   workflow_dispatch:
-
+{% if on_github %}
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+{% endif %}
 jobs:
   upgrade:
     runs-on: ubuntu-latest
@@ -27,6 +33,10 @@ jobs:
       SPLENT_FORGE_HOST: {{ forge_host }}
       SPLENT_FORGE_TOKEN: ""
       GITHUB_TOKEN: ""
+{%- if on_github %}
+      # Reads the features on this host, and is sent to no other.
+      {{ host_token_var }}: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+{%- endif %}
       # The runner has no SSH key, so clones go straight to HTTPS.
       SPLENT_CLONE_TRANSPORT: https
     steps:
@@ -43,10 +53,7 @@ jobs:
       # compiled it for two minutes. The later steps find uv too.
       - name: Install the SPLENT CLI
         run: |
-          pip install --quiet uv
-          overrides="$(mktemp)"
-          printf '%s\n' {% for entry in cli_overrides %}'{{ entry|safe }}' {% endfor %}> "$overrides"
-          uv pip install --system --quiet --upgrade --overrides "$overrides" "splent_cli[uvl]" splent_framework
+          {{ steps.install_cli(cli_overrides)|indent(10) }}
 
       - name: Upgrade the pinned features
         run: |
@@ -68,14 +75,14 @@ jobs:
             exit 0
           fi
           git config user.name "splent-ci"
-          git config user.email "ci@{{ forge_host }}"
+          git config user.email "ci@{{ ci_host }}"
           git checkout -B "$BRANCH"
           git add -u
           git commit -m "Upgrade the pinned features"
-          git push --force "https://x-access-token:${FORGE_TOKEN}@{{ forge_host }}/${GITHUB_REPOSITORY}.git" "$BRANCH"
+          git push --force "https://x-access-token:${FORGE_TOKEN}@{{ ci_host }}/${GITHUB_REPOSITORY}.git" "$BRANCH"
           # The pull request goes to the branch the repository calls its default.
           export BASE=$(curl --silent -H "Authorization: token ${FORGE_TOKEN}" \
-            "https://{{ forge_host }}/api/v1/repos/${GITHUB_REPOSITORY}" \
+            "{{ ci_api }}/repos/${GITHUB_REPOSITORY}" \
             | python3 -c 'import json, sys; print(json.load(sys.stdin).get("default_branch") or "main")' \
             || echo main)
           python3 - <<'PY' > pr.json
@@ -94,8 +101,8 @@ jobs:
             -H "Authorization: token ${FORGE_TOKEN}" \
             -H "Content-Type: application/json" \
             --data @pr.json \
-            "https://{{ forge_host }}/api/v1/repos/${GITHUB_REPOSITORY}/pulls" \
-            || echo "The branch is pushed. A pull request for it is already open, or the token cannot open one."
+            "{{ ci_api }}/repos/${GITHUB_REPOSITORY}/pulls" \
+            || echo "The branch is pushed. A pull request for it is already open, or the token cannot open one.{% if on_github %} Settings, Actions, General lets Actions create pull requests.{% endif %}"
 
   # A schedule nobody watches fails in silence. While it fails an issue
   # stays open on the product's repository, and the first run that passes
@@ -105,7 +112,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+      - uses: {% if not on_github %}https://git.splent.io/{% endif %}splent-io/splent_ci_alert@v1
         with:
 {% raw %}          needs: ${{ toJSON(needs) }}
 {% endraw %}

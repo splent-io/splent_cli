@@ -14,6 +14,12 @@ from splent_cli.services import context, spl_store
 from splent_cli.utils.template_drift import generated_untouched
 
 
+@pytest.fixture(autouse=True)
+def _on_the_forge(monkeypatch):
+    """These are about the workflows of git.splent.io."""
+    monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
+
+
 @pytest.fixture
 def line(tmp_path, monkeypatch):
     monkeypatch.setattr(context, "workspace", lambda: tmp_path)
@@ -21,7 +27,7 @@ def line(tmp_path, monkeypatch):
     folder.mkdir()
     (folder / "metadata.toml").write_text('[spl]\nname = "shop_spl"\n')
     (folder / "shop_spl.uvl").write_text("features\n\tshop_spl\n")
-    return folder / command.WORKFLOW
+    return folder / ".forgejo/workflows" / command.WORKFLOW
 
 
 def _run(*args):

@@ -1,3 +1,4 @@
+{%- import "product/product_ci_steps.j2" as steps -%}
 # Written by splent (product:create, product:sync-template --ci). While
 # it stays as written, which the line above records, the commands that
 # change the product's features rewrite it. Once edited it is left
@@ -38,6 +39,12 @@ concurrency:
 {% raw %}  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 {% endraw %}
+{%- if on_github %}
+permissions:
+  contents: read
+  # For the issue that stays open while this fails.
+  issues: write
+{% endif %}
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -50,6 +57,10 @@ jobs:
       # other repositories of the organization would look missing.
       SPLENT_FORGE_TOKEN: ""
       GITHUB_TOKEN: ""
+{%- if on_github %}
+      # Reads the features on this host, and is sent to no other.
+      {{ host_token_var }}: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+{%- endif %}
       # The runner has no SSH key, so clones go straight to HTTPS.
       SPLENT_CLONE_TRANSPORT: https
     steps:
@@ -70,10 +81,7 @@ jobs:
       # compiled it for two minutes. The later steps find uv too.
       - name: Install the SPLENT CLI
         run: |
-          pip install --quiet uv
-          overrides="$(mktemp)"
-          printf '%s\n' {% for entry in cli_overrides %}'{{ entry|safe }}' {% endfor %}> "$overrides"
-          uv pip install --system --quiet --upgrade --overrides "$overrides" "splent_cli[uvl]" splent_framework
+          {{ steps.install_cli(cli_overrides)|indent(10) }}
 
       - name: Resolve the pinned features
         run: splent product:resolve --prod --strict
@@ -97,14 +105,7 @@ jobs:
       - name: The versioned deploy artifacts are the ones the product generates
         working-directory: {{ product_name }}
         run: |
-          paths="deploy docker/requirements.lock docker/frontend.lock.json splent.contracts.json docker/spl"
-          if [ -n "$(git status --porcelain -- $paths)" ]; then
-            git status --short -- $paths
-            git --no-pager diff --stat -- $paths
-            echo "These differ from what splent product:build generates."
-            echo "Run splent product:build and commit them."
-            exit 1
-          fi
+          {{ steps.deploy_is_generated()|indent(10) }}
 
       # What the features' bundles ship, as one set (docker/frontend.lock.json).
       # A bundle is immutable, so an advisory published after a feature's
@@ -212,6 +213,10 @@ jobs:
       SPLENT_FORGE_HOST: {{ forge_host }}
       SPLENT_FORGE_TOKEN: ""
       GITHUB_TOKEN: ""
+{%- if on_github %}
+      # Reads the features on this host, and is sent to no other.
+      {{ host_token_var }}: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+{%- endif %}
       SPLENT_CLONE_TRANSPORT: https
       MARIADB_HOSTNAME: db
       MARIADB_DATABASE: {{ product_name }}_db
@@ -230,7 +235,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-
+{% if on_github %}
+      # The job runs on the machine and not in a container, so the servers
+      # need their names here.
+      - name: Give the servers their names
+        run: |
+          name_server() {
+            ip="$(docker inspect --format '{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}' "$2")"
+            echo "$ip $1" | sudo tee -a /etc/hosts
+          }
+          name_server db "{% raw %}${{ job.services.db.id }}{% endraw %}"
+{%- for service in ci_services %}
+          name_server {{ service.name }} "{% raw %}${{ job.services['{% endraw %}{{ service.name }}{% raw %}'].id }}{% endraw %}"
+{%- endfor %}
+{% endif %}
       # The framework and CLI versions [tool.splent.runtime] pins, as the
       # production image installs them, with the framework's dev extra for
       # pytest. Third-party packages follow docker/requirements.lock. uv is
@@ -238,35 +256,14 @@ jobs:
       # features with it, because only uv applies docker/requirements.overrides.
       - name: Install what the product runs
         run: |
-          pip install --quiet uv
-          lock={{ product_name }}/docker/requirements.lock
-          if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
-          python3 - <<'PY' > runtime.txt
-          import tomllib
-          from pathlib import Path
-          product = Path("{{ product_name }}")
-          data = tomllib.loads((product / "pyproject.toml").read_text())
-          pins = {"splent_framework": "", "splent_cli": ""}
-          # The release of the line the product follows, then what it pins itself.
-          line = product / "splent.line.toml"
-          if line.is_file():
-              pins.update(tomllib.loads(line.read_text()).get("runtime", {}))
-          pins.update(data.get("tool", {}).get("splent", {}).get("runtime") or {})
-          for name, spec in ((n, str(s)) for n, s in pins.items()):
-              extra = "[dev]" if name == "splent_framework" else ""
-              spec = "==" + spec if spec[:1].isdigit() else spec
-              print(name + extra + spec)
-          PY
-          pip install --quiet -r runtime.txt
+          {{ steps.install_runtime(product_name)|indent(10) }}
 
       - name: Resolve the features
         run: splent product:resolve --dev --strict
 
       - name: Install the features and their dependencies
         run: |
-          lock={{ product_name }}/docker/requirements.lock
-          if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
-          splent feature:pip-install
+          {{ steps.install_features(product_name)|indent(10) }}
 {%- if spl_name %}
 
       # The line's model orders the features, and so their migrations, their
@@ -289,27 +286,7 @@ jobs:
       # one database, the tests', so this one is created here.
       - name: Apply every migration to an empty database
         run: |
-          python3 - <<'PY'
-          import os
-
-          import pymysql
-
-          database = os.environ["MARIADB_DATABASE"]
-          with pymysql.connect(
-              host=os.environ["MARIADB_HOSTNAME"],
-              user="root",
-              password=os.environ["MARIADB_ROOT_PASSWORD"],
-          ) as conn, conn.cursor() as cur:
-              cur.execute(
-                  f"CREATE DATABASE `{database}` "
-                  "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-              )
-              cur.execute(
-                  f"GRANT ALL PRIVILEGES ON `{database}`.* TO %s@'%%'",
-                  (os.environ["MARIADB_USER"],),
-              )
-          PY
-          splent db:upgrade
+          {{ steps.apply_migrations()|indent(10) }}
 
       - name: Run the features' tests, then the product's own
         run: splent product:test
@@ -327,7 +304,7 @@ jobs:
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: https://git.splent.io/splent-io/splent_ci_alert@v1
+      - uses: {% if not on_github %}https://git.splent.io/{% endif %}splent-io/splent_ci_alert@v1
         with:
 {% raw %}          needs: ${{ toJSON(needs) }}
 {% endraw %}

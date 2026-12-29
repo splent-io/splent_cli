@@ -1,0 +1,94 @@
+{# What the CI of a product runs, the same on every host. #}
+{% macro install_cli(cli_overrides) -%}
+pip install --quiet uv
+overrides="$(mktemp)"
+printf '%s\n' {% for entry in cli_overrides %}'{{ entry|safe }}' {% endfor %}> "$overrides"
+uv pip install --system --quiet --upgrade --overrides "$overrides" "splent_cli[uvl]" splent_framework
+{%- endmacro %}
+
+{% macro deploy_is_generated() -%}
+paths="deploy docker/requirements.lock docker/frontend.lock.json splent.contracts.json docker/spl"
+if [ -n "$(git status --porcelain -- $paths)" ]; then
+  git status --short -- $paths
+  git --no-pager diff --stat -- $paths
+  echo "These differ from what splent product:build generates."
+  echo "Run splent product:build and commit them."
+  exit 1
+fi
+{%- endmacro %}
+
+{% macro install_runtime(product_name) -%}
+pip install --quiet uv
+lock={{ product_name }}/docker/requirements.lock
+if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
+python3 - <<'PY' > runtime.txt
+import tomllib
+from pathlib import Path
+product = Path("{{ product_name }}")
+data = tomllib.loads((product / "pyproject.toml").read_text())
+pins = {"splent_framework": "", "splent_cli": ""}
+# The release of the line the product follows, then what it pins itself.
+line = product / "splent.line.toml"
+if line.is_file():
+    pins.update(tomllib.loads(line.read_text()).get("runtime", {}))
+pins.update(data.get("tool", {}).get("splent", {}).get("runtime") or {})
+for name, spec in ((n, str(s)) for n, s in pins.items()):
+    extra = "[dev]" if name == "splent_framework" else ""
+    spec = "==" + spec if spec[:1].isdigit() else spec
+    print(name + extra + spec)
+PY
+pip install --quiet -r runtime.txt
+{%- endmacro %}
+
+{% macro install_features(product_name) -%}
+lock={{ product_name }}/docker/requirements.lock
+if [ -f "$lock" ]; then export PIP_CONSTRAINT="$PWD/$lock"; fi
+splent feature:pip-install
+{%- endmacro %}
+
+{% macro apply_migrations() -%}
+python3 - <<'PY'
+import os
+
+import pymysql
+
+database = os.environ["MARIADB_DATABASE"]
+with pymysql.connect(
+    host=os.environ["MARIADB_HOSTNAME"],
+    user="root",
+    password=os.environ["MARIADB_ROOT_PASSWORD"],
+) as conn, conn.cursor() as cur:
+    cur.execute(
+        f"CREATE DATABASE `{database}` "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    )
+    cur.execute(
+        f"GRANT ALL PRIVILEGES ON `{database}`.* TO %s@'%%'",
+        (os.environ["MARIADB_USER"],),
+    )
+PY
+splent db:upgrade
+{%- endmacro %}
+
+{# GitLab has no health checks for the servers of a job. #}
+{% macro wait_for_database() -%}
+python3 - <<'PY'
+import os
+import time
+
+import pymysql
+
+for left in range(60, -1, -1):
+    try:
+        pymysql.connect(
+            host=os.environ["MARIADB_HOSTNAME"],
+            user="root",
+            password=os.environ["MARIADB_ROOT_PASSWORD"],
+        ).close()
+        break
+    except pymysql.err.OperationalError:
+        if not left:
+            raise
+        time.sleep(2)
+PY
+{%- endmacro %}

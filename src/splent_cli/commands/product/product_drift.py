@@ -4,17 +4,17 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.utils.template_drift import (
     CLI_VERSION,
-    PRODUCT_GROUPS,
     GROUP_LABELS,
-    VALIDATE_WORKFLOW,
     count_changed_lines,
     file_diff,
     print_diff_lines,
     get_stored_cli_version,
-    product_ctx,
+    product_ci_ctx,
+    product_groups,
     render_template,
     resolve_product_dir,
     resolve_product_rel,
+    validate_workflow,
 )
 
 
@@ -33,7 +33,8 @@ def _not_compared(product_path: Path, ctx: dict) -> bool:
     """splent-validate.yml is there, but its test job depends on features
     that are not here to read."""
     return (
-        bool(ctx.get("ci_unresolved")) and (product_path / VALIDATE_WORKFLOW).exists()
+        bool(ctx.get("ci_unresolved"))
+        and (product_path / validate_workflow(product_path.name)).exists()
     )
 
 
@@ -55,7 +56,9 @@ def _check_group(
             # A file a newer CLI added; product:sync-template creates it.
             rows.append((rel_path, "missing"))
             continue
-        if rel_path == VALIDATE_WORKFLOW and _not_compared(product_path, ctx):
+        if rel_path == validate_workflow(product_name) and _not_compared(
+            product_path, ctx
+        ):
             rows.append((rel_path, "unresolved"))
             continue
         expected = render_template(tpl_name, ctx)
@@ -142,10 +145,10 @@ def product_drift(product_name, verbose, check):
     )
     click.echo(click.style(f"  {'─' * 72}", fg="bright_black"))
 
-    ctx = product_ctx(product_name)
+    ctx = product_ci_ctx(product_name)
     any_drift = False
 
-    for group_name, files in PRODUCT_GROUPS.items():
+    for group_name, files in product_groups(product_name).items():
         changed = _check_group(
             product_path, group_name, files, ctx, product_name, verbose
         )
@@ -170,7 +173,7 @@ def product_drift(product_name, verbose, check):
 
         absent = ctx["ci_unresolved"]
         click.secho(
-            f"  {Path(VALIDATE_WORKFLOW).name} was not compared, because "
+            f"  {Path(validate_workflow(product_name)).name} was not compared, because "
             f"{unresolved_label(absent)} {'is' if len(absent) == 1 else 'are'} "
             f"not in the workspace. Run {_fetch(ctx)}, then splent "
             f"product:drift {product_name} again.",

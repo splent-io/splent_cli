@@ -2,7 +2,7 @@
 
 import click
 
-from splent_cli.services import context, spl_store
+from splent_cli.services import context, host_ci, spl_store
 from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.template_drift import (
@@ -11,12 +11,10 @@ from splent_cli.utils.template_drift import (
     stamp_generated,
 )
 
-WORKFLOW = ".forgejo/workflows/splent-line.yml"
+WORKFLOW = "splent-line.yml"
 
 
-def workflow(name: str, runner: str, jobs: int, schedule: str) -> str:
-    from splent_cli.services import remote
-
+def workflow(name: str, runner: str, jobs: int, schedule: str, host=None) -> str:
     return stamp_generated(
         render_template(
             "spl/spl_ci.yml.j2",
@@ -26,7 +24,7 @@ def workflow(name: str, runner: str, jobs: int, schedule: str) -> str:
                 "runner": runner,
                 "jobs": jobs,
                 "schedule": schedule,
-                "forge_host": remote.account().host,
+                **host_ci.context(host),
                 "cli_overrides": CLI_OVERRIDES,
             },
         )
@@ -37,9 +35,9 @@ def workflow(name: str, runner: str, jobs: int, schedule: str) -> str:
 @click.argument("spl_name")
 @click.option(
     "--runner",
-    default="lab",
-    show_default=True,
-    help="Label of the runner that gives its jobs Docker.",
+    default=None,
+    help="Label of the runner that gives its jobs Docker "
+    "(default: the one your host has, or lab).",
 )
 @click.option(
     "-j",
@@ -74,8 +72,16 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
         raise click.ClickException(
             f"There is no working copy of {spl_name} in {workspace}, so clone it first."
         )
-    path = folder / WORKFLOW
-    text = workflow(spl_name, runner, jobs, schedule)
+    host = host_ci.host_of(folder)
+    if not host_ci.tests_lines(host):
+        raise click.ClickException(
+            f"{spl_name} lives on {host.host}, and spl:ci does not write the CI "
+            f"of a line there yet. splent spl:release {spl_name} puts the "
+            "next release together here."
+        )
+    runner = runner or host_ci.docker_runner(host)
+    path = folder / host_ci.folder(host) / WORKFLOW
+    text = workflow(spl_name, runner, jobs, schedule, host)
     if path.is_file():
         there = path.read_text(encoding="utf-8")
         if there == text:
