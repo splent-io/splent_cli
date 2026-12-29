@@ -39,13 +39,13 @@ def _sources_from_registry_file(
     return orgs, repos, products
 
 
-def _products_written(target: Path) -> list[dict]:
-    """The products of the index about to be replaced, or none."""
+def _written(target: Path, key: str) -> list[dict]:
+    """What the index about to be replaced has under *key*, or none."""
     try:
-        products = json.loads(target.read_text(encoding="utf-8")).get("products")
+        entries = json.loads(target.read_text(encoding="utf-8")).get(key)
     except (OSError, ValueError, AttributeError):
         return []
-    return [p for p in products or [] if isinstance(p, dict)]
+    return [e for e in entries or [] if isinstance(e, dict)]
 
 
 @click.command(
@@ -110,7 +110,8 @@ def marketplace_index(
         the extra repos and the features listed in the marketplace
       - every SPL line the marketplace publishes, at the DOI it publishes
         (or every SPL model the workspace knows, with --local): UVL
-        structure and constraints
+        structure and constraints, and its releases, which are the tags of its
+        repository that have a splent.line.toml
       - [tool.splent] of each product of the organisations at its latest
         release: its line and its features, with the README of its repository
       - computed relations: used_by (reverse deps) and provides collisions
@@ -184,7 +185,7 @@ def marketplace_index(
             products, product_problems = marketplace.build_remote_products(
                 org_list,
                 product_list,
-                previous=_products_written(target),
+                previous=_written(target, "products"),
                 progress=_progress,
             )
             problems.extend(product_problems)
@@ -227,6 +228,7 @@ def marketplace_index(
             click.secho("  Index NOT written.", fg="red")
             raise SystemExit(1)
         spls = marketplace.build_published_spls(workspace, lines, features)
+        problems.extend(marketplace.add_releases(spls, _written(target, "spls")))
 
     index = marketplace.assemble_index(
         features,

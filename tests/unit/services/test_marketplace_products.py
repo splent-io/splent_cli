@@ -205,3 +205,137 @@ def test_an_outside_product_that_does_not_answer_keeps_its_entry(elsewhere):
     entries, problems = marketplace.build_remote_products(["splent-io"], [ref])
     assert entries == []
     assert "could not be read" in problems[0]
+
+
+# ── Releases of a line ────────────────────────────────────────────────
+
+
+def _line(version, *, auth="v1.0.0", extra="", date="2026-12-29"):
+    return (
+        f'[line]\nname = "demo_spl"\nversion = "{version}"\ndate = "{date}"\n'
+        '[model]\ndoi = "10.1234/v2"\nversion = "2"\n'
+        '[runtime]\nsplent_framework = "1.47.0"\n'
+        '[features.auth]\npackage = "splent_io/splent_feature_auth"\n'
+        f'version = "{auth}"\nalways = true\n'
+        '[features.search]\npackage = "splent_io/splent_feature_search"\n'
+        f'version = "v2.0.0"\n{extra}'
+    )
+
+
+MAIL = (
+    '[features.mail]\npackage = "splent_io/splent_feature_mail"\nversion = "v1.0.0"\n'
+)
+
+
+def _line_repo(monkeypatch):
+    repo = "splent_spl_demo"
+    _wire(
+        monkeypatch,
+        repos=[],
+        # v3 is a tag of the model, from before the line had releases.
+        tags={repo: ["v0.3.0", "v1.0.0", "v1.10.0", "v1.2.0"]},
+        files={
+            (repo, "splent.line.toml", "v1.0.0"): _line("1.0.0"),
+            (repo, "splent.line.toml", "v1.2.0"): _line("1.2.0", extra=MAIL),
+            (repo, "splent.line.toml", "v1.10.0"): _line(
+                "1.10.0", auth="v1.0.1", extra=MAIL
+            ),
+        },
+    )
+
+
+def test_a_line_says_its_releases_and_what_each_changed(monkeypatch):
+    _line_repo(monkeypatch)
+    spls = [{"name": "demo_spl"}]
+    assert marketplace.add_releases(spls) == []
+    newest, middle, first = spls[0]["releases"]
+    assert [newest["version"], middle["version"], first["version"]] == [
+        "1.10.0",
+        "1.2.0",
+        "1.0.0",
+    ]
+    assert newest["date"] == "2026-12-29"
+    assert newest["framework"] == "1.47.0"
+    assert newest["changes"] == {
+        "bump": "patch",
+        "added": [],
+        "removed": [],
+        "upgrades": [{"short": "auth", "from": "v1.0.0", "to": "v1.0.1"}],
+    }
+    assert middle["changes"]["added"] == ["mail"]
+    assert first["changes"] is None
+    assert first["features"][0] == {
+        "short": "auth",
+        "package": "splent_feature_auth",
+        "version": "v1.0.0",
+        "always": True,
+        "needs": [],
+        "env": None,
+    }
+
+
+def test_a_line_whose_repository_does_not_answer_keeps_its_releases(monkeypatch):
+    def down(*args, **kwargs):
+        raise registry.RegistryError("HTTP 502", status=502)
+
+    monkeypatch.setattr(registry, "list_tags", down)
+    spls = [{"name": "demo_spl"}, {"name": "new_spl"}]
+    kept = [{"version": "1.0.0"}]
+    problems = marketplace.add_releases(spls, [{"name": "demo_spl", "releases": kept}])
+    assert [s["releases"] for s in spls] == [kept, []]
+    assert len(problems) == 2
+
+
+def test_a_line_with_no_repository_has_no_releases(monkeypatch):
+    def missing(*args, **kwargs):
+        raise registry.RegistryError("no such repository", status=404)
+
+    monkeypatch.setattr(registry, "list_tags", missing)
+    spls = [{"name": "demo_spl"}]
+    assert marketplace.add_releases(spls) == []
+    assert spls[0]["releases"] == []
+
+
+FOLLOWER = """
+[project]
+name = "my_app"
+description = "A demo site"
+[tool.splent]
+line = "demo_spl@1.0.0"
+select = ["search"]
+"""
+
+
+def _follower(monkeypatch, line):
+    files = {
+        ("my_app", "pyproject.toml", None): FOLLOWER,
+        ("my_app", "pyproject.toml", "v0.2.0"): FOLLOWER,
+        ("my_app", "splent.line.toml", "v0.2.0"): line,
+    }
+    _wire(
+        monkeypatch,
+        repos=[{"name": "my_app"}],
+        tags={"my_app": ["v0.2.0"]},
+        files=files,
+    )
+    return marketplace.build_remote_products(["splent-io"])
+
+
+def test_a_product_that_follows_a_release_is_listed_with_its_features(monkeypatch):
+    (entry,), problems = _follower(monkeypatch, _line("1.0.0"))
+    assert problems == []
+    assert entry["spl"] == {
+        "name": "demo_spl",
+        "doi": "10.1234/v2",
+        "version": "2",
+        "release": "1.0.0",
+    }
+    assert [f["short"] for f in entry["features"]] == ["auth", "search"]
+    assert entry["features"][0]["version"] == "v1.0.0"
+
+
+def test_a_product_without_the_release_it_names_is_a_problem(monkeypatch):
+    entries, problems = _follower(monkeypatch, None)
+    assert entries == []
+    (problem,) = problems
+    assert problem.endswith("my_app@v0.2.0: it has no splent.line.toml")

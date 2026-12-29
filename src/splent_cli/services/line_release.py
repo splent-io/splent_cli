@@ -9,6 +9,7 @@ without a solver (``splent_framework.utils.product_line``).
 import graphlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from types import SimpleNamespace
 
 import tomli_w
@@ -118,7 +119,7 @@ def build(
             entry["needs"] = needs[feature]
         features[feature] = entry
     return {
-        "line": {"name": name, "version": version},
+        "line": {"name": name, "version": version, "date": date.today().isoformat()},
         "model": dict(pin),
         "runtime": dict(runtime),
         "features": features,

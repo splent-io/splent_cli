@@ -6,7 +6,6 @@ the pyproject.toml that follows it.
 """
 
 import copy
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,10 +15,10 @@ import click
 from splent_framework.utils.product_line import (
     LINE_FILE,
     LineError,
-    collapse,
-    expand,
+    as_choice,
     follows_a_line,
     selection,
+    with_release,
 )
 
 from splent_cli.commands.feature import feature_upgrade
@@ -47,22 +46,19 @@ def published(name: str, repository: str | None, version: str | None = None) -> 
     return text
 
 
-def _in(release_text: str, run):
-    """What RUN does with a folder that has the release."""
-    with tempfile.TemporaryDirectory() as folder:
-        Path(folder, LINE_FILE).write_text(release_text, encoding="utf-8")
-        try:
-            return run(folder)
-        except LineError as e:
-            raise click.ClickException(str(e)) from e
-
-
 def followed(text: str, release_text: str) -> str:
     """The pyproject.toml *text*, following the release.
 
     A version the product pinned itself goes when the line has reached it,
     and stays when it is newer. A working copy stays too.
     """
+    try:
+        return _followed(text, release_text)
+    except LineError as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _followed(text: str, release_text: str) -> str:
     release = tomllib.loads(release_text)
     line, features = release["line"], release["features"]
     raw = tomllib.loads(text)
@@ -87,38 +83,33 @@ def followed(text: str, release_text: str) -> str:
         if own:
             target["runtime"] = own
 
-    def run(folder):
-        wanted = (
-            selection(release, splent.get("select") or [])
-            if follows_a_line(raw)
-            else []
-        )
-        data = copy.deepcopy(written)
-        lists: dict[str, list[str]] = {key: [] for key in FEATURE_LIST_KEYS}
-        own = set()
-        for key in FEATURE_LIST_KEYS:
-            for entry in splent.get(key) or []:
-                namespace, package, version = parse_feature_entry(entry)
-                name = names.get((normalize_namespace(namespace), package))
-                if (
-                    name
-                    and version
-                    and line_release.reached(features[name]["version"], version)
-                ):
-                    wanted.append(name)
-                else:
-                    lists[key].append(entry)
-                    own.add(name)
-        for name in dict.fromkeys(wanted):
-            if name not in own:
-                env = features[name].get("env")
-                lists[f"features_{env}" if env else "features"].append(
-                    f"{features[name]['package']}@{features[name]['version']}"
-                )
-        data["tool"]["splent"].update(lists)
-        return collapse(data, written, folder)
-
-    return edit_toml(text, _in(release_text, run))
+    wanted = (
+        selection(release, splent.get("select") or []) if follows_a_line(raw) else []
+    )
+    data = copy.deepcopy(written)
+    lists: dict[str, list[str]] = {key: [] for key in FEATURE_LIST_KEYS}
+    own = set()
+    for key in FEATURE_LIST_KEYS:
+        for entry in splent.get(key) or []:
+            namespace, package, version = parse_feature_entry(entry)
+            name = names.get((normalize_namespace(namespace), package))
+            if (
+                name
+                and version
+                and line_release.reached(features[name]["version"], version)
+            ):
+                wanted.append(name)
+            else:
+                lists[key].append(entry)
+                own.add(name)
+    for name in dict.fromkeys(wanted):
+        if name not in own:
+            env = features[name].get("env")
+            lists[f"features_{env}" if env else "features"].append(
+                f"{features[name]['package']}@{features[name]['version']}"
+            )
+    data["tool"]["splent"].update(lists)
+    return edit_toml(text, as_choice(data, written, release))
 
 
 @dataclass
@@ -131,7 +122,7 @@ class LinePlan(feature_upgrade.Plan):
         text = followed(
             self.pyproject_path.read_text(encoding="utf-8"), self.release_text
         )
-        data = _in(self.release_text, lambda f: expand(tomllib.loads(text), f))
+        data = with_release(tomllib.loads(text), tomllib.loads(self.release_text))
         for key in FEATURE_LIST_KEYS:
             for entry in data["tool"]["splent"].get(key) or []:
                 namespace, package, version = parse_feature_entry(entry)

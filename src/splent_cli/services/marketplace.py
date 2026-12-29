@@ -47,14 +47,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import click
+from splent_framework.utils import product_line
 
+from splent_cli.services import line_release
 from splent_cli.utils.feature_requirements import (
     requirement_name,
     requirement_names,
     specifier_text,
 )
 from splent_cli.utils.cache_utils import cache_dir
-from splent_cli.utils.refs import FEATURE_PREFIX, short_name
+from splent_cli.utils.refs import FEATURE_PREFIX, bare_name, short_name
 
 INDEX_SCHEMA = 1
 
@@ -380,16 +382,21 @@ def product_entry_from_pyproject(
     repository: dict,
     description: str = "",
     readme: str | None = None,
+    line_text: str | None = None,
 ) -> dict | None:
     """The index entry of a product, or None when the project is not one.
 
-    A product is a project that lists features under ``[tool.splent]``. A
-    feature carries a contract there instead, and the CLI, the framework and
+    A product is a project that lists features under ``[tool.splent]``, or
+    follows a release of its line, which *line_text* then is. A feature carries a contract there instead, and the CLI, the framework and
     every other repository carry neither.
     """
     data = tomllib.loads(pyproject_text)
+    follows = product_line.follows_a_line(data)
+    if follows and line_text:
+        data = product_line.with_release(data, tomllib.loads(line_text))
     splent = data.get("tool", {}).get("splent", {})
-    if not isinstance(splent.get("features"), list) or "contract" in splent:
+    listed = isinstance(splent.get("features"), list)
+    if not (listed or follows) or "contract" in splent:
         return None
 
     features: dict[str, dict] = {}
@@ -403,7 +410,7 @@ def product_entry_from_pyproject(
             if feature:
                 features.setdefault(feature["short"], {**feature, "env": env})
 
-    line = splent.get("spl")
+    line = splent.get("spl") or (splent["line"].partition("@")[0] if follows else None)
     pin = splent.get("spl_model")
     pin = pin if isinstance(pin, dict) else {}
     return {
@@ -419,6 +426,7 @@ def product_entry_from_pyproject(
                 "name": line,
                 "doi": pin.get("doi") or None,
                 "version": str(pin.get("version") or "") or None,
+                **({"release": splent["line"].partition("@")[2]} if follows else {}),
             }
             if isinstance(line, str) and line
             else None
@@ -430,6 +438,17 @@ def product_entry_from_pyproject(
         "readme": readme,
         "repository": repository,
     }
+
+
+def _line_file(repo, pyproject_text: str, rev: str) -> str | None:
+    """The release of its line a product carries, when it follows one."""
+    data = tomllib.loads(pyproject_text)
+    if not product_line.follows_a_line(data):
+        return None
+    text = repo.read_file(product_line.LINE_FILE, rev)
+    if text is None:
+        raise product_line.LineError(f"it has no {product_line.LINE_FILE}")
+    return text
 
 
 def _read_product(repo, repo_meta: dict, *, named: bool) -> tuple[dict | None, str]:
@@ -468,10 +487,13 @@ def _read_product(repo, repo_meta: dict, *, named: bool) -> tuple[dict | None, s
             # from the release.
             description=_product_description(current, repo_meta),
             readme=repo.read_file("README.md"),
+            line_text=_line_file(repo, released, version),
             **identity,
         )
     except tomllib.TOMLDecodeError as e:
         return None, f"{repo.ref}: invalid pyproject.toml ({e})"
+    except product_line.LineError as e:
+        return None, f"{repo.ref}@{version}: {e}"
     if not entry:
         return None, f"{repo.ref}@{version}: not a product at that tag"
     return entry, ""
@@ -832,6 +854,80 @@ def _spl_entry(pin, uvl_path: str | None, features: list[dict] | None = None) ->
             return entry
         entry["model"] = spl_model(text, uvl_path, features)
     return entry
+
+
+def release_entry(release: dict, before: dict | None) -> dict:
+    """What the index says of a release of a line, and of what it changed."""
+    entry = {
+        "version": release["line"]["version"],
+        "date": release["line"].get("date"),
+        "framework": release.get("runtime", {}).get("splent_framework"),
+        "features": [
+            {
+                "short": short_name(feature["package"]),
+                "package": bare_name(feature["package"]),
+                "version": feature["version"],
+                "always": bool(feature.get("always")),
+                "needs": list(feature.get("needs", ())),
+                "env": feature.get("env"),
+            }
+            for _, feature in sorted(release["features"].items())
+        ],
+        "changes": None,
+    }
+    if before:
+        changed = line_release.changes(before, release)
+        entry["changes"] = {
+            "bump": changed.bump,
+            "added": sorted(changed.added),
+            "removed": sorted(changed.removed),
+            "upgrades": [
+                {"short": u.name, "from": u.old, "to": u.new}
+                for u in sorted(changed.upgrades, key=lambda u: u.name)
+            ],
+        }
+    return entry
+
+
+def line_releases(name: str, previous: list[dict] = ()) -> tuple[list[dict], str]:
+    """``(releases, problem)`` of a line, the newest first.
+
+    A release is a tag of the line's repository, and splent.line.toml at it.
+    When the repository does not answer, *previous* stays.
+    """
+    from splent_cli.services import registry, remote, spl_store
+
+    repo = remote.lookup(f"splent-io/{spl_store.working_copy_dirname(name)}")
+    try:
+        found = []
+        for tag in registry.semver_sorted(repo.tags()):
+            text = repo.read_file(product_line.LINE_FILE, tag)
+            # A line has tags of its model too, from before it had releases.
+            if text is not None:
+                found.append(tomllib.loads(text))
+        return [
+            release_entry(release, before)
+            for release, before in zip(found, [*found[1:], None])
+        ], ""
+    except remote.RemoteError as e:
+        if getattr(e, "status", None) == 404:
+            return [], ""
+        return list(previous), f"{repo.ref}: its releases could not be read ({e})"
+    except (tomllib.TOMLDecodeError, KeyError, ValueError) as e:
+        return list(previous), f"{repo.ref}: a release does not read ({e!r})"
+
+
+def add_releases(spls: list[dict], previous: list[dict] = ()) -> list[str]:
+    """Give each line its releases. Returns what could not be read."""
+    before = {spl.get("name"): spl.get("releases") or [] for spl in previous}
+    problems = []
+    for spl in spls:
+        spl["releases"], problem = line_releases(
+            spl["name"], before.get(spl["name"], [])
+        )
+        if problem:
+            problems.append(problem)
+    return problems
 
 
 def _fetch_best_effort(workspace: str, pin) -> str | None:

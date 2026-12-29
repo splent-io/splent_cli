@@ -68,6 +68,7 @@ def test_the_first_release_has_the_newest_of_everything(line):
     result = line.run()
     assert result.exit_code == 0, result.output
     release = line.read()
+    assert release["line"].pop("date")
     assert release["line"] == {"name": "shop_spl", "version": "1.0.0"}
     assert release["features"]["auth"] == {
         "package": AUTH,
