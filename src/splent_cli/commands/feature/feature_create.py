@@ -96,7 +96,9 @@ def _last_line(text: str) -> str:
     return lines[-1] if lines else "no output"
 
 
-def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
+def init_git_repository(
+    feature_dir: str, feature_name: str, message: str = ""
+) -> tuple[str, str]:
     """Make the new feature a git repository with the scaffold committed.
 
     A release commits the version bump, tags it and pushes both, so a
@@ -150,7 +152,7 @@ def init_git_repository(feature_dir: str, feature_name: str) -> tuple[str, str]:
         "commit",
         "-q",
         "-m",
-        f"feat: scaffold {feature_name} with splent feature:create",
+        message or f"feat: scaffold {feature_name} with splent feature:create",
     )
     if commit.returncode != 0:
         return "staged", _last_line(commit.stderr or commit.stdout)
