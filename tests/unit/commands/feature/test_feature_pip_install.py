@@ -478,3 +478,14 @@ class TestFork:
         result = _run(["--pypi-only"])
         assert result.exit_code == 1
         assert pip.calls == []
+
+
+def test_a_clone_that_fails_says_what_git_said():
+    output = (
+        "  fatal: unable to access 'https://gitlab.test/x.git/': Could not "
+        "resolve host: gitlab.test\n"
+        "  error: subprocess-exited-with-error\n"
+        "ERROR: Failed to build 'x' when git clone --quiet https://gitlab.test/x.git\n"
+    )
+    assert "Could not resolve host" in module._last_line(output)
+    assert module._last_line("one\nERROR: two\n\n") == "ERROR: two"

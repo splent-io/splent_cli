@@ -177,8 +177,11 @@ def _pip_install(spec: str) -> tuple[bool, str]:
 
 
 def _last_line(output: str) -> str:
-    lines = [line for line in output.splitlines() if line.strip()]
-    return _redacted(lines[-1]) if lines else "no output"
+    """The line that says why pip failed: git's own when git is what failed,
+    since pip ends with the command it ran, or else the last one."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    why = [line for line in lines if line.startswith("fatal: ")]
+    return _redacted((why or lines)[-1]) if lines else "no output"
 
 
 # How many PyPI and forge questions are asked at once.
