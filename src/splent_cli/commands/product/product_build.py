@@ -296,6 +296,8 @@ class FeatureDefaults:
     tunable: set[str] = field(default_factory=set)
     # Keys some feature declares in its [tool.splent.config].
     declared: list[str] = field(default_factory=list)
+    # The ones two features declare with different values.
+    contested: set[str] = field(default_factory=set)
     # (key, original, adjusted) for every port that got the offset.
     port_adjusted: list[tuple[str, int, int]] = field(default_factory=list)
 
@@ -366,6 +368,11 @@ def collect_feature_defaults(
     # all, and those are the ones with nowhere else to state a default.
     for clean in clean_refs:
         declared = _declared_config(_feature_pyproject(workspace, clean))
+        result.contested |= {
+            k
+            for k, v in declared.items()
+            if k in result.declared and result.values[k] != v
+        }
         result.values.update(declared)
         result.declared.extend(k for k in declared if k not in result.declared)
 

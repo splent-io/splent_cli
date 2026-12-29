@@ -28,6 +28,9 @@ and each of its services is
   over a provided service, the image replaces the feature's and ``env``
   goes over the rest, which stays.
 
+A setting two features declare with different values also goes into the
+job's environment, with the value the product's .env would have.
+
 A feature that is not in the workspace (a fresh clone before
 product:resolve) runs servers nobody can read yet. When that is the only
 gap, :func:`ci_test_context` says so in ``ci_unresolved`` and nothing may
@@ -370,7 +373,25 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
         if name not in seen:
             seen.add(name)
             plan.services.append(service)
+    if workspace:
+        for key, value in _contested_settings(workspace, product_name, data).items():
+            plan.env.setdefault(key, value)
     return plan
+
+
+def _contested_settings(workspace, product_name: str, data: dict) -> dict[str, str]:
+    """The keys two features declare with different values, with the one that
+    wins in the product's .env. A feature starts on its own default without
+    one, so the tests would run it as no deployment does. The keys the
+    product decides are left out: the framework reads those itself."""
+    from splent_cli.commands.product.product_build import collect_feature_defaults
+    from splent_cli.utils.feature_utils import read_features_from_data
+
+    defaults = collect_feature_defaults(
+        str(workspace), read_features_from_data(data, "dev"), product_name, lambda _: ""
+    )
+    decided = data.get("tool", {}).get("splent", {}).get("config") or {}
+    return {k: defaults.values[k] for k in sorted(defaults.contested - set(decided))}
 
 
 #: A value YAML may read as it is written, before checking that it does.
