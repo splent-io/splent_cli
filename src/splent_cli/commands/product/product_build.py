@@ -482,11 +482,18 @@ def write_runtime_pins(pyproject_path: str, workspace: str) -> dict | None:
     Other entries (gunicorn, anything the product added) are left as they are,
     and the file is only written when something changes, through the editor
     that keeps comments and layout. Returns the table when it changed.
+
+    A product that follows a release of its line runs the versions the line was
+    tested with, so nothing is written there.
     """
+    from splent_framework.utils.product_line import follows_a_line
+
     from splent_cli.utils.toml_edit import edit_toml
 
     with open(pyproject_path, encoding="utf-8", newline="") as fh:
         text = fh.read()
+    if follows_a_line(tomllib.loads(text)):
+        return None
     data = load_toml(pyproject_path, what="pyproject.toml")
     splent = data.setdefault("tool", {}).setdefault("splent", {})
     current = dict(splent.get("runtime") or {})

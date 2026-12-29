@@ -844,6 +844,29 @@ class TestRuntimeTable:
         after = path.read_text()
         assert after == text.replace('splent_cli = "1.33.0"', 'splent_cli = "1.34.0"')
 
+    def test_a_product_of_a_line_takes_the_versions_of_the_line(
+        self, tmp_path, monkeypatch
+    ):
+        # A CLI newer than the line's wrote the whole line into the product,
+        # which then kept those versions whatever the line said next.
+        self._pins(monkeypatch, cli="1.34.0")
+        path = tmp_path / "pyproject.toml"
+        text = (
+            '[project]\nname = "test_app"\nversion = "1.0.0"\n\n'
+            '[tool.splent]\nline = "demo_spl@1.0.0"\nselect = ["auth"]\n'
+        )
+        path.write_text(text)
+        (tmp_path / "splent.line.toml").write_text(
+            '[line]\nname = "demo_spl"\nversion = "1.0.0"\n\n'
+            '[model]\nfile = "demo_spl.uvl"\n\n'
+            '[runtime]\nsplent_framework = "1.18.0"\nsplent_cli = "1.33.0"\n\n'
+            '[features.auth]\npackage = "splent_io/splent_feature_auth"\n'
+            'version = "v1.0.0"\n'
+        )
+
+        assert build_module.write_runtime_pins(str(path), str(tmp_path)) is None
+        assert path.read_text() == text
+
     def test_the_current_dockerfile_is_not_stale(self, tmp_path):
         template = (
             Path(build_module.__file__).parents[2]
