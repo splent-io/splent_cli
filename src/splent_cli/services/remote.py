@@ -165,10 +165,7 @@ class Account:
     @property
     def registry_host(self) -> str:
         """The container registry this host serves (``ghcr.io`` on GitHub)."""
-        return {
-            _forge.GITHUB_HOST: "ghcr.io",
-            "gitlab.com": "registry.gitlab.com",
-        }.get(self.host, self.host)
+        return self._forge.registry or self.host
 
     @property
     def files_images_in_projects(self) -> bool:
@@ -362,6 +359,23 @@ class Repository:
     def exists(self, *, anonymous: bool = False) -> bool:
         return self.info(anonymous=anonymous) is not None
 
+    def forked_from(self) -> Repository | None:
+        """The repository this one is a fork of, on the same host."""
+        parent = ((self.info() or {}).get("parent") or {}).get("full_name") or ""
+        namespace, _, name = parent.rpartition("/")
+        return at(self.host, namespace, name) if namespace else None
+
+    def has_code(self) -> bool:
+        """Whether it is there and its code too. GitLab answers for a fork
+        while it is still copying it, and git finds no repository then."""
+        data = self.info()
+        if data and data.get("import_status") == "failed":
+            raise RemoteError(f"{self.account.name} could not copy {self.path}.")
+        return data is not None and data.get("import_status") not in (
+            "scheduled",
+            "started",
+        )
+
     def can_push(self) -> bool | None:
         """Whether the token may push here. ``None`` when the host does not say."""
         if not self.credential:
@@ -429,6 +443,7 @@ class Repository:
             self.name,
             tag,
             self.credential,
+            **self._on(),
         )
 
     def release(self, tag: str) -> dict | None:
@@ -571,7 +586,8 @@ def at(host: str, namespace: str, name: str) -> Repository:
 
     For a copy kept somewhere else, such as a mirror, which may share its
     namespace and name with the repository a command is working on.
-    :meth:`Repository.info`, :meth:`~Repository.release` and
+    :meth:`Repository.info`, :meth:`~Repository.has_tag`,
+    :meth:`~Repository.release` and
     :meth:`~Repository.publish` go to *host*.
     """
     return Repository(namespace, name, _pinned_host=host)

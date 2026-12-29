@@ -260,3 +260,21 @@ class TestRegistrySession:
         docker_calls = [c for c in run.call_args_list if c.args[0][0] == "docker"]
         assert docker_calls
         assert all("DOCKER_CONFIG" in (c.kwargs.get("env") or {}) for c in docker_calls)
+
+
+def test_a_failed_login_says_what_docker_said(product_ws, capsys):
+    # A registry that cannot be reached was reported as wrong credentials.
+    def run(cmd, **_kw):
+        said = "WARNING! insecure\ndial tcp: connection refused\n"
+        return subprocess.CompletedProcess(cmd, 1, "", said)
+
+    with (
+        patch.object(product_release, "require_docker"),
+        patch.object(product_release, "run", side_effect=run),
+        pytest.raises(SystemExit),
+    ):
+        product_release.release_docker_image(
+            "my_app", "1.2.3", str(product_ws / "my_app" / "docker"), _targets()
+        )
+
+    assert "git.splent.io. dial tcp: connection refused" in capsys.readouterr().out

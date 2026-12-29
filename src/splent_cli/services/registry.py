@@ -357,7 +357,7 @@ def github_user(
     """
     f = f or forge.of(namespace)
     body = _request(f.user_url(), _github_headers(token, f=f), label=f.label)
-    return None if body is None else json.loads(body.decode())
+    return None if body is None else f.normalize_user(json.loads(body.decode()))
 
 
 def github_rate_limit(
@@ -430,9 +430,16 @@ def create_fork(
     return f.normalize_repo(data) if data else None
 
 
-def github_tag_exists(org: str, repo: str, tag: str, token: str | None = None) -> bool:
+def github_tag_exists(
+    org: str,
+    repo: str,
+    tag: str,
+    token: str | None = None,
+    *,
+    f: "forge.Forge | None" = None,
+) -> bool:
     """Whether ``refs/tags/<tag>`` exists on the remote."""
-    f = forge.of(org, repo)
+    f = f or forge.of(org, repo)
     data = github_json(f.tag_ref_url(org, repo, tag), token, f=f)
     if f.is_gitlab:
         # GitLab answers the tag itself, by name, or 404.

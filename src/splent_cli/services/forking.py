@@ -33,6 +33,11 @@ def fork(upstream: remote.Repository, org: str | None = None) -> remote.Reposito
     try:
         made = upstream.fork(org)
     except remote.RemoteError as e:
+        made = remote.at(account.host, org or account.user, upstream.name)
+        if e.status == 409 and _is_there(made):
+            click.secho(f"🌐 You have it already: {made.web_url}", fg="green")
+            _wait(made)
+            return remote.from_url(made.https_url) or made
         if e.status is None and not e.rate_limited:
             click.secho(f"❌ Could not reach {account.name}: {e}", fg="red")
         elif e.rate_limited or e.status in (403, 429):
@@ -51,22 +56,38 @@ def fork(upstream: remote.Repository, org: str | None = None) -> remote.Reposito
     return made
 
 
+def _is_there(made: remote.Repository) -> bool:
+    try:
+        return made.exists()
+    except remote.RemoteError:
+        return False
+
+
 def _wait(made: remote.Repository) -> None:
     """The host may take a moment to fill the new repository."""
     account = made.account
-    for _ in range(5):
+    tries = 5
+    said = False
+    for _ in range(40):
         try:
-            ready = made.exists()
+            ready = made.has_code()
         except remote.RemoteError as e:
             click.secho(
                 f"⌛ Waiting for {account.name} to process fork... ({e.message})",
                 fg="yellow",
             )
+            tries -= 1
+            if not tries:
+                break
             time.sleep(3)
             continue
         if ready:
             click.secho("✅ Fork is ready.", fg="green")
             return
-        click.secho(f"⌛ Waiting for {account.name} to process fork...", fg="yellow")
+        if not said:
+            click.secho(
+                f"⌛ Waiting for {account.name} to process fork...", fg="yellow"
+            )
+            said = True
         time.sleep(3)
     click.secho("⚠ Fork may still be processing.", fg="yellow")

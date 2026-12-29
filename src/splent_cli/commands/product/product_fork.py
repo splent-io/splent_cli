@@ -3,7 +3,7 @@ import re
 
 import click
 
-from splent_cli.services import context, forking, host_ci, remote
+from splent_cli.services import context, forking, host_ci, image_registry, remote
 from splent_cli.utils import toml_edit
 from splent_cli.utils.feature_utils import split_ref
 from splent_cli.utils.git import git
@@ -13,6 +13,7 @@ from splent_cli.utils.io_utils import (
     load_toml,
 )
 from splent_cli.utils.refs import unpinned
+from splent_cli.utils.workspace_entities import docker_name
 
 UPSTREAM = "upstream"
 
@@ -108,15 +109,18 @@ def own_releases(
     """Point the product's deployment at the images of FORK, and stop its
     releases from reaching the original's mirror. Returns what changed."""
     changed = []
-    new = f"{fork.account.registry_host}/{fork.namespace.lower()}/"
     pyproject = os.path.join(product_dir, "pyproject.toml")
     data = load_toml(pyproject, what="pyproject.toml")
     package = (data.get("project") or {}).get("name") or upstream.name
+    (target,) = image_registry.image_targets(
+        docker_name(package), "0", fork.namespace, home=fork
+    )
+    new = target.repository
 
     # Whatever the registry. A copy of the product on another host names the
     # images of the host it is copied from.
     images = re.compile(
-        r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::\d+)?/[\w.-]+/" + re.escape(package) + ":"
+        r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::\d+)?/(?:[\w.-]+/)+" + re.escape(package) + ":"
     )
 
     deploy = os.path.join(product_dir, "deploy")
@@ -127,8 +131,8 @@ def own_releases(
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
         if images.search(text):
-            atomic_write(path, images.sub(f"{new}{package}:", text))
-            changed.append(f"deploy/{name} uses {new}{package}")
+            atomic_write(path, images.sub(f"{new}:", text))
+            changed.append(f"deploy/{name} uses {new}")
 
     release = data.get("tool", {}).get("splent", {}).get("release") or {}
     if "source_mirror" in release:

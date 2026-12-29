@@ -25,6 +25,7 @@ it, as Renovate's ``hostRules`` do::
     kind = "gitea"          # github, gitlab, forgejo or gitea
     ssh_port = 2222
     api = "https://git.lab.example/api/v1"
+    registry = "images.lab.example"   # where it keeps container images
 
 Each host has its own token, read as Terraform reads ``TF_TOKEN_<host>``:
 ``SPLENT_TOKEN_github_com``, ``SPLENT_TOKEN_git_lab_example``. The variables
@@ -67,6 +68,8 @@ KIND_GITHUB = "github"
 KIND_FORGEJO = "forgejo"
 KIND_GITLAB = "gitlab"
 KINDS = (KIND_GITHUB, KIND_FORGEJO, KIND_GITLAB)
+#: The level that pushes, tags and releases in GitLab.
+_GITLAB_DEVELOPER = 30
 # Gitea is the API Forgejo forked from, and still answers it.
 KIND_ALIASES = {"gitea": KIND_FORGEJO}
 
@@ -97,6 +100,16 @@ def _normalize_kind(raw: str | None, host: str) -> str:
             f"unknown forge kind {raw!r} for {host}; use github, gitlab, forgejo or gitea"
         )
     return value
+
+
+def _derived_registry(host: str, kind: str) -> str:
+    """GitHub and GitLab keep images on a host of their own, which a GitLab
+    of one's own usually calls ``registry.<host>``. Forgejo on the same."""
+    if host == GITHUB_HOST:
+        return "ghcr.io"
+    if kind == KIND_GITHUB:
+        return f"containers.{host}"
+    return f"registry.{host}" if kind == KIND_GITLAB else host
 
 
 def _derived_api(host: str, kind: str) -> str:
@@ -131,6 +144,8 @@ class Forge:
     api: str
     token_envs: tuple[str, ...]
     user_envs: tuple[str, ...]
+    #: Where it keeps container images.
+    registry: str = ""
 
     # ── identity ──────────────────────────────────────────────────────
 
@@ -313,15 +328,38 @@ class Forge:
         }
 
     def normalize_repo(self, item: dict) -> dict:
-        """A repository listing entry in GitHub's field names."""
+        """A repository in GitHub's field names."""
         if not self.is_gitlab or not isinstance(item, dict):
             return item
         out = dict(item)
-        out.setdefault("name", item.get("path") or item.get("name"))
+        # GitLab's name is a title, and its path is what the address has.
+        out["name"] = item.get("path") or item.get("name")
+        if "visibility" in item:
+            out["private"] = item["visibility"] != "public"
+        namespace = (item.get("namespace") or {}).get("full_path")
+        if namespace:
+            out["owner"] = {**(item.get("owner") or {}), "login": namespace}
+        original = (item.get("forked_from_project") or {}).get("path_with_namespace")
+        if original:
+            out["parent"] = {"full_name": original}
+        granted = item.get("permissions")
+        if isinstance(granted, dict):
+            # A level on the project and another on its group, the best counts.
+            levels = [
+                (granted.get(where) or {}).get("access_level") or 0
+                for where in ("project_access", "group_access")
+            ]
+            out["permissions"] = {"push": max(levels) >= _GITLAB_DEVELOPER}
         out.setdefault("html_url", item.get("web_url"))
         out.setdefault("pushed_at", item.get("last_activity_at"))
         out.setdefault("default_branch", item.get("default_branch"))
         return out
+
+    def normalize_user(self, item: dict | None) -> dict | None:
+        """An account in GitHub's field names (``login``)."""
+        if not self.is_gitlab or not isinstance(item, dict):
+            return item
+        return {"login": item.get("username"), **item}
 
     def normalize_release(self, item: dict | None) -> dict | None:
         """A release in GitHub's field names (``html_url``, ``body``)."""
@@ -392,6 +430,7 @@ def make(
     api: str | None = None,
     token_env: str | None = None,
     user_env: str | None = None,
+    registry: str | None = None,
 ) -> Forge:
     """A forge at *host*, everything not given derived from the name."""
     host = _clean_host(host)
@@ -407,6 +446,7 @@ def make(
         api=(api or _derived_api(host, resolved_kind)).rstrip("/"),
         token_envs=_names(token_env, token_env_for(host), _VENDOR_TOKENS.get(host)),
         user_envs=_names(user_env, user_env_for(host), _VENDOR_USERS.get(host)),
+        registry=_clean_host(registry or _derived_registry(host, resolved_kind)),
     )
 
 
@@ -442,6 +482,7 @@ def _env_forge() -> Forge:
         api=api_,
         token_envs=tokens,
         user_envs=users,
+        registry=_derived_registry(host_, kind_),
     )
 
 
@@ -570,7 +611,15 @@ def parse_forges_table(table) -> dict[str, Forge]:
         return {}
     if not isinstance(table, dict):
         raise ForgeConfigError(f"[{FORGES_TABLE}] must be a table of hosts")
-    allowed = {"kind", "ssh_host", "ssh_port", "api", "token_env", "user_env"}
+    allowed = {
+        "kind",
+        "ssh_host",
+        "ssh_port",
+        "api",
+        "token_env",
+        "user_env",
+        "registry",
+    }
     out: dict[str, Forge] = {}
     for host_, value in table.items():
         try:

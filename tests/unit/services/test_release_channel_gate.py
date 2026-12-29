@@ -884,6 +884,32 @@ class TestFindIncompleteRelease:
         assert found is not None
         assert found.missing == ["the release on the forge"]
 
+    @pytest.mark.parametrize(
+        ("theirs", "unfinished"), [(["v0.2.1", "v0.2.0"], False), (["v0.2.0"], True)]
+    )
+    def test_the_tags_a_fork_came_with_are_the_originals(
+        self, monkeypatch, theirs, unfinished
+    ):
+        monkeypatch.setattr(
+            registry, "github_release_by_tag", lambda o, r, t, token=None: None
+        )
+        monkeypatch.setattr(
+            registry,
+            "fetch_repo",
+            lambda o, r, token=None, **k: {"parent": {"full_name": "lab/repo"}},
+        )
+        monkeypatch.setattr(
+            registry,
+            "github_tag_exists",
+            lambda o, r, tag, token=None, **k: tag in theirs,
+        )
+
+        found = release_gate.find_incomplete_release(
+            "org/repo", "pkg", channels=("forge",)
+        )
+
+        assert (found is not None) is unfinished
+
     def test_fully_published_is_not_incomplete(self, monkeypatch):
         monkeypatch.setattr(
             registry, "pypi_version_exists", lambda p, v, strict=False: True

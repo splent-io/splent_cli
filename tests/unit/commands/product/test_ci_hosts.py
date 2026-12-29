@@ -202,6 +202,14 @@ class TestGitLab:
             "splent-upgrade",
         }
 
+    def test_the_proposal_of_a_fork_stays_in_the_fork(self, product):
+        _lives_on(product, GITLAB)
+        _sync()
+
+        text = (product / GITLAB_FILE).read_text()
+
+        assert 'merge_request.target_project="$CI_PROJECT_PATH"' in text
+
     def test_the_scripts_are_valid_shell(self, product):
         _lives_on(product, GITLAB)
         _sync()

@@ -89,6 +89,18 @@ def test_each_account_names_its_own_variable(product, monkeypatch):
     assert github.registry_host == "ghcr.io"
 
 
+def test_a_gitlab_of_ones_own_keeps_its_images_beside_it(monkeypatch):
+    monkeypatch.setattr(forge, "_product_pyproject", lambda: None)
+    assert (
+        remote.account_for_host("gitlab.lab.example").registry_host
+        == "registry.gitlab.lab.example"
+    )
+    said = forge.parse_forges_table(
+        {"git.lab.example": {"kind": "gitlab", "registry": "git.lab.example:5050"}}
+    )
+    assert said["git.lab.example"].registry == "git.lab.example:5050"
+
+
 def test_the_default_account(product):
     acct = remote.account()
     assert acct.host == "git.splent.io"

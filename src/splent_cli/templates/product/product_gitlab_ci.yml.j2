@@ -137,7 +137,8 @@ splent-upgrade:
     # Writes again what follows from the versions.
     - splent product:resolve --prod --strict
     # A push that opens the merge request, with a project access token that
-    # may write to the repository.
+    # may write to the repository. It says the project, because from a fork
+    # GitLab opens it in the original.
     - |
       cd {{ product_name }}
       if git diff --quiet -- pyproject.toml splent.line.toml; then
@@ -157,6 +158,7 @@ splent-upgrade:
       git commit -m "Upgrade the pinned features"
       git push --force \
         -o merge_request.create \
+        -o merge_request.target_project="$CI_PROJECT_PATH" \
         -o merge_request.target="$CI_DEFAULT_BRANCH" \
         -o merge_request.title="Upgrade the pinned features" \
         -o merge_request.description="Newer releases that install together and keep the product valid in its line. The plan is in $CI_JOB_URL" \

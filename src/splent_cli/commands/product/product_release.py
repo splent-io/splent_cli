@@ -179,17 +179,21 @@ def registry_session(hosts=()):
         yield {**os.environ, "DOCKER_CONFIG": config_dir}
 
 
-def _login(target, env=None) -> bool:
+def _login_failure(target, env=None) -> str | None:
+    """None once logged in, else what docker said."""
     user, secret = target.credentials()
     if not user or not secret:
-        return False
+        return f"{' / '.join(target.credential_names())} are not set"
     command = ["docker", "login", "-u", user, "--password-stdin"]
     if target.host:
         command.insert(2, target.host)
     # check=False: proc.run turns a failed command into a ClickException,
     # which would end the release instead of leaving a mirror out.
     result = run(command, input=secret, capture=True, env=env, check=False)
-    return result.returncode == 0
+    if result.returncode == 0:
+        return None
+    said = (result.stderr or "").strip().splitlines()
+    return said[-1].strip() if said else "docker login failed"
 
 
 #: What a release commits besides the version bump, so a clone of the tag
@@ -395,20 +399,21 @@ def release_docker_image(product: str, version: str, docker_dir: str, targets):
         usable = []
         for target in targets:
             click.echo(f"  docker   logging into {target.label}...")
-            if _login(target, docker_env):
+            failure = _login_failure(target, docker_env)
+            if failure is None:
                 usable.append(target)
                 continue
             if target.mirror:
                 click.secho(
                     f"  docker   the {target.label} mirror is left out, its login "
-                    f"failed or {' / '.join(target.credential_names())} are not set",
+                    f"failed. {failure}",
                     fg="yellow",
                 )
                 continue
             user_env, secret_env = target.credential_names()
             click.secho(
-                f"  error: could not log into {target.label}. Check {user_env} and "
-                f"{secret_env}.",
+                f"  error: could not log into {target.label}. {failure}\n"
+                f"  If it refused the credentials, check {user_env} and {secret_env}.",
                 fg="red",
             )
             raise SystemExit(1)

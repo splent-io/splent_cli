@@ -1130,6 +1130,19 @@ def released_off_pypi_on_purpose(release_data: dict | None) -> bool:
     return "not published on pypi" in body and "on purpose" in body
 
 
+def _came_with_the_fork(repository: remote.Repository, tag: str) -> bool:
+    """Whether *tag* is a release of the repository this one was forked from.
+
+    A fork gets the tags of the original and none of its releases, so the
+    first release of every fork was told to finish a version of the original.
+    """
+    try:
+        original = repository.forked_from()
+        return original is not None and original.has_tag(tag)
+    except registry.RegistryError:
+        return False
+
+
 def find_incomplete_release(
     repo: str,
     package: str,
@@ -1182,6 +1195,6 @@ def find_incomplete_release(
             raise
         return None
 
-    if not missing:
+    if not missing or (release_data is None and _came_with_the_fork(repository, tag)):
         return None
     return IncompleteRelease(tag=tag, missing=missing)

@@ -159,3 +159,36 @@ def test_another_folder(ws):
 
 def test_a_folder_is_not_a_path(ws):
     assert run(APP, "--as", "../out")[0] == 1
+
+
+def test_it_waits_until_the_fork_has_the_code(ws, monkeypatch):
+    # GitLab answers for the fork at once and copies the code after, so the
+    # clone found no repository.
+    states = ["scheduled", "started", "finished"]
+    monkeypatch.setattr(
+        registry,
+        "fetch_repo",
+        lambda *a, **k: {"name": APP, "import_status": states.pop(0)},
+    )
+    monkeypatch.setattr("splent_cli.services.forking.time.sleep", lambda s: None)
+
+    code, out = run(APP)
+
+    assert code == 0, out
+    assert states == []
+
+
+def test_the_fork_of_an_earlier_run_is_used(ws, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise registry.RegistryError("refused the fork (HTTP 409)", status=409)
+
+    monkeypatch.setattr(registry, "create_fork", refuse)
+
+    code, out = run(APP, "--org", "my-team")
+
+    assert code == 0, out
+    assert "already" in out
+    assert (
+        f"{HOST}/my-team/{APP}:stable"
+        in (ws / APP / "deploy/docker-compose.yml").read_text()
+    )
