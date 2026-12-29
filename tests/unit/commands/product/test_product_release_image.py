@@ -235,13 +235,6 @@ class TestDeclaredRegistries:
         with pytest.raises(image_registry.RegistryDeclarationError):
             image_registry.declared_registries(path)
 
-    def test_the_channel_image_a_host_follows(self, monkeypatch):
-        monkeypatch.setenv("SPLENT_FORGE_HOST", "git.splent.io")
-        assert (
-            image_registry.channel_image("my_app", "Splent-IO")
-            == "git.splent.io/splent-io/my_app:stable"
-        )
-
 
 class TestRegistrySession:
     """Logins and pushes use a docker configuration of their own.

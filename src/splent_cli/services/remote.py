@@ -171,6 +171,11 @@ class Account:
         }.get(self.host, self.host)
 
     @property
+    def files_images_in_projects(self) -> bool:
+        """Whether an image belongs to a repository, not to its owner."""
+        return self._forge.is_gitlab
+
+    @property
     def is_default(self) -> bool:
         return self.host == _forge.default().host
 

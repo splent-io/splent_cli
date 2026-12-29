@@ -87,6 +87,8 @@ class ImageTarget:
     repository: str
     tags: tuple[str, ...]
     mirror: bool = False
+    #: Whose credentials push it: the account on the product's host.
+    account: remote.Account | None = None
 
     @property
     def refs(self) -> list[str]:
@@ -115,22 +117,23 @@ class ImageTarget:
             return os.getenv("DOCKERHUB_USERNAME") or None, os.getenv(
                 "DOCKERHUB_PASSWORD"
             ) or None
-        return forge_registry_user(), remote.account().token
+        acct = self.account or remote.account()
+        return forge_registry_user(acct), acct.token
 
     def credential_names(self) -> tuple[str, str]:
         if self.registry == DOCKERHUB:
             return "DOCKERHUB_USERNAME", "DOCKERHUB_PASSWORD"
-        acct = remote.account()
+        acct = self.account or remote.account()
         return acct.user_var, acct.token_var
 
 
-def forge_registry_user() -> str | None:
-    """The forge account the registry login uses.
+def forge_registry_user(acct: remote.Account | None = None) -> str | None:
+    """The account the registry login uses.
 
     The configured username when there is one, otherwise the account the
     forge token belongs to, asked of the forge itself.
     """
-    acct = remote.account()
+    acct = acct or remote.account()
     if acct.user:
         return acct.user
     if not acct.token:
@@ -148,8 +151,14 @@ def image_targets(
     org: str,
     registries: tuple[str, ...] = DEFAULT_REGISTRIES,
     mirrors: tuple[str, ...] = (),
+    home: remote.Repository | None = None,
 ) -> list[ImageTarget]:
-    """The registries, required ones first, with the names each gets."""
+    """The registries, required ones first, with the names each gets.
+
+    ``home`` is the product's repository. The registry of its host files the
+    image, and its account pushes it. Without it, the default forge does.
+    """
+    account = home.account if home else remote.account()
     normalized = version.lstrip("v")
     targets = []
     for name, mirror in [
@@ -157,16 +166,21 @@ def image_targets(
         *((m, True) for m in mirrors),
     ]:
         if name == FORGE:
-            repository = f"{remote.account().registry_host}/{org.lower()}/{product}"
+            repository = f"{account.registry_host}/{org.lower()}/{product}"
+            if home and account.files_images_in_projects:
+                # GitLab takes an image under its project and nowhere else.
+                project = f"{account.registry_host}/{home.path.lower()}"
+                repository = (
+                    project if home.name.lower() == product else f"{project}/{product}"
+                )
             tags = (normalized, CHANNEL_TAG)
         else:
             user = os.getenv("DOCKERHUB_USERNAME") or "<DOCKERHUB_USERNAME>"
             repository = f"{user}/{product}"
             tags = (normalized, CHANNEL_TAG, "latest")
-        targets.append(ImageTarget(name, repository, tags, mirror))
+        targets.append(
+            ImageTarget(
+                name, repository, tags, mirror, account if name == FORGE else None
+            )
+        )
     return targets
-
-
-def channel_image(product: str, org: str) -> str:
-    """The image a production host follows to run every release of ``product``."""
-    return f"{remote.account().registry_host}/{org.lower()}/{product}:{CHANNEL_TAG}"

@@ -123,37 +123,44 @@ def remotes(cwd: str) -> list[tuple[str, str]]:
     return found
 
 
-def forge_remote(cwd: str) -> tuple[str, str] | None:
-    """``(name, url)`` of the remote on the forge (whose registry files the
-    images): origin when it is there, otherwise the only repository there.
-    None when no remote is on the forge, or several repositories are.
+def home(cwd: str) -> remote.Repository | None:
+    """The repository the product at ``cwd`` belongs to, on its own host.
 
-    A clone may keep, as origin, the address it was first cloned from (a
-    fork, a host the product left), with the official repository under
-    another name: the forge's is the one a release and its image belong to.
+    It is origin, whatever host that is, and the image, the account and the
+    release follow it. A clone of the source mirror the product declares
+    belongs to the repository that is copied, which is another remote. None
+    when no remote says it.
     """
-    host = remote.account().host.lower()
-    on_forge = [(n, u) for n, u in remotes(cwd) if remote_host(u) == host]
-    if not on_forge:
+    found = [r for r in (_repository_at(url) for _, url in remotes(cwd)) if r]
+    if not found:
         return None
-    if on_forge[0][0] == "origin":
-        return on_forge[0]
-    repositories = {_repository_key(u) for _, u in on_forge}
-    if len(repositories) == 1 and None not in repositories:
-        return on_forge[0]
-    return None
+    try:
+        mirror = source_mirror_service.declared(os.path.join(cwd, "pyproject.toml"))
+    except source_mirror_service.MirrorDeclarationError:
+        mirror = None
+    if mirror is None or not _is_mirror(found[0], mirror):
+        return found[0]
+    others = {r.source.lower(): r for r in found if not _is_mirror(r, mirror)}
+    return next(iter(others.values())) if len(others) == 1 else None
 
 
-def _repository_key(url: str) -> str | None:
+def _repository_at(url: str) -> remote.Repository | None:
+    """The repository of a remote, tied to its host: the original and its
+    copy may have the same name on two of them."""
     repository = remote.from_url(url)
-    return repository.path.removesuffix(".git").lower() if repository else None
+    if repository is None:
+        return None
+    return remote.at(
+        remote_host(url) or repository.host,
+        repository.namespace,
+        repository.name.removesuffix(".git"),
+    )
 
 
-def forge_repo_from_path(cwd: str) -> str | None:
-    """org/repo of the repository on the forge (``forge_remote``), or None."""
-    found = forge_remote(cwd)
-    repository = remote.from_url(found[1]) if found else None
-    return repository.path if repository else None
+def _is_mirror(repository: remote.Repository, mirror) -> bool:
+    return repository.source.lower() == (
+        f"{mirror.host}/{mirror.org}/{mirror.repo}".lower()
+    )
 
 
 def get_repo_from_path(cwd: str) -> str:

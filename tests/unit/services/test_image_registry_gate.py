@@ -112,6 +112,59 @@ class TestRegistryHttp:
         assert "scope=repository:o/p:pull,push" in seen["url"]
         assert seen["auth"].startswith("Basic ")
 
+    @pytest.mark.parametrize(
+        ("host", "realm", "service"),
+        [
+            ("ghcr.io", "https://ghcr.io/token", "ghcr.io"),
+            (
+                "registry.gitlab.com",
+                "https://gitlab.com/jwt/auth",
+                "container_registry",
+            ),
+        ],
+    )
+    def test_login_asks_the_registry_where(self, host, realm, service):
+        asked = []
+
+        def fake(req, timeout=10):
+            asked.append(req)
+            if req.full_url.endswith("/v2/"):
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    401,
+                    "no",
+                    {"WWW-Authenticate": f'Bearer realm="{realm}",service="{service}"'},
+                    io.BytesIO(b""),
+                )
+            return _Resp(json.dumps({"token": "abc"}).encode())
+
+        with patch("urllib.request.urlopen", fake):
+            login = registry.registry_login(host, "alice", "tok")
+
+        assert login.ok
+        assert asked[0].headers.get("Authorization") is None
+        assert asked[1].full_url == f"{realm}?service={service}"
+
+    def test_login_never_sends_the_credentials_in_the_clear(self):
+        asked = []
+
+        def fake(req, timeout=10):
+            asked.append(req.full_url)
+            if req.full_url.endswith("/v2/"):
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    401,
+                    "no",
+                    {"WWW-Authenticate": 'Bearer realm="http://h/token"'},
+                    io.BytesIO(b""),
+                )
+            return _Resp(b'{"token": "abc"}')
+
+        with patch("urllib.request.urlopen", fake):
+            registry.registry_login("h", "alice", "tok")
+
+        assert asked[1].startswith("https://h/v2/token?")
+
     def test_login_reports_a_refusal(self):
         def fake(req, timeout=10):
             raise urllib.error.HTTPError(req.full_url, 401, "no", {}, io.BytesIO(b""))

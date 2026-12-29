@@ -1503,18 +1503,17 @@ def _published_image(
     if not (_has_releases(product_path) if released is None else released):
         return None
 
-    # The organisation of the repository on the forge, whose registry files
-    # the image: origin may be the address a clone was first made from (a
-    # fork), with the forge's repository under another remote.
-    try:
-        repo = release.forge_repo_from_path(product_path) or release.get_repo_from_path(
-            product_path
+    home = release.home(product_path)
+    if home is None:
+        # A clone of the product's mirror: what the bundle runs already.
+        compose = os.path.join(
+            product_path, deploy_bundle.BUNDLE_DIR, "docker-compose.yml"
         )
-    except (click.ClickException, SystemExit):
-        return None
-    org = repo.split("/")[0] if "/" in repo else ""
-    if not org:
-        return None
+        if not os.path.isfile(compose):
+            return None
+        with open(compose, encoding="utf-8") as handle:
+            runs = deploy_bundle.published_image(handle.read())
+        return f"{runs}:{image_registry.CHANNEL_TAG}" if runs else None
     try:
         registries, mirrors = image_registry.declared_registries(
             os.path.join(product_path, "pyproject.toml")
@@ -1525,7 +1524,9 @@ def _published_image(
     name = docker_name(package_of(product_path))
     targets = [
         t
-        for t in image_registry.image_targets(name, "0", org, registries, mirrors)
+        for t in image_registry.image_targets(
+            name, "0", home.namespace, registries, mirrors, home
+        )
         if not t.mirror
     ]
     if not targets:

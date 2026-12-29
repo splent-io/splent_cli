@@ -81,37 +81,41 @@ def release_targets(product: str, version: str, product_path: str, org: str):
         click.secho(f"  error: {e}", fg="red")
         raise SystemExit(1)
     name = docker_name(package_of(product_path))
-    return image_registry.image_targets(name, version, org, registries, mirrors)
+    return image_registry.image_targets(
+        name, version, org, registries, mirrors, release.home(product_path)
+    )
 
 
 _remote_host = release.remote_host
 
 
-def _refuse_an_origin_off_the_forge(product_path: str) -> None:
-    """Stop when origin is not on the forge and another remote is.
+def _refuse_a_copy_that_deploys_the_original(product_path: str) -> None:
+    """Stop when the committed deploy/ runs the image of another repository.
 
-    The repository on the forge is the official one: a release publishes
-    the version and the tag to origin and files the image under origin's
-    organisation. A clone that kept, as origin, the address it was first
-    cloned from (a fork, a host the product left) would publish there.
+    A copy made with the host's button, or a clone of a copy, still deploys
+    the original's image. Its release would publish one image, and its server
+    would go on running the other.
     """
-    url = git(product_path, "config", "--get", "remote.origin.url").stdout.strip()
-    host = remote.account().host.lower()
-    if not url or _remote_host(url) == host:
+    home = release.home(product_path)
+    if home is None:
         return
-    on_forge = release.forge_remote(product_path)
-    if on_forge is None:
+    compose = git(
+        product_path, "show", f"HEAD:{deploy_bundle.BUNDLE_DIR}/docker-compose.yml"
+    )
+    runs = deploy_bundle.published_image(compose.stdout or "")
+    if compose.returncode != 0 or not runs:
         return
-    name, forge_url = on_forge
+    targets = release_targets("", "0", product_path, home.namespace)
+    if runs in {t.repository for t in targets}:
+        return
+    own = next(t.repository for t in targets if not t.mirror)
     raise SystemExit(
-        f"  error: origin is {remote.redact(url)}, not the product's repository on "
-        f"{host}.\n"
-        f"  The remote '{name}' is. A release publishes to origin, so from this "
-        "checkout it\n"
-        "  would reach the wrong repository. Point origin at the one on the "
-        "forge:\n"
-        f"    git remote set-url origin {remote.redact(forge_url)}\n"
-        f"    git remote remove {name}"
+        f"  error: this product lives in {home.source}, and its deploy/ runs "
+        f"{runs}, the image of another repository.\n"
+        f"  If this is your copy, make deploy/ run yours, {own}:\n"
+        "    splent product:build --no-image\n"
+        "    git commit -am 'Run the images of this repository'\n"
+        "  If you meant to release the original, clone it and release from there."
     )
 
 
@@ -548,7 +552,7 @@ def product_release(
     _guard_all_features_pinned(product_path)
     _guard_deployable(str(context.workspace()), product, product_path)
     _refuse_a_mirror_as_origin(product_path)
-    _refuse_an_origin_off_the_forge(product_path)
+    _refuse_a_copy_that_deploys_the_original(product_path)
     mirror = None if no_mirror else _declared_source_mirror(product_path)
 
     # Determine org/repo for the semver wizard

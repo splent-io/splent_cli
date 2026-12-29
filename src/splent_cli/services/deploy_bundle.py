@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 
 from splent_cli.services import compose
 from splent_cli.services import web_container
@@ -497,3 +498,15 @@ def readme(product: str, *, image: str, published: bool, required: list[str]) ->
         "",
     ]
     return "\n".join(lines)
+
+
+_PUBLISHED_IMAGE_RE = re.compile(r"\$\{SPLENT_IMAGE:-(?P<name>[^}\s]+?)(?::[^:/}]+)?\}")
+
+
+def published_image(compose: str) -> str | None:
+    """The image a registry serves that the web service of *compose* runs,
+    without its tag, or ``None`` when the service builds its own."""
+    found = _PUBLISHED_IMAGE_RE.search(compose)
+    if not found or "/" not in found["name"]:
+        return None
+    return found["name"]

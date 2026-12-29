@@ -893,6 +893,35 @@ class RegistryLogin:
         return 200 <= self.status < 300 and bool(self.token)
 
 
+_CHALLENGE_RE = re.compile(r'(\w+)="([^"]*)"')
+
+
+def _registry_realm(host: str, timeout: int) -> tuple[str, str]:
+    """Where a registry gives its tokens, and the name it goes by there.
+
+    ``GET /v2/`` answers it in ``WWW-Authenticate``: ghcr.io, GitLab and a
+    Forgejo each name another address. Forgejo's when it does not say.
+    """
+    fallback = f"https://{host}/v2/token", "container_registry"
+    req = urllib.request.Request(
+        f"https://{host}/v2/", headers={"User-Agent": USER_AGENT}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout):
+            return fallback
+    except urllib.error.HTTPError as e:
+        asked = dict(
+            _CHALLENGE_RE.findall((e.headers or {}).get("WWW-Authenticate", ""))
+        )
+    except (urllib.error.URLError, TimeoutError):
+        return fallback
+    realm = asked.get("realm", "")
+    # The credentials go there, so never in the clear.
+    if not realm.startswith("https://"):
+        return fallback
+    return realm, asked.get("service") or host
+
+
 def registry_login(
     host: str,
     username: str,
@@ -901,18 +930,19 @@ def registry_login(
     scope: str | None = None,
     timeout: int = 10,
 ) -> RegistryLogin:
-    """Exchange credentials for a token at ``https://<host>/v2/token``.
+    """Exchange credentials for a token where *host* says to.
 
-    The Docker token flow every registry built into a forge speaks. It pushes
-    nothing. ``200`` with a token means ``docker login`` would work, ``401``
-    means the credentials are wrong.
+    The Docker token flow every registry speaks. It pushes nothing. ``200``
+    with a token means ``docker login`` would work, ``401`` means the
+    credentials are wrong.
     """
-    query = "service=container_registry"
+    realm, service = _registry_realm(host, timeout)
+    query = "service=" + urllib.parse.quote(service)
     if scope:
         query += "&scope=" + urllib.parse.quote(scope, safe=":,/")
     basic = base64.b64encode(f"{username}:{secret}".encode()).decode()
     req = urllib.request.Request(
-        f"https://{host}/v2/token?{query}",
+        f"{realm}?{query}",
         headers={"Authorization": f"Basic {basic}", "User-Agent": USER_AGENT},
     )
     try:
