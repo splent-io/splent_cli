@@ -27,7 +27,7 @@ with nothing in it but:
   feature what it cannot do without (:data:`PLATFORM`): where the sessions
   live, who is signed in, and the shells, each one unless a feature above
   already is it, and found by what the framework asks of the feature,
-  never by its name;
+  never by its name, in the cache or else in the marketplace index;
 - ``--with`` working copies, in place of a release or in addition to them;
 - the default configuration: the framework's, and each feature's
   ``[tool.splent.config]``, as product:env --merge writes it for a new
@@ -179,6 +179,7 @@ class Capability:
     reason: str  # what describe() says of the feature that is it
     proof: str  # what the feature does that makes it one
     provided_by: Callable[[Path], bool]  # asked of the feature's package
+    listed: Callable[[dict], bool]  # asked of its entry in the marketplace index
 
 
 #: What every product has, because the framework leaves it to a feature and
@@ -196,18 +197,25 @@ PLATFORM = (
         "platform: where the sessions live",
         "sets SESSION_TYPE",
         _keeps_the_sessions,
+        lambda entry: any(
+            key.startswith("SESSION_")
+            for key in (entry.get("requires") or {}).get("env_vars") or []
+        ),
     ),
     Capability(
         "accounts",
         "platform: who is signed in",
         "sets up Flask-Login's LoginManager",
         _signs_people_in,
+        lambda entry: "/login" in ((entry.get("provides") or {}).get("routes") or []),
     ),
     Capability(
         "shells",
         "platform: the shells and the error pages",
         "ships templates/public_base.html",
         _draws_the_public_shell,
+        lambda entry: "public_base.html"
+        in ((entry.get("extensible") or {}).get("templates") or []),
     ),
 )
 
@@ -263,6 +271,34 @@ def platform_provider(
 
 class NeutralAppError(Exception):
     """Why the neutral app cannot be put together."""
+
+
+def _published_provider(
+    workspace: Path, capability: Capability, say=None
+) -> tuple[str, str] | None:
+    """The feature of the marketplace that is CAPABILITY, fetched into the
+    cache. The index says which ones may be, and their code whether they are."""
+    from splent_cli.services.workspace_sync import load_index
+
+    index, _ = load_index(workspace)
+    entries = [
+        entry
+        for entry in (index or {}).get("features", [])
+        if not entry.get("refinement") and capability.listed(entry)
+    ]
+    entries.sort(
+        key=lambda e: (len((e.get("requires") or {}).get("features") or []), e["repo"])
+    )
+    for entry in entries:
+        namespace, name = normalize_namespace(entry["org"]), entry["repo"]
+        try:
+            version = published_version(workspace, namespace, name, say=say)
+            root = ensure_cached(workspace, namespace, name, version)
+        except NeutralAppError:
+            continue
+        if provides(root, name, capability):
+            return namespace, name
+    return None
 
 
 @dataclass(frozen=True)
@@ -565,11 +601,15 @@ def plan(
         if holder is None:
             found = platform_provider(workspace, capability)
             if found is None:
+                # A cache that holds none, as in the CI of a feature.
+                found = _published_provider(workspace, capability, say)
+            if found is None:
                 raise NeutralAppError(
-                    f"no release in .splent_cache provides {capability.name} (a "
-                    f"feature that {capability.proof}), and the app does not "
-                    "start without one. Name one in [tool.splent.test] "
-                    "features, or give a working copy with --with."
+                    f"no release in .splent_cache or in the marketplace provides "
+                    f"{capability.name} (a feature that {capability.proof}), and "
+                    "the app does not start without one. Name one in "
+                    "[tool.splent.test] features, or give a working copy with "
+                    "--with."
                 )
             namespace, name = found
             holder = members[name] = locate(namespace, name, "", capability.reason)

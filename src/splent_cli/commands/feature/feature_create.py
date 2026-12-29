@@ -525,6 +525,11 @@ def make_feature(full_name, feature_type, docker, js, frontend, no_git):
     os.makedirs(src_root, exist_ok=True)
     open(os.path.join(src_root, "__init__.py"), "a").close()
 
+    # --- Its CI, the one of the host it will live on
+    from splent_cli.utils.feature_ci import ci_file
+
+    ci_file(Path(feature_dir), feature_name).write()
+
     # --- A repository of its own, before the ownership pass so .git gets it
     git_state = None if no_git else init_git_repository(feature_dir, feature_name)
 

@@ -1,0 +1,65 @@
+{%- import "product/product_ci_steps.j2" as steps -%}
+# Written by splent (feature:create, feature:sync-template --ci), which
+# writes it again while it stays as written, which the line above records.
+# Once edited, only feature:sync-template --ci changes it.
+# .gitlab-ci.yml includes it, and is yours.
+#
+# Every push to the default branch and every merge request runs the tests of
+# the feature on its own: an app with the framework, the feature and the
+# newest releases of what it requires. No product is needed.
+{%- for line in ci_notes %}
+{%- if loop.first %}
+#
+{%- endif %}
+# {{ line|safe }}
+{%- endfor %}
+
+splent-feature:
+  image: python:3.13-bookworm
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  services:
+    - name: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
+      alias: db
+      variables:
+        MARIADB_ROOT_PASSWORD: feature_root_password
+        MARIADB_DATABASE: feature_db_test
+        MARIADB_USER: feature_user
+        MARIADB_PASSWORD: feature_password
+{%- for service in ci_services %}
+    - name: {{ service.image|safe }}
+      alias: {{ service.name }}
+{%- if service.env %}
+      variables:
+{%- for key, value in service.env %}
+        {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+  variables:
+    # The job and its servers share a network, where each one has its name.
+    FF_NETWORK_PER_BUILD: "true"
+    WORKING_DIR: /workspace
+    SPLENT_FORGE_HOST: {{ forge_host }}
+    # What the feature requires is public, so it is cloned anonymously.
+    SPLENT_FORGE_TOKEN: ""
+    GITHUB_TOKEN: ""
+    SPLENT_CLONE_TRANSPORT: https
+    SPLENT_ENV: dev
+    SPLENT_CONTAINER: product
+    MARIADB_HOSTNAME: db
+    MARIADB_DATABASE: feature_db
+    MARIADB_TEST_DATABASE: feature_db_test
+    MARIADB_USER: feature_user
+    MARIADB_PASSWORD: feature_password
+    MARIADB_ROOT_PASSWORD: feature_root_password
+  script:
+    # By its own name, whatever the repository is called.
+    - mkdir -p "$WORKING_DIR" && cp -R "$CI_PROJECT_DIR" "$WORKING_DIR/{{ feature_name }}" && cd "$WORKING_DIR"
+    - |
+      {{ steps.install_cli(cli_overrides, packages)|indent(6) }}
+    - splent lint --target features
+    - |
+      {{ steps.wait_for_database()|indent(6) }}
+    - splent feature:test {{ feature_name }} --neutral

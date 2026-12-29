@@ -14,11 +14,13 @@ from splent_cli.utils import forge
 _VALIDATE = "product/product_ci_validate.yml.j2"
 _UPGRADE = "product/product_ci_upgrade.yml.j2"
 _GITLAB = "product/product_gitlab_ci.yml.j2"
+_FEATURE = "feature/feature_ci.yml.j2"
+_FEATURE_GITLAB = "feature/feature_gitlab_ci.yml.j2"
 
 #: The templates of the files written here.
-TEMPLATES = frozenset({_VALIDATE, _UPGRADE, _GITLAB})
+TEMPLATES = frozenset({_VALIDATE, _UPGRADE, _GITLAB, _FEATURE, _FEATURE_GITLAB})
 
-#: Where GitLab starts. The product's own file, which includes SPLENT's.
+#: Where GitLab starts. The repository's own file, which includes SPLENT's.
 GITLAB_ROOT = ".gitlab-ci.yml"
 
 
@@ -64,9 +66,16 @@ def product_files(host: forge.Forge | None = None) -> dict[str, str]:
     }
 
 
+def feature_files(host: forge.Forge) -> dict[str, str]:
+    """The CI file of a feature on *host*, and its template."""
+    if host.is_gitlab:
+        return {f"{folder(host)}/splent.yml": _FEATURE_GITLAB}
+    return {f"{folder(host)}/splent-feature.yml": _FEATURE}
+
+
 def connect(product_path: Path) -> str | None:
     """Make the host read SPLENT's file when it only looks for one of the
-    product's own. Returns what to tell the developer.
+    repository's own. Returns what to tell the developer.
 
     That file is written when there is none, and never changed.
     """

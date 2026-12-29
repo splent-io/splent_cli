@@ -1,9 +1,9 @@
 {# What the CI of a product runs, the same on every host. #}
-{% macro install_cli(cli_overrides) -%}
+{% macro install_cli(cli_overrides, packages='"splent_cli[uvl]" splent_framework') -%}
 pip install --quiet uv
 overrides="$(mktemp)"
 printf '%s\n' {% for entry in cli_overrides %}'{{ entry|safe }}' {% endfor %}> "$overrides"
-uv pip install --system --quiet --upgrade --overrides "$overrides" "splent_cli[uvl]" splent_framework
+uv pip install --system --quiet --upgrade --overrides "$overrides" {{ packages|safe }}
 {%- endmacro %}
 
 {% macro deploy_is_generated() -%}

@@ -3,6 +3,7 @@ import os
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_ci import ci_file
 from splent_cli.utils.feature_package import code_namespace
 from splent_cli.services import context
 from splent_cli.utils.feature_resolution import resolve_feature_ref
@@ -65,7 +66,8 @@ def feature_drift(feature_identifier, verbose):
     """
     Compare SPLENT-owned files in a feature against the current templates.
     Only scaffold files are checked (webpack.config.js, MANIFEST.in, .gitignore;
-    for a feature with frontend/, MANIFEST.in, .gitignore and frontend/.npmrc).
+    for a feature with frontend/, MANIFEST.in, .gitignore and frontend/.npmrc)
+    and the CI file of the host the feature lives on.
     Developer-owned source files are never touched.
     Does not modify any files. Reads the editable copy at the workspace
     root, or else the snapshot the product pins (or the newest one).
@@ -121,15 +123,22 @@ def feature_drift(feature_identifier, verbose):
     org_safe = code_namespace(cache_path, feature_name, org_safe)
     ctx = feature_ctx(org_safe, feature_name, **extra)
     any_drift = False
+    expected_files = {
+        resolve_feature_rel(rel, org_safe, feature_name): render_template(tpl, ctx)
+        for rel, tpl in files.items()
+    }
+    ci = ci_file(cache_path, feature_name)
+    expected_files[ci.rel] = ci.text
 
-    for rel_tpl, tpl_name in files.items():
-        rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
+    for rel_path, expected in expected_files.items():
         abs_path = cache_path / rel_path
-        expected = render_template(tpl_name, ctx)
         diff = file_diff(abs_path, expected)
 
         filename = Path(rel_path).name
-        if diff is None:
+        if rel_path == ci.rel and not abs_path.is_file():
+            status = click.style("⚠  missing", fg="yellow")
+            any_drift = True
+        elif diff is None:
             status = click.style("✔  up to date", fg="green")
         else:
             n = count_changed_lines(diff)

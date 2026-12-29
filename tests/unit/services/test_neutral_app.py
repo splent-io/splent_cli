@@ -354,11 +354,70 @@ def test_a_refinement_is_never_the_platform_piece(platform, forge):
     assert found == ("splent_io", "splent_feature_accounts")
 
 
-def test_a_capability_no_release_provides_is_refused(tmp_path, forge):
-    feature = _under_test(tmp_path, "splent_feature_f")
+def _entry(name, *, requires=(), routes=(), templates=(), env=(), refinement=None):
+    return {
+        "org": "splent-io",
+        "repo": name,
+        "refinement": refinement,
+        "requires": {"features": list(requires), "env_vars": list(env)},
+        "provides": {"routes": list(routes)},
+        "extensible": {"templates": list(templates)},
+    }
 
+
+@pytest.fixture
+def marketplace(monkeypatch):
+    """What the index lists, and the code each one turns out to have."""
+    from splent_cli.services import workspace_sync
+
+    features, code = [], {}
+    monkeypatch.setattr(
+        workspace_sync, "load_index", lambda ws: ({"features": features}, "url")
+    )
+
+    def fetched(workspace, namespace, name, version):
+        root = _release(workspace, name, version)
+        if name in code:
+            code[name](root, name)
+        return root
+
+    monkeypatch.setattr(neutral_app, "ensure_cached", fetched)
+    monkeypatch.setattr(
+        neutral_app,
+        "published_version",
+        lambda ws, ns, name, spec="", say=None: "v1.0.0",
+    )
+    return SimpleNamespace(features=features, code=code)
+
+
+def test_an_empty_cache_takes_the_platform_from_the_marketplace(
+    tmp_path, forge, marketplace
+):
+    """The CI of a feature starts with nothing but the feature."""
+    marketplace.features += [
+        _entry("splent_feature_disk", env=["SESSION_FILE_DIR"]),
+        # Has a /login of its own and signs nobody in.
+        _entry("splent_feature_a_login_page", routes=["/login"]),
+        _entry("splent_feature_people", routes=["/login"], requires=["x"]),
+        _entry("splent_feature_more", routes=["/login"], refinement={"refines": "x"}),
+        _entry("splent_feature_look", templates=["public_base.html"]),
+    ]
+    marketplace.code.update(
+        splent_feature_disk=_keeps_sessions,
+        splent_feature_people=_signs_in,
+        splent_feature_look=_draws_shells,
+    )
+
+    members = neutral_app.plan(
+        tmp_path, _under_test(tmp_path, "splent_feature_f"), None
+    )
+
+    assert [m.short for m in members] == ["disk", "people", "look", "f"]
+
+
+def test_a_capability_nobody_provides_is_refused(tmp_path, forge, marketplace):
     with pytest.raises(NeutralAppError) as exc:
-        neutral_app.plan(tmp_path, feature, None)
+        neutral_app.plan(tmp_path, _under_test(tmp_path, "splent_feature_f"), None)
 
     assert "provides sessions (a feature that sets SESSION_TYPE)" in str(exc.value)
     assert "[tool.splent.test] features" in str(exc.value)

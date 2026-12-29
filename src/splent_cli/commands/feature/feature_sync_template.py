@@ -1,6 +1,7 @@
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_ci import ci_file
 from splent_cli.utils.feature_package import code_namespace
 from splent_cli.services import context
 from splent_cli.utils.template_drift import (
@@ -29,14 +30,27 @@ from splent_cli.utils.feature_resolution import resolve_feature_ref
     help="Show what would change without writing any files.",
 )
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-@context.requires_product
-def feature_sync_template(feature_identifier, dry_run, yes):
+@click.option(
+    "--ci",
+    "only_ci",
+    is_flag=True,
+    help="Only the CI file, over your own changes too.",
+)
+def feature_sync_template(feature_identifier, dry_run, yes, only_ci):
     """
     Update SPLENT-owned scaffold files in a feature to match the current
     templates. Only touches: webpack.config.js, MANIFEST.in, .gitignore,
     or, for a feature with frontend/, MANIFEST.in, .gitignore and
     frontend/.npmrc.
     Never touches developer-owned source files (routes, models, services…).
+
+    \b
+    It also writes the CI file that runs the feature's tests without a
+    product, for the host the feature lives on. Once you edit that file it
+    is left alone, and --ci writes it again. A fork on another host has no
+    CI of that host until this command writes it.
+
+    \b
     Works on the editable copy at the workspace root. A pinned snapshot in
     .splent_cache is never modified: run feature:unlock first.
 
@@ -49,6 +63,7 @@ def feature_sync_template(feature_identifier, dry_run, yes):
         splent feature:sync-template auth
         splent feature:sync-template splent_feature_auth --dry-run
         splent feature:sync-template splent_feature_auth --yes
+        splent feature:sync-template auth --ci
     """
     workspace = context.workspace()
     result = resolve_feature_ref(feature_identifier, workspace)
@@ -93,8 +108,8 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     ctx = feature_ctx(org_safe, feature_name, **extra)
 
     # Collect changed files
-    changes: dict[str, tuple[Path, str, int]] = {}
-    for rel_tpl, tpl_name in files.items():
+    changes: dict[str, tuple[Path, str, int | None]] = {}
+    for rel_tpl, tpl_name in ({} if only_ci else files).items():
         rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
         abs_path = cache_path / rel_path
         expected = render_template(tpl_name, ctx)
@@ -102,6 +117,19 @@ def feature_sync_template(feature_identifier, dry_run, yes):
         if diff is not None:
             n = count_changed_lines(diff)
             changes[rel_path] = (abs_path, expected, n)
+
+    ci = ci_file(cache_path, feature_name)
+    ci_diff = file_diff(ci.path, ci.text)
+    if not ci.path.is_file():
+        changes[ci.rel] = (ci.path, ci.text, None)
+    elif ci_diff is not None and ci.edited and not only_ci:
+        click.secho(
+            f"  {ci.rel} has changes of yours, so it is left as it is. "
+            f"--ci writes it again.",
+            fg="yellow",
+        )
+    elif ci_diff is not None:
+        changes[ci.rel] = (ci.path, ci.text, count_changed_lines(ci_diff))
 
     if not changes:
         click.echo()
@@ -112,7 +140,8 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     click.echo()
     click.echo(click.style(f"  Files to update ({len(changes)}):\n", fg="cyan"))
     for rel_path, (_, _, n) in changes.items():
-        click.echo(f"    {rel_path}  ({n} line(s) changed)")
+        detail = "new file" if n is None else f"{n} line(s) changed"
+        click.echo(f"    {rel_path}  ({detail})")
     click.echo()
 
     if dry_run:
@@ -128,12 +157,18 @@ def feature_sync_template(feature_identifier, dry_run, yes):
     failed = 0
     for rel_path, (abs_path, expected, _) in changes.items():
         try:
-            abs_path.write_text(expected, encoding="utf-8")
+            if rel_path == ci.rel:
+                notes = [*ci.messages, ci.write()]
+            else:
+                abs_path.write_text(expected, encoding="utf-8")
+                notes = []
         except OSError as e:
             failed += 1
             click.secho(f"  Could not write {rel_path}: {e.strerror or e}", fg="red")
             continue
         click.secho(f"  ✔  {rel_path}", fg="green")
+        for note in filter(None, notes):
+            click.secho(f"     {note}", fg="yellow")
 
     if failed:
         click.echo()

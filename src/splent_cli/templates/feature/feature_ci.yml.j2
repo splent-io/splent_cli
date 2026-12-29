@@ -1,0 +1,113 @@
+{%- import "product/product_ci_steps.j2" as steps -%}
+# Written by splent (feature:create, feature:sync-template --ci), which
+# writes it again while it stays as written, which the line above records.
+# Once edited, only feature:sync-template --ci changes it.
+#
+# Every push to main and every pull request runs the tests of the feature on
+# its own: an app with the framework, the feature and the newest releases of
+# what it requires. No product is needed.
+{%- for line in ci_notes %}
+{%- if loop.first %}
+#
+{%- endif %}
+# {{ line|safe }}
+{%- endfor %}
+name: SPLENT feature
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [README.md]
+  pull_request:
+    paths-ignore: [README.md]
+  workflow_dispatch:
+
+concurrency:
+{% raw %}  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+{% endraw %}
+{%- if on_github %}
+permissions:
+  contents: read
+{% endif %}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:11.4.13@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620
+        env:
+          MARIADB_ROOT_PASSWORD: feature_root_password
+          MARIADB_DATABASE: feature_db_test
+          MARIADB_USER: feature_user
+          MARIADB_PASSWORD: feature_password
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+{%- for service in ci_services %}
+      {{ service.name }}:
+        image: {{ service.image|safe }}
+{%- if service.env %}
+        env:
+{%- for key, value in service.env %}
+          {{ key|safe }}: {{ value|safe }}
+{%- endfor %}
+{%- endif %}
+{%- if service.options %}
+        options: >-
+{%- for line in service.options %}
+          {{ line|safe }}
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+    env:
+{% raw %}      WORKING_DIR: ${{ github.workspace }}
+{% endraw %}      SPLENT_FORGE_HOST: {{ forge_host }}
+      # What the feature requires is public, so it is cloned anonymously.
+      SPLENT_FORGE_TOKEN: ""
+      GITHUB_TOKEN: ""
+{%- if on_github %}
+      # Reads the features on this host, and is sent to no other.
+      {{ host_token_var }}: {% raw %}${{ secrets.GITHUB_TOKEN }}{% endraw %}
+{%- endif %}
+      SPLENT_CLONE_TRANSPORT: https
+      SPLENT_ENV: dev
+      SPLENT_CONTAINER: product
+      MARIADB_HOSTNAME: db
+      MARIADB_DATABASE: feature_db
+      MARIADB_TEST_DATABASE: feature_db_test
+      MARIADB_USER: feature_user
+      MARIADB_PASSWORD: feature_password
+      MARIADB_ROOT_PASSWORD: feature_root_password
+    steps:
+      # By its own name, whatever the repository is called.
+      - uses: actions/checkout@v4
+        with:
+          path: {{ feature_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+{% if on_github %}
+      # The job runs on the machine and not in a container, so the servers
+      # need their names here.
+      - name: Give the servers their names
+        run: |
+          name_server() {
+            ip="$(docker inspect --format '{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}' "$2")"
+            echo "$ip $1" | sudo tee -a /etc/hosts
+          }
+          name_server db "{% raw %}${{ job.services.db.id }}{% endraw %}"
+{%- for service in ci_services %}
+          name_server {{ service.name }} "{% raw %}${{ job.services['{% endraw %}{{ service.name }}{% raw %}'].id }}{% endraw %}"
+{%- endfor %}
+{% endif %}
+      - name: Install SPLENT
+        run: |
+          {{ steps.install_cli(cli_overrides, packages)|indent(10) }}
+
+      - name: Lint
+        run: splent lint --target features
+
+      - name: Test
+        run: splent feature:test {{ feature_name }} --neutral

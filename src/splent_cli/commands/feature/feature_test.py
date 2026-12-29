@@ -596,8 +596,11 @@ def declaring_product(feature_ref: str) -> str | None:
     """The active product when it declares the feature FEATURE_REF names.
 
     None when it does not: its tests then run in the neutral app, since the
-    product's app does not load the feature.
+    product's app does not load the feature. None as well in a job of the
+    feature's own CI, which has no product.
     """
+    if _is_product_container() and not context.active_app():
+        return None
     product = context.require_app()
     name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
     declared = any(_pkg_name(ref) == name for ref in get_features_from_pyproject())
@@ -665,9 +668,9 @@ def neutral_plan(feature_ref: str, with_refs=()) -> list[neutral_app.Member]:
     product's container finds them all.
     """
     workspace = context.workspace()
-    product = context.require_app()
+    product = context.active_app()
     feature = _feature_under_test(feature_ref, workspace)
-    if declaring_product(feature_ref) is None:
+    if product and declaring_product(feature_ref) is None:
         click.secho(
             f"  {feature.name} is not declared in {product}, so its tests run "
             "in a neutral app.",
@@ -681,9 +684,10 @@ def neutral_plan(feature_ref: str, with_refs=()) -> list[neutral_app.Member]:
     except neutral_app.NeutralAppError as e:
         _neutral_refusal(f"The neutral app cannot be put together: {e}")
     click.echo(
-        "  Neutral app: the framework, these features and their default "
-        f"configuration.\n  Nothing of {product} reaches it but its test database."
+        "  Neutral app: the framework, these features and their default configuration."
     )
+    if product:
+        click.echo(f"  Nothing of {product} reaches it but its test database.")
     for line in neutral_app.describe(members):
         click.echo(line)
     return members
@@ -717,19 +721,24 @@ def _run_neutral(
     problem = neutral_app.database_problem(dict(os.environ))
     if problem:
         _neutral_refusal(problem)
-    product = context.require_app()
+    product = context.active_app()
+    here = f"{product}'s container" if product else "this environment"
     unmet = neutral_app.unmet_requirements(members)
     from_workspace = [str(u) for u in unmet if not u.installable]
     if from_workspace:
         # The framework, the CLI and the features are the workspace's
         # copies, which a run never replaces with a release.
         _neutral_refusal(
-            f"The neutral app needs SPLENT packages that {product}'s container\n"
+            f"The neutral app needs SPLENT packages that {here}\n"
             "   does not have at the version asked for:\n"
             + "\n".join(f"     {line}" for line in from_workspace)
-            + "\n   The container has the workspace's copies of them. Update the\n"
-            "   working copy, or run the tests in a product that declares the\n"
-            "   feature."
+            + (
+                "\n   The container has the workspace's copies of them. Update the\n"
+                "   working copy, or run the tests in a product that declares the\n"
+                "   feature."
+                if product
+                else "\n   Install them here first."
+            )
         )
 
     test_paths = _collect_test_paths([(feature.name, feature.root)])
@@ -741,7 +750,7 @@ def _run_neutral(
         venv_dir = None
         if unmet:
             click.echo(
-                f"  {product}'s image lacks what these need, so the run installs "
+                f"  {here} lacks what these need, so the run installs "
                 "it in a\n  virtual environment of its own, removed after it:"
             )
             for line in unmet:

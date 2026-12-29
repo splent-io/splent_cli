@@ -280,6 +280,86 @@ def _absent(entry: str, feature: str) -> MissingService:
     )
 
 
+def _add_services(
+    plan: CIPlan,
+    feature: str,
+    feature_dir: str,
+    declared: dict[str, CIService],
+    seen: set[str],
+    product_name: str,
+) -> None:
+    """Add to PLAN the servers the feature at FEATURE_DIR runs in development."""
+    services = _compose_services(feature_dir)
+    if services is None:
+        plan.missing.append(
+            MissingService(
+                feature, "", "", "has a docker compose file that cannot be read"
+            )
+        )
+        return
+    env_example = _env_example(feature_dir)
+    for name, spec in services.items():
+        name = str(name)
+        spec = spec if isinstance(spec, dict) else {}
+        image = str(spec.get("image") or "")
+        kind_name = image_kind(image) if image else ""
+        if name in seen:
+            continue
+        if name in declared and kind_name in KNOWN_IMAGES:
+            # Another image for a server the CLI runs: what the product
+            # declares goes over what the feature and the CLI set.
+            kind = KNOWN_IMAGES[kind_name]
+            own = declared[name]
+            service = CIService(
+                name=name,
+                image=own.image,
+                env={**kind.env, **_literal_environment(spec), **own.env},
+                options=own.options or kind.options,
+                feature=feature,
+            )
+        elif name in declared:
+            service = declared[name]
+        elif kind_name in NOT_NEEDED_IN_TESTS:
+            continue
+        elif (
+            kind_name in KNOWN_IMAGES
+            and "${" not in image
+            and _SERVICE_ID.match(name)
+            and name not in RESERVED_SERVICES
+        ):
+            kind = KNOWN_IMAGES[kind_name]
+            service = CIService(
+                name=name,
+                image=on_docker_hub(image),
+                env={**kind.env, **_literal_environment(spec)},
+                options=kind.options,
+                feature=feature,
+            )
+        else:
+            plan.missing.append(
+                MissingService(
+                    feature,
+                    name,
+                    image,
+                    "a service the CI does not know how to run",
+                )
+            )
+            continue
+        seen.add(name)
+        plan.services.append(service)
+        named = {
+            key: value.replace("__PRODUCT__", product_name)
+            for key, value in env_example
+            if _names_host(value, name)
+        }
+        defaults = KNOWN_IMAGES[kind_name].job_env if kind_name in KNOWN_IMAGES else {}
+        for key, value in {
+            **{k: v.format(host=name) for k, v in defaults.items()},
+            **named,
+        }.items():
+            plan.env.setdefault(key, value)
+
+
 def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
     """What the test job needs to run the tests of ``product_name``'s
     features, from its parsed ``pyproject.toml``."""
@@ -297,77 +377,7 @@ def plan_ci_services(workspace, product_name: str, data: dict) -> CIPlan:
         if not feature_dir or not os.path.isdir(feature_dir):
             plan.missing.append(_absent(entry, feature))
             continue
-        services = _compose_services(feature_dir)
-        if services is None:
-            plan.missing.append(
-                MissingService(
-                    feature, "", "", "has a docker compose file that cannot be read"
-                )
-            )
-            continue
-        env_example = _env_example(feature_dir)
-        for name, spec in services.items():
-            name = str(name)
-            spec = spec if isinstance(spec, dict) else {}
-            image = str(spec.get("image") or "")
-            kind_name = image_kind(image) if image else ""
-            if name in seen:
-                continue
-            if name in declared and kind_name in KNOWN_IMAGES:
-                # Another image for a server the CLI runs: what the product
-                # declares goes over what the feature and the CLI set.
-                kind = KNOWN_IMAGES[kind_name]
-                own = declared[name]
-                service = CIService(
-                    name=name,
-                    image=own.image,
-                    env={**kind.env, **_literal_environment(spec), **own.env},
-                    options=own.options or kind.options,
-                    feature=feature,
-                )
-            elif name in declared:
-                service = declared[name]
-            elif kind_name in NOT_NEEDED_IN_TESTS:
-                continue
-            elif (
-                kind_name in KNOWN_IMAGES
-                and "${" not in image
-                and _SERVICE_ID.match(name)
-                and name not in RESERVED_SERVICES
-            ):
-                kind = KNOWN_IMAGES[kind_name]
-                service = CIService(
-                    name=name,
-                    image=on_docker_hub(image),
-                    env={**kind.env, **_literal_environment(spec)},
-                    options=kind.options,
-                    feature=feature,
-                )
-            else:
-                plan.missing.append(
-                    MissingService(
-                        feature,
-                        name,
-                        image,
-                        "a service the CI does not know how to run",
-                    )
-                )
-                continue
-            seen.add(name)
-            plan.services.append(service)
-            named = {
-                key: value.replace("__PRODUCT__", product_name)
-                for key, value in env_example
-                if _names_host(value, name)
-            }
-            defaults = (
-                KNOWN_IMAGES[kind_name].job_env if kind_name in KNOWN_IMAGES else {}
-            )
-            for key, value in {
-                **{k: v.format(host=name) for k, v in defaults.items()},
-                **named,
-            }.items():
-                plan.env.setdefault(key, value)
+        _add_services(plan, feature, feature_dir, declared, seen, product_name)
 
     for name, service in declared.items():
         if name not in seen:
@@ -521,6 +531,44 @@ def _own_tests_left_out(workspace, product_name: str, data: dict) -> list[str]:
     ]
 
 
+def _rendered(services: list[CIService]) -> list[dict]:
+    return [
+        {
+            "name": s.name,
+            "image": _quoted(s.image),
+            "env": [(k, _quoted(v)) for k, v in s.env.items()],
+            # Lines of a folded block, which YAML joins with spaces.
+            "options": textwrap.wrap(
+                s.options, 66, break_long_words=False, break_on_hyphens=False
+            ),
+        }
+        for s in services
+    ]
+
+
+def feature_test_context(feature_dir: str, feature: str, data: dict) -> dict:
+    """What the CI of a feature runs beside its tests: its own servers, and
+    those ``[tool.splent.ci.services]`` of its pyproject.toml declares.
+
+    The tests run without a server the CI does not know, and it is said."""
+    declared = _declared_services(data)
+    plan = CIPlan()
+    seen: set[str] = set()
+    _add_services(plan, feature, feature_dir, declared, seen, feature)
+    plan.services += [s for name, s in declared.items() if name not in seen]
+    labels = [_missing_label(m) for m in plan.missing]
+    said = [
+        f"The tests run without a server the CI cannot provide. {label}. "
+        "[tool.splent.ci.services.<name>] in pyproject.toml can declare it."
+        for label in labels
+    ]
+    return {
+        "ci_services": _rendered(plan.services),
+        "ci_notes": [line for text in said for line in _comment(text)],
+        "ci_messages": said,
+    }
+
+
 def ci_test_context(workspace, product_name: str, data: dict) -> dict:
     """The template variables of the test job, and the lines
     product:sync-template prints about it.
@@ -587,18 +635,7 @@ def ci_test_context(workspace, product_name: str, data: dict) -> dict:
         messages += _own_tests_left_out(workspace, product_name, data)
     return {
         "ci_tests": run,
-        "ci_services": [
-            {
-                "name": s.name,
-                "image": _quoted(s.image),
-                "env": [(k, _quoted(v)) for k, v in s.env.items()],
-                # Lines of a folded block, which YAML joins with spaces.
-                "options": textwrap.wrap(
-                    s.options, 66, break_long_words=False, break_on_hyphens=False
-                ),
-            }
-            for s in plan.services
-        ],
+        "ci_services": _rendered(plan.services),
         "ci_env": [(k, _quoted(v)) for k, v in plan.env.items() if _ENV_KEY.match(k)],
         "ci_notes": notes,
         "ci_messages": messages,

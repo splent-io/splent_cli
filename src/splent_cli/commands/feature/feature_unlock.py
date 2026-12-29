@@ -298,6 +298,19 @@ def _warn_no_push_access(ns_git: str, name: str):
 # =====================================================================
 # CORE LOGIC (single feature)
 # =====================================================================
+def _say_it_has_no_ci(editable_path: str, name: str) -> None:
+    """A fork brings the CI of the original's host, which its own may not run."""
+    from splent_cli.utils.feature_ci import ci_file
+
+    ci = ci_file(editable_path, name)
+    if not ci.path.is_file():
+        click.echo(
+            click.style("  ci        ", dim=True)
+            + f"no {ci.rel}. splent feature:sync-template {short_name(name)} --ci "
+            "writes the one that runs its tests."
+        )
+
+
 def _edit_one(
     workspace: str,
     product_path: str,
@@ -400,6 +413,7 @@ def _edit_one(
     # Reinstall via pip in the product's web container so the running
     # Flask process picks up the new location without a manual restart.
     _hot_reinstall(workspace, product_path, editable_path, name)
+    _say_it_has_no_ci(editable_path, name)
 
     # Compile webpack assets via the product's web container
     _compile_assets(workspace, product_path, name)
