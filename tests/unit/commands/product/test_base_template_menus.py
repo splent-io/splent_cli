@@ -36,7 +36,13 @@ def _entry(key, label, url, **extra):
 
 
 def _render(
-    *, signed_in=True, sections=(), user_sections=(), hooks=None, menu_slots=None
+    *,
+    signed_in=True,
+    sections=(),
+    user_sections=(),
+    hooks=None,
+    menu_slots=None,
+    page="",
 ):
     hooks = hooks or {}
     app = Flask(__name__)
@@ -57,7 +63,9 @@ def _render(
         ),
     )
     with app.test_request_context("/"):
-        return app.jinja_env.from_string(TEMPLATE.read_text()).render()
+        shell = app.jinja_env.from_string(TEMPLATE.read_text())
+        source = "{% extends shell %}" + page
+        return app.jinja_env.from_string(source).render(shell=shell)
 
 
 MAIN = {
@@ -248,3 +256,20 @@ def test_a_page_keeps_the_variables_its_view_passed():
 
     assert "[7]" in html
     assert "view-signed-in|view-who|view-title|view-items" in html
+
+
+def test_a_page_names_its_one_address_and_its_description():
+    html = _render(
+        page="{% set canonical_url = 'https://hub.example/doi/1/' %}"
+        "{% set meta_description = 'Rain in \"Jerez\"' %}"
+    )
+
+    assert '<link rel="canonical" href="https://hub.example/doi/1/">' in html
+    assert 'content="Rain in &#34;Jerez&#34;"' in html
+
+
+def test_a_page_that_names_neither_links_no_address():
+    html = _render()
+
+    assert 'rel="canonical"' not in html
+    assert "App generated with SPLENT" in html

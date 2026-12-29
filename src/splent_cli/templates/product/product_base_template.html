@@ -43,7 +43,10 @@
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <meta name="description" content="App generated with SPLENT (www.splent.io)">
+    {#- A page gives its own description in meta_description and, when it has
+        one address however it is reached, names it in canonical_url. -#}
+    <meta name="description" content="{{ meta_description | default('App generated with SPLENT (www.splent.io)', true) }}">
+    {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}">{% endif %}
 
     {#- A page names itself in the title block, or sets the variable title,
         and the site's name follows it. -#}
