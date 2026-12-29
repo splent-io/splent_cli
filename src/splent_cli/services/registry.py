@@ -390,14 +390,19 @@ def github_rate_limit(
     }
 
 
-def create_fork(org: str, repo: str, token: str, *, timeout: int = 30) -> dict | None:
-    """Fork *org*/*repo* into the token's account. The new repository, or ``None``.
+def create_fork(
+    org: str, repo: str, token: str, *, into: str | None = None, timeout: int = 30
+) -> dict | None:
+    """Fork *org*/*repo* into the token's account, or into the organization
+    *into*. The new repository, or ``None``.
 
     Raises RegistryError when the forge refuses (HTTP 403, 409, 429...).
     """
     f = forge.of(org, repo)
     # GitHub copies every branch only when asked; the other forges do it anyway.
-    fields = {"default_branch_only": False} if f.is_github else {}
+    fields: dict = {"default_branch_only": False} if f.is_github else {}
+    if into:
+        fields["namespace_path" if f.is_gitlab else "organization"] = into
     req = _forge_request(
         f.fork_url(org, repo),
         {

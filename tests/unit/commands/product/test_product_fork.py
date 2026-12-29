@@ -84,6 +84,48 @@ def test_the_fork_runs_and_publishes_its_own_images(ws):
     assert 'channels = ["forge", "docker"]' in pyproject
 
 
+def test_a_fork_of_a_copy_on_another_host_runs_its_own_images(ws):
+    # The files of a copy on GitHub name the images of the forge it is copied
+    # from. The fork kept them, and its server ran the original's releases.
+    code, out = run(f"github.com/splent-io/{APP}")
+
+    assert code == 0, out
+    compose = (ws / APP / "deploy/docker-compose.yml").read_text()
+    assert f":-ghcr.io/ana/{APP}:stable" in compose
+    assert f"{HOST}/splent-io/splent_gateway:stable" in compose
+    assert (
+        ws / APP / "deploy/.env.example"
+    ).read_text() == f"SPLENT_IMAGE=ghcr.io/ana/{APP}:stable\n"
+
+
+def test_an_organization_receives_the_fork(ws, monkeypatch):
+    asked = {}
+
+    def create_fork(*args, **kwargs):
+        asked.update(kwargs)
+        return {"owner": {"login": kwargs["into"]}}
+
+    monkeypatch.setattr(registry, "create_fork", create_fork)
+
+    code, out = run(f"github.com/splent-io/{APP}", "--org", "my-team")
+
+    assert code == 0, out
+    assert asked == {"into": "my-team"}
+    assert (
+        f"ghcr.io/my-team/{APP}:stable"
+        in (ws / APP / "deploy/.env.example").read_text()
+    )
+
+
+def test_it_says_the_branch_the_original_uses(ws, tmp_path):
+    git(tmp_path / "source", "branch", "-m", "main", "master")
+
+    code, out = run(APP)
+
+    assert code == 0, out
+    assert "git merge upstream/master" in out
+
+
 def test_the_original_is_a_remote(ws):
     run(APP)
 

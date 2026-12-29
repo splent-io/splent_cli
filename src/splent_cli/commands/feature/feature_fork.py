@@ -17,7 +17,12 @@ from splent_cli.utils.refs import unpinned
 @click.option(
     "--version", "-v", default="v1.0.0", help="Feature version (default: v1.0.0)"
 )
-def feature_fork(feature_name, version):
+@click.option(
+    "--org",
+    default=None,
+    help="Organization of yours that receives the fork (default: your account).",
+)
+def feature_fork(feature_name, version, org):
     """Fork [<host>/][<namespace>/]<feature> into your account and clone the fork.
 
     \b
@@ -33,7 +38,7 @@ def feature_fork(feature_name, version):
     else:
         upstream_owner = os.getenv("SPLENT_DEFAULT_ORG", "splent-io")
 
-    fork = forking.fork(remote.lookup(upstream_owner, feature_name))
+    fork = forking.fork(remote.lookup(upstream_owner, feature_name), org)
 
     click.secho("\n🚀 Cloning fork into local namespace...\n", fg="cyan")
     host = None if fork.account.is_default else fork.host

@@ -15,8 +15,9 @@ def _debug(error: Exception) -> None:
         click.secho(f"   {error!r}"[:300], fg="bright_black")
 
 
-def fork(upstream: remote.Repository) -> remote.Repository:
-    """The fork of UPSTREAM. Exits with a message when it cannot be made."""
+def fork(upstream: remote.Repository, org: str | None = None) -> remote.Repository:
+    """The fork of UPSTREAM, in the token's account or in ORG. Exits with a
+    message when it cannot be made."""
     account = upstream.account
     if not account.token or not account.user:
         click.secho(
@@ -26,11 +27,11 @@ def fork(upstream: remote.Repository) -> remote.Repository:
         raise SystemExit(1)
 
     click.secho(
-        f"🔁 Forking {upstream.path} into {account.user} on {account.name}...",
+        f"🔁 Forking {upstream.path} into {org or account.user} on {account.name}...",
         fg="cyan",
     )
     try:
-        made = upstream.fork()
+        made = upstream.fork(org)
     except remote.RemoteError as e:
         if e.status is None and not e.rate_limited:
             click.secho(f"❌ Could not reach {account.name}: {e}", fg="red")

@@ -5,6 +5,7 @@ Go: the caller asks a repository for versions, files or releases and never
 learns which API was spoken or which variable held the token.
 """
 
+import json
 import pytest
 
 from splent_cli.services import registry, remote
@@ -81,6 +82,7 @@ def test_each_account_names_its_own_variable(product, monkeypatch):
     assert gitlab.token == "gl"
     assert gitlab.hint() == ""
     assert gitlab.write_scope == "api"
+    assert gitlab.registry_host == "registry.gitlab.com"
     github = remote.account("drorg", "splent_feature_notes")
     assert github.token is None
     assert github.hint("release").startswith(f"Set {github.token_var} to release")
@@ -187,6 +189,28 @@ def test_fork_lands_in_the_token_account(product, monkeypatch):
     )
     fork = remote.lookup("drorg", "splent_feature_notes").fork()
     assert (fork.path, fork.host) == ("me/splent_feature_notes", "github.com")
+
+
+@pytest.mark.parametrize(
+    ("ref", "field"),
+    [
+        ("github.com/drorg/splent_feature_notes", "organization"),
+        ("gitlab.com/acme/splent_feature_billing", "namespace_path"),
+        ("git.splent.io/splent-io/splent_feature_public", "organization"),
+    ],
+)
+def test_every_host_forks_into_an_organization(product, monkeypatch, ref, field):
+    sent = {}
+
+    def urlopen(req, **_):
+        sent.update(json.loads(req.data))
+        raise registry.urllib.error.URLError("stop here")
+
+    monkeypatch.setattr(registry.urllib.request, "urlopen", urlopen)
+    repo = remote.lookup(ref)
+    with pytest.raises(registry.RegistryError):
+        registry.create_fork(repo.namespace, repo.name, "tok", into="my-team")
+    assert sent[field] == "my-team"
 
 
 # ---------------------------------------------------------------------------

@@ -165,7 +165,10 @@ class Account:
     @property
     def registry_host(self) -> str:
         """The container registry this host serves (``ghcr.io`` on GitHub)."""
-        return "ghcr.io" if self.host == _forge.GITHUB_HOST else self.host
+        return {
+            _forge.GITHUB_HOST: "ghcr.io",
+            "gitlab.com": "registry.gitlab.com",
+        }.get(self.host, self.host)
 
     @property
     def is_default(self) -> bool:
@@ -502,13 +505,17 @@ class Repository:
             timeout=timeout,
         )
 
-    def fork(self) -> Repository:
-        """Fork into the token's account. The fork, which may take a moment to fill."""
+    def fork(self, org: str | None = None) -> Repository:
+        """Fork into the token's account, or into *org*. The fork may take a
+        moment to fill."""
         acct = self.account
         if not acct.token:
             raise RemoteError(acct.missing("fork"))
-        data = _call(acct, registry.create_fork, self.namespace, self.name, acct.token)
-        owner = ((data or {}).get("owner") or {}).get("login") or acct.user
+        into = {"into": org} if org else {}
+        data = _call(
+            acct, registry.create_fork, self.namespace, self.name, acct.token, **into
+        )
+        owner = ((data or {}).get("owner") or {}).get("login") or org or acct.user
         if not owner:
             raise RemoteError(f"{acct.name} did not say where the fork is.")
         _forge.note_origin(acct.host, owner, self.name)

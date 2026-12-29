@@ -1,4 +1,5 @@
 import os
+import re
 
 import click
 
@@ -27,13 +28,19 @@ UPSTREAM = "upstream"
     default=None,
     help="Folder of the workspace to clone it into (default: the product's name).",
 )
-def product_fork(product, folder):
+@click.option(
+    "--org",
+    default=None,
+    help="Organization of yours that receives the fork (default: your account).",
+)
+def product_fork(product, folder, org):
     """Fork [<host>/][<namespace>/]<product> into your account and clone the fork.
 
     \b
     Without a namespace the product comes from SPLENT_DEFAULT_ORG (splent-io).
       splent product:fork innosoft_app
-      splent product:fork github.com/some-lab/their_app --as their_fork
+      splent product:fork github.com/splent-io/innosoft_app
+      splent product:fork github.com/some-lab/their_app --org my-team
 
     \b
     The clone has the whole history and two remotes:
@@ -64,7 +71,7 @@ def product_fork(product, folder):
         )
 
     upstream = remote.lookup(owner, name)
-    fork = forking.fork(upstream)
+    fork = forking.fork(upstream, org)
 
     outcome, _url, stderr = fork.clone(str(target), depth=None)
     if outcome != remote.CLONE_SUCCESS:
@@ -75,6 +82,7 @@ def product_fork(product, folder):
     git(str(target), "remote", "add", UPSTREAM, upstream.https_url)
 
     changed = own_releases(str(target), upstream, fork)
+    branch = git(str(target), "branch", "--show-current").stdout.strip() or "main"
     give_tree_to_its_owner(str(target), owner_of=str(workspace))
 
     click.echo()
@@ -88,7 +96,7 @@ def product_fork(product, folder):
     click.echo("   splent product:derive --dev")
     click.echo()
     click.echo("To bring in what changes in the original")
-    click.echo(f"   git fetch {UPSTREAM} && git merge {UPSTREAM}/main")
+    click.echo(f"   git fetch {UPSTREAM} && git merge {UPSTREAM}/{branch}")
 
 
 def own_releases(
@@ -97,11 +105,16 @@ def own_releases(
     """Point the product's deployment at the images of FORK, and stop its
     releases from reaching the original's mirror. Returns what changed."""
     changed = []
-    old = f"{upstream.account.registry_host}/{upstream.namespace.lower()}/"
     new = f"{fork.account.registry_host}/{fork.namespace.lower()}/"
     pyproject = os.path.join(product_dir, "pyproject.toml")
     data = load_toml(pyproject, what="pyproject.toml")
     package = (data.get("project") or {}).get("name") or upstream.name
+
+    # Whatever the registry. A copy of the product on another host names the
+    # images of the host it is copied from.
+    images = re.compile(
+        r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::\d+)?/[\w.-]+/" + re.escape(package) + ":"
+    )
 
     deploy = os.path.join(product_dir, "deploy")
     for name in ("docker-compose.yml", ".env.example", "README.md"):
@@ -110,8 +123,8 @@ def own_releases(
             continue
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        if f"{old}{package}:" in text:
-            atomic_write(path, text.replace(f"{old}{package}:", f"{new}{package}:"))
+        if images.search(text):
+            atomic_write(path, images.sub(f"{new}{package}:", text))
             changed.append(f"deploy/{name} uses {new}{package}")
 
     release = data.get("tool", {}).get("splent", {}).get("release") or {}
