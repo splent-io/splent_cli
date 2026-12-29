@@ -732,9 +732,6 @@ def _scaffold_init(
         + "\n\n"
         + "def init_feature(app):\n"
         + f"{init_body}\n"
-        + "\n\n"
-        + "def inject_context_vars(app):\n"
-        + "    return {}\n"
     )
 
     # Running the wizard again finds the file it wrote last time; asking

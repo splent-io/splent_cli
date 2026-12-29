@@ -8,7 +8,3 @@ from {{ feature_import }}.services import {{ short_name | pascalcase }}Service
 
 def init_feature(app):
     register_service(app, "{{ short_name | pascalcase }}Service", {{ short_name | pascalcase }}Service)
-
-
-def inject_context_vars(app):
-    return {}

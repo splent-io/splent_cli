@@ -17,6 +17,46 @@ def _source_label(blueprint_name: str, trace: dict) -> str:
     return blueprint_name
 
 
+def _layer(view):
+    """The decorator that made ``view`` out of the function below it, as it is
+    written above a screen, or None when it is not one."""
+    code = getattr(view, "__code__", None)
+    if code is None or not hasattr(view, "__wrapped__"):
+        return None
+    name = code.co_qualname.partition(".<locals>")[0].rpartition(".")[2]
+    if name == "middleware":
+        # @middleware makes a decorator out of a function, whose name it is.
+        kept = dict(zip(code.co_freevars, view.__closure__ or ()))
+        if "function" in kept:
+            name = getattr(kept["function"].cell_contents, "__name__", name)
+    return name
+
+
+def behind(view) -> list[str]:
+    """The decorators ``view`` is behind, the first to run first.
+
+    They are read off the running function, so the ones a group puts are
+    there as well as the ones written above the screen.
+    """
+    names = []
+    while view is not None:
+        name = _layer(view)
+        if name == "role_required":
+            # It is login_required too, and it says which roles.
+            if names and names[-1] == "login_required":
+                names.pop()
+            name = f"role_required({', '.join(_roles(view))})"
+        if name:
+            names.append(name)
+        view = getattr(view, "__wrapped__", None)
+    return names
+
+
+def _roles(view) -> tuple:
+    kept = dict(zip(view.__code__.co_freevars, view.__closure__ or ()))
+    return kept["roles"].cell_contents if "roles" in kept else ()
+
+
 def _source_color(label: str) -> str:
     if label.startswith("splent_feature_"):
         return "yellow"
@@ -38,7 +78,8 @@ def _source_color(label: str) -> str:
 def product_routes(filter_feature, group):
     """Show all HTTP routes registered by the active product.
 
-    Each route is attributed to the feature that registered it.
+    Each route comes with the feature that registered it and the decorators
+    it is behind, in the order they run.
     """
     product = context.require_app()
 
@@ -52,15 +93,17 @@ def product_routes(filter_feature, group):
 
     trace: dict = app.extensions.get("splent_blueprint_trace", {})
 
-    # Build route entries: (path, method, blueprint, feature_label)
+    # Build route entries: (path, method, feature, endpoint, guards)
     entries = []
     for rule in app.url_map.iter_rules():
         methods = sorted(rule.methods.difference({"HEAD", "OPTIONS"}))
         bp_name = rule.endpoint.split(".")[0] if "." in rule.endpoint else ""
         feature = _source_label(bp_name, trace)
 
+        guards = " > ".join(behind(app.view_functions.get(rule.endpoint)))
+
         for method in methods:
-            entries.append((rule.rule, method, feature, rule.endpoint))
+            entries.append((rule.rule, method, feature, rule.endpoint, guards))
 
     entries.sort(key=lambda e: (e[0], e[1]))
 
@@ -80,8 +123,8 @@ def product_routes(filter_feature, group):
     if group:
         # Group by feature
         grouped: dict[str, list[tuple]] = {}
-        for path, method, feature, endpoint in entries:
-            grouped.setdefault(feature, []).append((path, method, endpoint))
+        for path, method, feature, _, guards in entries:
+            grouped.setdefault(feature, []).append((path, method, guards))
 
         click.echo()
         click.secho(f"  {product}  [{env}]", bold=True)
@@ -91,9 +134,11 @@ def product_routes(filter_feature, group):
             routes = grouped[feature]
             color = _source_color(feature)
             click.secho(f"  {feature}  ({len(routes)} routes)", fg=color, bold=True)
-            for path, method, endpoint in routes:
+            width = max(len(path) for path, _, _ in routes)
+            for path, method, guards in routes:
                 method_styled = click.style(f"{method:<6}", fg="magenta")
-                click.echo(f"    {method_styled} {path}")
+                line = f"    {method_styled} {path:<{width}}  {guards}"
+                click.echo(line.rstrip())
             click.echo()
         return
 
@@ -101,6 +146,7 @@ def product_routes(filter_feature, group):
     col_route = max(len(e[0]) for e in entries)
     col_method = 6
     col_feature = max(len(e[2]) for e in entries)
+    col_endpoint = max(max(len(e[3]) for e in entries), 8)
     col_route = max(col_route, 5)
     col_feature = max(col_feature, 7)
 
@@ -113,17 +159,21 @@ def product_routes(filter_feature, group):
     )
     click.echo()
 
-    header = f"  {'ROUTE':<{col_route}}  {'METHOD':<{col_method}}  {'FEATURE':<{col_feature}}  ENDPOINT"
+    header = f"  {'ROUTE':<{col_route}}  {'METHOD':<{col_method}}  {'FEATURE':<{col_feature}}  {'ENDPOINT':<{col_endpoint}}  BEHIND"
     click.secho(header, fg="cyan")
-    click.echo("  " + "\u2500" * (col_route + col_method + col_feature + 30))
+    click.echo(
+        "  " + "\u2500" * (col_route + col_method + col_feature + col_endpoint + 14)
+    )
 
-    for path, method, feature, endpoint in entries:
+    for path, method, feature, endpoint, guards in entries:
         color = _source_color(feature)
         feature_styled = click.style(f"{feature:<{col_feature}}", fg=color)
         method_styled = click.style(f"{method:<{col_method}}", fg="magenta")
-        click.echo(
-            f"  {path:<{col_route}}  {method_styled}  {feature_styled}  {endpoint}"
+        line = (
+            f"  {path:<{col_route}}  {method_styled}  {feature_styled}  "
+            f"{endpoint:<{col_endpoint}}  {guards}"
         )
+        click.echo(line.rstrip())
 
     click.echo()
 
