@@ -1,0 +1,71 @@
+"""Fork a repository into the account of the token, and wait until it is there."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import click
+
+from splent_cli.services import remote
+
+
+def _debug(error: Exception) -> None:
+    if os.getenv("SPLENT_DEBUG"):
+        click.secho(f"   {error!r}"[:300], fg="bright_black")
+
+
+def fork(upstream: remote.Repository) -> remote.Repository:
+    """The fork of UPSTREAM. Exits with a message when it cannot be made."""
+    account = upstream.account
+    if not account.token or not account.user:
+        click.secho(
+            f"✖ Error: {account.token_var} and {account.user_var} must be set",
+            fg="red",
+        )
+        raise SystemExit(1)
+
+    click.secho(
+        f"🔁 Forking {upstream.path} into {account.user} on {account.name}...",
+        fg="cyan",
+    )
+    try:
+        made = upstream.fork()
+    except remote.RemoteError as e:
+        if e.status is None and not e.rate_limited:
+            click.secho(f"❌ Could not reach {account.name}: {e}", fg="red")
+        elif e.rate_limited or e.status in (403, 429):
+            click.secho(
+                f"⚠ {account.name} API rate limit or access denied. "
+                f"{account.scope_hint()}",
+                fg="yellow",
+            )
+        else:
+            click.secho(f"❌ Fork failed (HTTP {e.status}).", fg="red")
+        _debug(e)
+        raise SystemExit(2)
+
+    click.secho(f"🌐 Fork created: {made.web_url}", fg="green")
+    _wait(made)
+    return made
+
+
+def _wait(made: remote.Repository) -> None:
+    """The host may take a moment to fill the new repository."""
+    account = made.account
+    for _ in range(5):
+        try:
+            ready = made.exists()
+        except remote.RemoteError as e:
+            click.secho(
+                f"⌛ Waiting for {account.name} to process fork... ({e.message})",
+                fg="yellow",
+            )
+            time.sleep(3)
+            continue
+        if ready:
+            click.secho("✅ Fork is ready.", fg="green")
+            return
+        click.secho(f"⌛ Waiting for {account.name} to process fork...", fg="yellow")
+        time.sleep(3)
+    click.secho("⚠ Fork may still be processing.", fg="yellow")

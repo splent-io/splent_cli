@@ -28,9 +28,7 @@ def creds(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKING_DIR", str(tmp_path))
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     monkeypatch.setenv("GITHUB_USER", "octocat")
-    monkeypatch.setattr(
-        "splent_cli.commands.feature.feature_fork.time.sleep", lambda *a, **k: None
-    )
+    monkeypatch.setattr("splent_cli.services.forking.time.sleep", lambda *a, **k: None)
     return tmp_path
 
 
