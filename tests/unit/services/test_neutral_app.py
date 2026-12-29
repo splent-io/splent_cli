@@ -423,6 +423,32 @@ def test_a_capability_nobody_provides_is_refused(tmp_path, forge, marketplace):
     assert "[tool.splent.test] features" in str(exc.value)
 
 
+def test_a_marketplace_that_does_not_answer_is_said(tmp_path, forge, monkeypatch):
+    from splent_cli.services import workspace_sync
+
+    asked = []
+    monkeypatch.setattr(neutral_app.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        workspace_sync, "load_index", lambda ws: asked.append(ws) or (None, "")
+    )
+    with pytest.raises(NeutralAppError, match="index could not be read"):
+        neutral_app.plan(tmp_path, _under_test(tmp_path, "splent_feature_f"), None)
+    assert len(asked) == 3
+
+
+def test_a_provider_that_cannot_be_fetched_says_why(
+    tmp_path, forge, marketplace, monkeypatch
+):
+    marketplace.features += [_entry("splent_feature_disk", env=["SESSION_FILE_DIR"])]
+
+    def no_release(*args, **kwargs):
+        raise NeutralAppError("splent_feature_disk has no release on the forge.")
+
+    monkeypatch.setattr(neutral_app, "published_version", no_release)
+    with pytest.raises(NeutralAppError, match="splent_feature_disk has no release"):
+        neutral_app.plan(tmp_path, _under_test(tmp_path, "splent_feature_f"), None)
+
+
 def test_the_cli_names_no_feature_of_the_platform():
     """What every product needs is a capability, never a catalogue name."""
     for capability in neutral_app.PLATFORM:

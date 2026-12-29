@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import ast
 import os
+import time
 import tomllib
 import venv
 from collections.abc import Callable
@@ -280,10 +281,22 @@ def _published_provider(
     cache. The index says which ones may be, and their code whether they are."""
     from splent_cli.services.workspace_sync import load_index
 
-    index, _ = load_index(workspace)
+    index = None
+    for wait in (0, 2, 5):
+        time.sleep(wait)
+        index, _ = load_index(workspace)
+        if index is not None:
+            break
+    else:
+        raise NeutralAppError(
+            f"no release in .splent_cache provides {capability.name} (a feature "
+            f"that {capability.proof}), and the marketplace index could not be "
+            "read. Try again, or give a working copy with --with."
+        )
+    failed = []
     entries = [
         entry
-        for entry in (index or {}).get("features", [])
+        for entry in index.get("features", [])
         if not entry.get("refinement") and capability.listed(entry)
     ]
     entries.sort(
@@ -294,10 +307,16 @@ def _published_provider(
         try:
             version = published_version(workspace, namespace, name, say=say)
             root = ensure_cached(workspace, namespace, name, version)
-        except NeutralAppError:
+        except NeutralAppError as exc:
+            failed.append(str(exc))
             continue
         if provides(root, name, capability):
             return namespace, name
+    if failed:
+        raise NeutralAppError(
+            f"nothing provides {capability.name} (a feature that "
+            f"{capability.proof}): {' '.join(failed)}"
+        )
     return None
 
 
