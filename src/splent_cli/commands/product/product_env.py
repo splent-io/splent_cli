@@ -467,8 +467,8 @@ def product_env(generate, merge, env_name, process_all):
         # since .env.example lives under docker/.
         #
         # Precedence, weakest first:
-        #   feature docker/.env           (every feature, later one wins)
-        #   feature [tool.splent.config]  (every feature, later one wins)
+        #   feature docker/.env           (a feature over what it requires,
+        #   feature [tool.splent.config]   and otherwise the later one)
         #   product [tool.splent.config]
         #   product .env.<env>.example    (captured in stated_by_the_product)
         #

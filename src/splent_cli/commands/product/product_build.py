@@ -1,13 +1,16 @@
 import json
 import os
 import subprocess
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import yaml
 import click
 from splent_cli.services import context, compose, deploy_bundle
 from splent_cli.services.preflight import run_preflight
+from splent_cli.services.upgrade_trial import dependency_order
 from splent_cli.utils.workspace_entities import docker_name, package_of
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.running_version import cli_version
@@ -31,6 +34,7 @@ from splent_cli.commands.product.product_env import (
 from splent_cli.services import web_container
 from splent_cli.utils.git import git
 from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils import project_toml
 from splent_cli.utils.refs import bare_name, short_name
 
 
@@ -296,6 +300,32 @@ class FeatureDefaults:
     port_adjusted: list[tuple[str, int, int]] = field(default_factory=list)
 
 
+def _after_what_they_require(workspace: str, clean_refs: list[str]) -> list[str]:
+    """The features as declared, each after the ones its contract requires.
+
+    A feature that builds on another sets it up: explore turns off the page
+    of search, whichever of them the product lists first.
+    """
+    from splent_cli.utils.feature_requirements import requirement_names
+
+    items = []
+    for clean in clean_refs:
+        try:
+            with open(_feature_pyproject(workspace, clean), "rb") as f:
+                splent = project_toml.load(f).get("tool", {}).get("splent", {})
+        except (OSError, tomllib.TOMLDecodeError):
+            splent = {}
+        requires = splent.get("contract", {}).get("requires", {}).get("features")
+        items.append(
+            SimpleNamespace(
+                ref=clean,
+                feature=SimpleNamespace(short=short_name(clean)),
+                requires=[short_name(n) for n in requirement_names(requires or [])],
+            )
+        )
+    return [item.ref for item in dependency_order(items)]
+
+
 def collect_feature_defaults(
     workspace: str,
     features: Sequence[str],
@@ -307,8 +337,9 @@ def collect_feature_defaults(
       1. every feature's env file (``env_file_of(clean_ref)``)
       2. every feature's ``[tool.splent.config]``
 
-    Within a layer the feature declared later wins, and a feature's
-    pyproject beats every feature's env file. Port variables then get the
+    Within a layer a feature wins over the ones its contract requires, and
+    the feature declared later over any other. A feature's pyproject beats
+    every feature's env file. Port variables then get the
     product's port offset. The product's own layers go on top of this.
 
     product:env --merge (dev) and product:build (prod) both call this, so a
@@ -322,6 +353,7 @@ def collect_feature_defaults(
         clean = compose.normalize_feature_ref(feat)
         if clean not in clean_refs:
             clean_refs.append(clean)
+    clean_refs = _after_what_they_require(workspace, clean_refs)
 
     for clean in clean_refs:
         env_file = env_file_of(clean)
