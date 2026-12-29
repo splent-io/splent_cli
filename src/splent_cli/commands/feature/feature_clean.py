@@ -16,6 +16,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.utils.archetype import (  # noqa: F401  (re-exported for callers)
     ARCHETYPES,
@@ -67,7 +68,7 @@ def _resolve_feature(feature_ref, workspace):
 
 
 def _get_src_dir(feature_path, ns, feature_name):
-    return os.path.join(feature_path, "src", normalize_namespace(ns), feature_name)
+    return str(package_dir(feature_path, feature_name, ns))
 
 
 # ── What feature:create writes ───────────────────────────────────────

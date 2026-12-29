@@ -9,9 +9,10 @@ from contextlib import contextmanager
 
 import click
 
-from splent_cli.services import context, remote
+from splent_cli.services import context, pypi_owner, remote
 from splent_cli.utils.feature_utils import (
     feature_distribution,
+    local_ref,
     read_features_from_data,
 )
 from splent_cli.utils.io_utils import load_toml
@@ -133,6 +134,7 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
     issues = []
     from_tag = []
     for entry in features:
+        entry = local_ref(entry, note=True)
         namespace = entry.split("/")[0] if "/" in entry else ""
         name = entry.split("/")[-1] if "/" in entry else entry
         bare_name = unpinned(name)
@@ -153,7 +155,13 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
         version = name.split("@")[1]
 
         # Under the name it was published as, which is not always its own.
-        if _check_pypi_exists(feature_distribution(data, bare_name), version):
+        # In doubt, what PyPI has there may be another organization's.
+        on_pypi = (
+            pypi_owner.pypi_serves(namespace, bare_name, version)
+            if pypi_owner.in_doubt(namespace, bare_name, data)
+            else _check_pypi_exists(feature_distribution(data, bare_name), version)
+        )
+        if on_pypi:
             continue
 
         # Not on PyPI. The tag is the other half of the same release, so the

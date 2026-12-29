@@ -126,6 +126,12 @@ class DeclaredFeature:
     mixed_pins: tuple[tuple[str, str | None], ...] = ()
 
     @property
+    def may_be_another_s(self) -> bool:
+        """Whether PyPI's package of this name may be another organization's
+        (services/pypi_owner.py)."""
+        return self.ns_fs != "splent_io" and self.dist == self.name
+
+    @property
     def ns_forge(self) -> str:
         return self.ns_fs.replace("_", "-")
 
@@ -697,6 +703,12 @@ def pypi_file_url(dist: str, version: str) -> str | None:
     return None
 
 
+def _is_of(archive: bytes, feature: DeclaredFeature) -> bool:
+    from splent_cli.services import pypi_owner
+
+    return pypi_owner.holds(archive, feature.ns_fs, feature.name)
+
+
 def _migrations_from_tag(feature: DeclaredFeature, tag: str) -> dict[str, Migration]:
     from splent_cli.services import remote
 
@@ -741,7 +753,11 @@ def feature_migrations(
     if url is None:
         url = pypi_file_url(feature.dist, tag.lstrip("v"))
     if url:
-        return migrations_in_archive(download(url), feature.name)
+        archive = download(url)
+        # Under this name PyPI may have the original of a fork, whose
+        # migrations are not the fork's.
+        if not (feature.may_be_another_s and not _is_of(archive, feature)):
+            return migrations_in_archive(archive, feature.name)
     return _migrations_from_tag(feature, tag)
 
 

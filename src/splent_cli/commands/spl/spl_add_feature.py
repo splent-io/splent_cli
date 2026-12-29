@@ -7,6 +7,7 @@ import re
 
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.utils.refs import FEATURE_PREFIX
 from splent_cli.services import context
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
@@ -67,7 +68,9 @@ def _build_table_to_feature(
     table_map = {}
     for short, pkg in package_map.items():
         # Check workspace root
-        models_path = os.path.join(workspace, pkg, "src", "splent_io", pkg, "models.py")
+        models_path = str(
+            package_dir(os.path.join(workspace, pkg), pkg, "splent_io") / "models.py"
+        )
         if not os.path.isfile(models_path):
             # Check any cached version
             cache_org = str(features_cache(workspace, "splent_io"))
@@ -181,7 +184,7 @@ def _scan_feature_deps(
         except Exception:
             pass
 
-    src_dir = os.path.join(feature_path, "src", namespace, feature_pkg)
+    src_dir = str(package_dir(feature_path, feature_pkg, namespace))
     if not os.path.isdir(src_dir):
         return deps
 

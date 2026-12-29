@@ -422,3 +422,59 @@ class TestTagCommit:
     def test_a_missing_tag_is_none(self, monkeypatch):
         self._ls_remote(monkeypatch, {})
         assert module._tag_commit("splent-io", "x", "v1.0.0") is None
+
+
+class TestFork:
+    """my-team/splent_feature_auth v1.7.0 is not PyPI's splent_feature_auth
+    1.7.0, which is the original's."""
+
+    COMMIT = "b" * 40
+
+    @pytest.fixture
+    def fork(self, product, monkeypatch):
+        (product / "pyproject.toml").write_text(
+            "[tool.splent]\n"
+            'features = ["gitlab.test/my-team/splent_feature_auth@v1.7.0"]\n'
+        )
+        monkeypatch.delenv("PIP_INDEX_URL", raising=False)
+        monkeypatch.setattr(
+            module.pypi_owner, "pypi_serves", lambda org, name, version: False
+        )
+        url = "https://gitlab.test/my-team/splent_feature_auth.git"
+        monkeypatch.setattr(
+            module, "_tag_commit", lambda ns, name, ref: (url, url, self.COMMIT)
+        )
+        return product
+
+    def test_its_tag_is_installed_and_never_the_original(self, fork, pip, monkeypatch):
+        runs = []
+        monkeypatch.setattr(module, "_install_together", INSTALL_TOGETHER)
+        monkeypatch.setattr(
+            module, "_install_many", lambda specs: (runs.append(specs) or True, "")
+        )
+        result = _run()
+        assert result.exit_code == 0, result.output
+        assert runs == [
+            [
+                "splent_feature_auth @ git+https://gitlab.test/my-team/"
+                f"splent_feature_auth.git@{self.COMMIT}"
+            ]
+        ]
+        assert pip.calls == []
+
+    def test_one_at_a_time_neither(self, fork, pip):
+        result = _run()
+        assert result.exit_code == 0, result.output
+        assert pip.calls and all("git+https://gitlab.test" in c for c in pip.calls)
+        assert "of my-team" in result.output
+
+    def test_another_index_is_asked_through_pip(self, fork, pip, monkeypatch):
+        monkeypatch.setenv("PIP_INDEX_URL", "https://pypi.example/simple")
+        monkeypatch.setattr(module.pypi_owner, "index_serves", lambda *a: True)
+        assert _run().exit_code == 0
+        assert pip.calls == ["splent_feature_auth==1.7.0"]
+
+    def test_pypi_only_fails_rather_than_take_the_original(self, fork, pip):
+        result = _run(["--pypi-only"])
+        assert result.exit_code == 1
+        assert pip.calls == []

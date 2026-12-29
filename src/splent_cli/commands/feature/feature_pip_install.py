@@ -62,7 +62,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import click
 
-from splent_cli.services import context, remote
+from splent_cli.services import context, pypi_owner, remote
 from splent_cli.utils import core_moves
 from splent_cli.utils.dependency_overrides import read_overrides, without_overridden
 from splent_cli.utils.feature_utils import (
@@ -220,6 +220,14 @@ def _pypi_serves(dist: str, version: str) -> bool | None:
         if response.status_code == 404:
             return False
     return None
+
+
+def _index_serves(namespace: str, name: str, version: str) -> bool:
+    """Whether the index pip installs from has this version of the feature
+    of this organization, and not another's under the same name."""
+    if _asks_pypi():
+        return bool(pypi_owner.pypi_serves(namespace, name, version))
+    return pypi_owner.index_serves(namespace, name, version)
 
 
 def _tag_commit(namespace: str, name: str, ref: str) -> tuple[str, str, str] | None:
@@ -459,13 +467,21 @@ def _requirement(entry, data, pypi_only, asks_pypi):
     if not version:
         return dist, dist, None
     spec = f"{dist}=={version}"
+    # PyPI may have another organization's code under this name and version.
+    in_doubt = pypi_owner.in_doubt(namespace, name, data)
+    if in_doubt and (pypi_only or not asks_pypi):
+        return None
     if pypi_only:
         return spec, spec, None
     if not (ref and namespace):
         return spec, spec, None
     if not asks_pypi:
         return None
-    served = _pypi_serves(dist, version)
+    served = (
+        pypi_owner.pypi_serves(namespace, name, version)
+        if in_doubt
+        else _pypi_serves(dist, version)
+    )
     if served is None:
         return None
     if served:
@@ -586,13 +602,25 @@ def feature_pip_install(pypi_only):
 
         click.echo(f"  installing {spec}")
 
-        ok, output = _pip_install(spec)
+        # Never by name alone when the package may be another organization's.
+        another_s = (
+            bool(version)
+            and pypi_owner.in_doubt(namespace, name, data)
+            and not _index_serves(namespace, name, version)
+        )
+        if another_s:
+            ok, output = False, f"the index has no {spec} of {namespace}"
+        else:
+            ok, output = _pip_install(spec)
         if ok:
             click.echo(f"  ok {spec}")
             continue
 
         can_try_git = (
-            not pypi_only and ref and namespace and _pypi_does_not_have_it(output)
+            not pypi_only
+            and ref
+            and namespace
+            and (another_s or _pypi_does_not_have_it(output))
         )
         if not can_try_git:
             click.secho(f"  FAIL {spec}: {_last_line(output)}", fg="red")
@@ -602,7 +630,9 @@ def feature_pip_install(pypi_only):
         # PyPI has nothing under that name or version, but the release tagged
         # the code, so install what the pin actually names.
         click.secho(
-            f"  pypi does not serve {spec}, installing its git tag {ref} instead",
+            f"  pypi does not serve {spec}"
+            + (f" of {namespace}" if another_s else "")
+            + f", installing its git tag {ref} instead",
             fg="yellow",
         )
         git_output = ""

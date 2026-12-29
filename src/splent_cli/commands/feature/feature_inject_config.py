@@ -14,6 +14,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
@@ -277,7 +278,7 @@ def feature_inject_config(feature_ref, dry_run, force=False):
         click.secho(f"  Feature not found at workspace root: {feature_root}", fg="red")
         raise SystemExit(1)
 
-    src_dir = feature_root / "src" / ns_safe / name
+    src_dir = package_dir(feature_root, name, ns_safe)
     if not src_dir.exists():
         click.secho(f"  Source dir not found: {src_dir}", fg="red")
         raise SystemExit(1)

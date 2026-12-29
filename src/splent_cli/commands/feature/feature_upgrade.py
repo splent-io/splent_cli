@@ -33,7 +33,7 @@ import click
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from splent_cli.services import context, registry, remote
+from splent_cli.services import context, pypi_owner, registry, remote
 from splent_cli.services import upgrade_trial
 from splent_cli.utils import upgrade_plan
 from splent_cli.utils.feature_requirements import satisfies
@@ -956,7 +956,7 @@ def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
         if f.editable and f.name not in targets:
             continue  # pip leaves it out whatever PyPI says
         try:
-            releases[f.name] = upgrade_plan.pypi_releases(f.dist)
+            releases[f.name] = pypi_owner.releases_of(f, data)
         except upgrade_plan.LookupFailed as e:
             if f.name in targets:
                 unreadable.append((f.short, e.reason))

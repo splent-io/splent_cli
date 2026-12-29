@@ -14,6 +14,7 @@ import tomllib
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
@@ -353,11 +354,11 @@ def feature_hook_add(feature_ref, slot, function_name):
         feature_ref, workspace, "feature:hook-add"
     )
 
-    package_dir = feature_path / "src" / ns / name
-    if not package_dir.is_dir():
-        raise SystemExit(f"❌ Feature package not found: {package_dir}")
+    package = package_dir(feature_path, name, ns)
+    if not package.is_dir():
+        raise SystemExit(f"❌ Feature package not found: {package}")
 
-    hooks_path = package_dir / "hooks.py"
+    hooks_path = package / "hooks.py"
     existing = parse_hooks(hooks_path)
     existing_slots = {s for s, _ in existing}
     existing_funcs = {f for _, f in existing}

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_package import answers_to
 from splent_cli.services import context
 from splent_cli.services import workspace_sync as ws
 from splent_cli.utils.feature_utils import (
@@ -75,7 +76,7 @@ def feature_pull(feature_ref, dry_run, jobs, verbose):
         targets = [
             f
             for f in all_features
-            if f[1] == name_filter and (ns_filter is None or f[0] == ns_filter)
+            if f[1] == name_filter and answers_to(ns_filter, f[0], f[2])
         ]
         if not targets:
             click.secho(

@@ -7,6 +7,7 @@ from flask import current_app
 from flask_migrate import upgrade as alembic_upgrade
 from sqlalchemy import text, MetaData
 
+from splent_cli.utils.feature_package import import_namespace
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
@@ -220,7 +221,8 @@ def _reset_one_feature(app, feature_name, yes, product_path, product_name):
         )
 
     def _import_name(name):
-        return f"{lookup[name][1]}.{name}"
+        _, ns, _, version = lookup[name]
+        return f"{import_namespace(product_path, ns, name, version)}.{name}"
 
     refiners = _all_refiners_of(feature_full, product_path, lookup)
     # Re-apply in the product's migration order (refiners after their base).

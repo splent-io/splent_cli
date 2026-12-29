@@ -7,6 +7,7 @@ import click
 
 from splent_framework.utils.workspace_env import load_workspace_env
 
+from splent_cli.utils.feature_package import installed_namespace
 from splent_cli.services import context
 from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
 from splent_cli.utils.refs import short_name
@@ -275,7 +276,10 @@ class SPLENTCLI(click.Group):
                 "own": {n: command_loader.listed(c) for n, c in own.items()},
             }
             if cache_key is not None and getattr(self, "_app_built", False):
-                packages = [f"{ns}.{name}" for ns, name in _declared_features() or ()]
+                packages = [
+                    f"{installed_namespace(name, ns)}.{name}"
+                    for ns, name in _declared_features() or ()
+                ]
                 app_commands_cache.write(
                     product, cache_key, [*packages, product], listing
                 )

@@ -482,10 +482,15 @@ def editable_feature_dirs(workspace: str | os.PathLike) -> list[tuple[str, str, 
 def editable_feature_dir(
     workspace: str | os.PathLike, name: str, namespace: str | None = None
 ) -> str | None:
-    """Path of the editable copy of *name* at the workspace root, or None."""
-    wanted = normalize_namespace(namespace) if namespace else None
+    """Path of the editable copy of *name* at the workspace root, or None.
+
+    *namespace* is the organization a reference names: the copy's package
+    is under it, or the copy was cloned from it (a fork).
+    """
+    from splent_cli.utils.feature_package import answers_to
+
     for ns, leaf, path in editable_feature_dirs(workspace):
-        if leaf == name and (wanted is None or ns == wanted):
+        if leaf == name and answers_to(namespace or None, ns, path):
             return path
     return None
 

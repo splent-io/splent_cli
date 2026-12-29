@@ -10,6 +10,7 @@ import ast
 import re
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_hook_add import (
     parse_hooks,
@@ -113,7 +114,7 @@ def feature_hook_remove(feature_ref, slot, with_function, yes):
         feature_ref, workspace, "feature:hook-remove"
     )
 
-    hooks_path = feature_path / "src" / ns / name / "hooks.py"
+    hooks_path = package_dir(feature_path, name, ns) / "hooks.py"
     hooks = parse_hooks(hooks_path)
     matches = [(s, f) for s, f in hooks if s == slot]
 

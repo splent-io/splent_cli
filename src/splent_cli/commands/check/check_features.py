@@ -9,6 +9,7 @@ import importlib.metadata
 import click
 import tomllib
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context, remote
 from splent_cli.utils.feature_utils import (
     entry_host,
@@ -99,8 +100,7 @@ def check_features():
             location = "workspace root"
 
         if os.path.isdir(feature_dir):
-            src_dir = os.path.join(feature_dir, "src", org_safe, name)
-            if os.path.isdir(src_dir):
+            if package_dir(feature_dir, name, org_safe).is_dir():
                 tally.ok(f"Found in {location}")
             else:
                 tally.fail(f"Found in {location} but missing src/ structure")

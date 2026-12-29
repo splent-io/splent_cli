@@ -3,19 +3,19 @@ import importlib
 import os
 import click
 
+from splent_cli.utils.feature_package import import_namespace
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
 from splent_cli.utils.refinement_facts import read_refines
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
-    local_ref,
-    normalize_namespace,
+    parse_feature_entry,
 )
 from splent_framework.seeders.BaseSeeder import BaseSeeder, SeederError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
-from splent_cli.utils.refs import unpinned
+from splent_framework.utils.path_utils import PathUtils
 
 
 def _resolve_feature_order(features_raw: list[str]) -> list[str]:
@@ -159,17 +159,14 @@ def get_installed_seeders(specific_module=None):
     if targets and targets & {context.active_app(), context.product_name()}:
         return product_seeders, errors
 
+    product_dir = PathUtils.get_app_base_dir()
     seeders = []
     replacing = []
     for feature in ordered:
-        # Handle "splent-io/splent_feature_auth@v1.0.0" → org_safe.base_name.seeders
-        base_name = unpinned(local_ref(feature))
-        if "/" in base_name:
-            org_raw, base_name = base_name.split("/", 1)
-            org_safe = normalize_namespace(org_raw)
-        else:
-            org_safe = "splent_io"
-        module_name = f"{org_safe}.{base_name}.seeders"
+        # "splent-io/splent_feature_auth@v1.0.0" → splent_io.splent_feature_auth.seeders
+        org_safe, base_name, version = parse_feature_entry(feature)
+        namespace = import_namespace(product_dir, org_safe, base_name, version)
+        module_name = f"{namespace}.{base_name}.seeders"
 
         if targets and base_name not in targets:
             continue

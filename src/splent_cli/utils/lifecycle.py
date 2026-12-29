@@ -28,6 +28,7 @@ import os
 
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.manifest import (
     STATES,
@@ -168,13 +169,13 @@ def _ships_migrations(
     """True if the feature linked into the product has a migrations/ directory.
 
     The package is looked up through the product's own link,
-    ``features/<ns>/<name>[@<version>]/src/<ns>/<name>``. When it cannot be
+    ``features/<org>/<name>[@<version>]/src/<namespace>/<name>``. When it cannot be
     found the answer is True, so a requirement on 'migrated' is kept rather
     than skipped.
     """
     ns = normalize_namespace(namespace)
     leaf = f"{name}@{version}" if version else name
-    package = os.path.join(product_path, "features", ns, leaf, "src", ns, name)
+    package = package_dir(os.path.join(product_path, "features", ns, leaf), name, ns)
     if not os.path.isdir(package):
         return True
     return os.path.isdir(os.path.join(package, "migrations"))

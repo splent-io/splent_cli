@@ -56,6 +56,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import compose, frontend
 from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.npm_semver import is_range, satisfies
@@ -416,7 +417,7 @@ def _sources(feature: FeatureFrontend, *, code: bool):
     """``(path relative to the package, text, is a template)`` of the
     feature's templates and, with CODE, of its own JS and CSS: never what
     it vendors, what a build wrote, or a webpack config."""
-    package = Path(feature.root, "src", feature.namespace, feature.name)
+    package = package_dir(feature.root, feature.name, feature.namespace)
     paths = sorted((package / "templates").rglob("*.html"))
     if code:
         for folder, patterns in (("js", ("*.js", "*.mjs")), ("css", ("*.css",))):

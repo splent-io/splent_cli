@@ -19,6 +19,7 @@ import tomllib
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
@@ -718,8 +719,7 @@ def _check_config_py(feature_path, ns, name, inferred, inject=None):
         read_config_env_vars,
     )
 
-    ns_safe = normalize_namespace(ns)
-    config_path = feature_path / "src" / ns_safe / name / "config.py"
+    config_path = package_dir(feature_path, name, ns) / "config.py"
 
     # Only the environment variables: feature:inject-config writes os.getenv
     # reads, so offering it for a key read from app.config would change

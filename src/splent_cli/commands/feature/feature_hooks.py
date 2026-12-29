@@ -9,6 +9,7 @@ import os
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_hook_add import parse_hooks
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
@@ -101,7 +102,7 @@ def feature_hooks(feature_ref, as_json):
     workspace = str(context.workspace())
     cache_path, ns, name, version = _resolve_feature(feature_ref, workspace)
 
-    hooks_path = cache_path / "src" / ns / name / "hooks.py"
+    hooks_path = package_dir(cache_path, name, ns) / "hooks.py"
     hooks = [{"slot": slot, "function": func} for slot, func in parse_hooks(hooks_path)]
 
     if as_json:

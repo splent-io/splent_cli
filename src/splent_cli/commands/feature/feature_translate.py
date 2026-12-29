@@ -13,6 +13,7 @@ import tempfile
 
 import click
 
+from splent_cli.utils.feature_package import answers_to, package_dir
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     editable_feature_dirs,
@@ -41,13 +42,13 @@ def _resolve_feature_src(workspace, ns_safe, name):
     # Editable at workspace root
     root = os.path.join(workspace, name)
     if os.path.isdir(root):
-        src = os.path.join(root, "src", ns_safe, name)
+        src = str(package_dir(root, name, ns_safe))
         return root, src, os.path.join(src, "translations")
 
     # Cache
     cache = str(features_cache(workspace, ns_safe, name))
     if os.path.isdir(cache):
-        src = os.path.join(cache, "src", ns_safe, name)
+        src = str(package_dir(cache, name, ns_safe))
         return cache, src, os.path.join(src, "translations")
 
     return None, None, None
@@ -75,8 +76,8 @@ def _working_copy_entry(workspace, feature_ref, name):
     """
     base = unpinned(local_ref(feature_ref))
     wanted = normalize_namespace(base.split("/", 1)[0]) if "/" in base else None
-    for ns, leaf, _ in editable_feature_dirs(workspace):
-        if leaf == name and (wanted is None or ns == wanted):
+    for ns, leaf, path in editable_feature_dirs(workspace):
+        if leaf == name and answers_to(wanted, ns, path):
             return f"{ns}/{leaf}"
     return None
 

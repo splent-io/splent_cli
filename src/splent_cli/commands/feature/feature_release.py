@@ -21,6 +21,7 @@ from concurrent.futures.process import BrokenProcessPool
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_package import answers_to, owner_of, package_dir
 from splent_cli.commands.feature.feature_attach import feature_attach
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.services import context, release, release_gate
@@ -88,9 +89,10 @@ def _the_linked_copy(copies, workspace: str, name: str) -> list:
     if not product:
         return []
     for found_ns, path in copies:
-        link = os.path.join(workspace, product, "features", found_ns, name)
-        if os.path.realpath(link) == os.path.realpath(path):
-            return [(found_ns, path)]
+        for org in {found_ns, owner_of(path) or found_ns}:
+            link = os.path.join(workspace, product, "features", org, name)
+            if os.path.realpath(link) == os.path.realpath(path):
+                return [(found_ns, path)]
     return []
 
 
@@ -142,7 +144,7 @@ def resolve_feature_path(feature_ref: str, workspace: str):
     copies = [
         (found_ns, path)
         for found_ns, leaf, path in editable_feature_dirs(workspace)
-        if leaf == name and wanted in (None, found_ns)
+        if leaf == name and answers_to(wanted, found_ns, path)
     ]
     if len(copies) > 1:
         copies = _the_linked_copy(copies, workspace, name) or _ambiguous(copies, name)
@@ -1845,8 +1847,8 @@ def _feature_facts(feature_dir: Path) -> dict:
     package = packages[0] if packages else None
 
     services = []
-    for package_dir in packages:
-        init_path = package_dir / "__init__.py"
+    for package in packages:
+        init_path = package / "__init__.py"
         services += _extract_registered_services(init_path)
         services += _extract_registered_providers(init_path)
     services += provides.get("services", None) or []
@@ -2140,7 +2142,7 @@ def infer_contract(
     blueprint_map: dict[str, str] | None = None,
 ) -> dict:
     feature_root = Path(feature_path)
-    src_dir = feature_root / "src" / normalize_namespace(namespace) / feature_name
+    src_dir = package_dir(feature_root, feature_name, namespace)
 
     routes = _extract_routes(src_dir / "routes.py")
     blueprints = _extract_blueprints(src_dir / "__init__.py")
@@ -2731,13 +2733,7 @@ _BUNDLE_TIMEOUT = 600
 def _assets_dir(feature_path: str, namespace: str, feature_name: str) -> Path:
     """``src/<org>/<feature>/assets``: the webpack config is in js/, and
     webpack writes the bundle to dist/."""
-    return (
-        Path(feature_path)
-        / "src"
-        / normalize_namespace(namespace)
-        / feature_name
-        / "assets"
-    )
+    return package_dir(feature_path, feature_name, namespace) / "assets"
 
 
 def _bundle_files(feature_path: str, *dirs: Path) -> dict[str, str]:

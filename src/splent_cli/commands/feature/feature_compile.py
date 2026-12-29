@@ -9,6 +9,7 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_package import installed_namespace, package_dir
 from splent_cli.services import compose, context, frontend
 from splent_cli.utils.proc import run
 from splent_cli.utils.feature_utils import (
@@ -469,7 +470,8 @@ def _copy_of(workspace, product, namespace, base_name, version) -> _Copy | None:
     import importlib.util
 
     try:
-        spec = importlib.util.find_spec(f"{namespace}.{base_name}")
+        package = f"{installed_namespace(base_name, namespace)}.{base_name}"
+        spec = importlib.util.find_spec(package)
     except (ImportError, ValueError):
         spec = None
     if spec is None or not spec.submodule_search_locations:
@@ -543,12 +545,9 @@ def _find_webpack(workspace, product, org_safe, base_name, version):
 
     Only searches workspace root, pinned features are never compiled.
     """
-    rel_path = os.path.join(
-        "src", org_safe, base_name, "assets", "js", "webpack.config.js"
-    )
-
     # Workspace root (editable features live here)
-    candidate = os.path.join(workspace, base_name, rel_path)
+    package = package_dir(os.path.join(workspace, base_name), base_name, org_safe)
+    candidate = str(package / "assets" / "js" / "webpack.config.js")
     if os.path.exists(candidate):
         return candidate
 

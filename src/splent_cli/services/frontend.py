@@ -45,8 +45,8 @@ from pathlib import Path
 
 import click
 
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
-from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.cache_utils import cache_dir
 from splent_cli.utils.refs import short_name
 
@@ -113,13 +113,7 @@ def namespace_of(feature_root, feature_name: str) -> str | None:
 
 def assets_dir(feature_root, namespace: str, feature_name: str) -> Path:
     """``src/<org>/<feature>/assets`` of the feature at FEATURE_ROOT."""
-    return (
-        Path(feature_root)
-        / "src"
-        / normalize_namespace(namespace)
-        / feature_name
-        / "assets"
-    )
+    return package_dir(feature_root, feature_name, namespace) / "assets"
 
 
 def new_package(

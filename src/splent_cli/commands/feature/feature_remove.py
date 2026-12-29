@@ -1,5 +1,6 @@
 import os
 import click
+from splent_cli.utils.feature_package import package_dir
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import (
     drop_feature_entries,
@@ -35,7 +36,9 @@ def _keeps_tables(product_path: str, ns: str, name: str, version: str | None) ->
     if state not in ("migrated", "active"):
         return False
     leaf = f"{name}@{version}" if version else name
-    package = os.path.join(product_path, "features", ns, leaf, "src", ns, name)
+    package = str(
+        package_dir(os.path.join(product_path, "features", ns, leaf), name, ns)
+    )
     return not os.path.isdir(package) or has_migrations(package)
 
 

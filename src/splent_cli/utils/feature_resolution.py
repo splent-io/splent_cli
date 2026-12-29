@@ -17,6 +17,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from splent_cli.utils.feature_package import answers_to
 from splent_cli.services import compose, context
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
@@ -113,7 +114,9 @@ def resolve_feature_dir(
 
     if not version:
         for ns, leaf, path in editable_feature_dirs(workspace):
-            if leaf == feature_name and (not explicit_ns or ns == ns_fs):
+            if leaf == feature_name and answers_to(
+                ns_fs if explicit_ns else None, ns, path
+            ):
                 return Path(path), ns, feature_name
 
         # Legacy editable copy inside the cache (no @version suffix)

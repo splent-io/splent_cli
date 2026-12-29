@@ -3,6 +3,7 @@ import os
 import click
 from pathlib import Path
 
+from splent_cli.utils.feature_package import code_namespace
 from splent_cli.services import context
 from splent_cli.utils.feature_resolution import resolve_feature_ref
 from splent_cli.utils.template_drift import (
@@ -116,6 +117,8 @@ def feature_drift(feature_identifier, verbose):
     )
 
     files, extra = feature_files(cache_path)
+    # The template writes the package the code has, a fork's included.
+    org_safe = code_namespace(cache_path, feature_name, org_safe)
     ctx = feature_ctx(org_safe, feature_name, **extra)
     any_drift = False
 
