@@ -856,6 +856,25 @@ class Plan:
     def refused(self) -> list[_Item]:
         return [i for i in self.items if i.refused]
 
+    def fetch(self, item) -> None:
+        """Bring to the cache what *item* needs."""
+        f = item.feature
+        _clone_if_missing(f.ns_fs, f.name, item.target, self.cache_root)
+
+    def validated(self, upgrades):
+        """The upgrades product:validate accepts, and why not the others."""
+        return _validated_upgrades(self.product, self.pyproject_path, upgrades)
+
+    def apply(self, upgrades) -> bool:
+        """Put the upgrades in the product's files."""
+        return _apply(
+            upgrades,
+            self.product,
+            self.product_path,
+            self.pyproject_path,
+            self.cache_root,
+        )
+
 
 def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
     """Plan the upgrade of the active product and print it.
@@ -900,6 +919,13 @@ def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
         # Pinning an editable feature drops what its copy has after the
         # release, so a whole-product upgrade never does it unasked.
         targets = {f.name for f in features if not f.editable}
+        line = data.get("tool", {}).get("splent", {}).get("line")
+        if line:
+            raise click.ClickException(
+                f"The versions of {product} are those of {line}, and splent "
+                "product:upgrade takes it to the next release. To have a feature "
+                "before the line does, name it."
+            )
     left_editable = [f for f in features if f.editable and f.name not in targets]
     chosen = [f for f in features if f.name in targets]
 

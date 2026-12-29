@@ -23,6 +23,7 @@ import click
 from splent_cli.commands.feature import feature_upgrade as fu
 from splent_cli.services import (
     context,
+    line_upgrade,
     product_trial,
     ui_audit,
     upgrade_memory,
@@ -30,7 +31,9 @@ from splent_cli.services import (
     web_container,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
-from splent_cli.utils.cache_utils import cache_dir
+from splent_cli.utils.cache_utils import cache_dir, features_cache
+from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.refs import unpinned
 
 
 def _say(text: str = "", **style) -> None:
@@ -121,13 +124,7 @@ class _Trial:
         if subset:
             quiet = io.StringIO()
             with contextlib.redirect_stdout(quiet):
-                ok = fu._apply(
-                    subset,
-                    self.plan.product,
-                    self.plan.product_path,
-                    self.plan.pyproject_path,
-                    self.plan.cache_root,
-                )
+                ok = self.plan.apply(subset)
             if not ok:
                 raise click.ClickException(quiet.getvalue().strip())
 
@@ -443,6 +440,20 @@ def _report(plan, kept, failed, invalid, known=None) -> None:
         )
 
 
+def _line_wanted(product_path, refs) -> str | None:
+    """The line to move to, "" for the newest release of the one the product
+    follows, or None when what moves is its features."""
+    path = product_path / "pyproject.toml"
+    if not path.is_file():
+        return None
+    splent = load_toml(path).get("tool", {}).get("splent", {})
+    if not refs:
+        return "" if splent.get("line") else None
+    if len(refs) == 1 and unpinned(refs[0]) == splent.get("spl"):
+        return refs[0]
+    return None
+
+
 @click.command(
     "product:upgrade",
     short_help="Upgrade the product's features, proving each upgrade on the running product.",
@@ -486,6 +497,14 @@ def product_upgrade(
     only what the running product is seen to pass with.
 
     \b
+    A product that follows a release of its line goes to the next one, whole:
+    the release was tested as a set, and here it is tried on this product.
+    Name the line to follow it for the first time, or a release of it to go
+    to that one:
+        splent product:upgrade wiki_spl
+        splent product:upgrade wiki_spl@1.2.0
+
+    \b
     1. The plan, as feature:upgrade makes it: the newest versions that
        install together, that the contracts accept and that keep every
        migration history, checked with product:validate.
@@ -527,7 +546,15 @@ def product_upgrade(
             )
             raise SystemExit(1)
 
-    plan = fu.make_plan(feature_refs, pypi_only=pypi_only, command="product:upgrade")
+    line = _line_wanted(workspace / folder, feature_refs)
+    if line is not None:
+        plan = line_upgrade.plan(
+            workspace / folder, features_cache(workspace), line or None
+        )
+    else:
+        plan = fu.make_plan(
+            feature_refs, pypi_only=pypi_only, command="product:upgrade"
+        )
     if plan is None:
         return
     upgrades = plan.upgrades
@@ -586,7 +613,7 @@ def product_upgrade(
     for item in upgrades:
         f = item.feature
         try:
-            fu._clone_if_missing(f.ns_fs, f.name, item.target, plan.cache_root)
+            plan.fetch(item)
         except click.ClickException as e:
             failures.append(f"{f.short}  {e.format_message()}")
     if failures:
@@ -595,7 +622,7 @@ def product_upgrade(
         _say("  Nothing in the product was changed.", fg="red")
         raise SystemExit(1)
 
-    valid, invalid = fu._validated_upgrades(plan.product, plan.pyproject_path, upgrades)
+    valid, invalid = plan.validated(upgrades)
     if not valid:
         _report(plan, [], {}, invalid)
         _say()

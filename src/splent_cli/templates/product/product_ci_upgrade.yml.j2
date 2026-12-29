@@ -60,14 +60,14 @@ jobs:
 {% raw %}          FORGE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 {% endraw %}          BRANCH: splent/feature-upgrades
         run: |
-          if git diff --quiet -- pyproject.toml; then
+          if git diff --quiet -- pyproject.toml splent.line.toml; then
             echo "Every feature is at its newest compatible release."
             exit 0
           fi
           git config user.name "splent-ci"
           git config user.email "ci@{{ forge_host }}"
           git checkout -B "$BRANCH"
-          git add pyproject.toml
+          git add -u -- pyproject.toml splent.line.toml
           git commit -m "Upgrade the pinned features"
           git push --force "https://x-access-token:${FORGE_TOKEN}@{{ forge_host }}/${GITHUB_REPOSITORY}.git" "$BRANCH"
           # The pull request goes to the branch the repository calls its default.

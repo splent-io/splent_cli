@@ -316,15 +316,15 @@ class TestNothingFromOutsideTheProduct:
         # reinstalls nothing.
         assert copies == [
             "COPY docker/requirements.loc[k] docker/requirements.override[s] /tmp/lock/",
-            "COPY pyproject.toml /tmp/pyproject.toml",
+            "COPY pyproject.toml splent.line.tom[l] /tmp/product/",
             "COPY docker/requirements.override[s] probe_app/docker/",
             "COPY . probe_app/",
         ]
 
     def test_the_framework_and_the_cli_come_from_the_pyproject_pins(self):
         joined = "\n".join(self._instructions())
-        assert "tomllib.load(open('/tmp/pyproject.toml', 'rb'))" in joined
-        assert ".get('runtime')" in joined
+        assert "tomllib.load(open('/tmp/product/pyproject.toml', 'rb'))" in joined
+        assert ".get('runtime'" in joined
         assert "pip install --user -r /tmp/runtime.txt" in joined
         assert "splent_framework/" not in joined
         assert "--upgrade splent_cli" not in joined

@@ -88,7 +88,8 @@ def test_a_line_can_start_where_its_products_are(line):
     assert features["auth"]["version"] == "v0.9.0"
     assert features["digest"]["version"] == "v1.0.0"
     assert list(features).index("cache") < list(features).index("auth")
-    assert release["runtime"] == {"splent_framework": "1.46.0"}
+    # The framework it was tested with, not the one the products had.
+    assert release["runtime"]["splent_framework"] == "1.47.0"
 
 
 def test_products_with_different_versions_cannot_start_it(line):

@@ -136,6 +136,11 @@ def _numbers(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in version.lstrip("v").split(".")[:3])
 
 
+def reached(version: str, other: str) -> bool:
+    """Whether *version* is *other* or a later one."""
+    return _numbers(version) >= _numbers(other)
+
+
 @dataclass(frozen=True)
 class Upgrade:
     """A feature that moves from one release of the line to the next."""

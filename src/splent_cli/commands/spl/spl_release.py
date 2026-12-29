@@ -19,6 +19,7 @@ from splent_cli.services import (
     line_release,
     line_sampling,
     marketplace,
+    remote,
     spl_store,
     test_lab,
     upgrade_trial,
@@ -31,6 +32,7 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     read_all_feature_entries,
 )
+from splent_cli.utils.git import git
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.refs import short_name
 
@@ -166,6 +168,13 @@ def _largest(tester, configurations, had, changed, failing):
     return kept, left, known
 
 
+def _repository(folder) -> str | None:
+    """Where the line is published, for the products that follow it."""
+    found = git(folder, "remote", "get-url", "origin")
+    repo = remote.from_url(found.stdout.strip()) if found.returncode == 0 else None
+    return repo.ref if repo else None
+
+
 def _show(title, rows, colour=None) -> None:
     if rows:
         click.echo()
@@ -242,17 +251,12 @@ def _release(spl_name, sources, only_list, jobs) -> None:
 
     from splent_cli.commands.product.product_build import RUNTIME_DEFAULTS, runtime_pins
 
-    if sources:
-        runtimes = [d["tool"]["splent"].get("runtime", {}) for d in data.values()]
-        runtime = runtimes[0]
-        if any(r != runtime for r in runtimes):
-            raise LineReleaseError(
-                f"{' and '.join(sources)} pin different versions of the framework or "
-                "the CLI in [tool.splent.runtime]. Bring them together first."
-            )
-    else:
-        runtime = {**RUNTIME_DEFAULTS, **(before or {}).get("runtime", {})}
-        runtime.update(runtime_pins(str(workspace)))
+    # The framework and the CLI of the release are the ones it is tested with.
+    runtime = {
+        **RUNTIME_DEFAULTS,
+        **(before or {}).get("runtime", {}),
+        **runtime_pins(str(workspace)),
+    }
     candidate = _Candidate(line, before, {}, runtime)
     products = {
         n: candidate.features_of(read_all_feature_entries(d)) for n, d in data.items()
@@ -265,6 +269,7 @@ def _release(spl_name, sources, only_list, jobs) -> None:
         versions.update(line_release.shared_by(pinned))
     configurations = _configurations(line, products)
     release = candidate.release("1.0.0", versions)
+    repository = _repository(folder)
     click.echo()
     click.secho(f"  spl:release  {spl_name}", bold=True)
     if before:
@@ -329,6 +334,8 @@ def _release(spl_name, sources, only_list, jobs) -> None:
         number = line_release.next_version(before["line"]["version"], changed.bump)
         release["line"]["version"] = number
     number = release["line"]["version"]
+    if repository:
+        release["line"]["repository"] = repository
     atomic_write(str(path), line_release.render(release))
     click.echo()
     click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)

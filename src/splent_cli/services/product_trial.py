@@ -29,7 +29,7 @@ from splent_cli.utils.cache_utils import cache_dir
 
 #: The product files an upgrade changes, besides the feature links that
 #: product:resolve rebuilds from the pins.
-SNAPSHOT_FILES = ("pyproject.toml", "splent.manifest.json")
+SNAPSHOT_FILES = ("pyproject.toml", "splent.line.toml", "splent.manifest.json")
 
 #: Seconds each kind of step may take before it counts as failed.
 TIMEOUTS = {
