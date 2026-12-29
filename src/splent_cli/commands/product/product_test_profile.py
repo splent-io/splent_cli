@@ -17,6 +17,7 @@ import click
 
 from splent_cli.commands.product.product_test import own_test_files
 from splent_cli.services import context, test_profile, web_container
+from splent_cli.utils.cache_utils import cache_dir
 
 PLUGIN = "splent_cli.testing.profile_plugin"
 
@@ -187,7 +188,7 @@ def product_test_profile(
         raise SystemExit(1)
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    directory = workspace / ".splent_cache" / "test_profile" / folder / stamp
+    directory = cache_dir(workspace, "test_profile", folder, stamp)
     directory.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ)
@@ -234,7 +235,7 @@ def product_test_profile(
         )
         raise SystemExit(1)
 
-    timings = workspace / ".splent_cache" / "test_timings" / f"{folder}.json"
+    timings = cache_dir(workspace, "test_timings", f"{folder}.json")
     test_profile.save_timings(profile, timings, root=str(workspace))
 
     if as_json:

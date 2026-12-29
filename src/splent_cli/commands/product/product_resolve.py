@@ -4,6 +4,7 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 
 import click
+from splent_cli.utils.refs import short_name
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_clone import feature_clone
 from splent_cli.utils.feature_utils import (
@@ -17,6 +18,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.cache_utils import make_feature_writable, restore_snapshot
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import cache_dir, features_cache
 
 
 def _splent_list(data: dict, key: str) -> list[str]:
@@ -47,13 +49,6 @@ def _clone_missing(ctx, missing: list[tuple[str, str]]) -> dict[str, int]:
     with ThreadPoolExecutor(max_workers=workers) as pool:
         codes = pool.map(clone, [full_name for _, full_name in missing])
         return {cache_dir: code for (cache_dir, _), code in zip(missing, codes)}
-
-
-def _short_name(name: str) -> str:
-    """Strip the ``splent_feature_`` prefix for display."""
-    return (
-        name[len("splent_feature_") :] if name.startswith("splent_feature_") else name
-    )
 
 
 def _feature_env_tag(entry: str, dev_set: set[str], prod_set: set[str]) -> str:
@@ -158,7 +153,7 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
         names = []
         for entry in local_features:
             _, name, _ = parse_feature_entry(entry)
-            names.append((_short_name(name), entry, name))
+            names.append((short_name(name), entry, name))
         max_w = max(len(n[0]) for n in names)
 
         for short, entry, name in names:
@@ -196,13 +191,11 @@ def product_sync(ctx, force, yes, mode=None, strict=False):
             # ns_safe ("splent_io") is only for filesystem paths.
             local = local_ref(entry)
             ns_raw = local.split("/", 1)[0] if "/" in local else "splent-io"
-            names_r.append((_short_name(repo), entry, ns_safe, ns_raw, repo, version))
+            names_r.append((short_name(repo), entry, ns_safe, ns_raw, repo, version))
         max_w_r = max(len(n[0]) for n in names_r)
 
         def cache_dir_of(ns_safe, repo, version):
-            return os.path.join(
-                workspace, ".splent_cache", "features", ns_safe, f"{repo}@{version}"
-            )
+            return str(features_cache(workspace, ns_safe, f"{repo}@{version}"))
 
         # Force reclone
         if force:
@@ -340,7 +333,7 @@ def _clean_stale_symlinks(features_dir: str, declared: list[str]) -> None:
         click.secho(f"  Removed {removed} stale symlink(s).", fg="yellow")
 
 
-def _force_remove_cache_dir(workspace: str, cache_dir: str, yes: bool) -> None:
+def _force_remove_cache_dir(workspace: str, folder: str, yes: bool) -> None:
     """Safely delete a cached feature folder for --force reclone.
 
     Guards against accidental deletion: the path must resolve to a location
@@ -348,13 +341,13 @@ def _force_remove_cache_dir(workspace: str, cache_dir: str, yes: bool) -> None:
     confirm unless ``--yes`` was passed, and read-only / permission errors
     during removal are reported as actionable messages instead of tracebacks.
     """
-    cache_root = os.path.realpath(os.path.join(workspace, ".splent_cache"))
-    target = os.path.realpath(cache_dir)
+    cache_root = os.path.realpath(cache_dir(workspace))
+    target = os.path.realpath(folder)
 
     # Path validation: refuse to rmtree anything outside .splent_cache.
     if target != cache_root and not target.startswith(cache_root + os.sep):
         click.secho(
-            f"Refusing to delete '{cache_dir}': not inside {cache_root}",
+            f"Refusing to delete '{folder}': not inside {cache_root}",
             fg="red",
         )
         raise SystemExit(1)
@@ -366,15 +359,15 @@ def _force_remove_cache_dir(workspace: str, cache_dir: str, yes: bool) -> None:
         raise SystemExit(1)
 
     if not yes:
-        if not click.confirm(f"  Delete cached feature folder '{cache_dir}'?"):
+        if not click.confirm(f"  Delete cached feature folder '{folder}'?"):
             click.secho("  Skipped (not confirmed).", fg="yellow")
             return
 
-    make_feature_writable(cache_dir)
+    make_feature_writable(folder)
     try:
-        shutil.rmtree(cache_dir, onerror=_rmtree_chmod_retry)
+        shutil.rmtree(folder, onerror=_rmtree_chmod_retry)
     except OSError as e:
-        click.secho(f"Failed to delete cache folder '{cache_dir}': {e}", fg="red")
+        click.secho(f"Failed to delete cache folder '{folder}': {e}", fg="red")
         click.secho(
             "   Check filesystem permissions or remove it manually.",
             fg="red",

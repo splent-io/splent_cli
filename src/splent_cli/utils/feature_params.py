@@ -46,6 +46,7 @@ from splent_framework.params.schema import (
     short_name,
 )
 
+from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import compose
 from splent_cli.utils.feature_utils import (
     read_all_feature_entries,
@@ -53,6 +54,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.git import git
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import bare_name
 
 ERROR = "error"
 WARNING = "warning"
@@ -90,7 +92,7 @@ def read_feature(workspace: str, entry: str) -> FeatureDeclaration:
     uses: the editable checkout for an unversioned entry, the cache for a
     pinned one (``compose.feature_dir``)."""
     clean = compose.normalize_feature_ref(entry)
-    name = clean.split("/")[-1].split("@")[0]
+    name = bare_name(clean)
     root = compose.feature_dir(workspace, clean)
     path = os.path.join(root, "pyproject.toml")
     try:
@@ -125,14 +127,9 @@ def _env_example_keys(docker_dir: str) -> set[str]:
     keys = set()
     for path in glob.glob(os.path.join(docker_dir, ".env*.example")):
         try:
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                lines = handle.read().splitlines()
+            keys |= set(read_env_file(path, errors="replace"))
         except OSError:
             continue
-        for line in lines:
-            line = line.strip()
-            if "=" in line and not line.startswith("#"):
-                keys.add(line.split("=", 1)[0].strip())
     return keys
 
 

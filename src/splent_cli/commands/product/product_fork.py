@@ -11,6 +11,7 @@ from splent_cli.utils.io_utils import (
     give_tree_to_its_owner,
     load_toml,
 )
+from splent_cli.utils.refs import unpinned
 
 UPSTREAM = "upstream"
 
@@ -46,7 +47,7 @@ def product_fork(product, folder):
     changes are left uncommitted for you to review.
     """
     try:
-        local = split_ref(product, note=True)[1].partition("@")[0]
+        local = unpinned(split_ref(product, note=True)[1])
     except remote.BadReference as exc:
         raise click.ClickException(str(exc)) from exc
     owner, _, name = local.rpartition("/")

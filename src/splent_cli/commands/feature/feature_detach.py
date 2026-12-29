@@ -23,6 +23,7 @@ from splent_cli.utils.manifest import (
     get_feature_state,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.refs import short_name
 
 
 @click.command(
@@ -58,7 +59,7 @@ def feature_detach(feature_identifier, version, force):
 
     product_path = str(ws / product)
     pyproject_path = os.path.join(product_path, "pyproject.toml")
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
 
     if not os.path.exists(pyproject_path):
         click.secho("  pyproject.toml not found.", fg="red")

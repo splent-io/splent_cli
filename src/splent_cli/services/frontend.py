@@ -47,6 +47,8 @@ import click
 
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
+from splent_cli.utils.cache_utils import cache_dir
+from splent_cli.utils.refs import short_name
 
 FRONTEND_DIR = "frontend"
 PACKAGE_JSON = "package.json"
@@ -131,7 +133,7 @@ def new_package(
     """frontend/package.json for a feature: private, with the toolchain's
     engines and the ``splent`` block. ENTRIES defaults to the feature's
     assets/js/scripts.js, named after the feature."""
-    short = feature_name.removeprefix("splent_feature_")
+    short = short_name(feature_name)
     return {
         "name": f"@{namespace.replace('_', '-')}/{feature_name}",
         "private": True,
@@ -341,7 +343,7 @@ def _owner() -> tuple[int, int]:
 
 def _npm_cache() -> Path:
     """npm's cache, a directory of the workspace the containers share."""
-    cache = Path(context.workspace()) / ".splent_cache" / "npm"
+    cache = cache_dir(context.workspace(), "npm")
     cache.mkdir(parents=True, exist_ok=True)
     return cache
 
@@ -453,7 +455,7 @@ def _install_node_modules(feature_root, *, image, force, echo) -> None:
         output = result.stderr or result.stdout
         hint = ""
         if "in sync" in (output or ""):
-            short = Path(feature_root).name.removeprefix("splent_feature_")
+            short = short_name(Path(feature_root).name)
             hint = (
                 "\n     frontend/package.json changed after the lock was written: "
                 f"splent feature:npm {short} install writes it again."

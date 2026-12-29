@@ -3,6 +3,8 @@ import click
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.services import context
 from splent_cli.utils.git import git
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 
 def _find_feature_root(pkg: str, workspace: Path, product: str) -> Path | None:
@@ -13,17 +15,17 @@ def _find_feature_root(pkg: str, workspace: Path, product: str) -> Path | None:
             if not ns_dir.is_dir():
                 continue
             for entry in ns_dir.iterdir():
-                if entry.name.split("@")[0] == pkg:
+                if unpinned(entry.name) == pkg:
                     return entry.resolve()
 
     # 2. Cache directly
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
     if cache_root.is_dir():
         for ns_dir in cache_root.iterdir():
             if not ns_dir.is_dir():
                 continue
             for entry in ns_dir.iterdir():
-                if entry.is_dir() and entry.name.split("@")[0] == pkg:
+                if entry.is_dir() and unpinned(entry.name) == pkg:
                     return entry
 
     # 3. Its working copy at the workspace root, found by what it holds

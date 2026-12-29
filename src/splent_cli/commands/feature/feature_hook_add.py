@@ -17,6 +17,7 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.cache_utils import features_cache
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -58,7 +59,7 @@ def resolve_editable(
     if root_path.is_dir():
         return root_path, ns, name
 
-    legacy_path = Path(workspace) / ".splent_cache" / "features" / ns / name
+    legacy_path = features_cache(workspace, ns, name)
     if legacy_path.is_dir():
         return legacy_path, ns, name
 

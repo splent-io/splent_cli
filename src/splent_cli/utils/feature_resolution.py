@@ -26,6 +26,7 @@ from splent_cli.utils.feature_utils import (
     read_feature_list,
 )
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 
 def product_pin(workspace: Path, ns_fs: str, feature_name: str) -> str | None:
@@ -108,7 +109,7 @@ def resolve_feature_dir(
     if not (is_plain_name(ns_fs) and is_plain_name(feature_name)):
         return None
     explicit_ns = "/" in feature_identifier
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     if not version:
         for ns, leaf, path in editable_feature_dirs(workspace):

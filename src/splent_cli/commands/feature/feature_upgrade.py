@@ -45,6 +45,8 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import atomic_write, load_toml
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import bare_name
 
 
 # ── The forge ─────────────────────────────────────────────────────────
@@ -262,7 +264,7 @@ def _plan(
     Returns ``(items, resolved, requirements)``. Raises PipFailed when pip
     finds no set at all.
     """
-    cache_root = Path(ws) / ".splent_cache" / "features"
+    cache_root = features_cache(ws)
     by_name = {f.name: f for f in features}
     by_short = {f.short: f for f in features}
     held: dict[str, str] = {}
@@ -865,7 +867,7 @@ def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
     product = context.require_app()
     product_path = workspace / product
     pyproject_path = product_path / "pyproject.toml"
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     if not product_path.is_dir():
         click.secho(f"  There is no product {product} in {workspace}.", fg="red")
@@ -883,7 +885,7 @@ def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
         declared = {f.name for f in features}
         targets, unknown = set(), []
         for ref in feature_refs:
-            name = local_ref(ref, note=True).split("/", 1)[-1].partition("@")[0]
+            name = bare_name(local_ref(ref, note=True))
             if name not in declared and f"splent_feature_{name}" in declared:
                 name = f"splent_feature_{name}"
             if name in declared:

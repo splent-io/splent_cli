@@ -12,6 +12,8 @@ import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.services import web_container
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 # Bounded wait for a docker probe that only reads state. Interactive and
 # streaming calls (exec -it, logs -f, compose up) are never given one.
@@ -71,7 +73,7 @@ def feature_project_name(feature_ref: str, product: str, env: str) -> str:
     everything from the ``@`` on is dropped here, and so is a host in front,
     which says where the feature comes from and nothing about the stack.
     """
-    return project_name(f"{product}/{local_ref(feature_ref).split('@')[0]}", env)
+    return project_name(f"{product}/{unpinned(local_ref(feature_ref))}", env)
 
 
 def deploy_project_name(product: str) -> str:
@@ -459,7 +461,7 @@ def superseded_version_notice(feature_ref: str, product: str, env: str) -> str |
     courtesy notice must never be the reason a command fails.
     """
     current = feature_project_name(feature_ref, product, env)
-    without_version = local_ref(feature_ref).split("@")[0]
+    without_version = unpinned(local_ref(feature_ref))
     prefix = project_name(f"{product}/{without_version}", "").rstrip("_")
     # Only the old versioned name, '<prefix>_v1_5_6_<env>'. A plain prefix
     # match also caught a sibling feature such as redis_insight next to
@@ -544,9 +546,9 @@ def feature_dir(workspace: str, feature: str) -> str:
     """
     feature = local_ref(feature)
     name = feature.split("/")[-1] if "/" in feature else feature
-    bare_name = name.split("@")[0]
+    bare_name = unpinned(name)
     root = os.path.join(workspace, bare_name)
-    cached = os.path.join(workspace, ".splent_cache", "features", feature)
+    cached = str(features_cache(workspace, feature))
 
     if "@" not in name:
         return root if os.path.isdir(root) else cached

@@ -9,6 +9,7 @@ from splent_cli.utils.feature_utils import (
     load_product_pyproject,
     read_feature_list,
 )
+from splent_cli.utils.refs import bare_name, unpinned
 
 
 # ── Source fetchers ───────────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ def _declared_version(features: list[str], feature_name: str):
     entry declares it.
     """
     for entry in features:
-        bare = entry.split("@")[0].split("/")[-1]
+        bare = bare_name(entry)
         if bare == feature_name:
             if "@" in entry:
                 return entry.split("@", 1)[1]
@@ -306,7 +307,7 @@ def feature_versions(
     _, namespace_remote, _, feature_name = compose.parse_feature_identifier(
         feature_identifier
     )
-    feature_name = feature_name.split("@")[0]
+    feature_name = unpinned(feature_name)
     token_hint = remote.lookup(namespace_remote, feature_name).account.hint(
         "avoid rate limits"
     )
@@ -425,8 +426,8 @@ def _cmd_all(show_status: bool) -> None:
 
     hints: list[str] = []
     for entry in features:
-        bare = entry.split("@")[0].split("/")[-1]
-        _, ns_remote, _, _ = compose.parse_feature_identifier(entry.split("@")[0])
+        bare = bare_name(entry)
+        _, ns_remote, _, _ = compose.parse_feature_identifier(unpinned(entry))
         hint = remote.lookup(ns_remote, bare).account.hint("avoid rate limits")
         if hint and hint not in hints:
             hints.append(hint)

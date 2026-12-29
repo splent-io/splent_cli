@@ -10,6 +10,7 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     workspace_feature_entries,
 )
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _get_cache_versions(cache_root: Path) -> dict:
@@ -67,7 +68,7 @@ def cache_outdated():
     Reports features where a newer version exists locally.
     """
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     cache_versions = _get_cache_versions(cache_root)
     if not cache_versions:

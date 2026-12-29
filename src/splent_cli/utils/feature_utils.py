@@ -10,6 +10,9 @@ import tomllib
 from splent_cli.utils.proc import run
 from splent_cli.utils.workspace_entities import package_of
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import FEATURE_LIST_KEYS
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 
 def hot_reinstall(product_path: str, install_path: str, name: str):
@@ -331,7 +334,7 @@ def known_feature_names() -> frozenset[str]:
     root = os.getenv("WORKING_DIR", "")
     if not root or not os.path.isdir(root):
         return frozenset()
-    cache = os.path.join(root, ".splent_cache", "features")
+    cache = str(features_cache(root))
     stamps = []
     for path in (root, cache):
         try:
@@ -352,12 +355,12 @@ def _known_feature_names(root: str, pyproject: str, _stamps: tuple) -> frozenset
     from splent_cli.utils.workspace_entities import editable_features
 
     names = {f.name for f in editable_features(root)}
-    cache = os.path.join(root, ".splent_cache", "features")
+    cache = str(features_cache(root))
     if os.path.isdir(cache):
         for ns in os.listdir(cache):
             ns_dir = os.path.join(cache, ns)
             if os.path.isdir(ns_dir):
-                names.update(d.split("@", 1)[0] for d in os.listdir(ns_dir))
+                names.update(unpinned(d) for d in os.listdir(ns_dir))
     if pyproject and os.path.isfile(pyproject):
         try:
             with open(pyproject, "rb") as f:
@@ -435,7 +438,7 @@ def with_version(entry: str, version: str | None) -> str:
     from splent_cli.utils import forge
 
     host = entry_host(entry)
-    base = local_ref(entry).partition("@")[0]
+    base = unpinned(local_ref(entry))
     return forge.join_source(host, f"{base}@{version}" if version else base)
 
 
@@ -461,10 +464,6 @@ def parse_feature_entry(entry: str) -> tuple[str, str, str | None]:
         ns_raw = DEFAULT_NAMESPACE
         name = base
     return normalize_namespace(ns_raw), name, version or None
-
-
-# Every list a feature entry may be declared in, in declaration order.
-FEATURE_LIST_KEYS = ("features", "features_dev", "features_prod")
 
 
 def editable_feature_dirs(workspace: str | os.PathLike) -> list[tuple[str, str, str]]:

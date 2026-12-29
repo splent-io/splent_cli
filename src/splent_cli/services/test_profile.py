@@ -13,6 +13,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from splent_cli.utils.refs import short_name
 
 #: A feature's tests live in src/<namespace>/<package>/tests/, whether the
 #: feature is an editable copy or a release in the cache.
@@ -139,7 +140,7 @@ def feature_of(path: str, product_folder: str | None = None) -> str:
     """The feature a test file belongs to, or the product for its own tests."""
     match = _FEATURE_TESTS.search(path.replace("\\", "/"))
     if match:
-        return match.group(1).removeprefix("splent_feature_")
+        return short_name(match.group(1))
     if product_folder and f"/{product_folder}/tests/" in path:
         return f"{product_folder} (own tests)"
     return "?"

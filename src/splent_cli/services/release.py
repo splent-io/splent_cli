@@ -17,6 +17,7 @@ import urllib.parse
 
 import click
 
+from splent_cli.utils import project_toml
 from splent_cli.services import registry, release_gate, remote
 from splent_cli.services import source_mirror as source_mirror_service
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, git_out, is_ancestor
@@ -455,7 +456,7 @@ def read_project_version(pyproject_path: str) -> str | None:
     """The version currently written in ``[project].version``."""
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     version = data.get("project", {}).get("version")
@@ -735,7 +736,7 @@ def read_project_name(pyproject_path: str) -> str | None:
     """
     try:
         with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
+            data = project_toml.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     name = data.get("project", {}).get("name")

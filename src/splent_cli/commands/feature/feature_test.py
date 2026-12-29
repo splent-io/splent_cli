@@ -17,6 +17,8 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
 )
 from splent_cli.services import context, neutral_app, test_runs, web_container
+from splent_cli.utils.cache_utils import cache_dir, features_cache
+from splent_cli.utils.refs import short_name, unpinned
 
 
 # Test levels in execution order (default = first three)
@@ -331,7 +333,7 @@ def _validate_testing_environment():
 
 def _pkg_name(ref: str) -> str:
     name = ref.split("/")[-1]
-    name = name.split("@")[0]
+    name = unpinned(name)
     return name
 
 
@@ -374,9 +376,7 @@ def _find_feature_root(ref: str, workspace: Path, product: str) -> Path | None:
         return link.resolve()
 
     if version:
-        cached = (
-            workspace / ".splent_cache" / "features" / namespace / f"{name}@{version}"
-        )
+        cached = features_cache(workspace, namespace, f"{name}@{version}")
         if cached.is_dir():
             return cached
         return None
@@ -399,7 +399,7 @@ def _select_declared(feature_ref: str, raw_refs: list[str], product: str) -> lis
     full (``splent_feature_auth``), namespaced and/or versioned. A namespace or
     version that is given has to match the declaration; it is never ignored.
     """
-    ns_given = "/" in feature_ref.split("@")[0]
+    ns_given = "/" in unpinned(feature_ref)
     namespace, _, version = parse_feature_entry(feature_ref)
     name = get_normalize_feature_name_in_splent_format(_pkg_name(feature_ref))
 
@@ -503,7 +503,7 @@ def _working_copies(with_refs) -> list[tuple[str, Path]]:
             raise SystemExit(1)
         path = editable_feature_dir(workspace, name)
         if path is None:
-            short = name.removeprefix("splent_feature_")
+            short = short_name(name)
             click.secho(
                 f"❌ --with {ref}, but {name} has no working copy at the workspace root.\n"
                 f"   Run 'splent feature:unlock {short}' to make one.",
@@ -648,7 +648,7 @@ def _neutral_working_copies(with_refs, workspace: Path) -> list[tuple[str, Path]
         name = get_normalize_feature_name_in_splent_format(_pkg_name(ref))
         path = editable_feature_dir(workspace, name)
         if path is None:
-            short = name.removeprefix("splent_feature_")
+            short = short_name(name)
             _neutral_refusal(
                 f"--with {ref}, but {name} has no working copy at the workspace root.\n"
                 f"   Run 'splent feature:unlock {short}' to make one."
@@ -839,7 +839,7 @@ def _plan_units(
             if not list(level_dir.glob("test_*.py")):
                 note = f"     {level}  skipped, no test_*.py files"
                 if level == "load":
-                    short = pkg.removeprefix("splent_feature_")
+                    short = short_name(pkg)
                     note += f". Run the Locust file with splent product:locust {short}"
                 notes.append(note)
                 continue
@@ -922,7 +922,7 @@ def _timings() -> dict[str, float]:
     if not workspace or not folder:
         return {}
     return test_runs.load_timings(
-        workspace / ".splent_cache" / "test_timings" / f"{folder}.json"
+        cache_dir(workspace, "test_timings", f"{folder}.json")
     )
 
 
@@ -943,7 +943,7 @@ _FEATURE_OF_PATH = re.compile(r"/src/[^/]+/([^/]+)/")
 
 def coverage_dir_for(workspace: Path, product: str | None) -> Path:
     """Where feature:test --cov keeps the data and the report of PRODUCT."""
-    return Path(workspace) / ".splent_cache" / "coverage" / (product or "neutral")
+    return cache_dir(workspace, "coverage", product or "neutral")
 
 
 def _prepare_coverage(folder: Path) -> Path:
@@ -973,7 +973,7 @@ def coverage_by_feature(report: dict) -> dict[str, tuple[int, int]]:
         found = _FEATURE_OF_PATH.findall(path.replace(os.sep, "/"))
         if not found:
             continue
-        feature = found[-1].split("@")[0]
+        feature = unpinned(found[-1])
         summary = info.get("summary", {})
         entry = totals.setdefault(feature, [0, 0])
         entry[0] += summary.get("num_statements", 0)
@@ -1018,11 +1018,11 @@ def _report_coverage(folder: Path, python: str | None) -> None:
     features = coverage_by_feature(report)
     click.echo()
     click.secho("  Coverage of the features' code (tests left out)", bold=True)
-    width = max((len(n.removeprefix("splent_feature_")) for n in features), default=0)
+    width = max((len(short_name(n)) for n in features), default=0)
     for name, (stmts, missed) in sorted(
         features.items(), key=lambda item: _percent(*item[1])
     ):
-        short = name.removeprefix("splent_feature_")
+        short = short_name(name)
         click.echo(
             f"    {short:<{width}}  {_percent(stmts, missed):5.1f}%  "
             + click.style(f"{stmts - missed}/{stmts} lines", dim=True)

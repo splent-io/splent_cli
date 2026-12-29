@@ -36,6 +36,7 @@ import click
 
 from splent_cli.services import registry, release, release_gate, remote
 from splent_cli.utils.git import git
+from splent_cli.utils.cache_utils import cache_dir
 
 
 # What a copy of the feature leaves behind: version control, previous builds
@@ -503,7 +504,7 @@ def _build_in_copy(
     own_frontend = frontend.declares(path)
     parent = None
     if own_frontend:
-        parent = os.path.join(str(context.workspace()), ".splent_cache", "tmp")
+        parent = str(cache_dir(str(context.workspace()), "tmp"))
         os.makedirs(parent, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="splent-dry-run-", dir=parent)
     try:

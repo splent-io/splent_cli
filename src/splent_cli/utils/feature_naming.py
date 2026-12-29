@@ -11,6 +11,7 @@ belongs in the base, as a slot, a registry or a setting.
 from pathlib import Path
 
 from splent_cli.utils.template_drift import not_a_product_reason
+from splent_cli.utils.refs import short_name
 
 # Words a product's name carries that say nothing about which product it is.
 GENERIC_WORDS = {"app", "splent", "product", "site", "web"}
@@ -40,7 +41,7 @@ def product_brands(workspace: str | Path) -> dict[str, str]:
 def product_suffix(feature_name: str, workspace: str | Path) -> str | None:
     """The product a feature's name ends with (``auth_acmehub``: acmehub_splent),
     or None. A name that is the brand alone (``marketplace``) is a domain."""
-    short = feature_name.removeprefix("splent_feature_")
+    short = short_name(feature_name)
     head, sep, last = short.rpartition("_")
     if not sep or not head:
         return None
@@ -48,7 +49,7 @@ def product_suffix(feature_name: str, workspace: str | Path) -> str | None:
 
 
 def product_suffix_message(feature_name: str, product: str) -> str:
-    short = feature_name.removeprefix("splent_feature_")
+    short = short_name(feature_name)
     return (
         f"{short} is named after the product {product}. A feature is named for "
         "what it does, so another product can choose it. What only this "

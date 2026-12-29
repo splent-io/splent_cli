@@ -44,6 +44,7 @@ from splent_cli.commands.uvl.uvl_utils import (
     list_all_features_from_uvl as _list_all_features_from_uvl,
     write_csvconf_full as _write_csvconf_full,
 )
+from splent_cli.utils.refs import FEATURE_LIST_KEYS
 
 
 # ── Phase 1: UVL SAT ────────────────────────────────────────────────
@@ -187,7 +188,7 @@ def _declared_feature_paths(workspace, product_dir, data) -> dict[str, str]:
 
     splent = data.get("tool", {}).get("splent", {})
     entries = []
-    for key in ("features", "features_dev", "features_prod"):
+    for key in FEATURE_LIST_KEYS:
         value = splent.get(key, [])
         entries += (
             [e for e in value if isinstance(e, str)] if isinstance(value, list) else []
@@ -777,7 +778,7 @@ def _report_templates(scan) -> bool:
     page answers 500 where that framework runs. A copy whose original
     changed is a warning, the page still works.
     """
-    from splent_cli.services.security_scan import short_name
+    from splent_cli.utils.refs import short_name
 
     for found in scan.newer:
         click.secho(f"     ❌ {_newer_global_message(found, scan.framework)}", fg="red")

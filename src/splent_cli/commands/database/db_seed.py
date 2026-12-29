@@ -15,6 +15,7 @@ from splent_cli.utils.feature_utils import (
 from splent_framework.seeders.BaseSeeder import BaseSeeder, SeederError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.pyproject_reader import PyprojectReader
+from splent_cli.utils.refs import unpinned
 
 
 def _resolve_feature_order(features_raw: list[str]) -> list[str]:
@@ -162,7 +163,7 @@ def get_installed_seeders(specific_module=None):
     replacing = []
     for feature in ordered:
         # Handle "splent-io/splent_feature_auth@v1.0.0" → org_safe.base_name.seeders
-        base_name = local_ref(feature).split("@")[0]
+        base_name = unpinned(local_ref(feature))
         if "/" in base_name:
             org_raw, base_name = base_name.split("/", 1)
             org_safe = normalize_namespace(org_raw)

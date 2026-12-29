@@ -18,6 +18,7 @@ from splent_cli.services import failure_causes, line_sampling, marketplace, spl_
 from splent_cli.services.failure_causes import Failure
 from splent_cli.services.line_sampling import Configuration
 from splent_cli.services.test_lab import Lab, Result, Trial
+from splent_cli.utils.refs import bare_name, short_name
 
 #: The product every configuration is derived as.
 PRODUCT = "matrix_app"
@@ -59,7 +60,7 @@ class Line:
                 raise click.ClickException(
                     f"{org}/{package} has no release in the marketplace index. "
                     f"Publish it, or test your working copy with --with "
-                    f"{package.removeprefix('splent_feature_')}."
+                    f"{short_name(package)}."
                 )
             lists[key].append(f"{org}/{package}@{version}")
         return lists
@@ -103,9 +104,7 @@ def trial(
     only: Sequence[str] = (),
 ) -> Trial:
     entries = line.entries(configuration)
-    declared = {
-        e.rsplit("/", 1)[-1].split("@", 1)[0] for es in entries.values() for e in es
-    }
+    declared = {bare_name(e) for es in entries.values() for e in es}
     pin = line.pin
     return Trial(
         label=", ".join(sorted(configuration.features)),

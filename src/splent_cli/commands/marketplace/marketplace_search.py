@@ -13,6 +13,7 @@ import os
 import click
 
 from splent_cli.services import context, marketplace, remote
+from splent_cli.utils.refs import short_name
 
 
 # ── Live forge fallback ───────────────────────────────────────────────
@@ -89,9 +90,7 @@ def _product_feature_shorts() -> set[str]:
         )
     except (FileNotFoundError, SystemExit):
         return set()
-    return {
-        e.split("@")[0].split("/")[-1].removeprefix("splent_feature_") for e in entries
-    }
+    return {short_name(e) for e in entries}
 
 
 def _index_search(index, origin, query, category, archetype, tag, provides, requires):

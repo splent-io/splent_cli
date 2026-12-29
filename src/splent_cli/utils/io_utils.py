@@ -387,6 +387,14 @@ def parse_env_value(raw: str) -> str:
     return value
 
 
+def read_env_file(path: str | os.PathLike, *, errors: str = "strict") -> dict:
+    """The variables a .env file sets, ``{}`` when there is no such file."""
+    if not os.path.isfile(path):
+        return {}
+    text = Path(path).read_text(encoding="utf-8", errors=errors)
+    return dict(pair for line in text.splitlines() if (pair := parse_env_line(line)))
+
+
 def parse_env_line(line: str) -> tuple[str, str] | None:
     """Tolerantly parse a single .env line into a ``(key, value)`` pair.
 

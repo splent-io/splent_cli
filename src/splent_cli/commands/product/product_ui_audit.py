@@ -12,6 +12,7 @@ import shutil
 import click
 
 from splent_cli.services import context, ui_audit, web_container
+from splent_cli.utils.cache_utils import cache_dir
 
 
 class _CannotRun(Exception):
@@ -239,7 +240,7 @@ def _audit_the_product(
             "app is. Pass --url"
         )
 
-    out = workspace / ".splent_cache" / "ui_audit" / product
+    out = cache_dir(workspace, "ui_audit", product)
     shutil.rmtree(out, ignore_errors=True)
     audit = ui_audit.Audit(
         grid,

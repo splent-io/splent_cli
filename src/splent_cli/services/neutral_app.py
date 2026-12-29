@@ -74,6 +74,8 @@ from splent_cli.utils.feature_utils import (
     normalize_namespace,
     parse_feature_entry,
 )
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import short_name, unpinned
 
 #: The package, and SPLENT_APP, of the neutral app.
 APP_NAME = "splent_neutral_app"
@@ -228,7 +230,7 @@ def platform_provider(
     requires the fewest other features wins, then the first by name: the
     neutral app holds as little as it can, and the same every time.
     """
-    root = Path(workspace) / ".splent_cache" / "features"
+    root = features_cache(workspace)
     try:
         namespaces = sorted(d for d in root.iterdir() if d.is_dir())
     except OSError:
@@ -281,7 +283,7 @@ class Member:
 
     @property
     def short(self) -> str:
-        return self.name.removeprefix("splent_feature_")
+        return short_name(self.name)
 
     @property
     def link(self) -> str:
@@ -290,12 +292,8 @@ class Member:
 
 
 def cache_dir(workspace: Path, namespace: str, name: str, version: str) -> Path:
-    return (
-        Path(workspace)
-        / ".splent_cache"
-        / "features"
-        / normalize_namespace(namespace)
-        / f"{name}@{version}"
+    return features_cache(
+        workspace, normalize_namespace(namespace), f"{name}@{version}"
     )
 
 
@@ -397,9 +395,7 @@ def test_features(root: Path) -> list[str]:
 
 def cached_versions(workspace: Path, namespace: str, name: str) -> list[str]:
     """The releases of NAME in the cache, newest first."""
-    ns_dir = (
-        Path(workspace) / ".splent_cache" / "features" / normalize_namespace(namespace)
-    )
+    ns_dir = features_cache(workspace, normalize_namespace(namespace))
     try:
         leaves = [d.name for d in ns_dir.iterdir() if d.is_dir()]
     except OSError:
@@ -407,7 +403,7 @@ def cached_versions(workspace: Path, namespace: str, name: str) -> list[str]:
     versions = [
         leaf.partition("@")[2]
         for leaf in leaves
-        if leaf.partition("@")[0] == name and leaf.partition("@")[2]
+        if unpinned(leaf) == name and leaf.partition("@")[2]
     ]
     return sorted(versions, key=snapshot_order, reverse=True)
 

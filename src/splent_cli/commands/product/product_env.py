@@ -15,6 +15,7 @@ from splent_cli.utils.io_utils import (
     parse_env_line,
 )
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import unpinned
 
 
 # Kept under its old name: the merge and its tests use it.
@@ -121,7 +122,7 @@ def _declared_config(pyproject_path: str, params: dict | None = None) -> dict:
     if params is None:
         from splent_framework.params.schema import read_pyproject
 
-        feature = os.path.basename(os.path.dirname(pyproject_path)).split("@")[0]
+        feature = unpinned(os.path.basename(os.path.dirname(pyproject_path)))
         params = read_pyproject(feature, data).params
 
     return {
@@ -339,7 +340,7 @@ def product_env(generate, merge, env_name, process_all):
 
         created, skipped, no_template, failed = 0, 0, 0, 0
         for f_entry in features:
-            base_name = f_entry.split("@")[0]
+            base_name = unpinned(f_entry)
             returncode, output = _generate_feature_env(base_name, env_name)
             output = output.strip()
             lines = [line.strip() for line in output.splitlines() if line.strip()]

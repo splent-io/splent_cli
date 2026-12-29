@@ -4,6 +4,7 @@ from splent_cli.utils.feature_utils import editable_feature_dirs
 import click
 from pathlib import Path
 from collections import defaultdict
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _get_cache_grouped(cache_root: Path) -> dict:
@@ -40,7 +41,7 @@ def _get_workspace_root_features(workspace: Path) -> dict:
 def cache_status():
     """Lists all features in cache and workspace root, showing which are editable and which are versioned snapshots."""
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     grouped = _get_cache_grouped(cache_root)
     # Merge editable features from workspace root

@@ -24,6 +24,7 @@ from splent_cli.utils import dag
 from splent_cli.utils.proc import require_docker, run
 from splent_cli.services import web_container
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name
 
 
 # ── Feature change detection ─────────────────────────────────────────
@@ -164,7 +165,7 @@ def _install_features(container_id, to_install, workspace, product, env=None):
     overrides = overrides_for_env(workspace, product, env)
     failed = 0
     for name, path_or_entry, editable in to_install:
-        short = name.replace("splent_feature_", "")
+        short = short_name(name)
         if editable:
             # pip install -e from workspace
             feature_path = f"/workspace/{name}"
@@ -549,7 +550,7 @@ def product_restart(env_dev, env_prod, full):
     services_failed: list[str] = []
 
     def report_stack(feat, result):
-        short = stacks[feat][0].split("/")[-1].replace("splent_feature_", "")
+        short = short_name(stacks[feat][0])
         head = click.style("    ⏳ ", dim=True) + click.style(short, dim=True)
         if result.returncode == 0:
             click.echo(head + click.style(" ✓", fg="green"))

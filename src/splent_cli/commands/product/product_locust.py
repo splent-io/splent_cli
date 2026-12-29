@@ -23,6 +23,7 @@ import yaml
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.utils.proc import require_docker, run
+from splent_cli.utils.refs import bare_name
 
 # Feature locustfile locations, relative to the product directory. Kept in
 # sync with splent_framework.bootstraps.locustfile_bootstrap.DEFAULT_PATTERNS.
@@ -101,7 +102,7 @@ def _feature_name(argument: str) -> str:
     'splent-io/splent_feature_notes' all give 'splent_feature_notes'. The
     version is dropped because the patterns already try '<feature>@*'.
     """
-    name = argument.strip().split("/")[-1].split("@")[0]
+    name = bare_name(argument.strip())
     return get_normalize_feature_name_in_splent_format(name)
 
 

@@ -27,6 +27,7 @@ from splent_cli.services import compose
 from splent_cli.utils.proc import run
 from splent_cli.services import web_container
 from splent_cli.utils.workspace_entities import package_of
+from splent_cli.utils.cache_utils import features_cache
 
 NOT_INSTALLED = "not pip-installed"
 OTHER_VERSION = "other version"
@@ -277,7 +278,7 @@ def _install_source(
     """
     if version:
         leaf = f"{name}@{version}"
-        snapshot = os.path.join(workspace, ".splent_cache", "features", ns_safe, leaf)
+        snapshot = str(features_cache(workspace, ns_safe, leaf))
         if os.path.isdir(snapshot):
             return snapshot, None
         link = os.path.join(product_path, "features", ns_safe, leaf)
@@ -292,7 +293,7 @@ def _install_source(
     if os.path.isdir(feature_dir):
         return feature_dir, None
     # Legacy location of editable features
-    legacy = os.path.join(workspace, ".splent_cache", "features", ns_safe, name)
+    legacy = str(features_cache(workspace, ns_safe, name))
     if os.path.isdir(legacy):
         return legacy, None
     return None, "Cannot find feature directory to install from."

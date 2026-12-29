@@ -41,6 +41,7 @@ from pathlib import Path
 import click
 
 from splent_cli.utils.dependency_overrides import CLI_OVERRIDES
+from splent_cli.utils.cache_utils import cache_dir
 
 LABEL = "io.splent.lab"
 IMAGE = "splent_test_lab"
@@ -557,4 +558,4 @@ def test_jobs(trials: int) -> int:
 
 def log_dir(workspace: Path, command: str, name: str) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    return Path(workspace) / ".splent_cache" / command / name / stamp
+    return cache_dir(workspace, command, name, stamp)

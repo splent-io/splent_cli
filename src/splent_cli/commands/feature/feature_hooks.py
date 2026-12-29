@@ -12,6 +12,7 @@ from pathlib import Path
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_hook_add import parse_hooks
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
+from splent_cli.utils.cache_utils import features_cache
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -45,7 +46,7 @@ def _resolve_feature(
         ns = DEFAULT_NAMESPACE
         name = base
 
-    cache_root = Path(workspace) / ".splent_cache" / "features" / ns
+    cache_root = features_cache(workspace, ns)
 
     if version:
         candidate = cache_root / f"{name}@{version}"

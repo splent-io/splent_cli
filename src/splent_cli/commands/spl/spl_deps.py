@@ -11,6 +11,7 @@ from splent_cli.commands.uvl.uvl_utils import (
     extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
 )
 from splent_cli.services import context
+from splent_cli.utils.refs import short_name
 
 
 def _build_graph(pairs: list[tuple[str, str]]):
@@ -57,7 +58,7 @@ def spl_deps(feature, spl_name, reverse):
     # feature nothing depends on prints.
     if feature not in universe:
         by_package = {v: k for k, v in _parse_uvl_packages(uvl_path).items()}
-        short = feature.removeprefix("splent_feature_")
+        short = short_name(feature)
         if by_package.get(feature) in universe:
             feature = by_package[feature]
         elif short in universe:

@@ -19,6 +19,7 @@ import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, read_features_from_data
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import unpinned
 
 DEFAULT_UVLHUB_URL = "https://www.uvlhub.io"
 
@@ -288,7 +289,7 @@ def normalize_feature_name(dep: str) -> str:
     s = local_ref(dep.strip())
     if "/" in s:
         s = s.split("/", 1)[1]
-    s = s.split("@", 1)[0]
+    s = unpinned(s)
     if s.startswith("splent_feature_"):
         s = s[len("splent_feature_") :]
     if not s or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", s):

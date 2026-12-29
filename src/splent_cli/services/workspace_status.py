@@ -21,6 +21,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.git import git
+from splent_cli.utils.refs import short_name
 
 
 @dataclass
@@ -66,7 +67,7 @@ class FeatureRow:
 
     @property
     def short(self) -> str:
-        return self.name.removeprefix("splent_feature_")
+        return short_name(self.name)
 
 
 @dataclass

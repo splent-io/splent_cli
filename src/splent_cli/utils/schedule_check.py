@@ -19,6 +19,7 @@ from splent_cli.utils.feature_utils import (
     read_features_from_data,
 )
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import bare_name
 
 
 def _commands(splent: dict) -> list[str]:
@@ -51,7 +52,7 @@ def product_problems(workspace: str, data: dict, env: str | None = None) -> list
     commands: dict = {}
     for entry in entries:
         clean = compose.normalize_feature_ref(entry)
-        name = clean.split("/")[-1].split("@")[0]
+        name = bare_name(clean)
         path = os.path.join(compose.feature_dir(workspace, clean), "pyproject.toml")
         try:
             with open(path, "rb") as handle:

@@ -26,6 +26,7 @@ from splent_cli.utils.feature_params import (
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.redact import is_secret_key, mask_value
+from splent_cli.utils.refs import short_name
 
 _LAYER_COLORS = {PRODUCT: "cyan", DEFAULT: "yellow", ENVIRONMENT: "green"}
 
@@ -114,7 +115,7 @@ def product_params(env_dev, env_prod, only, show_secrets):
 
     features = product_features(workspace, data, env)
     if only:
-        wanted = only.removeprefix("splent_feature_")
+        wanted = short_name(only)
         features_shown = {f.name for f in features if f.short == wanted}
         if not features_shown:
             raise click.ClickException(

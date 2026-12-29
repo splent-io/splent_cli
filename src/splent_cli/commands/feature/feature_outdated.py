@@ -14,6 +14,7 @@ from splent_cli.services import compose, context, remote
 from splent_cli.utils.feature_utils import parse_feature_entry
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.proc import run
+from splent_cli.utils.refs import short_name, unpinned
 
 
 def _fetch_latest_tag(namespace: str, repo: str) -> str | None:
@@ -65,7 +66,7 @@ def feature_outdated(upgrade):
         if version:
             # The forge org is the dash spelling (splent-io), whatever spelling
             # the product declares (splent_io/...).
-            ns_forge = compose.parse_feature_identifier(entry.split("@")[0])[1]
+            ns_forge = compose.parse_feature_identifier(unpinned(entry))[1]
             pinned.append((ns_forge, ns_safe, name, version, entry))
 
     if not pinned:
@@ -81,7 +82,7 @@ def feature_outdated(upgrade):
     click.echo()
 
     # Column widths
-    shorts = [n.removeprefix("splent_feature_") for _, _, n, _, _ in pinned]
+    shorts = [short_name(n) for _, _, n, _, _ in pinned]
     col_name = max(len(s) for s in shorts)
     col_name = max(col_name, len("Feature"))
     col_ver = 12
@@ -93,7 +94,7 @@ def feature_outdated(upgrade):
 
     to_upgrade = []
     for ns_forge, ns_safe, name, current, entry in pinned:
-        short = name.removeprefix("splent_feature_")
+        short = short_name(name)
         latest = _fetch_latest_tag(ns_forge, name)
 
         if not latest:

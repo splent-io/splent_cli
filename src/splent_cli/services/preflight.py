@@ -16,6 +16,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.git import git
+from splent_cli.utils.refs import bare_name, short_name, unpinned
 
 
 def _check_pypi_exists(package: str, version: str) -> bool:
@@ -134,8 +135,8 @@ def _check_features_ready(workspace: str, product_dir: str, interactive: bool) -
     for entry in features:
         namespace = entry.split("/")[0] if "/" in entry else ""
         name = entry.split("/")[-1] if "/" in entry else entry
-        bare_name = name.split("@")[0]
-        short = bare_name.replace("splent_feature_", "")
+        bare_name = unpinned(name)
+        short = short_name(bare_name)
 
         # Check versioned
         if "@" not in name:
@@ -266,16 +267,14 @@ def run_preflight(
     all_entries = base_feats + dev_feats + prod_feats
     seen = {}
     for entry in all_entries:
-        bare = (
-            entry.split("/")[-1].split("@")[0] if "/" in entry else entry.split("@")[0]
-        )
+        bare = bare_name(entry) if "/" in entry else unpinned(entry)
         seen.setdefault(bare, []).append(entry)
 
     duplicates = {k: v for k, v in seen.items() if len(v) > 1}
     if duplicates:
         if interactive:
             for bare, entries in duplicates.items():
-                short = bare.replace("splent_feature_", "")
+                short = short_name(bare)
                 click.secho(
                     f"  pyproject duplicate '{short}': {', '.join(entries)}", fg="red"
                 )

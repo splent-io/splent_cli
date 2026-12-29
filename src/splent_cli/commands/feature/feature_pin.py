@@ -26,6 +26,8 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import FEATURE_LIST_KEYS, short_name
 
 
 def _latest_cached_version(cache_base: str, feature_name: str) -> str | None:
@@ -92,7 +94,7 @@ def feature_pin(dry_run):
 
     pinned_count = 0
 
-    for features_key in ("features", "features_dev", "features_prod"):
+    for features_key in FEATURE_LIST_KEYS:
         features = data.get("tool", {}).get("splent", {}).get(features_key, [])
         if not features:
             continue
@@ -107,11 +109,11 @@ def feature_pin(dry_run):
                 continue
 
             # Editable — look for latest in cache
-            cache_base = os.path.join(workspace, ".splent_cache", "features", ns_safe)
+            cache_base = str(features_cache(workspace, ns_safe))
             latest = _latest_cached_version(cache_base, name)
 
             if not latest:
-                short = name.removeprefix("splent_feature_")
+                short = short_name(name)
                 click.secho(
                     f"  ⚠  {short:<20} no cached version found, skipping", fg="yellow"
                 )
@@ -133,7 +135,7 @@ def feature_pin(dry_run):
                 read_project_name(os.path.join(cache_base, f"{name}@{latest}")),
             )
 
-            short = name.removeprefix("splent_feature_")
+            short = short_name(name)
             click.secho(f"  ✓  {short:<20} → {latest}", fg="green")
             pinned_count += 1
 

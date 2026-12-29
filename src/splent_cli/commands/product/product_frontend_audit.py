@@ -29,6 +29,7 @@ from splent_cli.services import compose, context, frontend
 from splent_cli.utils.frontend_check import LOCK_FILE, read_lock
 from splent_cli.utils.npm_semver import satisfies
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name
 
 DEFAULT_REGISTRY = "https://registry.npmjs.org"
 ADVISORIES = "/-/npm/v1/security/advisories/bulk"
@@ -41,7 +42,7 @@ def shipped(lock: dict) -> dict[str, dict[str, list[str]]]:
     """``{package: {version: [features]}}`` of what the bundles in LOCK ship."""
     found: dict[str, dict[str, list[str]]] = {}
     for name, feature in sorted((lock.get("features") or {}).items()):
-        short = name.removeprefix("splent_feature_")
+        short = short_name(name)
         for package, described in (feature.get("bundled") or {}).items():
             for one in str(described).split(", "):
                 version = one.partition(" ")[0]

@@ -20,6 +20,7 @@ from splent_cli.utils.feature_utils import (
     load_product_features,
     local_ref,
 )
+from splent_cli.utils.refs import short_name, unpinned
 
 
 def _fetch_live_entry(repository: remote.Repository) -> dict | None:
@@ -60,9 +61,7 @@ def _product_feature_shorts() -> set[str]:
         )
     except (FileNotFoundError, SystemExit):
         return set()
-    return {
-        e.split("@")[0].split("/")[-1].removeprefix("splent_feature_") for e in entries
-    }
+    return {short_name(e) for e in entries}
 
 
 def _print_list(label: str, items: list, color: str | None = None) -> None:
@@ -108,7 +107,7 @@ def feature_info(feature_ref, refresh, as_json):
         else:
             org = os.getenv("SPLENT_DEFAULT_ORG", "splent-io")
             repo = feature_ref
-        repo = get_normalize_feature_name_in_splent_format(repo.split("@")[0])
+        repo = get_normalize_feature_name_in_splent_format(unpinned(repo))
         repository = remote.lookup(org, repo)
         entry = _fetch_live_entry(repository)
         origin = f"{repository.host} (live)"

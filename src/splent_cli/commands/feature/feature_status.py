@@ -26,6 +26,7 @@ from splent_cli.utils.manifest import (
     STATE_COLORS,
     STATES,
 )
+from splent_cli.utils.refs import short_name
 
 
 def _read_manifest_safe(product_path: str) -> dict:
@@ -119,7 +120,7 @@ def _render_timeline(product, product_path):
     feature_list = []
     color_map = {}
     for i, (key, entry) in enumerate(sorted(features.items())):
-        short = entry.get("name", key).replace("splent_feature_", "")
+        short = short_name(entry.get("name", key))
         feature_list.append((short, entry))
         color_map[short] = _FEATURE_COLORS[i % len(_FEATURE_COLORS)]
 

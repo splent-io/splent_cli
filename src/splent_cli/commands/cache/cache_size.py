@@ -1,6 +1,8 @@
 from splent_cli.services import context
 import click
 from pathlib import Path
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 
 def _dir_size(path: Path) -> int:
@@ -19,7 +21,7 @@ def _human(size: int) -> str:
 def cache_size():
     """Shows disk usage per namespace and feature entry in the cache."""
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     if not cache_root.exists():
         click.secho("ℹ️  Feature cache is empty.", fg="yellow")
@@ -47,7 +49,7 @@ def cache_size():
                 if "@" in name
                 else click.style("editable", fg="blue")
             )
-            base = name.split("@")[0] if "@" in name else name
+            base = unpinned(name) if "@" in name else name
             click.echo(f"    {connector} {base}  {label}  {_human(size)}")
         click.echo()
 

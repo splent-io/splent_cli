@@ -2,6 +2,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from packaging.version import Version, InvalidVersion
 import click
+from splent_cli.utils.cache_utils import features_cache
 
 
 def parse_version(value: str) -> Version | None:
@@ -74,7 +75,7 @@ def cache_versions(feature_ref: str):
     ns_fs = normalize_namespace(ns)
 
     workspace = context.workspace()
-    ns_dir = workspace / ".splent_cache" / "features" / ns_fs
+    ns_dir = features_cache(workspace, ns_fs)
 
     if not ns_dir.exists():
         click.secho(f"⚠️  Namespace '{ns_fs}' not found in cache.", fg="yellow")

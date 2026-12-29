@@ -7,6 +7,7 @@ from splent_cli.services.remote import CLONE_REF_NOT_FOUND, CLONE_SUCCESS
 from splent_cli.utils.cache_utils import make_feature_readonly
 from splent_cli.utils.feature_utils import normalize_namespace, split_ref
 from splent_cli.utils.proc import require_tool
+from splent_cli.utils.cache_utils import features_cache
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -95,7 +96,7 @@ def feature_clone(full_name, allow_default_branch=True):
     # Local destination
     namespace_safe = normalize_namespace(namespace)
     workspace = str(context.workspace())
-    cache_dir = os.path.join(workspace, ".splent_cache", "features", namespace_safe)
+    cache_dir = str(features_cache(workspace, namespace_safe))
     os.makedirs(cache_dir, exist_ok=True)
 
     local_path = os.path.join(cache_dir, f"{repo}@{version}")

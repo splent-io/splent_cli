@@ -7,6 +7,7 @@ import re
 
 import click
 
+from splent_cli.utils.refs import FEATURE_PREFIX
 from splent_cli.services import context
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
 from splent_cli.utils.feature_utils import (
@@ -16,8 +17,8 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.io_utils import atomic_write, backup_file
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
-FEATURE_PREFIX = "splent_feature_"
 DEFAULT_ORG = "splent-io"
 
 
@@ -69,9 +70,7 @@ def _build_table_to_feature(
         models_path = os.path.join(workspace, pkg, "src", "splent_io", pkg, "models.py")
         if not os.path.isfile(models_path):
             # Check any cached version
-            cache_org = os.path.join(
-                workspace, ".splent_cache", "features", "splent_io"
-            )
+            cache_org = str(features_cache(workspace, "splent_io"))
             if os.path.isdir(cache_org):
                 for entry in sorted(os.listdir(cache_org)):
                     if entry.startswith(f"{pkg}@"):
@@ -139,7 +138,7 @@ def _locate_feature(
     if os.path.isdir(root_copy):
         return root_copy, namespace
 
-    cached = os.path.join(workspace, ".splent_cache", "features", namespace)
+    cached = str(features_cache(workspace, namespace))
     if os.path.isdir(cached):
         versions = sorted(
             entry for entry in os.listdir(cached) if entry.startswith(f"{package}@")

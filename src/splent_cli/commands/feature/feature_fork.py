@@ -5,6 +5,8 @@ from splent_cli.commands.feature.feature_clone import feature_clone
 from splent_cli.utils.cache_utils import make_feature_writable
 from splent_cli.services import context, forking, remote
 from splent_cli.utils.feature_utils import normalize_namespace, split_ref, with_host
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 
 @click.command(
@@ -22,7 +24,7 @@ def feature_fork(feature_name, version):
     Without a namespace the feature comes from SPLENT_DEFAULT_ORG (splent-io).
     """
     try:
-        local = split_ref(feature_name, note=True)[1].partition("@")[0]
+        local = unpinned(split_ref(feature_name, note=True)[1])
     except remote.BadReference as exc:
         click.secho(f"✖ {exc}", fg="red")
         raise SystemExit(1)
@@ -44,9 +46,7 @@ def feature_fork(feature_name, version):
     # Forked features are meant to be edited, so unlock the cached copy.
     ns_safe = normalize_namespace(fork.namespace)
     workspace = str(context.workspace())
-    forked_path = os.path.join(
-        workspace, ".splent_cache", "features", ns_safe, f"{feature_name}@{version}"
-    )
+    forked_path = str(features_cache(workspace, ns_safe, f"{feature_name}@{version}"))
     if os.path.exists(forked_path):
         make_feature_writable(forked_path)
         click.secho("🔓 Fork unlocked for editing.", fg="green")

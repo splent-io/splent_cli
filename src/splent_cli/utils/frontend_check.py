@@ -61,6 +61,7 @@ from splent_cli.utils.feature_utils import feature_distribution
 from splent_cli.utils.npm_semver import is_range, satisfies
 from splent_cli.utils.workspace_entities import package_of
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name
 
 ERROR = "error"
 WARNING = "warning"
@@ -125,7 +126,7 @@ class FeatureFrontend:
 
     @property
     def short(self) -> str:
-        return self.name.removeprefix("splent_feature_")
+        return short_name(self.name)
 
     @property
     def pinned(self) -> bool:
@@ -649,7 +650,7 @@ def _check_consumes(check, feature, built) -> None:
     selected = {f.short: f for f in check.features}
     for api, wanted in (feature.declaration.get("consumes") or {}).items():
         wanted = wanted if isinstance(wanted, dict) else {}
-        provider_name = str(wanted.get("feature") or "").removeprefix("splent_feature_")
+        provider_name = short_name(str(wanted.get("feature") or ""))
         range_ = wanted.get("range") or "*"
         provider = by_short.get(provider_name)
         offered = (

@@ -18,6 +18,7 @@ import re
 
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name, unpinned
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +195,7 @@ def _scan_feature_imports_kept(
     # Convention: blueprint name is the feature short name (e.g. "auth" for splent_feature_auth)
     bp_to_pkg = {}
     for pkg in all_packages:
-        short = pkg.replace("splent_feature_", "")
+        short = short_name(pkg)
         bp_to_pkg[short] = pkg
 
     for root, dirs, files in os.walk(src_dir):
@@ -277,7 +278,7 @@ def _resolve_feature_paths(
             continue
         for entry in os.listdir(org_path):
             entry_path = os.path.abspath(os.path.join(org_path, entry))
-            name = entry.split("@")[0]
+            name = unpinned(entry)
             if os.path.isdir(entry_path):
                 result[name] = entry_path
 

@@ -31,6 +31,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.git import git
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import cache_dir
 
 PYPROJECT = "pyproject.toml"
 
@@ -205,7 +206,7 @@ def run_from_head(
     temporary = tempfile.mkdtemp(prefix="splent_release_")
     worktree = os.path.join(temporary, product)
     try:
-        cache = os.path.join(workspace, ".splent_cache")
+        cache = str(cache_dir(workspace))
         lines = {
             *glob.glob(os.path.join(workspace, "splent_spl_*")),
             *(str(line.path) for line in workspace_entities.scan(workspace).spls),

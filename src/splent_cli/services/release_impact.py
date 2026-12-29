@@ -17,6 +17,7 @@ from splent_cli.services.test_lab import Lab, Result, Trial
 from splent_cli.utils import core_moves
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import FEATURE_LIST_KEYS
 
 SAFE = "safe"
 BROKEN = "broken"
@@ -185,11 +186,7 @@ def workspace_targets(workspace: Path, package: str) -> list[Target]:
         path = Path(workspace) / product.folder
         with open(path / "pyproject.toml", "rb") as f:
             splent = project_toml.load(f).get("tool", {}).get("splent", {})
-        entries = [
-            e
-            for key in ("features", "features_dev", "features_prod")
-            for e in splent.get(key, []) or []
-        ]
+        entries = [e for key in FEATURE_LIST_KEYS for e in splent.get(key, []) or []]
         declared, version = _pin_in(entries, package)
         if not declared:
             continue

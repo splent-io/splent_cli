@@ -21,6 +21,7 @@ from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.refs import short_name
 
 
 @click.command(
@@ -115,7 +116,7 @@ def feature_add(full_name, env_scope):
     # uses, instead of whichever this invocation happened to be typed with.
     local = f"{product_namespace_spelling(data, org_safe, namespace)}/{feature_name}"
 
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
 
     product_path = os.path.join(workspace, product)
 

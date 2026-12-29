@@ -21,6 +21,8 @@ from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.toml_edit import write_toml
 from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_state
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import short_name
 
 
 def _target_lists(env_scope, declared):
@@ -76,7 +78,7 @@ def feature_attach(feature_identifier, version, env_scope):
     # comes from; the cache and the links stay keyed by namespace/repo.
     host = entry_host(feature_identifier)
 
-    cache_base = str(ws / ".splent_cache" / "features" / namespace_fs)
+    cache_base = str(features_cache(ws, namespace_fs))
     product_path = str(ws / product)
     pyproject_path = os.path.join(product_path, "pyproject.toml")
 
@@ -128,7 +130,7 @@ def feature_attach(feature_identifier, version, env_scope):
             )
             raise SystemExit(1)
 
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
 
     # ── Auto-detect env scope from feature contract ───────────────────
     if not env_scope:

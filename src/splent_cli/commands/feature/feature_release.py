@@ -33,6 +33,8 @@ from splent_cli.utils.feature_requirements import (
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.proc import run
 from splent_cli.utils.git import git
+from splent_cli.utils.cache_utils import cache_dir, features_cache
+from splent_cli.utils.refs import short_name, unpinned
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -148,9 +150,7 @@ def resolve_feature_path(feature_ref: str, workspace: str):
         found_ns, path = copies[0]
         return _within_workspace(path, workspace), ns if explicit_ns else found_ns, name
 
-    cached = os.path.join(
-        workspace, ".splent_cache", "features", normalize_namespace(ns), name
-    )
+    cached = str(features_cache(workspace, normalize_namespace(ns), name))
     if os.path.exists(cached):
         return _within_workspace(cached, workspace), ns, name
 
@@ -1156,7 +1156,7 @@ def config_reads(
     """
     read, written = _config_keys_of(_feature_sources(src_dir))
     read |= _template_param_reads(src_dir)
-    own_short = src_dir.name.removeprefix("splent_feature_")
+    own_short = short_name(src_dir.name)
     taken = {key for key, shorts in (others or {}).items() if shorts - {own_short}}
     left = read - written - taken - _framework_config_keys()
     return {key for key in left if not _is_extension_key(key)}
@@ -1277,9 +1277,9 @@ def _scan_dependencies(
                 if line.lstrip().startswith(("import ", "from "))
             ]
         for item in imported:
-            for short_name in re.findall(r"splent_feature_(\w+)", item):
-                if f"splent_feature_{short_name}" != own_feature_name:
-                    required_features.add(short_name)
+            for short in re.findall(r"splent_feature_(\w+)", item):
+                if f"splent_feature_{short}" != own_feature_name:
+                    required_features.add(short)
 
         for var in re.findall(
             r"""os\.(?:getenv|environ\.get)\s*\(\s*['"]([A-Z][A-Z0-9_]+)['"]""",
@@ -1613,7 +1613,7 @@ def _named_features(module: str, own_feature_name: str) -> set[str]:
     part only known at run time (``splent_feature_{name}``) names none."""
     found = set()
     for segment in module.split("."):
-        short = segment.removeprefix("splent_feature_")
+        short = short_name(segment)
         if (
             short != segment
             and segment != own_feature_name
@@ -1834,8 +1834,8 @@ def _feature_facts(feature_dir: Path) -> dict:
 
     # The feature's name is its package's, whatever its folder is called.
     found = entity_at(feature_dir).feature
-    dir_name = found.name if found else feature_dir.name.split("@", 1)[0]
-    short = dir_name.removeprefix("splent_feature_")
+    dir_name = found.name if found else unpinned(feature_dir.name)
+    short = short_name(dir_name)
     data = _pyproject_data(feature_dir / "pyproject.toml")
     contract = data.get("tool", {}).get("splent", {}).get("contract", {})
     provides = contract.get("provides", {}) if isinstance(contract, dict) else {}
@@ -1866,7 +1866,7 @@ def _feature_facts(feature_dir: Path) -> dict:
 
     tables = []
     for models_path in sorted(feature_dir.glob("src/*/*/models.py")):
-        owner = models_path.parent.name.removeprefix("splent_feature_")
+        owner = short_name(models_path.parent.name)
         tables += [[owner, table] for table in sorted(_model_tables(models_path))]
 
     return {
@@ -1907,7 +1907,7 @@ def _snapshot_facts(workspace: str, snapshots: list[Path]) -> dict[Path, dict]:
     again, is scanned. The file is rewritten in one go, and a workspace it
     cannot be written to scans every time.
     """
-    path = Path(workspace) / ".splent_cache" / _SNAPSHOT_FACTS_FILE
+    path = cache_dir(workspace, _SNAPSHOT_FACTS_FILE)
     kept: dict = {}
     try:
         data = json.loads(path.read_text())
@@ -2182,7 +2182,7 @@ def infer_contract(
     # service_proxy("XService") call against the other features' contracts.
     if service_map is None:
         service_map = _default_service_map()
-    own_short = feature_name.removeprefix("splent_feature_")
+    own_short = short_name(feature_name)
     own_services = set(services)
     hard_proxies, soft_proxies = _extract_service_proxies(src_dir)
     for svc in hard_proxies:
@@ -3014,7 +3014,7 @@ def create_versioned_snapshot(namespace, feature_name, version, workspace, repo=
         repo.split("/", 1) if repo else (namespace.replace("_", "-"), feature_name)
     )
 
-    cache_root = os.path.join(workspace, ".splent_cache", "features", namespace_fs)
+    cache_root = str(features_cache(workspace, namespace_fs))
     leaf = f"{feature_name}@{version}"
     snapshot_path = os.path.join(cache_root, leaf)
 

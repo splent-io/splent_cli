@@ -17,6 +17,7 @@ from splent_cli.services import frontend
 from splent_cli.commands.feature.feature_npm import editable_frontend_root
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.template_drift import feature_ctx, render_template
+from splent_cli.utils.refs import short_name
 
 # The SPLENT-owned files of a feature with frontend/, written as
 # feature:sync-template would write them.
@@ -216,7 +217,7 @@ def feature_frontend_init(feature_ref, adopt_vendor):
         raise click.ClickException(f"{name} already has frontend/package.json.")
     namespace = _namespace(root, name)
     assets = frontend.assets_dir(root, namespace, name)
-    short = name.removeprefix("splent_feature_")
+    short = short_name(name)
     image = frontend.ensure_toolchain()
 
     config = assets / "js" / "webpack.config.js"

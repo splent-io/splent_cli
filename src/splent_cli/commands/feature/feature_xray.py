@@ -9,6 +9,7 @@ import click
 from splent_cli.services import context, compose
 from splent_cli.utils.feature_utils import parse_feature_entry, read_features_from_data
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.refs import unpinned
 
 
 def _read_feature_splent(workspace: str, product_path: str, entry: str) -> dict:
@@ -37,7 +38,7 @@ def _bare_name(feature_ref: str) -> str:
     clean = compose.normalize_feature_ref(feature_ref)
     name = clean.split("/")[-1] if "/" in clean else clean
     # Strip version
-    name = name.split("@")[0]
+    name = unpinned(name)
     return name
 
 

@@ -48,6 +48,7 @@ from pathlib import Path
 from splent_framework.refinement import conflicts as rules
 from splent_framework.refinement.conflicts import Conflict, MixinAttribute
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 # ---------------------------------------------------------------------------
 # What the reader recognises
@@ -1136,7 +1137,7 @@ def spl_source(workspace: str, org: str, package: str) -> FeatureSource:
     root = Path(workspace) / package
     if (root / "pyproject.toml").is_file():
         return FeatureSource(package, namespace, None, root)
-    cache = Path(workspace) / ".splent_cache" / "features" / namespace
+    cache = features_cache(workspace, namespace)
     snapshots = sorted(
         (p for p in cache.glob(f"{package}@*") if (p / "pyproject.toml").is_file()),
         key=lambda p: _version_key(p.name.split("@", 1)[1]),

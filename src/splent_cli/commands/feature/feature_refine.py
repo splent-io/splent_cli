@@ -28,6 +28,7 @@ from splent_cli.utils.io_utils import (
     give_tree_to_its_owner,
     load_toml,
 )
+from splent_cli.utils.refs import short_name, unpinned
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -96,20 +97,20 @@ def _scaffold_renderings(path: str) -> set[str]:
         return set()
     org_safe, feature_name = parts[at + 1], parts[at + 2]
     rel = "/".join(parts[at + 3 :])
-    short_name = feature_name.removeprefix("splent_feature_")
+    short = short_name(feature_name)
     ctx = {
         "feature_name": feature_name,
-        "short_name": short_name,
-        "pascal_name": "".join(w.capitalize() for w in short_name.split("_")),
+        "short_name": short,
+        "pascal_name": "".join(w.capitalize() for w in short.split("_")),
         "org_safe": org_safe,
         "feature_import": f"{org_safe}.{feature_name}",
-        "env_prefix": short_name.upper(),
-        "host_port_ref": "${" + short_name.upper() + "_HOST_PORT}",
+        "env_prefix": short.upper(),
+        "host_port_ref": "${" + short.upper() + "_HOST_PORT}",
     }
     env = setup_jinja_env()
     rendered = set()
     for feature_type in FEATURE_TYPES:
-        template = _build_file_map(feature_type, short_name, js=True)[0].get(rel)
+        template = _build_file_map(feature_type, short, js=True)[0].get(rel)
         if template:
             try:
                 text = env.get_template(template).render(ctx).strip()
@@ -199,7 +200,7 @@ def _resolve_feature_path(
             if not os.path.isdir(org_path):
                 continue
             for entry in os.listdir(org_path):
-                bare = entry.split("@")[0]
+                bare = unpinned(entry)
                 if bare == feature_name:
                     link = os.path.join(org_path, entry)
                     real = os.path.realpath(link)
@@ -222,8 +223,8 @@ def _get_product_features(workspace: str, product: str) -> list[dict]:
         # Parse name and detect pinned vs editable
         raw_name = entry.split("/")[-1] if "/" in entry else entry
         pinned = "@" in raw_name
-        name = raw_name.split("@")[0]
-        short = name.replace("splent_feature_", "")
+        name = unpinned(raw_name)
+        short = short_name(name)
 
         path = _resolve_feature_path(workspace, name, product)
         if not path:
@@ -258,10 +259,6 @@ def _get_product_features(workspace: str, product: str) -> list[dict]:
 
 
 # ── What other refiners claim ────────────────────────────────────────────
-
-
-def _short(name: str) -> str:
-    return name.replace("splent_feature_", "")
 
 
 def _targets(refinement: dict, section: str, category: str, key: str) -> list[str]:
@@ -377,8 +374,8 @@ def _refuse_if_refined(features: list[dict], refiner_name: str) -> None:
     verb = "refines" if len(refined_by) == 1 else "refine"
     click.echo()
     click.secho(
-        f"  {join_names(refined_by)} {verb} {_short(refiner_name)}, so "
-        f"{_short(refiner_name)} cannot refine another feature. Chains of "
+        f"  {join_names(refined_by)} {verb} {short_name(refiner_name)}, so "
+        f"{short_name(refiner_name)} cannot refine another feature. Chains of "
         "refiners are not supported.",
         fg="red",
     )
@@ -388,7 +385,7 @@ def _refuse_if_refined(features: list[dict], refiner_name: str) -> None:
 def _say_not_offered(refiners: list[dict]) -> None:
     """Why refiners with extension points are not offered as a base."""
     for feature in refiners:
-        base = _short(feature["refines"])
+        base = short_name(feature["refines"])
         click.echo(
             click.style(
                 f"  {feature['short']} refines {base}, so it is not offered. "
@@ -407,13 +404,13 @@ def _choose_base(extensible: list[dict], refiners: list[dict]) -> dict:
         raw = str(click.prompt("  Select")).strip()
         if raw.isdigit() and 1 <= int(raw) <= len(extensible):
             return extensible[int(raw) - 1]
-        wanted = raw.removeprefix("splent_feature_")
+        wanted = short_name(raw)
         for feature in extensible:
             if feature["short"] == wanted:
                 return feature
         refiner = next((f for f in refiners if f["short"] == wanted), None)
         if refiner is not None:
-            base = _short(refiner["refines"])
+            base = short_name(refiner["refines"])
             click.secho(
                 f"  {refiner['short']} refines {base}, and a refiner cannot be "
                 "refined. Chains of refiners are not supported, so refine "
@@ -685,7 +682,7 @@ def _scaffold_init(
     ns_safe = normalize_namespace(ns)
     init_path = os.path.join(feature_path, "src", ns_safe, feature_name, "__init__.py")
 
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
     bp_name = f"{short}_bp"
 
     # Build imports
@@ -931,7 +928,7 @@ def _scaffold_routes(
         )
         return False
 
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
     suffix = short
     if suffix.startswith(base_short + "_"):
         suffix = suffix[len(base_short) + 1 :]
@@ -1145,7 +1142,7 @@ def feature_refinement(refiner_name):
     add_routes: list[tuple[str, str]] = []
 
     # Determine refiner's short name for generating class names
-    refiner_short = refiner_name.replace("splent_feature_", "")
+    refiner_short = short_name(refiner_name)
     # Strip the base feature name from the refiner if it starts with it
     # e.g. "notes_tags" refining "notes" → suffix is "tags"
     suffix = refiner_short

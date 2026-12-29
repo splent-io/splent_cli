@@ -20,6 +20,7 @@ from splent_cli.utils.manifest import feature_key, get_feature_state
 from splent_cli.utils.git import git
 from splent_cli.utils.check_tally import Tally
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _pkg_installed(name: str) -> bool:
@@ -72,7 +73,7 @@ def check_features():
         for problem in sources:
             tally.fail(problem)
 
-    cache_root = os.path.join(workspace, ".splent_cache", "features")
+    cache_root = str(features_cache(workspace))
     features_dir = os.path.join(product_path, "features")
 
     for entry in features:

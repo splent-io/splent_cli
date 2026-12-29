@@ -17,6 +17,7 @@ import click
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.refs import short_name
 
 
 # The line every generated config.py carries. A config.py without it was
@@ -268,7 +269,7 @@ def feature_inject_config(feature_ref, dry_run, force=False):
         name = feature_ref
 
     ns_safe = normalize_namespace(ns_raw)
-    short = name.removeprefix("splent_feature_")
+    short = short_name(name)
 
     # Find feature source dir
     feature_root = Path(workspace) / name

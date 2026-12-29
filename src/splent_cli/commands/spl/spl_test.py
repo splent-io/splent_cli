@@ -16,6 +16,7 @@ import click
 
 from splent_cli.services import context, failure_causes, line_matrix, line_sampling
 from splent_cli.services import line_statistics, test_lab
+from splent_cli.utils.refs import short_name
 
 LEVELS = ("unit", "integration", "functional")
 _MARK = {"pass": "green", "FAIL": "red", "skip": "bright_black", "-": "bright_black"}
@@ -395,7 +396,7 @@ def spl_test(
         workspace, name, index, line_matrix.working_copies(workspace, with_features)
     )
     if including:
-        including = including.removeprefix("splent_feature_")
+        including = short_name(including)
     if failing:
         limit = line_statistics.size_to_find(
             line_sampling.within(line.model, including).products(),

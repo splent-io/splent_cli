@@ -9,6 +9,7 @@ from splent_framework.utils.workspace_env import load_workspace_env
 
 from splent_cli.services import context
 from splent_cli.utils import app_commands_cache, app_elsewhere, command_loader
+from splent_cli.utils.refs import short_name
 
 # From here on os.environ holds the workspace .env as well. What the shell
 # itself exported is splent_cli.SHELL_ENV, taken before this line ran.
@@ -501,7 +502,7 @@ def _declared_feature_names() -> set[str] | None:
     declared = _declared_features()
     if declared is None:
         return None
-    return {name.removeprefix("splent_feature_") for _, name in declared}
+    return {short_name(name) for _, name in declared}
 
 
 def _declared_features() -> list[tuple[str, str]] | None:

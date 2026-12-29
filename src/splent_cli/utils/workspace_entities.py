@@ -28,6 +28,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name
 
 FEATURE = "feature"
 PRODUCT = "product"
@@ -84,7 +85,7 @@ class Feature:
 
     @property
     def short(self) -> str:
-        return self.name.removeprefix("splent_feature_")
+        return short_name(self.name)
 
 
 @dataclass(frozen=True)

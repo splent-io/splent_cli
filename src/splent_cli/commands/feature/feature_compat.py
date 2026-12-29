@@ -18,6 +18,8 @@ from splent_cli.utils.feature_requirements import (
 )
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.io_utils import load_toml
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import short_name, unpinned
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -56,7 +58,7 @@ def _resolve_feature(
         return root_path, ns, name, version
 
     # Then cache
-    cache_root = Path(workspace) / ".splent_cache" / "features" / ns
+    cache_root = features_cache(workspace, ns)
 
     if version:
         candidate = cache_root / f"{name}@{version}"
@@ -89,7 +91,7 @@ def product_feature_dir(
     location). None when nothing is there.
     """
     ns = normalize_namespace(ns)
-    cache_root = Path(workspace) / ".splent_cache" / "features" / ns
+    cache_root = features_cache(workspace, ns)
     links_root = Path(product_dir) / "features" / ns
     if version:
         leaf = f"{name}@{version}"
@@ -216,8 +218,8 @@ def _analyse_pair(
             }
         )
 
-    short_b = label_b.split("splent_feature_", 1)[-1].split("@")[0]
-    short_a = label_a.split("splent_feature_", 1)[-1].split("@")[0]
+    short_b = unpinned(label_b.split("splent_feature_", 1)[-1])
+    short_a = unpinned(label_a.split("splent_feature_", 1)[-1])
 
     if short_b in req_a["features"]:
         findings.append(
@@ -342,7 +344,7 @@ def _analyse_all(labeled_contracts: list[tuple[str, dict]]) -> list[dict]:
         feature_requires[label] = req.get("features", [])
 
     short_to_label = {
-        label.split("splent_feature_", 1)[-1].split("@")[0]: label
+        unpinned(label.split("splent_feature_", 1)[-1]): label
         for label, _ in labeled_contracts
     }
 
@@ -467,7 +469,7 @@ def env_scope_findings(
             if path is None:
                 continue
             scope = _contract_env(path)
-            short = name.removeprefix("splent_feature_")
+            short = short_name(name)
             if scope == "dev" and key != "features_dev":
                 message = (
                     f"{short} is a development tool (its contract says env = "
@@ -528,7 +530,7 @@ def network_findings(
             continue
         files = sorted((path / "docker").glob("docker-compose*.yml"))
         if any(_joins_the_shared_network(f) for f in files):
-            short = name.removeprefix("splent_feature_")
+            short = short_name(name)
             findings.append(
                 {
                     "severity": "error",
@@ -563,7 +565,7 @@ def naming_findings(
                     "severity": "warning",
                     "field": "name",
                     "message": product_suffix_message(name, product),
-                    "features": [name.removeprefix("splent_feature_")],
+                    "features": [short_name(name)],
                 }
             )
     return findings
@@ -610,11 +612,11 @@ def version_floor_findings(labeled_paths: list[tuple[str, Path]]) -> list[dict]:
     present: dict[str, tuple[str, Path, str | None]] = {}
     for label, path in labeled_paths:
         name, _, version = label.partition("@")
-        present[name.removeprefix("splent_feature_")] = (label, path, version or None)
+        present[short_name(name)] = (label, path, version or None)
 
     findings: list[dict] = []
     for label, path in labeled_paths:
-        short = label.split("@", 1)[0].removeprefix("splent_feature_")
+        short = short_name(label)
         seen: set[tuple[str, str]] = set()
         for key, entries in _written_requires(path).items():
             for entry in entries:

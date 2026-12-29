@@ -19,6 +19,7 @@ from splent_cli.commands.product.product_build import (
 )
 from splent_cli.utils.proc import require_docker
 from splent_cli.services import web_container
+from splent_cli.utils.refs import bare_name, short_name
 
 
 # Suffixes that mark a value nobody has to choose: a random string is the
@@ -478,8 +479,8 @@ def declared_front(product_path: str) -> ProxyFront | None:
             hops = int((declared.get(TRUSTED_PROXIES) or "").strip())
         except ValueError:
             continue
-        name = ref.rsplit("/", 1)[-1].split("@", 1)[0]
-        return ProxyFront(name.removeprefix("splent_feature_"), hops)
+        name = bare_name(ref)
+        return ProxyFront(short_name(name), hops)
     return None
 
 

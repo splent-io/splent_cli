@@ -13,6 +13,7 @@ from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.utils.path_utils import PathUtils
+from splent_cli.utils.refs import unpinned
 
 
 def _get_filesystem_heads(mdir: str) -> list[str]:
@@ -99,7 +100,7 @@ def db_status(check):
         reader = PyprojectReader.for_product(product_dir)
         env = os.getenv("SPLENT_ENV")
         for entry in reader.features_for_env(env):
-            name = entry.split("@")[0]
+            name = unpinned(entry)
             if "/" in name:
                 name = name.split("/")[-1]
             declared_features.add(name)

@@ -3,6 +3,7 @@ import subprocess
 import yaml
 import re
 from pathlib import Path
+from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import context
 from splent_cli.services import web_container
 
@@ -20,12 +21,7 @@ def load_global_env():
     if not env_file.exists():
         raise click.ClickException(f"Missing {env_file}")
 
-    env = {}
-    for line in env_file.read_text().splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.strip().split("=", 1)
-            env[k] = v
-    return env
+    return read_env_file(env_file)
 
 
 def load_product_env(app_name: str):
@@ -38,12 +34,7 @@ def load_product_env(app_name: str):
     if not product_env_file.exists():
         raise click.ClickException(f"Missing {product_env_file}")
 
-    env = {}
-    for line in product_env_file.read_text().splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.strip().split("=", 1)
-            env[k] = v
-    return env
+    return read_env_file(product_env_file)
 
 
 # ---------------------------------------------------------

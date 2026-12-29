@@ -61,6 +61,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.proc import CommandTimeout, run
 from splent_cli.utils.git import git
 from splent_cli.utils.toml_edit import TomlEditError, array_strings
+from splent_cli.utils.refs import short_name
 
 FRAMEWORK = "splent_framework"
 CLI = "splent_cli"
@@ -130,7 +131,7 @@ class DeclaredFeature:
 
     @property
     def short(self) -> str:
-        return self.name.removeprefix("splent_feature_")
+        return short_name(self.name)
 
     @property
     def pypi_version(self) -> str | None:

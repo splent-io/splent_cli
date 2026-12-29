@@ -16,6 +16,7 @@ from splent_cli.utils.template_drift import (
     render_template,
     resolve_feature_rel,
 )
+from splent_cli.utils.cache_utils import features_cache
 
 
 def writable_feature_dir(path: Path, workspace: Path) -> bool:
@@ -28,7 +29,7 @@ def writable_feature_dir(path: Path, workspace: Path) -> bool:
     try:
         real = path.resolve()
         ws = workspace.resolve()
-        cache = (workspace / ".splent_cache" / "features").resolve()
+        cache = (features_cache(workspace)).resolve()
     except (OSError, RuntimeError):
         return False
     from splent_cli.utils.workspace_entities import FEATURE, entity_at

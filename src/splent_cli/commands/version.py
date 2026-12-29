@@ -12,6 +12,7 @@ from splent_cli.utils.feature_utils import (
 )
 from splent_cli.utils.running_version import installed_version
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _pkg_version(name: str) -> str | None:
@@ -70,17 +71,13 @@ def _feature_location(workspace: str, ref: str) -> str:
     ns_fs = normalize_namespace(ns)
     if "@" in rest:
         name, version = rest.split("@", 1)
-        path = os.path.join(
-            workspace, ".splent_cache", "features", ns_fs, f"{name}@{version}"
-        )
+        path = str(features_cache(workspace, ns_fs, f"{name}@{version}"))
         return "cache" if os.path.isdir(path) else "missing"
     else:
         # Editable: check workspace root first, then cache
         if os.path.isdir(os.path.join(workspace, rest)):
             return "workspace"
-        if os.path.isdir(
-            os.path.join(workspace, ".splent_cache", "features", ns_fs, rest)
-        ):
+        if os.path.isdir(str(features_cache(workspace, ns_fs, rest))):
             return "cache"
         return "missing"
 

@@ -19,6 +19,7 @@ import tomllib
 import click
 from pathlib import Path
 
+from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import context
 from splent_cli.commands.feature.feature_release import (
     REVISION_ID_MAX,
@@ -34,6 +35,7 @@ from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import cache_dir
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -109,7 +111,7 @@ def _in_cache(path: Path, workspace: str) -> bool:
     ``name@version`` snapshot, or a legacy unversioned clone. Neither is
     where a feature is edited.
     """
-    cache_root = (Path(workspace) / ".splent_cache").resolve()
+    cache_root = (cache_dir(workspace)).resolve()
     try:
         path.resolve().relative_to(cache_root)
     except ValueError:
@@ -599,15 +601,9 @@ def _check_declared_config(feature_path, inferred):
     declared = set(splent.get("config", {})) | set(splent.get("config_schema", {}))
     # A feature that ships a service may state a default next to its compose
     # file instead, which is equally visible to product:env --merge.
-    env_example = feature_path / "docker" / ".env.example"
-    if env_example.exists():
-        declared |= {
-            line.split("=", 1)[0].strip()
-            for line in env_example.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines()
-            if "=" in line and not line.strip().startswith("#")
-        }
+    declared |= set(
+        read_env_file(feature_path / "docker" / ".env.example", errors="replace")
+    )
 
     missing = sorted(set(env_vars) - declared)
     if not missing:

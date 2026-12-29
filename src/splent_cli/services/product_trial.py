@@ -25,6 +25,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
+from splent_cli.utils.cache_utils import cache_dir
 
 #: The product files an upgrade changes, besides the feature links that
 #: product:resolve rebuilds from the pins.
@@ -64,7 +65,7 @@ class StepFailed(Exception):
 
 def run_dir(workspace: Path, product: str) -> Path:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = workspace / ".splent_cache" / "upgrade" / product / stamp
+    path = cache_dir(workspace, "upgrade", product, stamp)
     path.mkdir(parents=True, exist_ok=True)
     return path
 

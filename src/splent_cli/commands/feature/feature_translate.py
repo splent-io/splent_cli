@@ -23,6 +23,8 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
 )
 from splent_cli.utils.proc import run
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 
 def _require_babel():
@@ -43,7 +45,7 @@ def _resolve_feature_src(workspace, ns_safe, name):
         return root, src, os.path.join(src, "translations")
 
     # Cache
-    cache = os.path.join(workspace, ".splent_cache", "features", ns_safe, name)
+    cache = str(features_cache(workspace, ns_safe, name))
     if os.path.isdir(cache):
         src = os.path.join(cache, "src", ns_safe, name)
         return cache, src, os.path.join(src, "translations")
@@ -57,7 +59,7 @@ def _target_name(feature_ref):
     Accepts ``auth``, ``splent_feature_auth``, ``<ns>/splent_feature_auth`` and
     any of those with ``@<version>``.
     """
-    ref = local_ref(feature_ref, note=True).split("@", 1)[0]
+    ref = unpinned(local_ref(feature_ref, note=True))
     if "/" in ref:
         ref = ref.split("/", 1)[1]
     return get_normalize_feature_name_in_splent_format(ref.strip())
@@ -71,7 +73,7 @@ def _working_copy_entry(workspace, feature_ref, name):
     being written, or one released for products other than the active
     one, is translated where it is edited.
     """
-    base = local_ref(feature_ref).split("@", 1)[0]
+    base = unpinned(local_ref(feature_ref))
     wanted = normalize_namespace(base.split("/", 1)[0]) if "/" in base else None
     for ns, leaf, _ in editable_feature_dirs(workspace):
         if leaf == name and (wanted is None or ns == wanted):

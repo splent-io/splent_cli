@@ -42,6 +42,7 @@ from splent_cli.utils.feature_requirements import requirement_name
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 from splent_cli.utils.io_utils import atomic_write, load_json
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name
 
 MANIFEST_FILENAME = "splent.manifest.json"
 SCHEMA_VERSION = "1"
@@ -176,7 +177,7 @@ def manifest_exists(product_path: str) -> bool:
 def _short_feature_name(name: str) -> str:
     """``splent_feature_auth``, ``splent-io/splent_feature_auth@v1`` and
     ``auth`` all name the same feature: ``auth``."""
-    return parse_feature_entry(name.strip())[1].removeprefix("splent_feature_")
+    return short_name(parse_feature_entry(name.strip())[1])
 
 
 def get_dependents(product_path: str, feature_name: str) -> list[str]:

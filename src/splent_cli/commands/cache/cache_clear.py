@@ -10,6 +10,8 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
     workspace_feature_entries,
 )
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import unpinned
 
 # A namespace, feature name or version is a single path component: it can
 # never be empty, a path, "." or "..", so a scope always stays inside
@@ -60,7 +62,7 @@ def _validate_feature(ctx, param, value):
 def _matches(entry_name: str, name: str, version: str | None) -> bool:
     if version:
         return entry_name == f"{name}@{version}"
-    return entry_name.split("@", 1)[0] == name
+    return unpinned(entry_name) == name
 
 
 def _used(targets: list[Path], workspace: Path) -> dict[str, list[str]]:
@@ -150,7 +152,7 @@ def cache_clear(namespace, feature, yes):
         namespace = feature["namespace"]
 
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     if not cache_root.is_dir():
         click.secho("⚠️  No .splent_cache/features directory found.", fg="yellow")

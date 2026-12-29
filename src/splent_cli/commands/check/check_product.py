@@ -16,6 +16,7 @@ import tomllib
 
 import click
 
+from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import context
 from splent_cli.utils.workspace_entities import package_of
 from splent_cli.utils.feature_utils import (
@@ -23,6 +24,8 @@ from splent_cli.utils.feature_utils import (
     parse_feature_entry,
 )
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import short_name
 
 
 def _load_feature_toml(path, counters):
@@ -62,9 +65,7 @@ def _resolve_feature_pyproject(
         return _load_feature_toml(candidate, counters)
 
     # 3. Cache
-    candidate = os.path.join(
-        workspace, ".splent_cache", "features", ns_safe, dir_name, "pyproject.toml"
-    )
+    candidate = str(features_cache(workspace, ns_safe, dir_name, "pyproject.toml"))
     if os.path.isfile(candidate):
         return _load_feature_toml(candidate, counters)
 
@@ -73,21 +74,7 @@ def _resolve_feature_pyproject(
 
 def _load_product_env(product_path: str) -> dict[str, str]:
     """Load the product's docker/.env into a dict."""
-    env_file = os.path.join(product_path, "docker", ".env")
-    env_vars = {}
-    if not os.path.isfile(env_file):
-        return env_vars
-    with open(env_file, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if "=" in line and not line.startswith("#"):
-                k, v = line.split("=", 1)
-                env_vars[k.strip()] = v.strip()
-    return env_vars
-
-
-def _short(name: str) -> str:
-    return name.removeprefix("splent_feature_")
+    return read_env_file(os.path.join(product_path, "docker", ".env"))
 
 
 # ── Env vars ─────────────────────────────────────────────────────────────────
@@ -143,7 +130,7 @@ def _check_env_vars(workspace, product_path, features, counters):
     var_features: dict[str, list[str]] = {}
     for name, vars_list in per_feature.items():
         for var in vars_list:
-            var_features.setdefault(var, []).append(_short(name))
+            var_features.setdefault(var, []).append(short_name(name))
 
     # Table
     col_var = 30
@@ -204,7 +191,7 @@ def _check_config_keys(workspace, product_path, features):
             .get("config_keys", [])
         )
         for key in keys if isinstance(keys, list) else []:
-            var_features.setdefault(str(key), []).append(_short(name))
+            var_features.setdefault(str(key), []).append(short_name(name))
     if not var_features:
         return
 
@@ -260,7 +247,7 @@ def _check_symlinks(product_path, features, counters):
         dir_name = f"{name}@{version}" if version else name
         link = os.path.join(features_dir, ns_safe, dir_name)
 
-        feat_label = _short(name)
+        feat_label = short_name(name)
         if version:
             feat_label += f"@{version}"
 
@@ -317,9 +304,9 @@ def _check_config_overwrites(counters):
             prev_src = info.get("prev_source", "?")
             source = info.get("source", "?")
             if "." in prev_src:
-                prev_src = _short(prev_src.rsplit(".", 1)[1])
+                prev_src = short_name(prev_src.rsplit(".", 1)[1])
             if "." in source:
-                source = _short(source.rsplit(".", 1)[1])
+                source = short_name(source.rsplit(".", 1)[1])
             click.echo(
                 f"  {key:<{col_key}}  {prev_src:<{col_orig}}  "
                 f"{click.style(source, fg='yellow')}"
@@ -359,7 +346,7 @@ def _check_blueprints(counters):
     click.echo(f"  {'-' * col_bp}  {'-' * col_feat}")
 
     for bp_name, source in sorted(bp_trace.items()):
-        feat = _short(source.rsplit(".", 1)[-1]) if "." in source else source
+        feat = short_name(source.rsplit(".", 1)[-1]) if "." in source else source
         click.echo(f"  {bp_name:<{col_bp}}  {feat}")
 
     counters["ok"] += 1

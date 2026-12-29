@@ -32,6 +32,7 @@ from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.uvl_params import PARAM, VALUE
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1140,7 +1141,7 @@ def product_configure():
     # ── Resolve versions and build feature entries FIRST ─────
     # Compute the entire new state before mutating anything on disk, so a
     # failure here leaves the existing pyproject.toml and symlinks intact.
-    cache_dir = os.path.join(workspace, ".splent_cache", "features")
+    cache_dir = str(features_cache(workspace))
     feature_entries = []  # env=None → always loaded
     feature_entries_dev = []  # env="dev"
     feature_entries_prod = []  # env="prod"

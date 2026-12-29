@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 
 from splent_cli.services.product_trial import Failures
+from splent_cli.utils.cache_utils import cache_dir
 
 FILE = "memory.json"
 #: The newest fingerprints kept; older ones are dropped when one is added.
@@ -136,7 +137,7 @@ class Memory:
     @classmethod
     def for_product(cls, workspace: Path, folder: str) -> "Memory":
         """The memory every run on the product checked out in *folder* shares."""
-        return cls(workspace / ".splent_cache" / "upgrade" / folder / FILE)
+        return cls(cache_dir(workspace, "upgrade", folder, FILE))
 
     def _entry(self, fp: str, create: bool = False) -> dict | None:
         products = self.data.get("products")

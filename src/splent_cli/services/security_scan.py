@@ -50,6 +50,8 @@ import os
 import re
 import tokenize
 from pathlib import Path
+from splent_cli.utils.refs import short_name
+from splent_cli.utils.refs import unpinned
 
 SQL = "sql-from-string"
 MARKUP = "markup-from-string"
@@ -1045,7 +1047,7 @@ def feature_packages(root) -> list[Path]:
     """The package folders, ``src/<namespace>/<name>``, of the feature at
     ROOT (a working copy or a snapshot ``<name>@<version>``)."""
     root = Path(root)
-    name = root.name.partition("@")[0]
+    name = unpinned(root.name)
     src = root / "src"
     if not src.is_dir():
         return []
@@ -1094,10 +1096,6 @@ class ProductScan:
         return sum(len(found) for found in self.findings.values())
 
 
-def short_name(name: str) -> str:
-    return name.removeprefix("splent_feature_")
-
-
 def scan_product(workspace: str, entries) -> ProductScan:
     """The features ENTRIES names, each read from the copy the product
     loads: its snapshot when it is pinned, its working copy when not."""
@@ -1112,7 +1110,7 @@ def _scan_product(workspace: str, entries) -> ProductScan:
     seen = set()
     for entry in entries:
         ref = compose.normalize_feature_ref(entry)
-        name = ref.partition("/")[2].partition("@")[0]
+        name = unpinned(ref.partition("/")[2])
         if name in seen:
             continue
         seen.add(name)

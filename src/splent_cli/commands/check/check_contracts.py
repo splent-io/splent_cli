@@ -18,6 +18,7 @@ import tomllib
 
 from splent_cli.services import context, marketplace, remote, spl_store
 from splent_cli.utils.feature_requirements import requirement_names
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _snapshot_version_key(pyproject_path: Path) -> tuple:
@@ -35,7 +36,7 @@ def _local_contract_requires(workspace: str, package: str) -> list[str] | None:
     """requires.features of a feature found locally (workspace root, else the
     newest cache snapshot by semver). None when not available locally."""
     candidates = [Path(workspace) / package / "pyproject.toml"]
-    cache = Path(workspace) / ".splent_cache" / "features"
+    cache = features_cache(workspace)
     if cache.is_dir():
         candidates.extend(
             sorted(

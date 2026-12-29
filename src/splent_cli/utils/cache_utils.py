@@ -17,7 +17,19 @@ import stat
 import sys
 from pathlib import Path
 
-from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
+
+CACHE_DIR = ".splent_cache"
+
+
+def cache_dir(workspace: str | os.PathLike, *parts: str) -> Path:
+    """The workspace's cache, or what *parts* name inside it."""
+    return Path(workspace, CACHE_DIR, *parts)
+
+
+def features_cache(workspace: str | os.PathLike, *parts: str) -> Path:
+    """Where the released features are, ``<namespace>/<name>@<version>``."""
+    return cache_dir(workspace, "features", *parts)
+
 
 _WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
 
@@ -211,6 +223,8 @@ def cache_entries(cache_root: Path) -> list[dict]:
 
 def cache_entry_key(entry: dict) -> tuple[str, str, str | None]:
     """Comparison key of a :func:`cache_entries` item."""
+    from splent_cli.utils.feature_utils import normalize_namespace
+
     return (normalize_namespace(entry["namespace"]), entry["name"], entry["version"])
 
 
@@ -222,6 +236,8 @@ def product_ref_keys(
     A bare entry (no ``namespace/``) belongs to the default namespace, as
     :func:`parse_feature_entry` decides everywhere else.
     """
+    from splent_cli.utils.feature_utils import parse_feature_entry
+
     return {
         parse_feature_entry(entry)
         for entries in entries_by_product.values()

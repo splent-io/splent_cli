@@ -30,6 +30,7 @@ from splent_cli.services import (
     web_container,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.cache_utils import cache_dir
 
 
 def _say(text: str = "", **style) -> None:
@@ -608,7 +609,7 @@ def product_upgrade(
     _say()
     _say("  Proving on the running product", bold=True)
     _say(f"    logs in {directory}", dim=True)
-    audit_report = workspace / ".splent_cache" / "ui_audit" / folder / "report.json"
+    audit_report = cache_dir(workspace, "ui_audit", folder, "report.json")
     trial = _Trial(
         plan,
         runner,

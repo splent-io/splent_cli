@@ -28,6 +28,7 @@ from splent_cli.utils.archetype import (  # noqa: F401  (re-exported for callers
     seeders_are_stub,
 )
 from splent_cli.utils.feature_utils import local_ref, normalize_namespace
+from splent_cli.utils.refs import unpinned
 
 
 DEFAULT_NAMESPACE = os.getenv("SPLENT_DEFAULT_NAMESPACE", "splent_io")
@@ -56,7 +57,7 @@ def _resolve_feature(feature_ref, workspace):
         ns = DEFAULT_NAMESPACE
         rest = feature_ref
 
-    name = rest.split("@")[0]
+    name = unpinned(rest)
     path = os.path.join(workspace, name)
     if os.path.isdir(path):
         return path, ns, name

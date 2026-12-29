@@ -30,6 +30,8 @@ import time
 import tomllib
 from pathlib import Path
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import FEATURE_LIST_KEYS, bare_name
 
 LAB = Path("/lab")
 SPEC = LAB / "spec.json"
@@ -142,7 +144,7 @@ class Job:
             raise Failed(why(tail))
         path = self.product / "pyproject.toml"
         data = project_toml.loads(path.read_text(), self.product)
-        for key in ("features", "features_dev", "features_prod"):
+        for key in FEATURE_LIST_KEYS:
             write_features_to_data(data, self.spec["features"].get(key, []), key=key)
         write_toml(str(path), data)
 
@@ -172,11 +174,11 @@ class Job:
         )
         moved = {}
         for package, entry in self.spec.get("replace", {}).items():
-            for key in ("features", "features_dev", "features_prod"):
+            for key in FEATURE_LIST_KEYS:
                 for declared in splent.get(key, []) or []:
-                    if declared.rsplit("/", 1)[-1].split("@", 1)[0] == package:
+                    if bare_name(declared) == package:
                         moved[declared] = entry
-            if package not in {d.rsplit("/", 1)[-1].split("@", 1)[0] for d in moved}:
+            if package not in {bare_name(d) for d in moved}:
                 raise Failed(f"{self.name} does not declare {package}")
         path.write_text(replace_feature_pins(text, moved))
 
@@ -188,7 +190,7 @@ class Job:
         splent = data["tool"]["splent"]
         return {
             entry.rsplit("/", 1)[-1]
-            for key in ("features", "features_dev", "features_prod")
+            for key in FEATURE_LIST_KEYS
             for entry in splent.get(key, []) or []
         }
 
@@ -231,12 +233,10 @@ class Job:
 
                 data = project_toml.loads(declared, self.product)
                 splent = data["tool"]["splent"]
-                for key in ("features", "features_dev", "features_prod"):
+                for key in FEATURE_LIST_KEYS:
                     if key in splent:
                         splent[key] = [
-                            e
-                            for e in splent[key]
-                            if e.rsplit("/", 1)[-1].split("@", 1)[0] not in copies
+                            e for e in splent[key] if bare_name(e) not in copies
                         ]
                 write_toml(str(path), data)
             runtime = self._runtime()
@@ -402,7 +402,7 @@ def _outcomes() -> list[dict]:
 
 
 def _cache() -> Path:
-    return WORKSPACE / ".splent_cache" / "features"
+    return features_cache(WORKSPACE)
 
 
 def _share_in(pins: set[str]) -> None:

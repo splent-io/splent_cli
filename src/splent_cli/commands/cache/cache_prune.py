@@ -14,6 +14,7 @@ from splent_cli.utils.feature_utils import (
     load_product_pyproject,
     read_all_feature_entries,
 )
+from splent_cli.utils.cache_utils import features_cache
 
 
 def _get_cache_entries(cache_root: Path) -> list:
@@ -88,7 +89,7 @@ def cache_prune(dry_run, yes):
     be parsed.
     """
     workspace = context.workspace()
-    cache_root = workspace / ".splent_cache" / "features"
+    cache_root = features_cache(workspace)
 
     entries = _get_cache_entries(cache_root)
     if not entries:

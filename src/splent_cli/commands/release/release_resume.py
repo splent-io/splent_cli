@@ -49,6 +49,7 @@ from splent_cli.services import (
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.utils.git import git, git_out, is_ancestor
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
 
 
 # ── Target resolution ─────────────────────────────────────────────────
@@ -214,12 +215,10 @@ def _feature_snapshot_path(workspace: str, label: str, tag: str) -> str | None:
     from splent_cli.utils.feature_utils import normalize_namespace
 
     namespace, feature_name = label.split("/", 1)
-    return os.path.join(
-        workspace,
-        ".splent_cache",
-        "features",
-        normalize_namespace(namespace),
-        f"{feature_name}@{tag}",
+    return str(
+        features_cache(
+            workspace, normalize_namespace(namespace), f"{feature_name}@{tag}"
+        )
     )
 
 

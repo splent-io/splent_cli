@@ -12,6 +12,8 @@ from splent_cli.utils.manifest import feature_key, remove_feature, set_feature_s
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, GIT_TIMEOUT, git
 from splent_cli.utils import project_toml
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import FEATURE_LIST_KEYS, bare_name, short_name, unpinned
 
 
 # =====================================================================
@@ -19,7 +21,7 @@ from splent_cli.utils import project_toml
 # =====================================================================
 def get_feature_paths(workspace: str, ns_fs: str, name: str, version: str | None):
     """Return (versioned_cache_path, editable_workspace_root_path)."""
-    cache_base = os.path.join(workspace, ".splent_cache", "features", ns_fs)
+    cache_base = str(features_cache(workspace, ns_fs))
     versioned = os.path.join(cache_base, f"{name}@{version}") if version else None
     editable = os.path.join(workspace, name)  # workspace root
 
@@ -178,7 +180,7 @@ def replace_pyproject_reference(pyproject_path: str, name: str, version: str):
                 _, e_name, e_version = parse_feature_entry(entry)
                 if e_name == name and e_version == version:
                     # Strip the version suffix, preserving any namespace prefix.
-                    new_entries.append(entry.split("@", 1)[0])
+                    new_entries.append(unpinned(entry))
                     changed = True
                     continue
             new_entries.append(entry)
@@ -314,7 +316,7 @@ def _edit_one(
         click.echo(click.style(f"  {name}", dim=True) + " already editable")
         return True
 
-    short = name.replace("splent_feature_", "")
+    short = short_name(name)
     click.echo(f"  {short} ({version}) -> editable")
 
     versioned_path, editable_path = get_feature_paths(workspace, ns_fs, name, version)
@@ -450,7 +452,7 @@ def feature_edit(feature_name, edit_all):
     splent_cfg = data.get("tool", {}).get("splent", {})
     features = [
         entry
-        for key in ("features", "features_dev", "features_prod")
+        for key in FEATURE_LIST_KEYS
         for entry in (splent_cfg.get(key) or [])
         if isinstance(entry, str)
     ]
@@ -462,7 +464,7 @@ def feature_edit(feature_name, edit_all):
             _, feature_name = feature_name.split("/", 1)
 
         match = next(
-            (f for f in features if f.split("@")[0].split("/")[-1] == feature_name),
+            (f for f in features if bare_name(f) == feature_name),
             None,
         )
         if not match:

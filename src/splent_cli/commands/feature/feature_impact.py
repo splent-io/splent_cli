@@ -26,11 +26,7 @@ from splent_cli.commands.feature.feature_order import (
     _parse_entry,
 )
 from splent_framework.utils.pyproject_reader import PyprojectReader
-
-
-def _short_name(pkg: str) -> str:
-    """splent_feature_auth → auth"""
-    return pkg.removeprefix("splent_feature_")
+from splent_cli.utils.refs import short_name
 
 
 _COLUMNS = ("UVL and contracts", "Install", "Migrations", "Tests")
@@ -92,7 +88,7 @@ def _across_products(feature_ref, version, only, levels, jobs, as_json):
 
     say = (lambda *a, **k: None) if as_json else click.secho
     say("")
-    say(f"  feature:impact  {_short_name(package)}, {label}", bold=True)
+    say(f"  feature:impact  {short_name(package)}, {label}", bold=True)
     if current:
         say(f"  Already on it: {', '.join(t.name for t in current)}", dim=True)
     if not chosen:
@@ -342,7 +338,7 @@ def feature_impact(feature_ref, across, version, only, levels, jobs, as_json):
             icon = "→" if marker == "direct" else "  →"
             color = "cyan" if marker == "direct" else "bright_black"
             click.echo(
-                f"    {icon} {click.style(_short_name(dep), fg=color)}  ({marker})"
+                f"    {icon} {click.style(short_name(dep), fg=color)}  ({marker})"
             )
 
     # Section 2: Who depends on me + impact
@@ -358,7 +354,7 @@ def feature_impact(feature_ref, across, version, only, levels, jobs, as_json):
             icon = "←" if marker == "direct" else "  ←"
             color = "red" if marker == "direct" else "yellow"
             click.echo(
-                f"    {icon} {click.style(_short_name(dep), fg=color)}  ({marker})"
+                f"    {icon} {click.style(short_name(dep), fg=color)}  ({marker})"
             )
 
     # Section 3: Summary

@@ -11,6 +11,7 @@ from splent_cli.services import context
 from splent_cli.utils.feature_utils import normalize_namespace
 from splent_cli.utils.check_tally import Tally
 from splent_cli.utils import project_toml
+from splent_cli.utils.refs import short_name, unpinned
 
 
 def _requirement_names(deps: list) -> tuple[list[str], list[str]]:
@@ -114,7 +115,7 @@ def check_pyproject():
     # Check for duplicates across feature lists
     def _bare_name(entry):
         name = entry.split("/")[-1] if "/" in entry else entry
-        return name.split("@")[0]
+        return unpinned(name)
 
     all_entries = base_feats + dev_feats + prod_feats
     seen_names = {}
@@ -124,7 +125,7 @@ def check_pyproject():
 
     for bare, entries in seen_names.items():
         if len(entries) > 1:
-            short = bare.replace("splent_feature_", "")
+            short = short_name(bare)
             tally.fail(f"Duplicate feature '{short}': {', '.join(entries)}")
 
     # Check for inconsistent namespaces: one org spelled more than one way

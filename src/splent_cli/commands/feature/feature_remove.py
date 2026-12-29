@@ -23,6 +23,7 @@ from splent_cli.utils.manifest import (
     get_feature_state,
 )
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.refs import short_name
 
 
 def _keeps_tables(product_path: str, ns: str, name: str, version: str | None) -> bool:
@@ -107,7 +108,7 @@ def feature_remove(feature_name, namespace, env_scope, force):
     org_safe = normalize_namespace(org)
 
     product_path = os.path.join(workspace, product)
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
 
     # ── Update pyproject.toml ─────────────────────────────────────────
     pyproject_path = os.path.join(product_path, "pyproject.toml")

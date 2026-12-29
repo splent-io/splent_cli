@@ -2,6 +2,7 @@ import click
 
 from splent_cli.services import context, template_scan
 from splent_cli.utils.io_utils import give_tree_to_its_owner
+from splent_cli.utils.refs import FEATURE_LIST_KEYS
 
 
 @click.command(
@@ -38,7 +39,7 @@ def product_override(template, feature, reviewed):
         _declared_feature_paths,
         _load_pyproject,
     )
-    from splent_cli.services.security_scan import short_name
+    from splent_cli.utils.refs import short_name
 
     product = context.require_app()
     workspace = str(context.workspace())
@@ -98,7 +99,7 @@ def product_override(template, feature, reviewed):
 def _reference(data: dict, name: str) -> str:
     """The feature as the product declares it, ``name@version`` when pinned."""
     splent = data.get("tool", {}).get("splent", {})
-    for key in ("features", "features_dev", "features_prod"):
+    for key in FEATURE_LIST_KEYS:
         for entry in splent.get(key) or []:
             package, _, version = entry.rpartition("/")[2].partition("@")
             if package == name:

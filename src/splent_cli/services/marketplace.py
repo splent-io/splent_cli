@@ -53,9 +53,10 @@ from splent_cli.utils.feature_requirements import (
     requirement_names,
     specifier_text,
 )
+from splent_cli.utils.cache_utils import cache_dir
+from splent_cli.utils.refs import FEATURE_PREFIX, short_name
 
 INDEX_SCHEMA = 1
-FEATURE_PREFIX = "splent_feature_"
 
 # Where a feature declares the variables it reads, and the value a setting
 # holds when only the deployment can supply it (a secret).
@@ -92,7 +93,7 @@ class IndexSourceMissing(Exception):
 
 
 def index_cache_path(workspace: str) -> Path:
-    return Path(workspace) / ".splent_cache" / "marketplace" / "index.json"
+    return cache_dir(workspace, "marketplace", "index.json")
 
 
 # ── Feature entries ───────────────────────────────────────────────────
@@ -219,7 +220,7 @@ def feature_entry_from_pyproject(
     splent = data.get("tool", {}).get("splent", {})
     contract = splent.get("contract", {})
 
-    short = repo.removeprefix(FEATURE_PREFIX)
+    short = short_name(repo)
     description = contract.get("description") or project.get("description") or ""
 
     entry = {
@@ -352,7 +353,7 @@ def _product_feature(ref: str) -> dict | None:
     if not package.startswith(FEATURE_PREFIX):
         return None
     return {
-        "short": package.removeprefix(FEATURE_PREFIX),
+        "short": short_name(package),
         "org": org.replace("_", "-"),
         "package": package,
         "version": version or None,
@@ -1028,7 +1029,7 @@ def find_feature(index: dict, ref: str) -> dict | None:
     from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 
     ref = local_ref(ref.strip())
-    ref_short = ref.split("/")[-1].split("@")[0].removeprefix(FEATURE_PREFIX)
+    ref_short = short_name(ref)
     has_org = "/" in ref
     org = normalize_namespace(ref.split("/", 1)[0]) if has_org else None
     for e in index.get("features", []):

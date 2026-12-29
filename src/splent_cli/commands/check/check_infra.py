@@ -10,11 +10,13 @@ import json
 import click
 import yaml
 
+from splent_cli.utils.io_utils import read_env_file
 from splent_cli.services import context, compose
 from splent_cli.utils import image_pins
 from splent_cli.utils.feature_utils import read_features_from_data
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.check_tally import Tally
+from splent_cli.utils.refs import short_name
 
 
 class _Result:
@@ -177,7 +179,7 @@ def _port_variable_stem(label: str) -> str:
     checkout is meant, but a version is not part of a variable name and
     product:env only offsets the name built from the short feature name.
     """
-    return label.split("@")[0].replace("splent_feature_", "").upper()
+    return short_name(label).upper()
 
 
 def _isolation_findings(label: str, compose_file: str) -> list[tuple[str, str]]:
@@ -199,13 +201,7 @@ def _isolation_findings(label: str, compose_file: str) -> list[tuple[str, str]]:
 
     declared_volumes = set((raw.get("volumes") or {}) or ())
     env_example = os.path.join(os.path.dirname(compose_file), ".env.example")
-    env_keys: set[str] = set()
-    if os.path.isfile(env_example):
-        with open(env_example, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    env_keys.add(line.split("=", 1)[0].strip())
+    env_keys = set(read_env_file(env_example))
 
     referenced_ports: set[str] = set()
 

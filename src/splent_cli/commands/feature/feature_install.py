@@ -14,6 +14,8 @@ from splent_cli.utils.proc import run, require_docker
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.ci_workflow import keeps_ci_workflows
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import short_name, unpinned
 
 
 def _get_required_features(feature_pyproject: str) -> list[str]:
@@ -47,8 +49,8 @@ def _get_product_feature_shorts(workspace: str, product: str) -> set[str]:
     for entry in entries:
         entry = local_ref(entry)
         name = entry.split("/")[-1] if "/" in entry else entry
-        name = name.split("@")[0]
-        name = name.replace("splent_feature_", "")
+        name = unpinned(name)
+        name = short_name(name)
         shorts.add(name)
     return shorts
 
@@ -63,13 +65,10 @@ def _find_feature_pyproject(
         return candidate
     # Pinned in cache
     if version:
-        candidate = os.path.join(
-            workspace,
-            ".splent_cache",
-            "features",
-            namespace_fs,
-            f"{feature_name}@{version}",
-            "pyproject.toml",
+        candidate = str(
+            features_cache(
+                workspace, namespace_fs, f"{feature_name}@{version}", "pyproject.toml"
+            )
         )
         if os.path.isfile(candidate):
             return candidate
@@ -114,10 +113,10 @@ def _dependency_namespace(workspace: str, feature_name: str) -> str:
         for entry in entries:
             _ns_fs, name, _ = parse_feature_entry(entry)
             if name == feature_name:
-                base = local_ref(entry.strip()).partition("@")[0]
+                base = unpinned(local_ref(entry.strip()))
                 return base.split("/", 1)[0] if "/" in base else "splent-io"
 
-    cache = os.path.join(workspace, ".splent_cache", "features")
+    cache = str(features_cache(workspace))
     try:
         namespaces = sorted(os.listdir(cache))
     except OSError:
@@ -127,7 +126,7 @@ def _dependency_namespace(workspace: str, feature_name: str) -> str:
             leaves = os.listdir(os.path.join(cache, ns_fs))
         except OSError:
             continue
-        if any(leaf.split("@", 1)[0] == feature_name for leaf in leaves):
+        if any(unpinned(leaf) == feature_name for leaf in leaves):
             return ns_fs
 
     for ns_fs, name, _path in editable_feature_dirs(workspace):
@@ -254,7 +253,7 @@ def feature_install(feature_identifier, env_scope, mode, version):
     # The forge the feature comes from, when the identifier names it: kept in
     # every reference handed on, so feature:add writes it into the product.
     host = entry_host(feature_identifier)
-    short = feature_name.replace("splent_feature_", "")
+    short = short_name(feature_name)
 
     # ── Ask mode if not specified ─────────────────────────────────────
     if not mode:
@@ -313,12 +312,8 @@ def feature_install(feature_identifier, env_scope, mode, version):
         # feature:attach does: on its own, feature:clone falls back to the
         # default branch when a tag does not exist, and that checkout would
         # then be cached and pinned under the tag's name.
-        cache_dir = os.path.join(
-            workspace,
-            ".splent_cache",
-            "features",
-            namespace_fs,
-            f"{feature_name}@{version}",
+        cache_dir = str(
+            features_cache(workspace, namespace_fs, f"{feature_name}@{version}")
         )
         if not os.path.isdir(cache_dir):
             from splent_cli.commands.feature.feature_clone import feature_clone

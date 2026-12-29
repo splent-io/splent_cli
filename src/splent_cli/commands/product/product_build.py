@@ -30,6 +30,8 @@ from splent_cli.commands.product.product_env import (
 )
 from splent_cli.services import web_container
 from splent_cli.utils.git import git
+from splent_cli.utils.cache_utils import features_cache
+from splent_cli.utils.refs import bare_name, short_name
 
 
 # ── User-tunable env vars ─────────────────────────────────────────────────────
@@ -1188,7 +1190,7 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
     missing: list[str] = []
     for feat in declared_features:
         clean = compose.normalize_feature_ref(feat)
-        name = clean.split("/")[-1].split("@")[0]
+        name = bare_name(clean)
         if name in features or name in missing:
             continue
         pyproject = _feature_pyproject(workspace, clean)
@@ -1323,7 +1325,7 @@ def _collect_feature_dockerfiles(workspace, declared_features, docker_path, env=
 
             build_services[svc_name] = dockerfile
 
-            short = svc_name.replace("splent_feature_", "")
+            short = short_name(svc_name)
             click.echo(
                 click.style("  copy  ", dim=True)
                 + f"{short}/Dockerfile"
@@ -1407,9 +1409,7 @@ def unresolved_pins(
         org_safe, _, name_ver = clean.partition("/")
         if "@" not in name_ver:
             continue
-        cached = os.path.join(
-            workspace, ".splent_cache", "features", org_safe, name_ver
-        )
+        cached = str(features_cache(workspace, org_safe, name_ver))
         linked = os.path.join(workspace, product, "features", org_safe, name_ver)
         if not os.path.isdir(cached):
             problems.append((name_ver, "not in .splent_cache"))
