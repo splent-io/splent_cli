@@ -57,6 +57,7 @@ from pathlib import Path
 import click
 
 from splent_cli.services import context
+from splent_cli.utils import project_toml
 from splent_cli.utils.io_utils import atomic_write
 
 WORKING_COPY_PREFIX = "splent_spl_"
@@ -410,6 +411,8 @@ def uvl_filename(name: str) -> str:
 def _load_toml(path: Path) -> dict:
     try:
         with open(path, "rb") as handle:
+            if path.name == "pyproject.toml":
+                return project_toml.load(handle)
             return tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return {}

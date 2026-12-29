@@ -8,6 +8,8 @@ without a solver (``splent_framework.utils.product_line``).
 
 import graphlib
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from types import SimpleNamespace
 
 import tomli_w
 
@@ -93,11 +95,13 @@ def build(
     pin: Mapping[str, str],
     runtime: Mapping[str, str],
     orders: Sequence[Sequence[str]] = (),
+    envs: Mapping[str, str] | None = None,
 ) -> dict:
     """The release, as ``splent.line.toml`` holds it.
 
     *packages* and *versions* go by the feature's name in the model. *orders*
     are the lists of the products there already are (:func:`common_order`).
+    *envs* says which features are only for ``dev`` or ``prod``.
     """
     missing = sorted(set(model.features) - set(versions))
     if missing:
@@ -106,6 +110,8 @@ def build(
     features = {}
     for feature in common_order(model.features, orders):
         entry = {"package": packages[feature], "version": versions[feature]}
+        if (envs or {}).get(feature) in ("dev", "prod"):
+            entry["env"] = envs[feature]
         if feature in always:
             entry["always"] = True
         elif needs[feature]:
@@ -124,3 +130,97 @@ def render(release: Mapping) -> str:
         "# Written by splent spl:release. The same in every product of the line.\n\n"
         + tomli_w.dumps(release)
     )
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in version.lstrip("v").split(".")[:3])
+
+
+@dataclass(frozen=True)
+class Upgrade:
+    """A feature that moves from one release of the line to the next."""
+
+    name: str
+    old: str
+    new: str
+    requires: tuple[str, ...] = ()
+
+    @property
+    def feature(self):
+        """What :mod:`upgrade_trial` asks of an upgrade."""
+        return SimpleNamespace(name=self.name, short=self.name)
+
+
+@dataclass(frozen=True)
+class Changes:
+    """What a release has that the one before it did not."""
+
+    added: list[str]
+    removed: list[str]
+    upgrades: list[Upgrade]
+    #: Whether something else moved: the model, the framework, what a feature
+    #: brings.
+    rest: bool
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.removed or self.upgrades or self.rest)
+
+    @property
+    def bump(self) -> str:
+        """``major`` when a product may have to do something by hand, ``minor``
+        when it gets something new, ``patch`` for fixes."""
+        moves = [(_numbers(u.old), _numbers(u.new)) for u in self.upgrades]
+        if self.removed or any(old[0] != new[0] for old, new in moves):
+            return "major"
+        if self.added or any(old[1] != new[1] for old, new in moves):
+            return "minor"
+        return "patch"
+
+
+def changes(before: Mapping, after: Mapping) -> Changes:
+    old, new = before["features"], after["features"]
+
+    def rest(release):
+        return (
+            release.get("model"),
+            release.get("runtime"),
+            {
+                n: {k: v for k, v in f.items() if k != "version"}
+                for n, f in release["features"].items()
+            },
+        )
+
+    return Changes(
+        added=[n for n in new if n not in old],
+        removed=[n for n in old if n not in new],
+        upgrades=[
+            Upgrade(n, old[n]["version"], f["version"], tuple(f.get("needs", ())))
+            for n, f in new.items()
+            if n in old and old[n]["version"] != f["version"]
+        ],
+        rest=rest(before) != rest(after),
+    )
+
+
+def next_version(before: str, bump: str) -> str:
+    major, minor, patch = _numbers(before)
+    return {
+        "major": f"{major + 1}.0.0",
+        "minor": f"{major}.{minor + 1}.0",
+        "patch": f"{major}.{minor}.{patch + 1}",
+    }[bump]
+
+
+def shared_by(products: Mapping[str, Sequence[tuple[str, str]]]) -> dict[str, str]:
+    """The version of each feature the products have, ``(name, version)``
+    each. Two products with different ones cannot start a line together."""
+    found: dict[str, tuple[str, str]] = {}
+    for product, features in products.items():
+        for name, version in features:
+            other, have = found.setdefault(name, (product, version))
+            if have != version:
+                raise LineReleaseError(
+                    f"{other} has {name} {have} and {product} has {version}. Bring "
+                    "them to the same version, or start from one of the two."
+                )
+    return {name: version for name, (_, version) in found.items()}

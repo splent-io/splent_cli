@@ -1,0 +1,343 @@
+"""
+spl:release, Put together the next release of a product line.
+
+A release says which version of every feature goes with which, and it has
+been tested. Products follow it by its number, so they all move together and
+nobody chooses versions product by product.
+"""
+
+import tomllib
+from dataclasses import replace
+from pathlib import Path
+
+import click
+from splent_framework.utils.product_line import LINE_FILE
+
+from splent_cli.services import (
+    context,
+    line_matrix,
+    line_release,
+    line_sampling,
+    marketplace,
+    spl_store,
+    test_lab,
+    upgrade_trial,
+)
+from splent_cli.services.line_release import LineReleaseError
+from splent_cli.services.line_sampling import Configuration
+from splent_cli.utils.feature_utils import (
+    load_product_pyproject,
+    normalize_namespace,
+    parse_feature_entry,
+    read_all_feature_entries,
+)
+from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.refs import short_name
+
+
+class _Candidate:
+    """What a release would have, and the features it would have it for."""
+
+    def __init__(self, line, before, products, runtime):
+        tree, model = line.tree, line.model
+        self.line, self.before, self.runtime = line, before, runtime
+        self.package = {n: tree.package(n) for n in model.features}
+        self.name_of = {p: n for n, p in self.package.items()}
+        self.products = products
+        had = {n: f["version"] for n, f in (before or {}).get("features", {}).items()}
+        self.newest, self.env, self.org = {}, {}, {}
+        for name, package in self.package.items():
+            org = tree.attributes[name].get("org") or "splent-io"
+            found = marketplace.find_feature(line.index, f"{org}/{package}") or {}
+            self.org[name] = normalize_namespace(org)
+            self.env[name] = found.get("env")
+            version = found.get("version") or had.get(name)
+            if version:
+                self.newest[name] = version
+
+    def features_of(self, entries) -> list[tuple[str, str | None]]:
+        """``(name in the model, version)`` of a product's entries."""
+        parsed = (parse_feature_entry(e) for e in entries)
+        return [
+            (self.name_of[package], version)
+            for _, package, version in parsed
+            if package in self.name_of
+        ]
+
+    def release(self, version: str, versions: dict[str, str]) -> dict:
+        orders = (
+            [list(self.before["features"])]
+            if self.before
+            else [[n for n, _ in f] for f in self.products.values()]
+        )
+        pin = self.line.pin
+        model = {
+            key: value
+            for key in ("mirror", "doi", "concept_doi", "version", "file")
+            if (value := getattr(pin, key)) is not None
+        }
+        return line_release.build(
+            pin.name,
+            version,
+            self.line.model,
+            {n: f"{self.org[n]}/{p}" for n, p in self.package.items()},
+            versions,
+            model,
+            self.runtime,
+            orders,
+            self.env,
+        )
+
+
+def _configurations(line, products) -> list[Configuration]:
+    """Every pair of choices the model allows, and the products there are."""
+    found = line_sampling.sample(line.model).configurations
+    for name, features in products.items():
+        chosen = frozenset(n for n, _ in features)
+        clash = line_release.problems(line.model, set(chosen))
+        if clash:
+            raise click.ClickException(f"The model does not allow {name}: {clash}.")
+        if Configuration(chosen) not in found:
+            found.append(Configuration(chosen))
+    return found
+
+
+class _Tester:
+    """Runs configurations at the versions of a candidate."""
+
+    def __init__(self, line, packages, lab, jobs):
+        self.line, self.packages, self.lab = line, packages, lab
+        self.jobs = test_lab.test_jobs(jobs)
+
+    def failing(self, configurations, versions) -> dict[int, set]:
+        """What fails in each configuration that does, by its position."""
+        line = replace(
+            self.line, versions={self.packages[n]: v for n, v in versions.items()}
+        )
+        trials = [
+            line_matrix.trial(line, c, ("unit", "integration", "functional"), self.jobs)
+            for c in configurations
+        ]
+        done = 0
+
+        def say(result):
+            nonlocal done
+            done += 1
+            if not result.error and not result.missing:
+                state = "pass" if result.ok else "FAIL"
+                click.secho(f"  {done}/{len(trials)}  {state}", dim=result.ok)
+
+        found = {}
+        for number, result in enumerate(self.lab.run_all(trials, say)):
+            if result.error or result.missing:
+                raise click.ClickException(
+                    "A configuration could not be tested, so nothing is released: "
+                    f"{result.error or '; '.join(result.missing)}. Log in {result.log}"
+                )
+            if not result.ok:
+                said = line_matrix.outcomes(result)
+                found[number] = {key for key, (ok, _) in said.items() if not ok}
+        return found
+
+
+def _largest(tester, configurations, had, changed, failing):
+    """The upgrades that pass together, and what each of the others breaks."""
+    hit = sorted(failing)
+    some = [configurations[n] for n in hit]
+    known = tester.failing(some, had)
+    broken = {i for i, n in enumerate(hit) if failing[n] - known.get(i, set())}
+    if not broken:
+        return changed, [], known
+    some = [some[i] for i in sorted(broken)]
+    known = {k: known.get(i, set()) for k, i in enumerate(sorted(broken))}
+
+    def passes(upgrades) -> bool:
+        versions = {**had, **{u.name: u.new for u in upgrades}}
+        found = tester.failing(some, versions)
+        return all(keys <= known[n] for n, keys in found.items())
+
+    tries = upgrade_trial.Tries(passes)
+    tries.remember(changed, False)
+    points_at = upgrade_trial.suspects(
+        changed, {short_name(k[0]) for keys in failing.values() for k in keys if k[0]}
+    )
+    ordered = upgrade_trial.dependency_order(changed, last=points_at)
+    kept, left = upgrade_trial.largest_passing(ordered, tries)
+    return kept, left, known
+
+
+def _show(title, rows, colour=None) -> None:
+    if rows:
+        click.echo()
+        click.secho(f"  {title}", bold=True)
+        for row in rows:
+            click.secho(f"    {row}", fg=colour)
+
+
+@click.command("spl:release", short_help="Put together the next release of a line.")
+@click.argument("spl_name")
+@click.option(
+    "--from",
+    "sources",
+    multiple=True,
+    metavar="PRODUCT",
+    help="Start the line at the versions PRODUCT has. Only for its first release. "
+    "Can be repeated.",
+)
+@click.option("--list", "only_list", is_flag=True, help="Show it and test nothing.")
+@click.option(
+    "-j",
+    "--jobs",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Configurations at a time, as in spl:test.",
+)
+def spl_release(spl_name, sources, only_list, jobs):
+    """Put together the next release of SPL_NAME and write it in its folder.
+
+    \b
+    The release has the newest version of every feature that passes. The sample
+    of spl:test and the products of the workspace are derived with them and
+    tested. When something breaks, the upgrade that breaks it stays at the
+    version it had and the others go in.
+
+    \b
+    The number follows from what changes. Fixes give a patch, something new a
+    minor, and a feature that goes or changes its major a major.
+
+    \b
+    Nothing is published. The release is a file, splent.line.toml, to review,
+    commit and tag.
+
+    \b
+    Examples:
+        splent spl:release wiki_spl --from first_wiki --from second_wiki
+        splent spl:release wiki_spl --list
+        splent spl:release wiki_spl
+    """
+    try:
+        _release(spl_name, sources, only_list, jobs)
+    except LineReleaseError as e:
+        raise click.ClickException(str(e)) from e
+
+
+def _release(spl_name, sources, only_list, jobs) -> None:
+    workspace = context.workspace()
+    folder = spl_store.working_copy(workspace, spl_name)
+    if folder is None:
+        raise click.ClickException(
+            f"There is no working copy of {spl_name} in {workspace}. "
+            "A release is written in the folder of the line, so clone it first."
+        )
+    path = Path(folder) / LINE_FILE
+    before = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    if before and sources:
+        raise click.UsageError(
+            f"--from is for the first release, and {spl_name} is at "
+            f"{before['line']['version']}."
+        )
+    line = line_matrix.load(workspace, spl_name, line_matrix.index_for(workspace))
+    names = sources or [p for p, _ in spl_store.products_pinning(workspace, spl_name)]
+    data = {n: load_product_pyproject(str(workspace / n)) for n in names}
+
+    from splent_cli.commands.product.product_build import RUNTIME_DEFAULTS, runtime_pins
+
+    if sources:
+        runtimes = [d["tool"]["splent"].get("runtime", {}) for d in data.values()]
+        runtime = runtimes[0]
+        if any(r != runtime for r in runtimes):
+            raise LineReleaseError(
+                f"{' and '.join(sources)} pin different versions of the framework or "
+                "the CLI in [tool.splent.runtime]. Bring them together first."
+            )
+    else:
+        runtime = {**RUNTIME_DEFAULTS, **(before or {}).get("runtime", {})}
+        runtime.update(runtime_pins(str(workspace)))
+    candidate = _Candidate(line, before, {}, runtime)
+    products = {
+        n: candidate.features_of(read_all_feature_entries(d)) for n, d in data.items()
+    }
+    candidate.products = products
+
+    versions = dict(candidate.newest)
+    if sources:
+        pinned = {n: [(f, v) for f, v in fs if v] for n, fs in products.items()}
+        versions.update(line_release.shared_by(pinned))
+    configurations = _configurations(line, products)
+    release = candidate.release("1.0.0", versions)
+    click.echo()
+    click.secho(f"  spl:release  {spl_name}", bold=True)
+    if before:
+        changed = line_release.changes(before, release)
+        if not changed:
+            click.echo(f"  {before['line']['version']} has the newest of everything.")
+            return
+        _show("Upgrades", [f"{u.name} {u.old} -> {u.new}" for u in changed.upgrades])
+        _show(
+            "New", [f"{n} {release['features'][n]['version']}" for n in changed.added]
+        )
+        _show("Gone", changed.removed)
+    else:
+        rows = [f"{n} {f['version']}" for n, f in release["features"].items()]
+        _show("First release", rows)
+    click.echo()
+    click.echo(
+        f"  {len(configurations)} configurations to test"
+        + (f", {', '.join(products)} among them" if products else "")
+    )
+    if only_list:
+        return
+
+    jobs = min(jobs or test_lab.default_jobs(), len(configurations))
+    logs = test_lab.log_dir(workspace, "spl_release", spl_name)
+    click.secho(f"  Logs in {logs}", dim=True)
+    left = []
+    with test_lab.Lab(logs, jobs) as lab:
+        tester = _Tester(line, candidate.package, lab, jobs)
+        failing = tester.failing(configurations, versions)
+        if failing and before and changed.upgrades:
+            had = {
+                n: before["features"].get(n, {}).get("version") or v
+                for n, v in versions.items()
+            }
+            click.echo("  Something breaks. Looking for the upgrade that does it")
+            _, left, _ = _largest(
+                tester, configurations, had, changed.upgrades, failing
+            )
+            if left:
+                versions.update({u.name: u.old for u in left})
+                release = candidate.release("1.0.0", versions)
+                failing = tester.failing(configurations, versions)
+    if failing:
+        tests = sorted(
+            {" ".join(filter(None, k)) for ks in failing.values() for k in ks}
+        )
+        _show("Still fails", tests[:10], "red")
+        click.echo()
+        raise click.ClickException(
+            f"{len(failing)} of {len(configurations)} configurations fail, and leaving "
+            f"upgrades out does not fix them. Nothing was written. Logs in {logs}"
+        )
+    if before:
+        changed = line_release.changes(before, release)
+        _show(
+            "Left out", [f"{u.name} {u.new}, stays at {u.old}" for u in left], "yellow"
+        )
+        if not changed:
+            click.echo("\n  Nothing else changes, so there is no new release.")
+            return
+        number = line_release.next_version(before["line"]["version"], changed.bump)
+        release["line"]["version"] = number
+    number = release["line"]["version"]
+    atomic_write(str(path), line_release.render(release))
+    click.echo()
+    click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)
+    click.echo("  Every configuration passes. Review it, commit it and tag it:")
+    click.secho(
+        f"    cd {folder}\n    git add {LINE_FILE}\n"
+        f"    git commit -m 'Release {number}'\n    git tag v{number}",
+        fg="cyan",
+    )
+
+
+cli_command = spl_release

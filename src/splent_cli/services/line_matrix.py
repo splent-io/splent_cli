@@ -38,6 +38,8 @@ class Line:
     index: dict
     #: Working copies tested instead of releases, by package.
     copies: dict[str, Path] = field(default_factory=dict)
+    #: The version of each package to test, instead of its newest release.
+    versions: dict[str, str] = field(default_factory=dict)
 
     def entries(self, configuration: Configuration) -> dict[str, list[str]]:
         """The feature lists of the product, in the order of the model."""
@@ -55,7 +57,7 @@ class Line:
             if package in self.copies:
                 lists[key].append(f"{org}/{package}")
                 continue
-            version = released.get("version")
+            version = self.versions.get(package) or released.get("version")
             if not version:
                 raise click.ClickException(
                     f"{org}/{package} has no release in the marketplace index. "

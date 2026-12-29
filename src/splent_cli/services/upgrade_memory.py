@@ -60,6 +60,9 @@ def _hash_tree(digest, root: Path, label: str) -> None:
                 digest.update(b"<unreadable>")
 
 
+from splent_cli.utils import project_toml  # noqa: E402
+
+
 def _package_dir(module: str) -> Path | None:
     try:
         imported = __import__(module)
@@ -90,9 +93,7 @@ def fingerprint(product_path: Path, workspace: Path) -> str:
     # A feature declared without a version loads from its working copy,
     # which changes without the pyproject saying so.
     try:
-        import tomllib
-
-        data = tomllib.loads(text.decode("utf-8"))
+        data = project_toml.loads(text.decode("utf-8"), product_path)
         entries = sorted(
             set(read_features_from_data(data, "dev"))
             | set(read_features_from_data(data, "prod"))
