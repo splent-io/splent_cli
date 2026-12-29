@@ -663,26 +663,24 @@ def _validate_candidate(product: str, text: str) -> tuple[bool, list[str]]:
     writing it: the features it reads are the versions the candidate pins,
     from the cache. Returns ``(passed, problems)``.
     """
-    import subprocess
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="splent-upgrade-") as tmp:
         candidate = Path(tmp) / "pyproject.toml"
         candidate.write_text(text, encoding="utf-8")
-        env = {**os.environ, "SPLENT_APP": product}
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "splent_cli",
-                "product:validate",
-                "--pyproject",
-                str(candidate),
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
+        return validates(product, "--pyproject", str(candidate))
+
+
+def validates(product: str, *args: str) -> tuple[bool, list[str]]:
+    """Whether product:validate passes, and what it says when it does not."""
+    import subprocess
+
+    result = subprocess.run(
+        [sys.executable, "-m", "splent_cli", "product:validate", *args],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "SPLENT_APP": product},
+    )
     output = f"{result.stdout}\n{result.stderr}"
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     problems = [line for line in lines if line.startswith(("❌", "✗", "✖"))]
@@ -919,13 +917,6 @@ def make_plan(feature_refs, *, pypi_only=False, command="feature:upgrade"):
         # Pinning an editable feature drops what its copy has after the
         # release, so a whole-product upgrade never does it unasked.
         targets = {f.name for f in features if not f.editable}
-        line = data.get("tool", {}).get("splent", {}).get("line")
-        if line:
-            raise click.ClickException(
-                f"The versions of {product} are those of {line}, and splent "
-                "product:upgrade takes it to the next release. To have a feature "
-                "before the line does, name it."
-            )
     left_editable = [f for f in features if f.editable and f.name not in targets]
     chosen = [f for f in features if f.name in targets]
 
@@ -1060,7 +1051,16 @@ def feature_upgrade(feature_refs, dry_run, yes, pypi_only):
     An upgrade must keep every migration of the pinned version; one that
     rewrote that history is refused. The plan lists the migrations each
     upgrade adds. pyproject.toml is edited in place, so its comments stay.
+
+    \b
+    A product that follows a release of its line goes to the newest one. To
+    have a feature before the line does, name it.
     """
+    from splent_cli.services import line_upgrade
+
+    if not feature_refs and line_upgrade.followed_by(context.require_app()):
+        line_upgrade.pin_newest(dry_run=dry_run, yes=yes)
+        return
     plan = make_plan(feature_refs, pypi_only=pypi_only)
     if plan is None:
         return

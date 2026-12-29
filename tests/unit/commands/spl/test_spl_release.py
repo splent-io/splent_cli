@@ -49,6 +49,15 @@ def line(lab, tmp_path, monkeypatch):  # noqa: F811
                 version
             )
 
+        def follower(self, name, *shorts, release="1.0.0"):
+            index["products"].append(
+                {
+                    "name": name,
+                    "spl": {"name": "shop_spl", "release": release},
+                    "features": [{"package": f"splent_feature_{s}"} for s in shorts],
+                }
+            )
+
         def product(self, name, *features, extra=RUNTIME):
             (tmp_path / name).mkdir(exist_ok=True)
             listed = ", ".join(f'"{f}"' for f in features)
@@ -170,3 +179,13 @@ def test_the_products_of_the_workspace_are_tested_too(line):
     assert "cache v1.0.0 -> v1.0.1" in result.output
     assert "one among them" in result.output
     assert line.read()["line"]["version"] == "1.0.0"
+
+
+def test_the_published_products_that_follow_the_line_are_tested_too(line):
+    line.run()
+    line.follower("far_shop", "auth", "cache", "own")
+    line.follower("old_shop", "cache", release=None)
+    line.publish("cache", "v1.0.1")
+    result = line.run("--list")
+    assert result.exit_code == 0, result.output
+    assert "far_shop among them" in result.output

@@ -136,3 +136,35 @@ def test_the_plan_is_one_upgrade_and_applies_whole(tmp_path, monkeypatch):
         line_upgrade.plan(tmp_path, tmp_path, "wiki_spl@9.0.0")
     with pytest.raises(click.ClickException, match="is of wiki_spl, not of shop_spl"):
         line_upgrade.plan(tmp_path, tmp_path, "shop_spl")
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_feature_upgrade_leaves_it_on_the_newest_release(tmp_path, monkeypatch, valid):
+    """The scheduled workflow of a product runs feature:upgrade, with no
+    product running."""
+    from click.testing import CliRunner
+
+    from splent_cli.commands.feature import feature_upgrade as command
+    from splent_cli.services import context
+
+    product = tmp_path / "my_wiki"
+    product.mkdir()
+    text = line_upgrade.followed(BEFORE, _release())
+    (product / "pyproject.toml").write_text(text)
+    (product / "splent.line.toml").write_text(_release())
+    monkeypatch.setattr(context, "workspace", lambda: tmp_path)
+    monkeypatch.setattr(context, "require_app", lambda: "my_wiki")
+    monkeypatch.setattr(line_upgrade, "published", lambda *a: _release("1.1.0"))
+    monkeypatch.setattr(line_upgrade.LinePlan, "fetch", lambda self, item: None)
+    monkeypatch.setattr(command, "validates", lambda name: (valid, ["it breaks"]))
+
+    result = CliRunner().invoke(command.feature_upgrade, ["--yes"])
+    now = (product / "pyproject.toml").read_text()
+    if valid:
+        assert result.exit_code == 0, result.output
+        assert _splent(now)["line"] == "wiki_spl@1.1.0"
+        assert (product / "splent.line.toml").read_text() == _release("1.1.0")
+    else:
+        assert result.exit_code == 1 and "it breaks" in result.output
+        assert now == text
+        assert (product / "splent.line.toml").read_text() == _release()

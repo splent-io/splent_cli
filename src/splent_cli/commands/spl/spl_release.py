@@ -66,6 +66,19 @@ class _Candidate:
             if package in self.name_of
         ]
 
+    def followers(self) -> dict[str, list]:
+        """The published products that follow the line, by name."""
+        return {
+            p["name"]: [
+                (self.name_of[f["package"]], None)
+                for f in p["features"]
+                if f["package"] in self.name_of
+            ]
+            for p in self.line.index.get("products", [])
+            if (p.get("spl") or {}).get("name") == self.line.pin.name
+            and p["spl"].get("release")
+        }
+
     def release(self, version: str, versions: dict[str, str]) -> dict:
         orders = (
             [list(self.before["features"])]
@@ -211,8 +224,8 @@ def spl_release(spl_name, sources, only_list, jobs):
 
     \b
     The release has the newest version of every feature that passes. The sample
-    of spl:test and the products of the workspace are derived with them and
-    tested. When something breaks, the upgrade that breaks it stays at the
+    of spl:test and the products of the line, published or in the workspace,
+    are derived with them and tested. When something breaks, the upgrade that breaks it stays at the
     version it had and the others go in.
 
     \b
@@ -266,6 +279,8 @@ def _release(spl_name, sources, only_list, jobs) -> None:
     products = {
         n: candidate.features_of(read_all_feature_entries(d)) for n, d in data.items()
     }
+    if not sources:
+        products = {**candidate.followers(), **products}
     candidate.products = products
 
     versions = dict(candidate.newest)

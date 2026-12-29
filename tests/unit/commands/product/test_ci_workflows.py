@@ -172,6 +172,7 @@ class TestUpgradeWorkflow:
         assert commands == [
             "splent product:resolve --prod --strict",
             "splent feature:upgrade --yes 2>&1 | tee upgrade.log",
+            "splent product:resolve --prod --strict",
         ]
 
 
@@ -287,6 +288,16 @@ def test_the_upgrade_pull_request_targets_the_default_branch():
     ).read_text()
     assert '"base": "main"' not in template
     assert "default_branch" in template
+
+
+def test_the_upgrade_pull_request_has_what_follows_from_the_versions():
+    """With the pins alone, the validation of the merged product failed on
+    splent.contracts.json."""
+    _, runs = _steps(_workflow(UPGRADE))
+    upgrade = next(r for r in runs if "feature:upgrade" in r)
+    assert upgrade.index("feature:upgrade") < upgrade.rindex("product:resolve")
+    commit = next(r for r in runs if "git commit" in r)
+    assert "git add -u\n" in commit
 
 
 class TestDeployArtifactsDrift:

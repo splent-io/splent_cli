@@ -22,9 +22,10 @@ from splent_framework.utils.product_line import (
 )
 
 from splent_cli.commands.feature import feature_upgrade
-from splent_cli.services import line_release, remote, spl_store
+from splent_cli.services import context, line_release, remote, spl_store
 from splent_cli.utils.feature_utils import normalize_namespace, parse_feature_entry
 from splent_cli.utils.io_utils import atomic_write
+from splent_cli.utils.cache_utils import features_cache
 from splent_cli.utils.refs import FEATURE_LIST_KEYS
 from splent_cli.utils.toml_edit import edit_toml
 
@@ -193,3 +194,44 @@ def plan(product_path: Path, cache_root: Path, ref: str | None) -> LinePlan | No
         items=[item],
         release_text=text,
     )
+
+
+def followed_by(product: str) -> bool:
+    """Whether the product takes its versions from a release of its line."""
+    path = context.workspace() / product / "pyproject.toml"
+    if not path.is_file():
+        return False
+    return follows_a_line(tomllib.loads(path.read_text(encoding="utf-8")))
+
+
+def pin_newest(*, dry_run: bool, yes: bool) -> None:
+    """Leave the active product on the newest release of its line, when it
+    validates there. The product need not be running."""
+    workspace, product = context.workspace(), context.require_app()
+    found = plan(workspace / product, features_cache(workspace), None)
+    if found is None or dry_run:
+        return
+    item = found.items[0]
+    if not yes:
+        click.confirm(
+            f"  Move {product} to {item.feature.name} {item.target}?", abort=True
+        )
+    found.fetch(item)
+    files = (found.pyproject_path, found.product_path / LINE_FILE)
+    before = {f: f.read_text(encoding="utf-8") for f in files if f.is_file()}
+    found.apply(found.items)
+    valid, problems = feature_upgrade.validates(product)
+    if not valid:
+        for file in files:
+            if file in before:
+                atomic_write(str(file), before[file])
+            else:
+                file.unlink(missing_ok=True)
+        for problem in problems:
+            click.secho(f"    {problem}", fg="red")
+        raise click.ClickException(
+            f"{product} does not validate with {item.feature.name} {item.target}, "
+            "so nothing was changed."
+        )
+    click.echo(f"  {product} follows {item.feature.name} {item.target}.")
+    click.echo("  splent product:derive installs it.")
