@@ -19,6 +19,31 @@ from splent_cli.commands.feature.feature_drift import (
 from splent_cli.utils.feature_resolution import resolve_feature_ref
 
 
+def template_changes(root: Path, feature_name: str, org_safe: str, only_ci=False):
+    """``(changes, ci)``: the files the current template writes differently,
+    each as ``(path, text, changed lines or None for a new one)``, and the CI
+    file, which is not among them when somebody edited it."""
+    files, extra = feature_files(root)
+    # The template writes the package the code has, a fork's included.
+    org_safe = code_namespace(root, feature_name, org_safe)
+    ctx = feature_ctx(org_safe, feature_name, **extra)
+    changes: dict[str, tuple[Path, str, int | None]] = {}
+    for rel_tpl, tpl_name in ({} if only_ci else files).items():
+        rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
+        abs_path = root / rel_path
+        expected = render_template(tpl_name, ctx)
+        diff = file_diff(abs_path, expected)
+        if diff is not None:
+            changes[rel_path] = (abs_path, expected, count_changed_lines(diff))
+    ci = ci_file(root, feature_name)
+    ci_diff = file_diff(ci.path, ci.text)
+    if not ci.path.is_file():
+        changes[ci.rel] = (ci.path, ci.text, None)
+    elif ci_diff is not None and (only_ci or not ci.edited):
+        changes[ci.rel] = (ci.path, ci.text, count_changed_lines(ci_diff))
+    return changes, ci
+
+
 @click.command(
     "feature:sync-template",
     short_help="Apply template updates to SPLENT-owned feature scaffold files.",
@@ -102,34 +127,13 @@ def feature_sync_template(feature_identifier, dry_run, yes, only_ci):
         )
         raise SystemExit(1)
 
-    files, extra = feature_files(cache_path)
-    # The template writes the package the code has, a fork's included.
-    org_safe = code_namespace(cache_path, feature_name, org_safe)
-    ctx = feature_ctx(org_safe, feature_name, **extra)
-
-    # Collect changed files
-    changes: dict[str, tuple[Path, str, int | None]] = {}
-    for rel_tpl, tpl_name in ({} if only_ci else files).items():
-        rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
-        abs_path = cache_path / rel_path
-        expected = render_template(tpl_name, ctx)
-        diff = file_diff(abs_path, expected)
-        if diff is not None:
-            n = count_changed_lines(diff)
-            changes[rel_path] = (abs_path, expected, n)
-
-    ci = ci_file(cache_path, feature_name)
-    ci_diff = file_diff(ci.path, ci.text)
-    if not ci.path.is_file():
-        changes[ci.rel] = (ci.path, ci.text, None)
-    elif ci_diff is not None and ci.edited and not only_ci:
+    changes, ci = template_changes(cache_path, feature_name, org_safe, only_ci)
+    if ci.rel not in changes and ci.path.is_file() and file_diff(ci.path, ci.text):
         click.secho(
             f"  {ci.rel} has changes of yours, so it is left as it is. "
             f"--ci writes it again.",
             fg="yellow",
         )
-    elif ci_diff is not None:
-        changes[ci.rel] = (ci.path, ci.text, count_changed_lines(ci_diff))
 
     if not changes:
         click.echo()
