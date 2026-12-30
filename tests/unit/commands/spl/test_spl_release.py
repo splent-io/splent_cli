@@ -217,3 +217,59 @@ def test_a_major_release_asks_for_the_steps_by_hand(line):
     assert "by hand" not in line.run().output
     line.publish("cache", "v2.0.0")
     assert "by hand" in line.run().output
+
+
+def _fails_once(when=lambda versions: True):
+    """A test that fails the first time *when* holds, and passes from then on."""
+    left = [1]
+
+    def how(features, spec):
+        if left and when(_versions_in(spec)):
+            left.clear()
+            return ["cache"]
+        return []
+
+    return how
+
+
+def test_a_test_that_fails_once_keeps_no_upgrade_out(line):
+    line.run()
+    for short in ("auth", "cache", "mail"):
+        line.publish(short, "v1.0.1")
+    line.breaks(_fails_once())
+    result = line.run()
+    assert result.exit_code == 0, result.output
+    assert "Bisecting" not in result.output and "Left out" not in result.output
+    assert "Passed the second time" in result.output
+    assert "cache integration test_x.py::test_it" in result.output
+    assert {n: f["version"] for n, f in line.read()["features"].items()} == {
+        "auth": "v1.0.1",
+        "cache": "v1.0.1",
+        "digest": "v1.0.0",
+        "mail": "v1.0.1",
+    }
+
+
+def test_an_upgrade_is_tested_again_before_it_stays_out(line):
+    line.run()
+    for short in ("auth", "cache", "mail"):
+        line.publish(short, "v1.0.1")
+    once = _fails_once(
+        lambda v: v.get("auth") == "v1.0.1" and v.get("cache") == "v1.0.0"
+    )
+    line.breaks(
+        lambda features, spec: (
+            ["cache"]
+            if _versions_in(spec).get("cache") == "v1.0.1"
+            else once(features, spec)
+        )
+    )
+    result = line.run()
+    assert result.exit_code == 0, result.output
+    assert "cache v1.0.1, stays at v1.0.0" in result.output
+    versions = {n: f["version"] for n, f in line.read()["features"].items()}
+    assert (versions["auth"], versions["mail"], versions["cache"]) == (
+        "v1.0.1",
+        "v1.0.1",
+        "v1.0.0",
+    )

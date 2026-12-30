@@ -165,6 +165,22 @@ class _Tester:
     def __init__(self, line, packages, lab, jobs):
         self.line, self.packages, self.lab = line, packages, lab
         self.jobs = test_lab.test_jobs(jobs)
+        #: The tests that failed and passed when they ran again.
+        self.unsteady = set()
+
+    def failing_twice(self, configurations, versions) -> dict[int, set]:
+        """What :meth:`failing` finds and finds again. A test that fails once
+        says nothing about the versions."""
+        first = self.failing(configurations, versions)
+        if not first:
+            return {}
+        hit = sorted(first)
+        click.echo(f"  {len(hit)} failed. Testing again to be sure")
+        second = self.failing([configurations[n] for n in hit], versions)
+        again = {hit[i]: tests for i, tests in second.items()}
+        for n in hit:
+            self.unsteady |= first[n] - again.get(n, set())
+        return again
 
     def failing(self, configurations, versions) -> dict[int, set]:
         """What fails in each configuration that does, by its position."""
@@ -198,13 +214,14 @@ class _Tester:
 
 
 def _largest(tester, configurations, had, changed, failing):
-    """The upgrades that stay out, each with the tests it breaks."""
+    """The upgrades that stay out, each with the tests it breaks. None when
+    the upgrades are not what fails."""
     hit = sorted(failing)
     some = [configurations[n] for n in hit]
     known = tester.failing(some, had)
     broken = {i for i, n in enumerate(hit) if failing[n] - known.get(i, set())}
     if not broken:
-        return []
+        return None
     some = [some[i] for i in sorted(broken)]
     known = {k: known.get(i, set()) for k, i in enumerate(sorted(broken))}
     new = {
@@ -227,16 +244,24 @@ def _largest(tester, configurations, had, changed, failing):
     )
     ordered = upgrade_trial.dependency_order(changed, last=points_at)
 
-    why = {}
-
-    def say(group, ok, candidate):
-        if not ok and len(group) == 1:
-            why[group[0].name] = new[frozenset(u.name for u in candidate)]
+    def say(group, ok, _candidate=None):
         said = ", ".join(f"{u.name} {u.new}" for u in group)
         click.secho(f"  {'good' if ok else 'bad '}  {said}", fg=None if ok else "red")
 
-    _, left = upgrade_trial.largest_passing(ordered, tries, on_step=say)
-    return [(u, _names(why[u.name])) for u in left]
+    kept, alone = upgrade_trial.largest_passing(ordered, tries, on_step=say)
+    # The search blames by elimination too, so each one is tested by itself
+    # on top of what goes in before it stays out.
+    click.echo("  Testing again what would stay out")
+    left = []
+    for upgrade in alone:
+        candidate = [*kept, upgrade]
+        ok = passes(candidate)
+        say([upgrade], ok)
+        if ok:
+            kept = candidate
+        else:
+            left.append((upgrade, _names(new[frozenset(u.name for u in candidate)])))
+    return left
 
 
 def _names(tests) -> list[str]:
@@ -293,7 +318,8 @@ def spl_release(spl_name, sources, only_list, jobs, publish, retry):
     The release has the newest version of every feature that passes. The sample
     of spl:test and the products of the line, published or in the workspace,
     are derived with them and tested. When something breaks, the upgrade that
-    breaks it stays at the version it had and the others go in.
+    breaks it stays at the version it had and the others go in. What fails is
+    tested again first, so a test that fails once keeps nothing out.
 
     \b
     It also says which features no product has and which products are not at
@@ -337,6 +363,8 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
             f"There is no working copy of {spl_name} in {workspace}. "
             "A release is written in the folder of the line, so clone it first."
         )
+    if publish:
+        line_publish.catch_up(folder)
     path = Path(folder) / LINE_FILE
     before = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     if before and sources:
@@ -415,7 +443,7 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
     left = []
     with test_lab.Lab(logs, jobs) as lab:
         tester = _Tester(line, candidate.package, lab, jobs)
-        failing = tester.failing(configurations, versions)
+        failing = tester.failing_twice(configurations, versions)
         if failing and before and changed.upgrades:
             had = {
                 n: before["features"].get(n, {}).get("version") or v
@@ -425,10 +453,11 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
                 f"  Something breaks. Bisecting {len(changed.upgrades)} upgrades"
             )
             left = _largest(tester, configurations, had, changed.upgrades, failing)
-            if left:
+            if left is not None:
                 versions.update({u.name: u.old for u, _ in left})
                 release = candidate.release("1.0.0", versions)
-                failing = tester.failing(configurations, versions)
+                failing = tester.failing_twice(configurations, versions)
+    _show("Passed the second time", _names(tester.unsteady), "yellow")
     if failing:
         tests = _names(k for ks in failing.values() for k in ks)
         _show("Still fails", tests[:10], "red")
@@ -459,8 +488,9 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
         release["line"]["repository"] = repository.ref
     atomic_write(str(path), line_release.render(release))
     if publisher:
-        publisher.publish(number, by_itself=bool(before) and changed.bump != "major")
-        publisher.holds(left)
+        by_itself = bool(before) and changed.bump != "major"
+        if publisher.publish(number, by_itself=by_itself):
+            publisher.holds(left)
         return
     click.echo()
     click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)

@@ -39,6 +39,27 @@ def held(tried: dict) -> dict[str, dict]:
     return tried.get("held", {})
 
 
+def catch_up(folder) -> None:
+    """Bring the working copy to the branch of the line as it is now.
+
+    A run of the CI starts at the commit it was queued with, and another run
+    or a person may have published since.
+    """
+
+    def run(*args):
+        found = git(folder, *args, timeout=GIT_NETWORK_TIMEOUT)
+        if found.returncode != 0:
+            raise click.ClickException(
+                f"{folder} could not be brought up to date with its origin.\n"
+                f"{remote.redact(found.stderr.strip())}"
+            )
+        return found.stdout.strip()
+
+    branch = run("branch", "--show-current")
+    run("fetch", "--quiet", "origin", f"refs/heads/{branch}")
+    run("merge", "--quiet", "--ff-only", "FETCH_HEAD")
+
+
 class Publisher:
     """The release of one line, on its way to its repository."""
 
@@ -99,11 +120,15 @@ class Publisher:
 
     # ── The release ───────────────────────────────────────────────────
 
-    def publish(self, number: str, *, by_itself: bool) -> None:
+    def publish(self, number: str, *, by_itself: bool) -> bool:
         """Commit splent.line.toml, tag it and push both.
 
         It stays written and not committed when a person has to see it first,
         because it is a major or because the branch is protected.
+
+        False when the branch changed during the tests. The release was put
+        together for what it had before, so it is dropped and the next run
+        starts from what there is.
         """
         click.echo()
         if not by_itself:
@@ -111,8 +136,17 @@ class Publisher:
                 f"  {self.line} {number} passes. It is for a person to merge.",
                 fg="yellow",
             )
-            return
+            return True
         branch = self._out("branch", "--show-current")
+        self._out("fetch", "--quiet", "origin", f"refs/heads/{branch}")
+        if self._git("merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD").returncode:
+            self._out("checkout", "--quiet", "HEAD", "--", LINE_FILE)
+            click.secho(
+                f"  {branch} changed during the tests, so {number} is not published. "
+                "The next run starts from what it has now.",
+                fg="yellow",
+            )
+            return False
         tag = f"v{number}"
         self._out("add", LINE_FILE)
         self._out("commit", "--quiet", "-m", f"Release {number}", "--", LINE_FILE)
@@ -122,7 +156,7 @@ class Publisher:
         )
         if pushed.returncode == 0:
             click.secho(f"  {self.line} {number} is published", fg="green", bold=True)
-            return
+            return True
         self._out("tag", "--delete", tag)
         self._out("reset", "--quiet", "HEAD~1")
         click.secho(
@@ -131,6 +165,7 @@ class Publisher:
             fg="yellow",
         )
         click.secho(f"  {remote.redact(pushed.stderr.strip())}", dim=True)
+        return True
 
     # ── What stays out ────────────────────────────────────────────────
 

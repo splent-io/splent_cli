@@ -5,6 +5,7 @@ import tomllib
 from datetime import date, timedelta
 
 import pytest
+import tomli_w
 
 from splent_cli.services import line_publish, remote
 from splent_cli.services.published_status import read
@@ -225,3 +226,52 @@ def test_the_status_says_why_something_stays_out(shop):
 def test_it_goes_alone(shop, extra):
     assert shop.publish(extra).exit_code == 2
     assert shop.line.run("--retry").exit_code == 2
+
+
+@pytest.fixture
+def somebody(shop, tmp_path):
+    """Another copy of the line, that publishes 1.0.1 with auth v1.0.1."""
+    copy = tmp_path / "copy"
+
+    def publish():
+        _git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(copy))
+        path = copy / "splent.line.toml"
+        release = tomllib.loads(path.read_text())
+        release["line"]["version"] = "1.0.1"
+        release["features"]["auth"]["version"] = "v1.0.1"
+        path.write_text(tomli_w.dumps(release))
+        _git(copy, "commit", "-qam", "Release 1.0.1")
+        _git(copy, "tag", "v1.0.1")
+        _git(copy, "push", "-q", "origin", "main", "v1.0.1")
+
+    return publish
+
+
+def test_a_run_that_waited_starts_from_what_is_published_now(shop, somebody):
+    shop.line.publish("auth", "v1.0.1")
+    somebody()
+    result = shop.publish()
+    assert result.exit_code == 0, result.output
+    assert "1.0.1 has the newest of everything" in result.output
+    assert shop.tested == 0 and shop.tags() == ["v1.0.0", "v1.0.1"]
+
+
+def test_a_release_somebody_publishes_meanwhile_wins(shop, somebody):
+    shop.line.publish("auth", "v1.0.1")
+    done = []
+
+    def meanwhile(features, spec):
+        if not done:
+            done.append(somebody())
+        return []
+
+    shop.line.breaks(meanwhile)
+    result = shop.publish()
+    assert result.exit_code == 0, result.output
+    assert "changed during the tests" in result.output
+    assert shop.tags() == ["v1.0.0", "v1.0.1"]
+    # Nothing is left for a pull request, and the next run looks again.
+    assert shop.clean()
+    shop.line.publish("cache", "v1.0.1")
+    assert shop.publish().exit_code == 0
+    assert shop.at("v1.0.2")["features"]["cache"]["version"] == "v1.0.1"
