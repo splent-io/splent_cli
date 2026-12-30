@@ -504,12 +504,6 @@ def _env_forge() -> Forge:
         "SPLENT_FORGE_TOKEN", token_env_for(host_), _VENDOR_TOKENS.get(host_)
     )
     users = _names("SPLENT_FORGE_USER", user_env_for(host_), _VENDOR_USERS.get(host_))
-    # GITHUB_TOKEN stays a fallback for workspaces set up before the variables
-    # were host-neutral, unless GitHub is one of this product's forges: then
-    # that token is GitHub's and must not be sent anywhere else.
-    if host_ != GITHUB_HOST and GITHUB_HOST not in _state().hosts_in_use:
-        tokens = _names(tokens, "GITHUB_TOKEN")
-        users = _names(users, "GITHUB_USER")
     return Forge(
         host=host_,
         kind=kind_,

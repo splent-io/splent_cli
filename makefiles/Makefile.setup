@@ -6,7 +6,7 @@ SPLENT_DOCKER_COMPOSE = docker compose -f docker/docker-compose.yml
 COMPOSE = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(SPLENT_DOCKER_COMPOSE)
 
 .PHONY: setup setup-rebuild _confirm-rebuild \
-        env-prepare env-check fix-workdir fix-app fix-env \
+        env-prepare env-check env-tokens fix-workdir fix-app fix-env \
         docker-up cli-enter enter _drop-legacy-cli
 
 # ---------------------------------------------------------------------------
@@ -26,6 +26,9 @@ env-prepare: fix-workdir fix-app ## Ensure ../.env exists and is correct (create
 
 env-check: ## Validate ../.env (duplicate/overlapping/malformed keys, paths, app)
 	@bash scripts/env_tools.sh check
+
+env-tokens: ## Copy to ../.env the sessions gh and glab have open
+	@bash scripts/env_tools.sh tokens
 
 fix-workdir: ## Repair SPLENT_HOST_PROJECT_DIR / WORKING_DIR in ../.env
 	@bash scripts/env_tools.sh fix-workdir

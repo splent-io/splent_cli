@@ -44,19 +44,20 @@ def _mock_response(
 
 
 class TestMissingCredentials:
-    def test_exits_when_no_github_user(self, runner, monkeypatch):
+    def test_a_token_without_its_user_is_a_warning(self, runner, monkeypatch):
         monkeypatch.delenv("GITHUB_USER", raising=False)
-        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-        result = runner.invoke(check_forge, [])
-        assert result.exit_code == 1
-        assert "GITHUB_USER" in result.output
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a" * 36)
+        with patch("urllib.request.urlopen", return_value=_mock_response("alice")):
+            result = runner.invoke(check_forge, [])
+        assert result.exit_code == 0
+        assert "GITHUB_USER not set" in result.output
 
-    def test_exits_when_no_token(self, runner, monkeypatch):
+    def test_no_token_is_a_warning(self, runner, monkeypatch):
         monkeypatch.setenv("GITHUB_USER", "testuser")
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         result = runner.invoke(check_forge, [])
-        assert result.exit_code == 1
-        assert "GITHUB_TOKEN" in result.output
+        assert result.exit_code == 0
+        assert "GITHUB_TOKEN not set" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -161,8 +162,8 @@ class TestCheckForge:
         self._forge(monkeypatch)
         monkeypatch.delenv("SPLENT_FORGE_TOKEN", raising=False)
         result = runner.invoke(check_forge, [])
-        assert result.exit_code == 1
-        assert "SPLENT_FORGE_USER not set" in result.output
+        assert result.exit_code == 0
+        assert "SPLENT_FORGE_TOKEN not set" in result.output
 
     def test_reads_splent_forge_user_and_token(self, runner, monkeypatch):
         self._forge(monkeypatch)

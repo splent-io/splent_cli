@@ -165,7 +165,7 @@ else
 fi
 
 if [ ! -d "$SSH_DIR" ]; then
-    warn "~/.ssh does not exist, so SSH clones will be unavailable (the CLI falls back to HTTPS with the forge token, SPLENT_FORGE_TOKEN or GITHUB_TOKEN)."
+    warn "~/.ssh does not exist, so SSH clones will be unavailable (the CLI falls back to HTTPS with the token of each host)."
     hint "If you use SSH with the forge, create your key: ssh-keygen -t ed25519 -C \"you@example.com\""
 else
     ok "~/.ssh present"

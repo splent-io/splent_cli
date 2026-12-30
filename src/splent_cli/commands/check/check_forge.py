@@ -4,8 +4,6 @@ from splent_cli.services import remote
 from splent_cli.utils.redact import mask_value
 from splent_cli.utils.check_tally import Tally
 
-_SETUP = "   Run 'splent env:tokens' for setup instructions."
-
 
 # Only printed: nothing reads its counts.
 _tally = Tally(indent="")
@@ -18,26 +16,20 @@ def _check_account(acct: remote.Account) -> bool:
     user = (acct.user or "").strip()
     token = (acct.token or "").strip()
 
-    # The default host is where features are published, so it needs both.
-    # Any other host only reads, and reading works anonymously on a public one.
-    if not acct.is_default and not token:
+    # Reading public repositories needs no token, on any host.
+    if not token:
         _tally.warn(
             f"{acct.token_var} not set, {acct.host} is read anonymously",
-            f"   Set it to read private repositories on {acct.name}.",
+            f"   Set it to release on {acct.name} or to read private "
+            "repositories there.",
         )
         return True
 
     if not user:
-        if acct.is_default:
-            _tally.fail(f"{acct.user_var} not set in .env", _SETUP)
-            return False
         _tally.warn(f"{acct.user_var} not set in .env")
     else:
         _tally.ok(f"{acct.user_var} = {user}")
 
-    if not token:
-        _tally.fail(f"{acct.token_var} not set in .env", _SETUP)
-        return False
     _tally.ok(f"{acct.token_var} = {mask_value(token)}")
 
     click.echo(f"\nContacting {acct.name}...")
@@ -132,7 +124,8 @@ def _check_all() -> None:
 def check_forge():
     """Check that the user and token of each host work against its API.
 
-    The default host, git.splent.io, needs both. Any other host the product uses is checked when it has a token.
+    A host without a token is not a failure. It is read anonymously, and only
+    releasing there and its private repositories need one.
     """
     _check_all()
 

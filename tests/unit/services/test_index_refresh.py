@@ -129,11 +129,8 @@ class TestOnTheDefaultForge:
         assert "no SPLENT_FORGE_TOKEN" in out
         assert "GITHUB" not in out.upper()
 
-    @pytest.mark.parametrize("var", ["SPLENT_FORGE_TOKEN", "GITHUB_TOKEN"])
-    def test_the_forge_token_is_used_and_github_token_is_a_fallback(
-        self, monkeypatch, var
-    ):
-        monkeypatch.setenv(var, "t")
+    def test_the_forge_token_is_used(self, monkeypatch):
+        monkeypatch.setenv("SPLENT_FORGE_TOKEN", "t")
         seen = {}
 
         def fake_urlopen(request, timeout=None):

@@ -219,3 +219,13 @@ class TestDefaultForge:
         monkeypatch.delenv("SPLENT_FORGE_HOST", raising=False)
         monkeypatch.setenv("SPLENT_FORGE_SSH_PORT", "22")
         assert forge.ssh_port() is None
+
+
+@pytest.mark.parametrize("host", ["git.splent.io", "git.example.org"])
+def test_the_github_token_is_never_another_hosts(monkeypatch, host):
+    monkeypatch.setenv("SPLENT_FORGE_HOST", host)
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_x")
+    monkeypatch.setenv("GITHUB_USER", "alice")
+    assert forge.default().token() is None
+    assert forge.default().user() is None
+    assert forge.for_host("github.com").token() == "ghp_x"

@@ -24,9 +24,11 @@
 #   fix-app      Clear SPLENT_APP when it points to a product that no longer
 #                exists on disk (returns to detached mode). Idempotent.
 #   fix-env      Run fix-workdir + fix-app, then check.
+#   tokens       Copy to .env the sessions that gh and glab have open, for the
+#                hosts without a token there. The container cannot see them.
 #
 # Usage:
-#   env_tools.sh <check|fix-workdir|fix-app|fix-env> [--embed] [--quiet]
+#   env_tools.sh <check|fix-workdir|fix-app|fix-env|tokens> [--embed] [--quiet]
 #
 #   --embed   Print only the check lines (no banner / no summary) so the output
 #             blends into a host pre-flight run. Exit code still reflects hard
@@ -390,19 +392,20 @@ do_check() {
         # Keys here that the template does not know about. A small allow-list of
         # keys injected at runtime (not part of the template) is expected.
         unknown="$(comm -13 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
-        # GITHUB_USER / GITHUB_TOKEN are the forge credentials' older names,
-        # still read as fallbacks of SPLENT_FORGE_USER / SPLENT_FORGE_TOKEN.
+        # Each host has its token, SPLENT_TOKEN_<host> or the name its own
+        # tools use.
         # SPLENT_FORGE_HOST and its details are read for older workspaces.
         # DOCKERHUB_* and PYPI_* are optional keys the
         # tokens guide tells users to add by hand (commented in .env.example).
         # SPLENT_MARKETPLACE_TOKEN is deliberately absent: it never goes here.
-        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_APP_DIR SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_HOST SPLENT_FORGE_SSH_HOST SPLENT_FORGE_SSH_PORT SPLENT_FORGE_API SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
+        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_APP_DIR SPLENT_ENV GITHUB_USER GITHUB_TOKEN GH_TOKEN GITLAB_USER GITLAB_TOKEN SPLENT_FORGE_HOST SPLENT_FORGE_SSH_HOST SPLENT_FORGE_SSH_PORT SPLENT_FORGE_API SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
         local reported=""
         while IFS= read -r k; do
             [ -z "$k" ] && continue
             case "$KNOWN_EXTRA" in
                 *" $k "*) ;;                       # expected runtime key
-                *) reported="${reported}${k} " ;;
+                *) case "$k" in SPLENT_TOKEN_*|SPLENT_USER_*) continue ;; esac
+                   reported="${reported}${k} " ;;
             esac
         done <<< "$unknown"
         if [ -n "$reported" ]; then
@@ -496,6 +499,45 @@ do_fix_app() {
 }
 
 # ----------------------------------------------------------------------------
+# tokens
+# ----------------------------------------------------------------------------
+
+# session_to_env HOST TOKEN_KEY USER_KEY TOKEN USER. Never prints the token.
+session_to_env() {
+    if [ -n "$(env_get "$2")" ]; then
+        ok "$1 has a token in .env already ($2)"
+        return
+    fi
+    env_upsert "$2" "$4"
+    [ -n "$5" ] && [ -z "$(env_get "$3")" ] && env_upsert "$3" "$5"
+    act "$1 takes the session you have open${5:+ as $5} ($2)"
+    TAKEN=1
+}
+
+do_tokens() {
+    [ "$QUIET" = 1 ] || printf "\n${C_BOLD}🔑 SPLENT tokens${C_RESET}\n\n"
+    ensure_env_file
+    TAKEN=0
+    local token
+    if command -v gh >/dev/null 2>&1 \
+        && token="$(gh auth token --hostname github.com 2>/dev/null)" && [ -n "$token" ]; then
+        session_to_env github.com GITHUB_TOKEN GITHUB_USER "$token" \
+            "$(gh api --hostname github.com user --jq .login 2>/dev/null)"
+    else
+        info "github.com has no session of gh open. Open one with: gh auth login"
+    fi
+    if command -v glab >/dev/null 2>&1 \
+        && token="$(glab config get token --host gitlab.com 2>/dev/null)" && [ -n "$token" ]; then
+        session_to_env gitlab.com GITLAB_TOKEN GITLAB_USER "$token" \
+            "$(glab config get user --host gitlab.com 2>/dev/null)"
+    else
+        info "gitlab.com has no session of glab open. Open one with: glab auth login"
+    fi
+    [ "$TAKEN" = 1 ] && hint "Check them in the CLI with: splent check:forge"
+    [ "$QUIET" = 1 ] || echo
+}
+
+# ----------------------------------------------------------------------------
 # Dispatch
 # ----------------------------------------------------------------------------
 case "$CMD" in
@@ -503,8 +545,9 @@ case "$CMD" in
     fix-workdir)  do_fix_workdir ;;
     fix-app)      do_fix_app ;;
     fix-env)      do_fix_workdir; do_fix_app; do_check ;;
+    tokens)       do_tokens ;;
     *)
         fail "Unknown command: '${CMD}'"
-        hint "Usage: env_tools.sh <check|fix-workdir|fix-app|fix-env>"
+        hint "Usage: env_tools.sh <check|fix-workdir|fix-app|fix-env|tokens>"
         exit 2 ;;
 esac

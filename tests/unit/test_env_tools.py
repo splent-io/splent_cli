@@ -412,3 +412,65 @@ def test_check_reads_a_hand_quoted_value(workspace):
     result = _run(workspace, "check")
     assert "stale" not in result.stdout
     assert result.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# tokens: the sessions of gh and glab
+# ---------------------------------------------------------------------------
+
+
+def _tokens(workspace, tmp_path, **tools):
+    """Run ``tokens`` with only the vendors' tools given, as shell scripts."""
+    folder = tmp_path / "bin"
+    folder.mkdir(exist_ok=True)
+    # Without a session, so the machine's own tools never answer.
+    for name in ("gh", "glab"):
+        tool = folder / name
+        tool.write_text("#!/bin/sh\n" + tools.get(name, "exit 1") + "\n")
+        tool.chmod(0o755)
+    return subprocess.run(
+        ["bash", str(workspace / "splent_cli/scripts/env_tools.sh"), "tokens"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"},
+    )
+
+
+GH = 'case "$1" in auth) echo gho_secret ;; api) echo alice ;; esac'
+GLAB = 'case "$3" in token) echo glpat-secret ;; user) echo bob ;; esac'
+
+
+def test_tokens_takes_the_open_sessions_and_never_prints_them(workspace, tmp_path):
+    result = _tokens(workspace, tmp_path, gh=GH, glab=GLAB)
+
+    assert result.returncode == 0, result.stderr
+    env = _env(workspace).read_text().splitlines()
+    assert "GITHUB_TOKEN=gho_secret" in env and "GITHUB_USER=alice" in env
+    assert "GITLAB_TOKEN=glpat-secret" in env and "GITLAB_USER=bob" in env
+    assert "secret" not in result.stdout + result.stderr
+    assert "unknown keys" not in _run(workspace, "check").stdout
+
+
+def test_tokens_keeps_the_one_there_is(workspace, tmp_path):
+    _good_env(workspace, "GITHUB_TOKEN=mine\n")
+    _tokens(workspace, tmp_path, gh=GH)
+
+    env = _env(workspace).read_text()
+    assert "GITHUB_TOKEN=mine" in env and "gho_secret" not in env
+
+
+def test_tokens_without_a_session_changes_nothing(workspace, tmp_path):
+    _good_env(workspace)
+    before = _env(workspace).read_text()
+    result = _tokens(workspace, tmp_path)
+
+    assert result.returncode == 0
+    assert "gh auth login" in result.stdout and "glab auth login" in result.stdout
+    assert _env(workspace).read_text() == before
+
+
+def test_check_knows_the_token_of_any_host(workspace):
+    _good_env(
+        workspace, "SPLENT_TOKEN_git_example_org=x\nSPLENT_USER_git_example_org=y\n"
+    )
+    assert "unknown keys" not in _run(workspace, "check").stdout
