@@ -39,7 +39,8 @@ def _lines(status) -> list[_Step]:
                 line.name,
                 line_history.repository(line.name),
                 host_ci.LINE_WORKFLOW,
-                ", ".join(said[:3]) + (f" and {len(said) - 3} more" if said[3:] else ""),
+                ", ".join(said[:3])
+                + (f" and {len(said) - 3} more" if said[3:] else ""),
             )
         )
     return steps
