@@ -65,7 +65,7 @@ def ci_file(root: Path, name: str) -> CIFile:
         {
             "feature_name": name,
             "cli_overrides": CLI_OVERRIDES,
-            "packages": f'splent_cli "splent_framework[dev]" "ruff=={CI_RUFF_VERSION}"',
+            "packages": f'"splent_cli[uvl]" "splent_framework[dev]" "ruff=={CI_RUFF_VERSION}"',
             **host_ci.context(host),
             **tests,
         },
