@@ -256,6 +256,7 @@ def test_a_line_says_its_releases_and_what_each_changed(monkeypatch):
     ]
     assert newest["date"] == "2026-12-29"
     assert newest["framework"] == "1.47.0"
+    assert "cli" in newest
     assert newest["changes"] == {
         "bump": "patch",
         "added": [],

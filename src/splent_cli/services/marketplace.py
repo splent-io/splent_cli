@@ -865,6 +865,7 @@ def release_entry(history: list[dict]) -> dict:
         "version": release["line"]["version"],
         "date": release["line"].get("date"),
         "framework": release.get("runtime", {}).get("splent_framework"),
+        "cli": release.get("runtime", {}).get("splent_cli"),
         "features": [
             {
                 "short": short_name(feature["package"]),
