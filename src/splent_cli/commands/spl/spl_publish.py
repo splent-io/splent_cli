@@ -32,7 +32,13 @@ from splent_cli.commands.marketplace.marketplace_auth_utils import (
     handle_error,
     resolve_target,
 )
-from splent_cli.services import context, credentials, marketplace_api, spl_store
+from splent_cli.services import (
+    context,
+    credentials,
+    line_model,
+    marketplace_api,
+    spl_store,
+)
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
 
@@ -460,7 +466,8 @@ def spl_publish(spl_name, registry_option, dry_run):
         click.echo("     Run splent login and try again.")
         raise SystemExit(1)
 
-    with open(uvl_path, "rb") as handle:
+    # UVLHub keeps one file: the line's, with the models it imports in it.
+    with open(line_model.whole(uvl_path), "rb") as handle:
         local_bytes = handle.read()
 
     click.echo()

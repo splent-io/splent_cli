@@ -90,6 +90,13 @@ def _resolve_spl(spl_name: str) -> tuple[str, str]:
     return spl_name, _ensure_uvl(spl_name)
 
 
+def _resolve_source(spl_name: str) -> tuple[str, str]:
+    """Like _resolve_spl, with the file the line's author writes: what a
+    command that edits the model reads."""
+    source = spl_store.source_uvl(context.workspace(), spl_name)
+    return spl_name, source or _ensure_uvl(spl_name)
+
+
 def _editable_uvl(spl_name: str, uvl_path: str) -> str:
     """The model to write an edit to, creating the working copy if needed.
 

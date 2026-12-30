@@ -101,8 +101,12 @@ def read_feature_model(uvl_path: str):
     flamapy's parser takes most of a second for a model of a hundred
     features, and one command read the same model up to five times. What it
     read is kept pickled, in memory and in the user's cache, by the file's
-    bytes and the parser's version, so each model is parsed once.
+    bytes and the parser's version, so each model is parsed once. The models
+    it imports are in it (splent_cli.services.line_model).
     """
+    from splent_cli.services import line_model
+
+    uvl_path = line_model.whole(uvl_path)
     try:
         key = _model_key(uvl_path)
     except OSError:

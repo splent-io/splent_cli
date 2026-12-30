@@ -20,8 +20,8 @@ import re
 
 import click
 
-from splent_cli.services import context
-from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
+from splent_cli.services import context, line_model
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_source
 from splent_cli.commands.spl.spl_add_feature import (
     _parse_uvl_packages,
     _parsed_features,
@@ -76,7 +76,7 @@ def spl_remove_feature(spl_name, feature, force):
     Example:
       splent spl:remove-feature openwiki_spl oidc
     """
-    _, uvl_path = _resolve_spl(spl_name)
+    _, uvl_path = _resolve_source(spl_name)
 
     package_map = _parse_uvl_packages(uvl_path)
 
@@ -91,6 +91,16 @@ def spl_remove_feature(spl_name, feature, force):
             click.secho(f"  {feature} is not declared in {spl_name}.", fg="yellow")
             click.echo(f"  Known: {', '.join(sorted(package_map))}")
             raise SystemExit(1)
+
+    model = line_model.imported(uvl_path).get(short)
+    if model is not None:
+        name = line_model.name_in(uvl_path, short)
+        click.secho(
+            f"  {short} comes from its own model, {model.name}. Take out by hand "
+            f"its import, the node {name} and the rules that name {short}.",
+            fg="red",
+        )
+        raise SystemExit(1)
 
     with open(uvl_path, "r", encoding="utf-8") as f:
         lines = f.read().splitlines()

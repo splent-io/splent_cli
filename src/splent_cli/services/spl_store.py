@@ -56,7 +56,7 @@ from pathlib import Path
 
 import click
 
-from splent_cli.services import context
+from splent_cli.services import context, line_model
 from splent_cli.utils import project_toml
 from splent_cli.utils.io_utils import atomic_write
 
@@ -857,6 +857,23 @@ def _toml_escape(value: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
+def source_uvl(workspace: str | os.PathLike, name: str) -> str | None:
+    """The model in the working copy as its author writes it, to edit it.
+
+    To read the model use :func:`find_uvl`: this file may import others.
+    """
+    copy = working_copy(workspace, name)
+    if copy is None:
+        return None
+    local = copy / uvl_filename(name)
+    if local.is_file():
+        return str(local)
+    # An author may keep the model under the name UVLHub knows it by.
+    for candidate in sorted(copy.glob("*.uvl")):
+        return str(candidate)
+    return None
+
+
 def find_uvl(
     workspace: str | os.PathLike,
     name: str,
@@ -869,15 +886,13 @@ def find_uvl(
     Pass *doi* whenever the caller has a pin. Without it the cache answers with
     whatever copy of *name* it happens to hold, which is how a product ended up
     deriving from another product's version of the same SPL.
+
+    A working copy that imports the models of its features comes back as one
+    file with all of them (:mod:`splent_cli.services.line_model`).
     """
-    copy = working_copy(workspace, name)
-    if copy is not None:
-        local = copy / uvl_filename(name)
-        if local.is_file():
-            return str(local)
-        # An author may keep the model under the name UVLHub knows it by.
-        for candidate in sorted(copy.glob("*.uvl")):
-            return str(candidate)
+    local = source_uvl(workspace, name)
+    if local is not None:
+        return line_model.whole(local)
 
     for directory in cache_candidates(workspace, name, version, doi):
         cached = directory / uvl_filename(name)

@@ -9,8 +9,8 @@ import click
 
 from splent_cli.utils.feature_package import package_dir
 from splent_cli.utils.refs import FEATURE_PREFIX
-from splent_cli.services import context
-from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
+from splent_cli.services import context, line_model
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_source
 from splent_cli.utils.feature_utils import (
     editable_feature_dir,
     local_ref,
@@ -25,7 +25,7 @@ DEFAULT_ORG = "splent-io"
 
 def _parse_uvl_packages(uvl_path: str) -> dict[str, str]:
     """Return {short_name: package_name} from UVL feature declarations."""
-    with open(uvl_path) as f:
+    with open(line_model.whole(uvl_path), encoding="utf-8") as f:
         text = f.read()
     result = {}
     for m in re.finditer(r"(\w+)\s*\{([^}]*)\}", text):
@@ -260,7 +260,7 @@ def spl_add_feature(spl_name, feature, org, yes):
         )
     org = named_org or org or DEFAULT_ORG
 
-    _, uvl_path = _resolve_spl(spl_name)
+    _, uvl_path = _resolve_source(spl_name)
 
     # Parse existing UVL
     package_map = _parse_uvl_packages(uvl_path)
@@ -387,7 +387,7 @@ def spl_add_feature(spl_name, feature, org, yes):
         ci = constraints_idx
         for dep in sorted(detected_deps):
             ci += 1
-            lines.insert(ci, f"\t{short_name} => {dep}")
+            lines.insert(ci, f"\t{short_name} => {line_model.name_in(uvl_path, dep)}")
 
     # Back up the original UVL, then write atomically so a crash mid-write can
     # never leave a half-written / truncated model.

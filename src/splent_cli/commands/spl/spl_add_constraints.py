@@ -9,9 +9,9 @@ import re
 
 import click
 
-from splent_cli.services import context
+from splent_cli.services import context, line_model
 from splent_cli.commands.spl.spl_add_feature import _parsed_features
-from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_spl
+from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_source
 from splent_cli.utils.io_utils import atomic_write, backup_file
 
 
@@ -205,9 +205,9 @@ def spl_fix(spl_name):
     """
     workspace = str(context.workspace())
 
-    name, uvl_path = _resolve_spl(spl_name)
+    name, uvl_path = _resolve_source(spl_name)
 
-    package_map, existing_raw, raw_text = _parse_uvl(uvl_path)
+    package_map, existing_raw, _ = _parse_uvl(line_model.whole(uvl_path))
     all_packages = set(package_map.values())
     pkg_to_short = {v: k for k, v in package_map.items()}
 
@@ -285,7 +285,10 @@ def spl_fix(spl_name):
         )
 
         if choice == "add":
-            to_add.append(f"{importer} => {imported}")
+            to_add.append(
+                f"{line_model.name_in(uvl_path, importer)} => "
+                f"{line_model.name_in(uvl_path, imported)}"
+            )
             click.secho(f"    Will add: {importer} => {imported}", fg="green")
         elif choice == "invert":
             inversions.append((importer, imported))
@@ -309,7 +312,8 @@ def spl_fix(spl_name):
 
         if click.confirm("  Write to UVL file?", default=True):
             uvl_path = _editable_uvl(spl_name, uvl_path)
-            _write_constraints(uvl_path, raw_text, to_add)
+            with open(uvl_path, encoding="utf-8") as f:
+                _write_constraints(uvl_path, f.read(), to_add)
             click.secho(f"  UVL updated: {uvl_path}", fg="green")
         else:
             click.secho("  Cancelled.", fg="yellow")

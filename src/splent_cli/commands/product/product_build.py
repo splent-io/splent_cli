@@ -1043,18 +1043,11 @@ SPL_STAGING_DIR = "spl"
 
 
 def _working_copy_uvl(workspace: str, name: str) -> str | None:
-    """The model file in the SPL's editable copy, the way find_uvl picks it."""
-    from splent_cli.services import spl_store
+    """The model in the SPL's editable copy, whole, the way find_uvl reads it."""
+    from splent_cli.services import line_model, spl_store
 
-    copy = spl_store.working_copy(workspace, name)
-    if copy is None:
-        return None
-    local = copy / spl_store.uvl_filename(name)
-    if local.is_file():
-        return str(local)
-    for candidate in sorted(copy.glob("*.uvl")):
-        return str(candidate)
-    return None
+    source = spl_store.source_uvl(workspace, name)
+    return line_model.whole(source) if source else None
 
 
 def _published_uvl(workspace: str, pin) -> str | None:
