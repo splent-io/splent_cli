@@ -119,6 +119,12 @@ def test_the_drift_check_wants_an_integer_for_a_number(tmp_path, uvl):
     assert not any("media_upload_mb is" in m for m in said)
 
 
+def test_the_marketplace_says_what_a_number_is_by_itself(uvl):
+    tree = uvl_utils.read_model_tree(uvl)
+    said = [n["says"] for n in uvl_params.defaults(tree, _params(media="100M"))]
+    assert said == ["MEDIA_UPLOAD = 100M", "PROXY_BODY, worked out from the features"]
+
+
 def test_the_sample_of_a_line_keeps_its_numbers(uvl):
     from splent_cli.services import line_sampling
 

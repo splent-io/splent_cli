@@ -226,6 +226,16 @@ def parameter_numbers(workspace, data, tree, selected, env) -> dict[str, int | N
     return numbers(tree, *_of_product(workspace, data, selected, env))
 
 
+def _number_says(param) -> str:
+    """What a number is when nothing is configured: ``MEDIA_SIZE = 100M``."""
+    if param.default is MISSING:
+        return f"{param.key}, worked out from the features"
+    if param.type == "size":
+        size = as_number(param, param.default)
+        return f"{param.key} = " + ("no limit" if size is None else f"{size}M")
+    return f"{param.key} = {param.default}"
+
+
 def defaults(tree, params: dict) -> list[dict]:
     """What each parameter node of the model is when nothing is configured.
 
@@ -262,7 +272,9 @@ def defaults(tree, params: dict) -> list[dict]:
                 "key": node.key,
                 "feature": by_short.get(param.short, "") if declared else "",
                 "default": node.name in chosen,
-                "says": wanted(node, param),
+                "says": _number_says(param)
+                if node.number and declared
+                else wanted(node, param),
             }
         )
     return out
