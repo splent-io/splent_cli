@@ -47,6 +47,8 @@ GLOBALS_SINCE: dict[str, str] = {
     "pager": "1.30.0",
     "delete_button": "1.44.0",
     "flashes": "1.44.0",
+    "field_inputs": "1.50.0",
+    "field_values": "1.50.0",
 }
 
 _HEADER = re.compile(
