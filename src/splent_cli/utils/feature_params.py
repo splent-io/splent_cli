@@ -74,6 +74,8 @@ class FeatureDeclaration:
     # The keys it reads that its contract lists (requires.env_vars and
     # requires.config_keys) and the ones its docker/.env.example sets.
     reads: set = field(default_factory=set)
+    # [tool.splent.contract.front]: what its views need of the server in front.
+    front: dict = field(default_factory=dict)
 
     @property
     def short(self) -> str:
@@ -104,7 +106,9 @@ def read_feature(workspace: str, entry: str) -> FeatureDeclaration:
     splent = splent if isinstance(splent, dict) else {}
     config = splent.get("config", {})
     contract = splent.get("contract", {})
-    requires = contract.get("requires", {}) if isinstance(contract, dict) else {}
+    contract = contract if isinstance(contract, dict) else {}
+    requires = contract.get("requires", {})
+    front = contract.get("front", {})
     reads = set()
     if isinstance(requires, dict):
         for listed in ("env_vars", "config_keys"):
@@ -120,6 +124,7 @@ def read_feature(workspace: str, entry: str) -> FeatureDeclaration:
         read_pyproject(name, data),
         config if isinstance(config, dict) else {},
         reads,
+        front if isinstance(front, dict) else {},
     )
 
 

@@ -1639,7 +1639,8 @@ def write_deploy_artifacts(
     # defaults and loses to the product's own env file, exactly as in
     # product:env --merge. The two paths have to agree: a deploy template
     # that disagreed with dev would only be found in production.
-    from splent_cli.utils.feature_params import product_params
+    from splent_cli.utils.feature_params import product_params, read_features
+    from splent_cli.utils.front import front_settings
 
     env_result = merge_env_dicts(
         feature_defaults,
@@ -1649,6 +1650,11 @@ def write_deploy_artifacts(
         ),
     )
     env_result = merge_env_dicts(env_result, product_env)
+    env_result.update(
+        front_settings(
+            read_features(workspace, declared_features), env_result, product_path
+        )
+    )
 
     # Resolve the product placeholders. A feature that talks to the product's
     # web server writes ``__PRODUCT___web`` (the dev container is

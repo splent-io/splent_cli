@@ -488,7 +488,8 @@ def product_env(generate, merge, env_name, process_all):
             k for k in defaults.declared if k not in stated_by_the_product
         ]
 
-        from splent_cli.utils.feature_params import product_params
+        from splent_cli.utils.feature_params import product_params, read_features
+        from splent_cli.utils.front import front_settings
 
         product_declared = _declared_config(
             py_path, product_params(workspace, data, env_name)
@@ -500,6 +501,11 @@ def product_env(generate, merge, env_name, process_all):
             if key in stated_by_the_product:
                 continue
             merged[key] = value
+
+        # What the server in front has to take, from what the features ask.
+        merged.update(
+            front_settings(read_features(workspace, features), merged, product_path)
+        )
 
         # Always set SPLENT_ENV to match the current merge target
         merged["SPLENT_ENV"] = env_name
