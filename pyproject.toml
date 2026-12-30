@@ -19,7 +19,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "requests>=2.31.0",
-    "splent_framework>=1.46.0,<2",
+    "splent_framework>=1.48.0,<2",
     "tomli_w>=1.0.0",
 ]
 
