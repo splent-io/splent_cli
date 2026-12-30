@@ -49,6 +49,7 @@ GLOBALS_SINCE: dict[str, str] = {
     "flashes": "1.44.0",
     "field_inputs": "1.50.0",
     "field_values": "1.50.0",
+    "role_label": "1.50.0",
 }
 
 _HEADER = re.compile(
