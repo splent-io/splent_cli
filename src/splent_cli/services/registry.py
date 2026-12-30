@@ -127,14 +127,26 @@ def _forge_request(url: str, headers: dict, **kwargs) -> urllib.request.Request:
 def _request(
     url: str, headers: dict, timeout: int = 10, label: str | None = None
 ) -> bytes | None:
-    """GET *url*. Returns the body, ``None`` on 404, raises RegistryError otherwise."""
+    """GET *url*. Returns the body, ``None`` on 404, raises RegistryError otherwise.
+
+    What a token cannot see is asked for again without it. The one a forge
+    puts in a CI job reaches that job's repository alone, and with it every
+    other repository answers 404, the public ones included.
+    """
     req = _forge_request(url, headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return None
+            if "Authorization" not in headers:
+                return None
+            public = {k: v for k, v in headers.items() if k != "Authorization"}
+            try:
+                return _request(url, public, timeout, label)
+            except RegistryError:
+                # The 404 is the answer. This was only a second try.
+                return None
         remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
         rate_limited = e.code == 429 or (e.code == 403 and remaining == "0")
         raise RegistryError(
