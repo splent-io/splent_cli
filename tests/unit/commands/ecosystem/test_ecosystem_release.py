@@ -1,4 +1,4 @@
-"""release:features, over real repositories with an origin of their own."""
+"""ecosystem:release, over real repositories with an origin of their own."""
 
 import subprocess
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.release import release_features as command
+from splent_cli.commands.ecosystem import ecosystem_release as command
 
 PROJECT = """[project]
 name = "splent_feature_{name}"
@@ -66,7 +66,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(command, "run", run)
 
     def splent(*args):
-        return CliRunner().invoke(command.release_features, args)
+        return CliRunner().invoke(command.ecosystem_release, args)
 
     return SimpleNamespace(
         add=add, run=splent, asked=asked, failing=failing, halfway=halfway

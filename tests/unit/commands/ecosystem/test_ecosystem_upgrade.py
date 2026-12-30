@@ -1,9 +1,9 @@
-"""marketplace:upgrade: what is behind, and the CI that brings it up to date."""
+"""ecosystem:upgrade: what is behind, and the CI that brings it up to date."""
 
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.marketplace import marketplace_upgrade as command
+from splent_cli.commands.ecosystem import ecosystem_upgrade as command
 from splent_cli.services import remote
 from tests.unit.services.test_published_status import index  # noqa: F401
 
@@ -27,7 +27,7 @@ def run(index, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(remote.Repository, "run_workflow", start)
 
     def run(*args):
-        return CliRunner().invoke(command.marketplace_upgrade, args)
+        return CliRunner().invoke(command.ecosystem_upgrade, args)
 
     run.refuses, run.started, run.index = set(), started, index
     return run

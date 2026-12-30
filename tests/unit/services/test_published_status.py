@@ -1,11 +1,11 @@
-"""marketplace:status: what everything was proven with, from the index alone."""
+"""ecosystem:status: what everything was proven with, from the index alone."""
 
 import json
 
 import pytest
 from click.testing import CliRunner
 
-from splent_cli.commands.marketplace import marketplace_status as command
+from splent_cli.commands.ecosystem import ecosystem_status as command
 from splent_cli.services import published_status
 
 
@@ -137,7 +137,7 @@ def run(index, tmp_path, monkeypatch):
     monkeypatch.setattr(command.registry, "pypi_versions", versions.get)
 
     def run(*args):
-        return CliRunner().invoke(command.marketplace_status, args)
+        return CliRunner().invoke(command.ecosystem_status, args)
 
     return run
 

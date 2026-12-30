@@ -1,5 +1,5 @@
 """
-marketplace:status, What every published feature, line and product was proven
+ecosystem:status, What every published feature, line and product was proven
 with, and what is behind.
 """
 
@@ -103,7 +103,7 @@ def _feature_row(feature):
 
 def _show(status: Status, everything: bool, named: bool) -> None:
     click.echo()
-    click.secho("  marketplace:status", bold=True)
+    click.secho("  ecosystem:status", bold=True)
     click.echo(
         f"  The newest are framework {status.framework or 'unknown'} "
         f"and CLI {status.cli or 'unknown'}"
@@ -133,13 +133,13 @@ def _show(status: Status, everything: bool, named: bool) -> None:
 
 
 @click.command(
-    "marketplace:status",
+    "ecosystem:status",
     short_help="Show what everything published was proven with, and what is behind.",
 )
 @click.argument("name", required=False)
 @click.option("--all", "everything", is_flag=True, help="List what is up to date too.")
 @click.option("--json", "as_json", is_flag=True, help="Print it as JSON.")
-def marketplace_status(name, everything, as_json):
+def ecosystem_status(name, everything, as_json):
     """
     Show, for every published feature, line and product, the framework and the
     CLI it was proven with and what is behind.
@@ -151,9 +151,9 @@ def marketplace_status(name, everything, as_json):
 
     \b
     Examples:
-        splent marketplace:status
-        splent marketplace:status auth
-        splent marketplace:status wiki_spl --all
+        splent ecosystem:status
+        splent ecosystem:status auth
+        splent ecosystem:status wiki_spl --all
     """
     index = line_matrix.index_for(context.workspace())
     status = published_status.read(
@@ -171,4 +171,4 @@ def marketplace_status(name, everything, as_json):
     _show(status, everything, bool(name))
 
 
-cli_command = marketplace_status
+cli_command = ecosystem_status

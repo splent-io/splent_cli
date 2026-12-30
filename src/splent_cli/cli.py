@@ -467,6 +467,7 @@ class SPLENTCLI(click.Group):
                 if cmd.startswith("marketplace:")
                 or cmd in ("login", "logout", "whoami")
             ],
+            "🌍 Ecosystem": [cmd for cmd in all_cmds if cmd.startswith("ecosystem:")],
             "🧱 Database": [cmd for cmd in all_cmds if cmd.startswith("db:")],
             "💾 Cache": [cmd for cmd in all_cmds if cmd.startswith("cache:")],
             "🔍 Checks": [cmd for cmd in all_cmds if cmd.startswith("check:")],

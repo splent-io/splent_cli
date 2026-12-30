@@ -1,5 +1,5 @@
 """
-release:features, Bring features to the newest framework and release them.
+ecosystem:release, Bring features to the newest framework and release them.
 
 The features are the ones checked out at the workspace root. Each one goes on
 its own: what does not pass its tests is left as it was, and the rest goes on.
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import click
 
 from splent_cli.commands.feature.feature_sync_template import template_changes
-from splent_cli.commands.marketplace.marketplace_status import newest
+from splent_cli.commands.ecosystem.ecosystem_status import newest
 from splent_cli.services import context, published_status, release, remote
 from splent_cli.utils import workspace_entities as entities
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, git_out, is_ancestor
@@ -183,12 +183,12 @@ def _show(title: str, rows: list[tuple[str, str]], colour: str | None = None) ->
 
 
 @click.command(
-    "release:features",
+    "ecosystem:release",
     short_help="Bring features to the newest framework and release them.",
 )
 @click.argument("names", nargs=-1, metavar="[FEATURE]...")
 @click.option("--yes", is_flag=True, help="Do it. Without it, only the plan.")
-def release_features(names, yes):
+def ecosystem_release(names, yes):
     """
     Show which features at the workspace root are not up to date and, with
     --yes, bring each one to the newest framework and release it.
@@ -203,8 +203,8 @@ def release_features(names, yes):
 
     \b
     Examples:
-        splent release:features
-        splent release:features notes mail --yes
+        splent ecosystem:release
+        splent ecosystem:release notes mail --yes
     """
     features = _wanted(names)
     if not features:
@@ -226,7 +226,7 @@ def release_features(names, yes):
     current = len(plans) - len(held) - len(ready)
 
     click.echo()
-    click.secho("  release:features", bold=True)
+    click.secho("  ecosystem:release", bold=True)
     click.echo(f"  The newest framework is {framework}")
     _show("To release", [(p.feature.short, f"{p.bump}  {p.said}") for p in ready])
     _show("Left alone", [(p.feature.short, p.problem) for p in held], "yellow")
@@ -255,4 +255,4 @@ def release_features(names, yes):
         raise SystemExit(1)
 
 
-cli_command = release_features
+cli_command = ecosystem_release

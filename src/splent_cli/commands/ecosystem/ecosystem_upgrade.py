@@ -1,5 +1,5 @@
 """
-marketplace:upgrade, Have every line and product that is behind catch up now.
+ecosystem:upgrade, Have every line and product that is behind catch up now.
 """
 
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from splent_cli.services import (
     published_status,
     remote,
 )
-from splent_cli.commands.marketplace.marketplace_status import newest
+from splent_cli.commands.ecosystem.ecosystem_status import newest
 
 
 @dataclass(frozen=True)
@@ -82,12 +82,12 @@ def _start(step: _Step) -> bool:
 
 
 @click.command(
-    "marketplace:upgrade",
+    "ecosystem:upgrade",
     short_help="Have the lines and products that are behind catch up now.",
 )
 @click.argument("name", required=False)
 @click.option("--yes", is_flag=True, help="Start them. Without it, only the plan.")
-def marketplace_upgrade(name, yes):
+def ecosystem_upgrade(name, yes):
     """
     Show which lines and products are behind and, with --yes, start the CI
     that brings each one up to date.
@@ -103,8 +103,8 @@ def marketplace_upgrade(name, yes):
 
     \b
     Examples:
-        splent marketplace:upgrade
-        splent marketplace:upgrade notes --yes
+        splent ecosystem:upgrade
+        splent ecosystem:upgrade notes --yes
     """
     index = line_matrix.index_for(context.workspace())
     whole = published_status.read(
@@ -123,7 +123,7 @@ def marketplace_upgrade(name, yes):
         )
     lines, products = _lines(status), _products(status, index)
     click.echo()
-    click.secho("  marketplace:upgrade", bold=True)
+    click.secho("  ecosystem:upgrade", bold=True)
     _show("Lines to test and publish", lines, "None is behind")
     held = [
         f"{line.name}  {b.name} {b.newest}, {b.why}"
@@ -154,4 +154,4 @@ def marketplace_upgrade(name, yes):
         raise SystemExit(1)
 
 
-cli_command = marketplace_upgrade
+cli_command = ecosystem_upgrade
