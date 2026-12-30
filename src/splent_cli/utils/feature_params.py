@@ -17,7 +17,8 @@ pre-flight of product:derive and product:build:
   choices, pattern, and that a template it names exists);
 - a required key bound at derivation is set by the product;
 - a secret is never written in the product's pyproject.toml, which is
-  committed.
+  committed;
+- the sentences it changes in [tool.splent.wording] are ones a feature says.
 
 A feature without a schema is never a reason to fail: its keys are said to
 be unchecked, in one line. A key no feature declares fails only when every
@@ -325,6 +326,8 @@ def check_product(
     _check_declarations(features, result)
 
     splent = data.get("tool", {}).get("splent", {})
+    if isinstance(splent, dict) and "wording" in splent:
+        _check_wording(splent["wording"], features, result)
     product_config = splent.get("config", {}) if isinstance(splent, dict) else {}
     if not isinstance(product_config, dict):
         result.add(ERROR, "[tool.splent.config] must be a table of keys and values")
@@ -370,6 +373,67 @@ def check_product(
             f"{'it' if len(missing) == 1 else 'them'} is not checked",
         )
     return result
+
+
+def _check_wording(wording, features, result: ParamsCheck) -> None:
+    """The product's [tool.splent.wording]: that it can be used, and that
+    some feature says each sentence. One a feature changed in a release would
+    go back to the feature's words without anybody noticing."""
+    from splent_framework.i18n.wording import wording_errors
+
+    errors = wording_errors(wording)
+    for error in errors:
+        result.add(ERROR, f"[tool.splent.wording] {error}")
+    if errors:
+        return
+    said, unread = _framework_sentences(), []
+    for feature in features:
+        found = _sentences(feature.root) if feature.found else None
+        if found is None:
+            unread.append(feature.short)
+        else:
+            said |= found
+    unknown = [repr(sentence) for sentence in wording if sentence not in said]
+    if not unknown:
+        return
+    if unread:
+        result.add(
+            INFO,
+            f"[tool.splent.wording] {_names(unknown)} not found in the features "
+            f"with translations; {_names(unread)} ship none to look in",
+        )
+        return
+    result.add(
+        WARNING,
+        f"[tool.splent.wording] no feature of this product says {_names(unknown)}: "
+        "the key is the whole sentence as the feature writes it, in English",
+    )
+
+
+def _sentences(root: str) -> set[str] | None:
+    """What a feature says, from its messages.pot. None without one."""
+    paths = glob.glob(
+        os.path.join(root, "src", "*", "*", "translations", "messages.pot")
+    )
+    return set().union(*map(_catalog_sentences, paths)) if paths else None
+
+
+def _framework_sentences() -> set[str]:
+    import splent_framework
+
+    root = os.path.join(os.path.dirname(splent_framework.__file__), "translations")
+    paths = glob.glob(os.path.join(root, "*", "LC_MESSAGES", "messages.po"))
+    return set().union(*map(_catalog_sentences, paths))
+
+
+def _catalog_sentences(path: str) -> set[str]:
+    from babel.messages.pofile import read_po
+
+    try:
+        with open(path, "rb") as handle:
+            return {m.id for m in read_po(handle) if isinstance(m.id, str) and m.id}
+    except (OSError, ValueError):
+        return set()
 
 
 def _check_declarations(features, result: ParamsCheck) -> None:

@@ -207,6 +207,41 @@ class TestKeys:
         ]
 
 
+class TestWording:
+    def _run(self, ws, wording, *features):
+        root, data = product(ws, features)
+        data["tool"]["splent"]["wording"] = wording
+        return check_product(str(ws), str(root), data)
+
+    def _speaks(self, ws, name, *sentences):
+        root = feature(ws, name, MEDIA)
+        folder = root / "src" / "splent_io" / f"splent_feature_{name}" / "translations"
+        folder.mkdir(parents=True)
+        (folder / "messages.pot").write_text(
+            "".join(f'msgid "{s}"\nmsgstr ""\n\n' for s in sentences)
+        )
+
+    def test_a_sentence_some_feature_says(self, workspace):
+        self._speaks(workspace, "media", "My files")
+        words = {"My files": {"es": "Mis fotos"}, "Yes": "Aye"}
+        assert self._run(workspace, words, "media").findings == []
+
+    def test_a_sentence_nobody_says(self, workspace):
+        self._speaks(workspace, "media", "My files")
+        check = self._run(workspace, {"My file": "x"}, "media")
+        assert check.ok and "'My file'" in check.warnings[0]
+
+    def test_a_feature_without_translations_is_only_said(self, workspace):
+        self._speaks(workspace, "media", "My files")
+        feature(workspace, "auth", PLAIN)
+        check = self._run(workspace, {"My file": "x"}, "media", "auth")
+        assert not check.warnings
+        assert any("auth ship none" in info for info in check.infos)
+
+    def test_one_that_cannot_be_used(self, workspace):
+        assert "a text" in self._run(workspace, {"Yes": 3}).errors[0]
+
+
 class TestRequired:
     REMOTE = """
     [tool.splent.config]
