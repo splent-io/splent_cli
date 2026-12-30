@@ -6,6 +6,7 @@ from splent_cli.utils.template_drift import (
     feature_ctx,
     file_diff,
     get_stored_cli_version,
+    owned_text,
     product_ctx,
     resolve_feature_rel,
     resolve_product_rel,
@@ -279,3 +280,41 @@ class TestProductDirectoryChecks:
         # A product may still start with splent_ (splent_marketplace_app).
         assert not is_reserved_repo_name("splent_marketplace_app")
         assert not is_reserved_repo_name("my_shop")
+
+
+# ---------------------------------------------------------------------------
+# owned_text
+# ---------------------------------------------------------------------------
+
+
+class TestOwnedText:
+    TEMPLATE = (
+        "SECRET_KEY=<SET>\n\n# Where files go.\n# user-tunable\n"
+        "STORAGE=/workspace/app\n\n# Left unset it is 120.\n# TIMEOUT=120\n"
+    )
+
+    def test_an_env_example_keeps_what_the_product_wrote(self, tmp_path):
+        env = tmp_path / ".env.prod.example"
+        written = "# Ours.\nSECRET_KEY=<SET>\nSTORAGE=/data\nTIMEOUT=630\nOWN=1\n"
+        env.write_text(written, encoding="utf-8")
+        assert owned_text(env, self.TEMPLATE) == written
+
+    def test_it_gains_the_variables_it_lacks_with_their_comment(self, tmp_path):
+        env = tmp_path / ".env.prod.example"
+        env.write_text("SECRET_KEY=<SET>\nTIMEOUT=630\n", encoding="utf-8")
+        synced = owned_text(env, self.TEMPLATE)
+        assert synced == (
+            "SECRET_KEY=<SET>\nTIMEOUT=630\n\n"
+            "# Where files go.\n# user-tunable\nSTORAGE=/workspace/app\n"
+        )
+        env.write_text(synced, encoding="utf-8")
+        assert owned_text(env, self.TEMPLATE) == synced
+
+    def test_a_missing_env_example_is_the_template(self, tmp_path):
+        missing = tmp_path / ".env.dev.example"
+        assert owned_text(missing, self.TEMPLATE) == self.TEMPLATE
+
+    def test_a_script_is_the_template(self, tmp_path):
+        script = tmp_path / "start.sh"
+        script.write_text("echo ours\n", encoding="utf-8")
+        assert owned_text(script, "echo theirs\n") == "echo theirs\n"

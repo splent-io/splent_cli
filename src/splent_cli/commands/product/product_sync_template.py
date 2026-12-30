@@ -7,6 +7,7 @@ from splent_cli.utils.template_drift import (
     CLI_VERSION,
     count_changed_lines,
     file_diff,
+    owned_text,
     product_ci_ctx,
     product_groups,
     render_template,
@@ -108,6 +109,8 @@ def product_sync_template(
     """
     Update SPLENT-owned files in a product to match the current templates.
     Never touches developer-owned files (config.py, errors.py, src/, templates/).
+    The env examples keep what the product wrote and only gain the variables
+    they lack.
 
     \b
     Examples:
@@ -166,7 +169,7 @@ def product_sync_template(
         for rel_tpl, tpl_name in files.items():
             rel_path = resolve_product_rel(rel_tpl, product_name)
             abs_path = product_path / rel_path
-            expected = render_template(tpl_name, ctx)
+            expected = owned_text(abs_path, render_template(tpl_name, ctx))
             if not abs_path.exists():
                 # Every file in these groups is SPLENT-owned, so one missing
                 # is one a newer CLI added. Skipping it left older products

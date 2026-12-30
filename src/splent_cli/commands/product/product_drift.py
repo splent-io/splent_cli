@@ -7,6 +7,7 @@ from splent_cli.utils.template_drift import (
     GROUP_LABELS,
     count_changed_lines,
     file_diff,
+    owned_text,
     print_diff_lines,
     get_stored_cli_version,
     product_ci_ctx,
@@ -61,7 +62,7 @@ def _check_group(
         ):
             rows.append((rel_path, "unresolved"))
             continue
-        expected = render_template(tpl_name, ctx)
+        expected = owned_text(abs_path, render_template(tpl_name, ctx))
         diff = file_diff(abs_path, expected)
         rows.append((rel_path, diff))
 

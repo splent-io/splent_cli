@@ -218,6 +218,45 @@ def feature_ctx(org_safe: str, feature_name: str, frontend: bool = False) -> dic
 # ── Diff helper ───────────────────────────────────────────────────────────────
 
 
+#: One variable of an env file, set or commented out as a suggestion.
+_ENV_KEY = re.compile(r"^(?:#\s?)?([A-Z][A-Z0-9_]*)=")
+
+
+def _env_blocks(text: str) -> list[tuple[str, str]]:
+    """Each variable of an env file with the comment that explains it."""
+    blocks, pending = [], []
+    for line in text.splitlines():
+        key = _ENV_KEY.match(line)
+        if key:
+            blocks.append((key.group(1), "\n".join([*pending, line])))
+            pending = []
+        elif line.startswith("#"):
+            pending.append(line)
+        else:
+            pending = []
+    return blocks
+
+
+def owned_text(path: Path, expected: str) -> str:
+    """What syncing *path* with its template leaves in it.
+
+    A script or a Dockerfile is the template. An env example is the product's:
+    it holds the values of its deployment, so it keeps every line and only
+    gains the variables it lacks.
+    """
+    if not path.name.startswith(".env."):
+        return expected
+    try:
+        current = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return expected
+    has = {key for key, _ in _env_blocks(current)}
+    missing = [block for key, block in _env_blocks(expected) if key not in has]
+    if not missing:
+        return current
+    return "\n\n".join([current.rstrip("\n"), *missing]).lstrip("\n") + "\n"
+
+
 def file_diff(path: Path, expected: str) -> list[str] | None:
     """Return unified diff lines if file differs from expected, else None."""
     try:
