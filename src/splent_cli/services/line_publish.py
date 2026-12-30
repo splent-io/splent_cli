@@ -176,22 +176,37 @@ class Publisher:
         except remote.RemoteError as e:
             click.secho(f"  The issues could not be read: {e}", fg="yellow")
 
-    def holds(self, left) -> None:
-        """*left* are the upgrades that stay out, with the tests they break."""
+    def holds(self, left, waiting=()) -> None:
+        """*left* are the upgrades that stay out, with the tests they break.
+        *waiting* are the ones a person has to bring in."""
         self._remember(
             {
                 u.name: {"version": u.new, "stays": u.old, "tests": tests[:_MOST_TESTS]}
                 for u, tests in left
             }
+            | {
+                u.name: {"version": u.new, "stays": u.old, "waits": True}
+                for u in waiting
+            }
         )
-        if not left:
+        if not left and not waiting:
             self.nothing_held()
             return
         names = ", ".join(f"{u.name} {u.new}" for u, _ in left)
+        title = f"{names} does not pass in {self.line}"
+        if not left:
+            names = ", ".join(f"{u.name} {u.new}" for u in waiting)
+            title = f"{names} waits for a person in {self.line}"
         parts = [f"Tested with {self._runtime()}. The line goes on without them."]
         for u, tests in left:
             parts.append(f"### {u.name} {u.new}, stays at {u.old}\n\n{_listed(tests)}")
-        self._tell(f"{names} does not pass in {self.line}", parts)
+        for u in waiting:
+            parts.append(
+                f"### {u.name} {u.new}, stays at {u.old}\n\nIt changes its model, and "
+                "the one of the line then needs a new DOI. Run `splent spl:release "
+                f"{self.line}` in a workspace with the line."
+            )
+        self._tell(title, parts)
 
     def fails(self, tests: list[str], failing: int, total: int) -> None:
         """Nothing passes, whatever upgrade stays out."""

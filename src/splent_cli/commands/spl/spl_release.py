@@ -16,6 +16,8 @@ from splent_framework.utils.product_line import LINE_FILE
 from splent_cli.services import (
     context,
     line_matrix,
+    line_model,
+    line_products,
     line_publish,
     line_release,
     line_sampling,
@@ -36,6 +38,7 @@ from splent_cli.utils.feature_utils import (
 from splent_cli.utils.git import git
 from splent_cli.utils.io_utils import atomic_write
 from splent_cli.utils.refs import short_name
+from splent_cli.utils.uvl_params import parameter_nodes
 
 
 class _Candidate:
@@ -128,22 +131,104 @@ class _Candidate:
             else [[n for n, _ in f] for f in self.products.values()]
         )
         pin = self.line.pin
-        model = {
-            key: value
-            for key in ("mirror", "doi", "concept_doi", "version", "file")
-            if (value := getattr(pin, key)) is not None
-        }
         return line_release.build(
             pin.name,
             version,
             self.line.model,
             {n: f"{self.org[n]}/{p}" for n, p in self.package.items()},
             versions,
-            model,
+            _pin(pin),
             self.runtime,
             orders,
             self.env,
         )
+
+
+def _models(line, candidate, workspace) -> line_model.AtVersions | None:
+    """The models the features of the line publish. None for a line whose
+    model is not in its folder."""
+    path = spl_store.source_uvl(workspace, line.pin.name)
+    if path is None:
+        return None
+    published = {}
+    for name, package in candidate.package.items():
+        ref = f"{candidate.org[name].replace('_', '-')}/{package}"
+        found = marketplace.find_feature(line.index, ref) or {}
+        if found.get("uvl"):
+            published[name] = (found["version"], found["uvl"])
+    params = marketplace.index_params(line.index.get("features", []))
+    return line_model.AtVersions(line_model.Sources.read(path), published, params)
+
+
+def _wait_for_a_person(models, candidate, before) -> list:
+    """Keep back the upgrades that change a model the line has. Publishing the model of a line gives it a DOI for good, and the CI
+    does not do that by itself."""
+    kept = []
+    for name in models.moved(candidate.newest):
+        had = before["features"].get(name, {}).get("version")
+        new = candidate.newest[name]
+        if name in models.had.models and had and had != new:
+            candidate.newest[name] = had
+            kept.append(line_release.Upgrade(name, had, new))
+    return kept
+
+
+def _check_products(uvl_path, had_path, products, data, line) -> None:
+    """Stop when a product of the line is one the model no longer allows."""
+    if not parameter_nodes(line.tree):
+        return  # Only its features matter, and _configurations saw them.
+    params = marketplace.index_params(line.index.get("features", []))
+    entries = {p["name"]: p for p in line.index.get("products", [])}
+    broken, unread = [], []
+    for name, features in products.items():
+        if name in data:
+            config = line_products.config_of(data[name])
+        else:
+            config = line_products.published_config(entries.get(name, {}))
+        if config is None:
+            unread.append(name)
+            continue
+        chosen = [n for n, _ in features]
+        reasons = line_products.broken_rules(uvl_path, chosen, params, config)
+        if reasons and uvl_path != had_path:
+            old = line_products.broken_rules(had_path, chosen, params, config)
+            reasons = [r for r in reasons if r not in old]
+        elif reasons:
+            _show(f"{name} is not valid today either", reasons, "yellow")
+            continue
+        broken += [f"{name}: {reason}" for reason in reasons]
+    _show("Settings that could not be read, not checked", unread, "yellow")
+    if broken:
+        raise click.ClickException(
+            "The model would not allow products of the line.\n  " + "\n  ".join(broken)
+        )
+
+
+def _publish_model(ctx, line, models, new, folder) -> dict:
+    """Write the model NEW in the folder of the line and publish it. The pin
+    the release has then. The folder goes back to what it had when it is not
+    published."""
+    from splent_cli.commands.spl.spl_publish import cli_command as spl_publish
+
+    name = line.pin.name
+    click.echo()
+    click.echo(f"  The model of {name} changes, and the release names it by its DOI.")
+    new.replace_in(folder, models.had)
+    try:
+        click.confirm("  Publish it? A DOI is for good", abort=True)
+        ctx.invoke(spl_publish, spl_name=name, registry_option=None, dry_run=False)
+    except BaseException:
+        models.had.replace_in(folder, new)
+        raise
+    return _pin(spl_store.read_pin(str(Path(folder).parent), name))
+
+
+def _pin(pin) -> dict:
+    return {
+        key: value
+        for key in ("mirror", "doi", "concept_doi", "version", "file")
+        if (value := getattr(pin, key)) is not None
+    }
 
 
 def _configurations(line, products) -> list[Configuration]:
@@ -162,8 +247,10 @@ def _configurations(line, products) -> list[Configuration]:
 class _Tester:
     """Runs configurations at the versions of a candidate."""
 
-    def __init__(self, line, packages, lab, jobs):
+    def __init__(self, line, packages, lab, jobs, uvl_at):
         self.line, self.packages, self.lab = line, packages, lab
+        #: The model of the line at some versions, whole.
+        self.uvl_at = uvl_at
         self.jobs = test_lab.test_jobs(jobs)
         #: The tests that failed and passed when they ran again.
         self.unsteady = set()
@@ -185,7 +272,9 @@ class _Tester:
     def failing(self, configurations, versions) -> dict[int, set]:
         """What fails in each configuration that does, by its position."""
         line = replace(
-            self.line, versions={self.packages[n]: v for n, v in versions.items()}
+            self.line,
+            versions={self.packages[n]: v for n, v in versions.items()},
+            uvl=self.uvl_at(versions),
         )
         trials = [
             line_matrix.trial(line, c, ("unit", "integration", "functional"), self.jobs)
@@ -340,6 +429,14 @@ def spl_release(spl_name, sources, only_list, jobs, publish, retry):
     again until something newer is published or a week goes by.
 
     \b
+    A feature may publish its own model (feature.uvl). The line keeps a copy
+    of the one of the version it takes, in models/, and the rules that join
+    what one feature asks with what another gives. The release stops when a
+    product of the line would not be valid, with the rule and the values.
+    When the model changes it is published first, once you say so, and with
+    --publish that upgrade waits for a person.
+
+    \b
     Examples:
         splent spl:release wiki_spl --from first_wiki --from second_wiki
         splent spl:release wiki_spl --list
@@ -392,11 +489,32 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
         products = {**candidate.followers(), **products}
     candidate.products = products
 
+    models, held = _models(line, candidate, workspace), []
+    if models and publish:
+        held = _wait_for_a_person(models, candidate, before) if before else []
+        models = None
+
     versions = dict(candidate.newest)
     if sources:
         pinned = {n: [(f, v) for f, v in fs if v] for n, fs in products.items()}
         versions.update(line_release.shared_by(pinned))
+    had_path = models.had.whole() if models else None
+    moved = models.moved(versions) if models else []
+    if models and models.at(versions) != models.had:
+        line = line_matrix.load(
+            workspace, spl_name, line.index, sources=models.at(versions)
+        )
+        candidate.line = line
+
+    def uvl_at(some_versions) -> str:
+        if models is None:
+            return line.uvl
+        return Path(models.at(some_versions).whole()).read_text(encoding="utf-8")
+
     configurations = _configurations(line, products)
+    if models:
+        now = models.at(versions).whole()
+        _check_products(now, had_path, products, data, line)
     release = candidate.release("1.0.0", versions)
     repository = _repository(folder)
     publisher = None
@@ -408,12 +526,23 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
     click.secho(f"  spl:release  {spl_name}", bold=True)
     _show("In no product", candidate.unused(), "yellow")
     _show("Not at the release of the line", candidate.apart(), "yellow")
+    _show(
+        "Changes its model, so it waits for a person",
+        [f"{u.name} {u.old} -> {u.new}" for u in held],
+        "yellow",
+    )
+    _show("Models it takes", moved)
     if before:
         changed = line_release.changes(before, release)
-        if not changed:
-            click.echo(f"\n  {before['line']['version']} has the newest of everything.")
-            if publisher:
+        if not changed and not moved:
+            if not held:
+                click.echo(
+                    f"\n  {before['line']['version']} has the newest of everything."
+                )
+            if publisher and not held:
                 publisher.nothing_held()
+            elif publisher and (retry or not publisher.tried_on()):
+                publisher.holds([], held)
             return
         _show("Upgrades", [f"{u.name} {u.old} -> {u.new}" for u in changed.upgrades])
         _show(
@@ -442,7 +571,7 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
     click.secho(f"  Logs in {logs}", dim=True)
     left = []
     with test_lab.Lab(logs, jobs) as lab:
-        tester = _Tester(line, candidate.package, lab, jobs)
+        tester = _Tester(line, candidate.package, lab, jobs, uvl_at)
         failing = tester.failing_twice(configurations, versions)
         if failing and before and changed.upgrades:
             had = {
@@ -469,6 +598,10 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
             f"{len(failing)} of {len(configurations)} configurations fail, and leaving "
             f"upgrades out does not fix them. Nothing was written. Logs in {logs}"
         )
+    model = models.at(versions) if models else None
+    moves = model is not None and model != models.had
+    if left and moves:
+        _check_products(model.whole(), had_path, products, data, line)
     if before:
         changed = line_release.changes(before, release)
         _show(
@@ -476,21 +609,24 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
             [f"{u.name} {u.new}, stays at {u.old}" for u, _ in left],
             "yellow",
         )
-        if not changed:
+        if not changed and not moves:
             click.echo("\n  Nothing else changes, so there is no new release.")
             if publisher:
-                publisher.holds(left)
+                publisher.holds(left, held)
             return
         number = line_release.next_version(before["line"]["version"], changed.bump)
         release["line"]["version"] = number
     number = release["line"]["version"]
+    if moves:
+        ctx = click.get_current_context()
+        release["model"] = _publish_model(ctx, line, models, model, folder)
     if repository:
         release["line"]["repository"] = repository.ref
     atomic_write(str(path), line_release.render(release))
     if publisher:
         by_itself = bool(before) and changed.bump != "major"
         if publisher.publish(number, by_itself=by_itself):
-            publisher.holds(left)
+            publisher.holds(left, held)
         return
     click.echo()
     click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)
@@ -500,8 +636,16 @@ def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
             fg="yellow",
         )
     click.echo("  Every configuration passes. Review it, commit it and tag it:")
+    files = " ".join(
+        [LINE_FILE]
+        + (
+            [model.name, line_model.FOLDER, spl_store.METADATA_FILENAME]
+            if moves
+            else []
+        )
+    )
     click.secho(
-        f"    cd {folder}\n    git add {LINE_FILE}\n"
+        f"    cd {folder}\n    git add {files}\n"
         f"    git commit -m 'Release {number}'\n    git tag v{number}",
         fg="cyan",
     )

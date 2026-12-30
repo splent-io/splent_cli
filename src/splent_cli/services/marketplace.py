@@ -25,7 +25,8 @@ SPLENT's own forge), and ``repository`` with its link and metadata.
 
 Feature entries carry the full contract (provides / requires / extensible /
 docker), the settings the feature declares under ``[tool.splent.config]``
-(``config``) and their schema (``schema``), the derived archetype, presentation metadata (description,
+(``config``) and their schema (``schema``), its feature model when it
+publishes one (``uvl``), the derived archetype, presentation metadata (description,
 category, tags), distribution state (latest tag, PyPI presence) and the
 computed reverse dependencies (``used_by``).
 
@@ -49,7 +50,7 @@ from pathlib import Path
 import click
 from splent_framework.utils import product_line
 
-from splent_cli.services import line_history, line_release
+from splent_cli.services import line_history, line_model, line_release
 from splent_cli.utils.feature_requirements import (
     requirement_name,
     requirement_names,
@@ -210,12 +211,14 @@ def feature_entry_from_pyproject(
     repository: dict | None = None,
     host: str | None = None,
     ref: str | None = None,
+    uvl: str | None = None,
 ) -> dict:
     """Build one index entry from a feature's pyproject.toml contents.
 
     ``source`` is ``"forge"`` (contract read at a released tag on the host
     the feature lives on) or ``"workspace"`` (editable feature scanned
     locally). ``host`` and ``ref`` say where it lives and how to install it.
+    ``uvl`` is the model it publishes, when it has one.
     """
     data = tomllib.loads(pyproject_text)
     project = data.get("project", {})
@@ -254,7 +257,17 @@ def feature_entry_from_pyproject(
         "pypi": None,
         "repository": repository,
     }
+    if uvl:
+        entry["uvl"] = uvl
     return entry
+
+
+def has_parameters_in_the_model(pyproject_text: str) -> bool:
+    """Whether a feature marks a setting with ``uvl = true``, and so may
+    publish a model of its own."""
+    schema = tomllib.loads(pyproject_text).get("tool", {}).get("splent", {})
+    schema = schema.get("config_schema", {})
+    return any(isinstance(p, dict) and p.get("uvl") for p in schema.values())
 
 
 def build_remote_features(
@@ -615,6 +628,11 @@ def _index_remote(repo, ref: str, repo_meta, problems: list[str], check_pypi: bo
                 "stars": repo_meta.get("stargazers_count", 0),
                 "private": repo_meta.get("private", False),
             },
+            uvl=(
+                repo.read_file(line_model.FEATURE_MODEL, version)
+                if has_parameters_in_the_model(pyproject_text)
+                else None
+            ),
         )
     except tomllib.TOMLDecodeError as e:
         problems.append(f"{ref}@{version}: invalid pyproject.toml ({e})")
@@ -646,6 +664,7 @@ def build_workspace_features(workspace: str) -> list[dict]:
                 repo=repo,
                 source="workspace",
                 version=None,
+                uvl=line_model.published_by(pyproject.parent),
             )
         except (OSError, tomllib.TOMLDecodeError):
             continue

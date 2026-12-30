@@ -165,6 +165,8 @@ def _line(spl: dict, published: dict, framework: str | None, cli: str | None) ->
             why = ""
             if same(out.get("version"), newest):
                 why = "does not pass " + (out.get("tests") or ["with the rest"])[0]
+                if out.get("waits"):
+                    why = f"changes its model, splent spl:release {spl['name']}"
             behind.append(Behind(feature["short"], feature["version"], newest, why))
     model = (spl.get("model") or {}).get("features") or {}
     waiting = sorted(

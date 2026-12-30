@@ -14,7 +14,13 @@ from pathlib import Path
 
 import click
 
-from splent_cli.services import failure_causes, line_sampling, marketplace, spl_store
+from splent_cli.services import (
+    failure_causes,
+    line_model,
+    line_sampling,
+    marketplace,
+    spl_store,
+)
 from splent_cli.services.failure_causes import Failure
 from splent_cli.services.line_sampling import Configuration
 from splent_cli.services.test_lab import Lab, Result, Trial
@@ -68,10 +74,26 @@ class Line:
         return lists
 
 
+def _declared(package: str, root: Path) -> dict:
+    """The parameters the feature at ROOT declares, by key."""
+    from splent_framework.params.schema import read_pyproject
+
+    from splent_cli.utils.io_utils import load_toml
+
+    return read_pyproject(package, load_toml(str(root / "pyproject.toml"))).params
+
+
 def load(
-    workspace: Path, name: str, index: dict, copies: dict[str, Path] | None = None
+    workspace: Path,
+    name: str,
+    index: dict,
+    copies: dict[str, Path] | None = None,
+    sources: line_model.Sources | None = None,
 ) -> Line:
-    """The line NAME: its model in the workspace, else its published one."""
+    """The line NAME: its model in the workspace, else its published one.
+
+    SOURCES is a model to read instead of either. A working copy in COPIES
+    that publishes a model of its own is tested with that one."""
     from splent_cli.commands.uvl.uvl_utils import read_model_tree
     from splent_cli.utils.uvl_params import defaults
 
@@ -79,10 +101,22 @@ def load(
     published = next((s for s in index.get("spls", []) if s["name"] == name), None)
     if published and not pin.doi and not spl_store.find_uvl(str(workspace), name):
         pin = marketplace.published_pin(published) or pin
-    path = spl_store.resolve_uvl(str(workspace), name, pin=pin)
-    tree = read_model_tree(path)
-    nodes = defaults(tree, marketplace.index_params(index.get("features", [])))
     copies = dict(copies or {})
+    params = marketplace.index_params(index.get("features", []))
+    own = {}
+    for package, root in copies.items():
+        params.update(_declared(package, root))
+        if text := line_model.published_by(root):
+            own[short_name(package)] = text
+    if sources is None:
+        path = spl_store.resolve_uvl(str(workspace), name, pin=pin)
+        if own:
+            path = spl_store.source_uvl(workspace, name) or path
+            sources = line_model.Sources.read(path)
+    if sources is not None:
+        path = (sources.taking(own, params) if own else sources).whole()
+    tree = read_model_tree(path)
+    nodes = defaults(tree, params)
     packages = {tree.package(n) for n in tree.attributes}
     for package in copies:
         if package not in packages:
