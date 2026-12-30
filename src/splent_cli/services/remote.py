@@ -584,6 +584,37 @@ class Repository:
             f=self._forge,
         )
 
+    def keep_issue(self, marker: str, *, title: str, body: str) -> str | None:
+        """Leave one open issue with *marker*, a text nobody sees, saying this.
+        Its page."""
+        if not self.credential:
+            raise RemoteError(self.account.missing("open the issue"))
+        return _call(
+            self.account,
+            registry.keep_issue,
+            self.namespace,
+            self.name,
+            marker,
+            title=title,
+            body=body,
+            token=self.credential,
+            f=self._forge,
+        )
+
+    def close_issue(self, marker: str) -> bool:
+        """Close the issue :meth:`keep_issue` left. Whether there was one."""
+        if not self.credential:
+            raise RemoteError(self.account.missing("close the issue"))
+        return _call(
+            self.account,
+            registry.close_issue,
+            self.namespace,
+            self.name,
+            marker,
+            token=self.credential,
+            f=self._forge,
+        )
+
     def fork(self, org: str | None = None) -> Repository:
         """Fork into the token's account, or into *org*. The fork may take a
         moment to fill."""

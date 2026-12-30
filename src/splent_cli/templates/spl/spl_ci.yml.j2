@@ -1,10 +1,12 @@
 # Written by splent spl:ci, which writes it again while nobody edits it.
 #
 # - A change in the model runs the tests of a sample of the line.
-# - Every week the newest versions of the features are tested together. The
-#   ones that pass go in a pull request with the next release.
-# - Merging that pull request tags the release, and the products that follow
-#   the line get theirs from their own workflow.
+# - Every hour it looks for newer versions of the features, the framework and
+#   the CLI. New ones are tested together and the ones that pass are published
+#   in the next release, with its tag. The others are in an issue.
+# - A major, or any release while the branch is protected, waits in a pull
+#   request. Merging it tags the release.
+# - The products that follow the line get it from their own workflow.
 name: SPLENT line
 
 on:
@@ -14,9 +16,14 @@ on:
   pull_request:
     paths: ["**.uvl"]
   schedule:
-    # Before the products look for a new release, Mondays at 06:00.
     - cron: "{{ schedule }}"
+  # By hand it tests again what did not pass.
   workflow_dispatch:
+
+# One at a time. A run that waited finds what the one before it published.
+concurrency:
+  group: line-{% raw %}${{ github.event_name }}-${{ github.ref }}{% endraw %}
+  cancel-in-progress: false
 
 env:
 {% raw %}  WORKING_DIR: ${{ github.workspace }}
@@ -72,9 +79,14 @@ jobs:
 
       - name: Put the next release together
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: |
+        env:
+{% raw %}          SPLENT_CI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY: ${{ github.event_name == 'workflow_dispatch' && '--retry' || '' }}
+{% endraw %}        run: |
           set -o pipefail
-          splent spl:release {{ name }} --jobs {{ jobs }} 2>&1 | tee release.log
+          git config --global user.name "splent-ci"
+          git config --global user.email "ci@{{ ci_host }}"
+          splent spl:release {{ name }} --jobs {{ jobs }} --publish $RETRY 2>&1 | tee release.log
 
       - name: Open a pull request
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -85,12 +97,10 @@ jobs:
 {% endraw %}          API: {{ ci_api }}/repos
         run: |
           if [ -z "$(git status --porcelain -- splent.line.toml)" ]; then
-            echo "There is no new release."
+            echo "Nothing waits for a person."
             exit 0
           fi
           export VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' splent.line.toml | head -1)"
-          git config user.name "splent-ci"
-          git config user.email "ci@{{ ci_host }}"
           git checkout -B splent/next-release
           git add splent.line.toml
           git commit -m "Release $VERSION"

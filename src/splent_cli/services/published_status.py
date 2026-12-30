@@ -155,12 +155,17 @@ def _line(spl: dict, published: dict, framework: str | None, cli: str | None) ->
         )
         if older(release.get(key), newest)
     ]
+    held = spl.get("held") or {}
     had = set()
     for feature in release["features"]:
         had.add(feature["package"])
         newest = published.get(feature["package"])
         if older(feature["version"], newest):
-            behind.append(Behind(feature["short"], feature["version"], newest))
+            out = held.get(short_name(feature["package"])) or {}
+            why = ""
+            if same(out.get("version"), newest):
+                why = "does not pass " + (out.get("tests") or ["with the rest"])[0]
+            behind.append(Behind(feature["short"], feature["version"], newest, why))
     model = (spl.get("model") or {}).get("features") or {}
     waiting = sorted(
         short_name(package)

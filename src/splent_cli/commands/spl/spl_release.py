@@ -16,6 +16,7 @@ from splent_framework.utils.product_line import LINE_FILE
 from splent_cli.services import (
     context,
     line_matrix,
+    line_publish,
     line_release,
     line_sampling,
     marketplace,
@@ -197,20 +198,27 @@ class _Tester:
 
 
 def _largest(tester, configurations, had, changed, failing):
-    """The upgrades that pass together, and what each of the others breaks."""
+    """The upgrades that stay out, each with the tests it breaks."""
     hit = sorted(failing)
     some = [configurations[n] for n in hit]
     known = tester.failing(some, had)
     broken = {i for i, n in enumerate(hit) if failing[n] - known.get(i, set())}
     if not broken:
-        return changed, [], known
+        return []
     some = [some[i] for i in sorted(broken)]
     known = {k: known.get(i, set()) for k, i in enumerate(sorted(broken))}
+    new = {
+        frozenset(u.name for u in changed): set().union(
+            *(failing[hit[i]] - known[k] for k, i in enumerate(sorted(broken)))
+        )
+    }
 
     def passes(upgrades) -> bool:
         versions = {**had, **{u.name: u.new for u in upgrades}}
         found = tester.failing(some, versions)
-        return all(keys <= known[n] for n, keys in found.items())
+        breaks = set().union(*(keys - known[n] for n, keys in found.items()))
+        new[frozenset(u.name for u in upgrades)] = breaks
+        return not breaks
 
     tries = upgrade_trial.Tries(passes)
     tries.remember(changed, False)
@@ -219,19 +227,26 @@ def _largest(tester, configurations, had, changed, failing):
     )
     ordered = upgrade_trial.dependency_order(changed, last=points_at)
 
-    def say(group, ok, _):
+    why = {}
+
+    def say(group, ok, candidate):
+        if not ok and len(group) == 1:
+            why[group[0].name] = new[frozenset(u.name for u in candidate)]
         said = ", ".join(f"{u.name} {u.new}" for u in group)
         click.secho(f"  {'good' if ok else 'bad '}  {said}", fg=None if ok else "red")
 
-    kept, left = upgrade_trial.largest_passing(ordered, tries, on_step=say)
-    return kept, left, known
+    _, left = upgrade_trial.largest_passing(ordered, tries, on_step=say)
+    return [(u, _names(why[u.name])) for u in left]
 
 
-def _repository(folder) -> str | None:
+def _names(tests) -> list[str]:
+    return sorted({" ".join(filter(None, key)) for key in tests})
+
+
+def _repository(folder) -> remote.Repository | None:
     """Where the line is published, for the products that follow it."""
     found = git(folder, "remote", "get-url", "origin")
-    repo = remote.from_url(found.stdout.strip()) if found.returncode == 0 else None
-    return repo.ref if repo else None
+    return remote.from_url(found.stdout.strip()) if found.returncode == 0 else None
 
 
 def _show(title, rows, colour=None) -> None:
@@ -260,7 +275,18 @@ def _show(title, rows, colour=None) -> None:
     default=None,
     help="Configurations at a time, as in spl:test.",
 )
-def spl_release(spl_name, sources, only_list, jobs):
+@click.option(
+    "--publish",
+    is_flag=True,
+    help="Publish it when it passes, and leave an issue with what does not. "
+    "For the CI of the line.",
+)
+@click.option(
+    "--retry",
+    is_flag=True,
+    help="With --publish, test again what was tested already.",
+)
+def spl_release(spl_name, sources, only_list, jobs, publish, retry):
     """Put together the next release of SPL_NAME and write it in its folder.
 
     \b
@@ -278,8 +304,14 @@ def spl_release(spl_name, sources, only_list, jobs):
     minor, and a feature that goes or changes its major a major.
 
     \b
-    Nothing is published. The release is a file, splent.line.toml, to review,
-    commit and tag.
+    Nothing is published without --publish. The release is a file,
+    splent.line.toml, to review, commit and tag.
+
+    \b
+    With --publish it commits it, tags it and pushes both, except a major,
+    which a person reviews. The upgrades that stay out are in an issue of the
+    repository of the line, with the tests they break, and are not tested
+    again until something newer is published or a week goes by.
 
     \b
     Examples:
@@ -287,13 +319,17 @@ def spl_release(spl_name, sources, only_list, jobs):
         splent spl:release wiki_spl --list
         splent spl:release wiki_spl
     """
+    if retry and not publish:
+        raise click.UsageError("--retry goes with --publish.")
+    if publish and (sources or only_list):
+        raise click.UsageError("--publish does not go with --from or --list.")
     try:
-        _release(spl_name, sources, only_list, jobs)
+        _release(spl_name, sources, only_list, jobs, publish, retry)
     except LineReleaseError as e:
         raise click.ClickException(str(e)) from e
 
 
-def _release(spl_name, sources, only_list, jobs) -> None:
+def _release(spl_name, sources, only_list, jobs, publish, retry) -> None:
     workspace = context.workspace()
     folder = spl_store.working_copy(workspace, spl_name)
     if folder is None:
@@ -335,6 +371,11 @@ def _release(spl_name, sources, only_list, jobs) -> None:
     configurations = _configurations(line, products)
     release = candidate.release("1.0.0", versions)
     repository = _repository(folder)
+    publisher = None
+    if publish:
+        if repository is None:
+            raise click.ClickException(f"{folder} has no origin to publish it in.")
+        publisher = line_publish.Publisher(spl_name, folder, repository, release)
     click.echo()
     click.secho(f"  spl:release  {spl_name}", bold=True)
     _show("In no product", candidate.unused(), "yellow")
@@ -343,6 +384,8 @@ def _release(spl_name, sources, only_list, jobs) -> None:
         changed = line_release.changes(before, release)
         if not changed:
             click.echo(f"\n  {before['line']['version']} has the newest of everything.")
+            if publisher:
+                publisher.nothing_held()
             return
         _show("Upgrades", [f"{u.name} {u.old} -> {u.new}" for u in changed.upgrades])
         _show(
@@ -358,6 +401,12 @@ def _release(spl_name, sources, only_list, jobs) -> None:
         + (f", {', '.join(products)} among them" if products else "")
     )
     if only_list:
+        return
+    if publisher and not retry and (when := publisher.tried_on()):
+        click.echo(
+            f"  This was tested on {when}, and nothing newer is published since. "
+            "--retry tests it again."
+        )
         return
 
     jobs = min(jobs or test_lab.default_jobs(), len(configurations))
@@ -375,19 +424,18 @@ def _release(spl_name, sources, only_list, jobs) -> None:
             click.echo(
                 f"  Something breaks. Bisecting {len(changed.upgrades)} upgrades"
             )
-            _, left, _ = _largest(
-                tester, configurations, had, changed.upgrades, failing
-            )
+            left = _largest(tester, configurations, had, changed.upgrades, failing)
             if left:
-                versions.update({u.name: u.old for u in left})
+                versions.update({u.name: u.old for u, _ in left})
                 release = candidate.release("1.0.0", versions)
                 failing = tester.failing(configurations, versions)
     if failing:
-        tests = sorted(
-            {" ".join(filter(None, k)) for ks in failing.values() for k in ks}
-        )
+        tests = _names(k for ks in failing.values() for k in ks)
         _show("Still fails", tests[:10], "red")
         click.echo()
+        if publisher:
+            publisher.fails(tests, len(failing), len(configurations))
+            return
         raise click.ClickException(
             f"{len(failing)} of {len(configurations)} configurations fail, and leaving "
             f"upgrades out does not fix them. Nothing was written. Logs in {logs}"
@@ -395,17 +443,25 @@ def _release(spl_name, sources, only_list, jobs) -> None:
     if before:
         changed = line_release.changes(before, release)
         _show(
-            "Left out", [f"{u.name} {u.new}, stays at {u.old}" for u in left], "yellow"
+            "Left out",
+            [f"{u.name} {u.new}, stays at {u.old}" for u, _ in left],
+            "yellow",
         )
         if not changed:
             click.echo("\n  Nothing else changes, so there is no new release.")
+            if publisher:
+                publisher.holds(left)
             return
         number = line_release.next_version(before["line"]["version"], changed.bump)
         release["line"]["version"] = number
     number = release["line"]["version"]
     if repository:
-        release["line"]["repository"] = repository
+        release["line"]["repository"] = repository.ref
     atomic_write(str(path), line_release.render(release))
+    if publisher:
+        publisher.publish(number, by_itself=bool(before) and changed.bump != "major")
+        publisher.holds(left)
+        return
     click.echo()
     click.secho(f"  {spl_name} {number} is ready in {path}", fg="green", bold=True)
     if before and changed.bump == "major":

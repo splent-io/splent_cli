@@ -914,6 +914,20 @@ def line_releases(name: str, previous: list[dict] = ()) -> tuple[list[dict], str
         return list(previous), f"{repo.ref}: a release does not read ({e!r})"
 
 
+def line_held(name: str) -> dict:
+    """What the CI of a line tried last and left out, with the tests it
+    breaks. Nothing when it cannot be read, since it is only an explanation."""
+    from splent_cli.services import line_publish, remote
+
+    try:
+        text = line_history.repository(name).read_file(
+            line_publish.TRIED_FILE, line_publish.TRIED_BRANCH
+        )
+        return line_publish.held(tomllib.loads(text or ""))
+    except (remote.RemoteError, tomllib.TOMLDecodeError):
+        return {}
+
+
 def add_releases(spls: list[dict], previous: list[dict] = ()) -> list[str]:
     """Give each line its releases. Returns what could not be read."""
     before = {spl.get("name"): spl.get("releases") or [] for spl in previous}
@@ -924,6 +938,7 @@ def add_releases(spls: list[dict], previous: list[dict] = ()) -> list[str]:
         )
         if problem:
             problems.append(problem)
+        spl["held"] = line_held(spl["name"]) if spl["releases"] else {}
     return problems
 
 

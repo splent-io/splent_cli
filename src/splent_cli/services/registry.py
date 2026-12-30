@@ -692,6 +692,71 @@ def create_pull_request(
     return data.get("html_url") or data.get("web_url")
 
 
+def _send(f: "forge.Forge", method: str, url: str, fields: dict, token: str) -> dict:
+    """Send *fields* to the API of *f*. What it answers."""
+    headers = _github_headers(_scoped_token(f, token), f=f)
+    headers["Content-Type"] = "application/json"
+    req = _forge_request(url, headers, data=json.dumps(fields).encode(), method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        raise RegistryError(f"{f.label} API error (HTTP {e.code})", status=e.code)
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
+
+
+def _marked_issue(
+    f: "forge.Forge", org: str, repo: str, marker: str, token: str
+) -> dict | None:
+    """The open issue whose text has *marker*."""
+    url = f"{f.issues_url(org, repo)}?{f.open_issues_query}"
+    page = 1
+    while True:
+        found = github_json(_paged(url, page, f), token, f=f) or []
+        for issue in found:
+            if marker in (issue.get("body") or issue.get("description") or ""):
+                return issue
+        if len(found) < f.page_size:
+            return None
+        page += 1
+
+
+def keep_issue(
+    org: str,
+    repo: str,
+    marker: str,
+    *,
+    title: str,
+    body: str,
+    token: str,
+    f: "forge.Forge",
+) -> str | None:
+    """One open issue with *marker*, saying *title* and *body*. Its page."""
+    issue = _marked_issue(f, org, repo, marker, token)
+    fields = f.issue_payload(title=title, body=f"{marker}\n{body}")
+    if issue is None:
+        issue = _send(f, "POST", f.issues_url(org, repo), fields, token)
+    else:
+        method, _ = f.issue_closing()
+        url = f.issues_url(org, repo, issue.get("iid") or issue["number"])
+        _send(f, method, url, fields, token)
+    return issue.get("html_url") or issue.get("web_url")
+
+
+def close_issue(
+    org: str, repo: str, marker: str, *, token: str, f: "forge.Forge"
+) -> bool:
+    """Close the open issue with *marker*. Whether there was one."""
+    issue = _marked_issue(f, org, repo, marker, token)
+    if issue is None:
+        return False
+    method, fields = f.issue_closing()
+    url = f.issues_url(org, repo, issue.get("iid") or issue["number"])
+    _send(f, method, url, fields, token)
+    return True
+
+
 def dispatch_workflow(
     org: str,
     repo: str,

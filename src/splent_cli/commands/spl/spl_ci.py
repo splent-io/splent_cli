@@ -47,7 +47,7 @@ def workflow(name: str, runner: str, jobs: int, schedule: str, host) -> str:
 )
 @click.option(
     "--schedule",
-    default="0 2 * * 1",
+    default="37 * * * *",
     show_default=True,
     help="When it looks for a new release, as cron says it, in UTC. Where the "
     "host keeps schedules in the project, set it there.",
@@ -57,9 +57,9 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
     """Write the forge workflow of SPL_NAME in its folder.
 
     \b
-    It tests the line when its model changes. Every week it puts the next
-    release together with spl:release and opens a pull request with it, and
-    merging that pull request tags the release.
+    It tests the line when its model changes. Every hour it looks for newer
+    versions, tests them with spl:release and publishes the ones that pass.
+    The others go to an issue, and a major waits in a pull request.
 
     \b
     Example:
@@ -97,7 +97,7 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
     if not host_ci.schedules_itself(host):
         click.echo(
             f"  Add a schedule to the project, {schedule} for example, and a project\n"
-            "  access token with the scope write_repository as the CI/CD variable\n"
+            "  access token with the scopes api and write_repository as the CI/CD variable\n"
             "  SPLENT_CI_TOKEN. The next release comes from there."
         )
 

@@ -320,6 +320,26 @@ class Forge:
         name = "merge_requests" if self.is_gitlab else "pulls"
         return f"{self.repo_api(org, repo)}/{name}"
 
+    def issues_url(self, org: str, repo: str, number: int | None = None) -> str:
+        page = f"{self.repo_api(org, repo)}/issues"
+        return page if number is None else f"{page}/{number}"
+
+    @property
+    def open_issues_query(self) -> str:
+        if self.is_gitlab:
+            return "state=opened"
+        # Forgejo lists the pull requests too unless it is told not to.
+        return "state=open" if self.is_github else "state=open&type=issues"
+
+    def issue_payload(self, *, title: str, body: str) -> dict:
+        return {"title": title, "description" if self.is_gitlab else "body": body}
+
+    def issue_closing(self) -> tuple[str, dict]:
+        """How an issue is closed: the HTTP method and what is sent."""
+        if self.is_gitlab:
+            return "PUT", {"state_event": "close"}
+        return "PATCH", {"state": "closed"}
+
     def pull_request_ref(self, number: int) -> str:
         """The git ref that has the commits of a pull request."""
         name = "merge-requests" if self.is_gitlab else "pull"
