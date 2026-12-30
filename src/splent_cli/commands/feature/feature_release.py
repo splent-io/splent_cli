@@ -22,6 +22,7 @@ import click
 from pathlib import Path
 
 from splent_cli.utils.feature_package import answers_to, owner_of, package_dir
+from splent_cli.utils.front_marks import front_marks
 from splent_cli.commands.feature.feature_attach import feature_attach
 from splent_cli.commands.release.release_core import no_forge_option
 from splent_cli.services import context, release, release_gate
@@ -2179,6 +2180,7 @@ def infer_contract(
     )
     signals_provided, signals_required = _extract_signals(src_dir / "signals.py")
     translations = _extract_translations(src_dir / "translations")
+    front = front_marks(src_dir)
 
     # Cross-feature usage via the service locator: resolve every
     # service_proxy("XService") call against the other features' contracts.
@@ -2279,6 +2281,7 @@ def infer_contract(
         "extensible_hooks": sorted(set(hooks + template_hook_slots)),
         "extensible_routes": bool(blueprints),
         "docker_contract": docker_contract,
+        "front": front,
         "frontend": _frontend_contract(feature_root, src_dir),
     }
 
@@ -2667,6 +2670,13 @@ def write_contract(pyproject_path: str, contract: dict, feature_name: str) -> No
         f"hooks     = {_toml_value(ext_hooks)}\n"
         f"routes    = {'true' if ext_routes else 'false'}\n"
     )
+
+    # What its views need of the server in front (only if one says so)
+    if contract.get("front"):
+        contract_block += "\n[tool.splent.contract.front]\n" + "".join(
+            f"{mark} = {_toml_value(rules)}\n"
+            for mark, rules in contract["front"].items()
+        )
 
     # Docker contract (only if feature has docker infrastructure)
     dc = contract.get("docker_contract", {})

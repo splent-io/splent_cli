@@ -36,6 +36,7 @@ from splent_cli.utils.feature_utils import local_ref, normalize_namespace
 from splent_cli.utils.contract_freshness import mark_contract_fresh
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils import project_toml
+from splent_cli.utils.front_marks import MARKS
 from splent_cli.utils.cache_utils import cache_dir
 
 
@@ -168,6 +169,7 @@ def _read_current_contract(pyproject_path: Path) -> dict:
         "docker_ports": raw.get("docker", {}).get("ports", []),
         "docker_volumes": raw.get("docker", {}).get("volumes", []),
         "docker_networks": raw.get("docker", {}).get("networks", []),
+        **{f"front_{mark}": raw.get("front", {}).get(mark, []) for mark in MARKS},
     }
 
 
@@ -262,6 +264,12 @@ def _print_contract(contract: dict, feature_name: str) -> None:
     click.echo(f"  hooks      = {_fmt(contract.get('extensible_hooks', []))}")
     click.echo(f"  routes     = {contract.get('extensible_routes', False)}")
 
+    if contract.get("front"):
+        click.echo()
+        click.echo(click.style("  [tool.splent.contract.front]", fg="bright_black"))
+        for mark, rules in contract["front"].items():
+            click.echo(f"  {mark} = {_fmt(rules)}")
+
     dc = contract.get("docker_contract", {})
     if dc.get("services"):
         click.echo()
@@ -308,6 +316,7 @@ def _print_diff(current: dict, inferred: dict) -> bool:
         ("docker_ports", "docker.ports"),
         ("docker_volumes", "docker.volumes"),
         ("docker_networks", "docker.networks"),
+        *((f"front_{mark}", f"front.{mark}") for mark in MARKS),
     ]
 
     diff_lines = []
@@ -503,6 +512,8 @@ def feature_contract(feature_ref, write, inject_config):
     inferred["docker_ports"] = dc.get("ports", [])
     inferred["docker_volumes"] = dc.get("volumes", [])
     inferred["docker_networks"] = dc.get("networks", [])
+    for mark in MARKS:
+        inferred[f"front_{mark}"] = inferred.get("front", {}).get(mark, [])
 
     # Compare with current
     has_changes = _print_diff(current, inferred)
