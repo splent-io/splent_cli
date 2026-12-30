@@ -305,6 +305,16 @@ def the_marketplace_knows_nothing(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def git_lists_no_tags(monkeypatch, request):
+    """A host out of requests is not asked again with git, over the real
+    network. ``asks_git`` marks the tests that do it on local repositories."""
+    from splent_cli.services import registry
+
+    if not request.node.get_closest_marker("asks_git"):
+        monkeypatch.setattr(registry, "_tags_from_git", lambda *a: None)
+
+
+@pytest.fixture(autouse=True)
 def ssh_hosts_are_not_remembered():
     """A host that refused SSH in one test is tried again in the next.
 

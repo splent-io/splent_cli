@@ -26,6 +26,7 @@ import base64
 import dataclasses
 import json
 import re
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -262,6 +263,36 @@ def fetch_file(
 # ── Tags & versions ───────────────────────────────────────────────────
 
 
+def _tags_from_git(org: str, repo: str, f: "forge.Forge") -> list[str] | None:
+    """The tags as git lists them, highest version first, or ``None`` when git
+    does not get an answer either.
+
+    An API gives few requests to who has no token, sixty an hour on GitHub,
+    and git has no such limit.
+    """
+    from splent_cli.services import remote
+    from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git
+
+    url = f.https_url(org, repo)[0]
+    try:
+        listed = git(
+            None,
+            "ls-remote",
+            "--tags",
+            "--refs",
+            url,
+            env=remote.batch_env(),
+            timeout=GIT_NETWORK_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode:
+        return None
+    names = [line.rpartition("refs/tags/")[2] for line in listed.stdout.splitlines()]
+    ordered = semver_sorted(names)
+    return ordered + [name for name in names if name not in ordered]
+
+
 def list_tags(
     org: str, repo: str, token: str | None = None, max_pages: int = 50
 ) -> list[str]:
@@ -277,7 +308,13 @@ def list_tags(
     size = _page_size(f)
     for page in range(1, max_pages + 1):
         url = _paged(f.tags_url(org, repo), page, f)
-        batch = github_json(url, token, f=f)
+        try:
+            batch = github_json(url, token, f=f)
+        except RegistryError as e:
+            found = _tags_from_git(org, repo, f) if e.rate_limited else None
+            if found is None:
+                raise
+            return found
         if batch is None:
             if page == 1:
                 raise RegistryError(
@@ -339,7 +376,10 @@ def latest_semver_tag(
     try:
         url = _paged(f.tags_url(org, repo), 1, f)
         batch = github_json(url, token, f=f)
-    except RegistryError:
+    except RegistryError as e:
+        found = _tags_from_git(org, repo, f) if e.rate_limited else None
+        if found is not None:
+            return found[0] if found else None
         if strict:
             raise
         return None

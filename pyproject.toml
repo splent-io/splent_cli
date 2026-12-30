@@ -73,6 +73,7 @@ where = ["src"]
 splent_cli = ["templates/**/*", "toolchain/**/*"]
 
 [tool.pytest.ini_options]
+markers = ["asks_git: reads tags with the real git, from local repositories"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 

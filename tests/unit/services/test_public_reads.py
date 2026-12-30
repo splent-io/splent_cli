@@ -8,6 +8,7 @@ nothing newer than its pins.
 
 import io
 import json
+import subprocess
 import urllib.error
 
 import pytest
@@ -52,3 +53,43 @@ def test_without_a_token_it_is_asked_once(forge, monkeypatch):
     monkeypatch.delenv("SPLENT_FORGE_TOKEN")
     assert remote.lookup("splent-io", "missing").versions() == []
     assert forge == [False]
+
+
+@pytest.mark.asks_git
+class TestWithoutRequestsLeft:
+    """GitHub answers sixty an hour without a token. git has no limit."""
+
+    @pytest.fixture
+    def spent(self, monkeypatch, tmp_path):
+        def urlopen(req, timeout=None):
+            left = {"X-RateLimit-Remaining": "0"}
+            raise urllib.error.HTTPError(req.full_url, 403, "no", left, None)
+
+        monkeypatch.setattr(registry.urllib.request, "urlopen", urlopen)
+        config = tmp_path / "gitconfig"
+        config.write_text(
+            "[user]\n\tname = A\n\temail = a@example.com\n"
+            f'[url "{tmp_path}/"]\n\tinsteadOf = https://github.com/acme/\n'
+        )
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+        shop = tmp_path / "shop.git"
+        shop.mkdir()
+        for args in (
+            ["init", "-q"],
+            ["commit", "-q", "--allow-empty", "-m", "x"],
+            ["tag", "v1.9.0"],
+            ["tag", "-am", "x", "v1.10.0"],
+            ["tag", "beta"],
+        ):
+            subprocess.run(["git", "-C", str(shop), *args], check=True)
+
+    def test_git_says_the_versions(self, spent):
+        shop = remote.lookup("github.com/acme/shop")
+        assert shop.tags() == ["v1.10.0", "v1.9.0", "beta"]
+        assert shop.versions() == ["v1.10.0", "v1.9.0"]
+        assert shop.latest(strict=True) == "v1.10.0"
+
+    def test_when_git_has_no_answer_the_limit_is_the_reason(self, spent):
+        with pytest.raises(remote.RemoteError) as exc:
+            remote.lookup("github.com/acme/missing").versions(quiet=False)
+        assert exc.value.rate_limited
