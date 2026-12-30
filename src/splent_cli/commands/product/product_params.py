@@ -24,11 +24,17 @@ from splent_cli.utils.feature_params import (
     product_features,
     resolve_values,
 )
+from splent_cli.utils.front import WORKED, explain
 from splent_cli.utils.io_utils import load_toml
 from splent_cli.utils.redact import is_secret_key, mask_value
 from splent_cli.utils.refs import short_name
 
-_LAYER_COLORS = {PRODUCT: "cyan", DEFAULT: "yellow", ENVIRONMENT: "green"}
+_LAYER_COLORS = {
+    PRODUCT: "cyan",
+    DEFAULT: "yellow",
+    ENVIRONMENT: "green",
+    WORKED: "magenta",
+}
 
 _MAX_VALUE = 48
 
@@ -95,6 +101,9 @@ def product_params(env_dev, env_prod, only, show_secrets):
       default      the feature's
       product      the product's [tool.splent.config]
       environment  docker/.env (development) or deploy/.env (production)
+    A setting of the server in front that the product leaves out is worked
+    out from what its features ask, and its layer is "features". Under the
+    table is which feature asks for each one, and with what.
 
     \b
     The features are those of the environment (--dev by default, or
@@ -129,11 +138,16 @@ def product_params(env_dev, env_prod, only, show_secrets):
         )
     environment, env_file = _environment(product_path, env)
 
-    resolved = [
-        r
-        for r in resolve_values(features, product_config, environment)
-        if not only or r.param.feature in features_shown
-    ]
+    everything = resolve_values(features, product_config, environment)
+    worked, refused = {}, ""
+    try:
+        answers = explain(
+            features, everything, product_config, environment, product_path
+        )
+        worked = {w.key: w for w in answers}
+    except click.ClickException as e:
+        refused = e.message
+    resolved = [r for r in everything if not only or r.param.feature in features_shown]
     masked = False
 
     def shown(r) -> str:
@@ -185,6 +199,20 @@ def product_params(env_dev, env_prod, only, show_secrets):
             click.echo(
                 f"    {r.param.key:<{col_key - 2}}  {text:<{col_val}}  {layer}  {bind}"
             )
+
+    asked = [worked[r.param.key] for r in resolved if r.param.key in worked]
+    if any(w.sources for w in asked):
+        click.echo()
+        click.secho("  Worked out from what the features ask:", bold=True)
+        for w in asked:
+            if not w.sources:
+                continue
+            click.echo(f"    {w.key}")
+            for owner, what in w.sources:
+                click.echo("      " + click.style(f"{owner}  ", dim=True) + what)
+    if refused:
+        click.echo()
+        click.secho(f"  ✗  {refused}", fg="red")
 
     drifted = [r for r in resolved if r.drift]
     if drifted:

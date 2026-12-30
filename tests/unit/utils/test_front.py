@@ -181,3 +181,38 @@ def test_development_and_the_deploy_template_get_the_same(product):
     for path in ("docker/.env", "deploy/.env.example"):
         env, _ = load_env_file_with_markers(str(product / "shop" / path))
         assert (env["LIMIT"], env["SLOW"]) == ("201M", r"store/\d+/zip"), path
+
+
+def test_product_params_says_who_asked_for_each_value(product):
+    from click.testing import CliRunner
+
+    from splent_cli.commands.product.product_env import product_env
+    from splent_cli.commands.product.product_params import product_params
+
+    def shown():
+        result = CliRunner().invoke(product_params, ["--feature", "server"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    before = shown()
+    assert CliRunner().invoke(product_env, ["--merge", "--dev"]).exit_code == 0
+    for text in (before, shown()):
+        lines = [" ".join(line.split()) for line in text.splitlines()]
+        assert "LIMIT 201M features derivation" in lines
+        assert "store STORE_MAX = 200M" in lines
+        assert "store /store/<int:pk>/zip" in lines
+
+    pyproject = product / "shop" / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + 'LIMIT = "512M"\n')
+    decided = shown()
+    assert "LIMIT 512M product derivation" in " ".join(decided.split())
+    assert "STORE_MAX" not in decided
+
+    pyproject.write_text(pyproject.read_text() + 'SLOW = ["by/hand"]\n')
+    assert CliRunner().invoke(product_env, ["--merge", "--dev"]).exit_code == 0
+    again = " ".join(shown().split())
+    assert "LIMIT 512M product derivation" in again
+    assert r"SLOW by/hand,store/\d+/zip features derivation" in again
+
+    pyproject.write_text(pyproject.read_text().replace("512M", "10M"))
+    assert "LIMIT is 10M, and STORE_MAX accepts up to 200M" in shown()
