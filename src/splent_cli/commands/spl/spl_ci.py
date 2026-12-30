@@ -47,7 +47,7 @@ def workflow(name: str, runner: str, jobs: int, schedule: str, host) -> str:
 )
 @click.option(
     "--schedule",
-    default="37 * * * *",
+    default="37 5 * * 1",
     show_default=True,
     help="When it looks for a new release, as cron says it, in UTC. Where the "
     "host keeps schedules in the project, set it there.",
@@ -57,7 +57,7 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
     """Write the forge workflow of SPL_NAME in its folder.
 
     \b
-    It tests the line when its model changes. Every hour it looks for newer
+    It tests the line when its model changes. Every Monday it looks for newer
     versions, tests them with spl:release and publishes the ones that pass.
     The others go to an issue, and a major waits in a pull request.
 

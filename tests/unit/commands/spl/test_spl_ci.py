@@ -50,6 +50,13 @@ def test_it_writes_a_workflow_that_says_nobody_edited_it(line):
     assert jobs["line"]["steps"][0]["with"]["path"] == line.parents[2].name
 
 
+def test_the_line_is_released_once_a_week_unless_told(line):
+    _run()
+    assert '- cron: "37 5 * * 1"' in line.read_text()
+    _run("--schedule", "0 4 * * *")
+    assert '- cron: "0 4 * * *"' in line.read_text()
+
+
 def test_the_same_again_changes_nothing_and_an_edit_is_kept(line):
     _run()
     assert "up to date" in _run().output
