@@ -11,13 +11,11 @@ from splent_cli.utils.template_drift import (
     stamp_generated,
 )
 
-WORKFLOW = "splent-line.yml"
 
-
-def workflow(name: str, runner: str, jobs: int, schedule: str, host=None) -> str:
+def workflow(name: str, runner: str, jobs: int, schedule: str, host) -> str:
     return stamp_generated(
         render_template(
-            "spl/spl_ci.yml.j2",
+            host_ci.line_file(host)[1],
             {
                 "name": name,
                 "folder": spl_store.working_copy_dirname(name),
@@ -36,7 +34,7 @@ def workflow(name: str, runner: str, jobs: int, schedule: str, host=None) -> str
 @click.option(
     "--runner",
     default=None,
-    help="Label of the runner that gives its jobs Docker "
+    help="Label, or tag, of the runner that gives its jobs Docker "
     "(default: the one your host has, or lab).",
 )
 @click.option(
@@ -51,7 +49,8 @@ def workflow(name: str, runner: str, jobs: int, schedule: str, host=None) -> str
     "--schedule",
     default="0 2 * * 1",
     show_default=True,
-    help="When it looks for a new release, as cron says it, in UTC.",
+    help="When it looks for a new release, as cron says it, in UTC. Where the "
+    "host keeps schedules in the project, set it there.",
 )
 @click.option("--force", is_flag=True, help="Write it over your own changes.")
 def spl_ci(spl_name, runner, jobs, schedule, force):
@@ -73,14 +72,8 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
             f"There is no working copy of {spl_name} in {workspace}, so clone it first."
         )
     host = host_ci.host_of(folder)
-    if not host_ci.tests_lines(host):
-        raise click.ClickException(
-            f"{spl_name} lives on {host.host}, and spl:ci does not write the CI "
-            f"of a line there yet. splent spl:release {spl_name} puts the "
-            "next release together here."
-        )
     runner = runner or host_ci.docker_runner(host)
-    path = folder / host_ci.folder(host) / WORKFLOW
+    path = folder / host_ci.line_file(host)[0]
     text = workflow(spl_name, runner, jobs, schedule, host)
     if path.is_file():
         there = path.read_text(encoding="utf-8")
@@ -94,7 +87,19 @@ def spl_ci(spl_name, runner, jobs, schedule, force):
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(str(path), text)
     click.secho(f"  Written {path}", fg="green")
-    click.echo(f"  Commit it. It needs a runner with the label {runner}.")
+    note = host_ci.connect(folder)
+    if note:
+        click.echo(f"  {note}")
+    if runner:
+        click.echo(f"  Commit it. It needs a runner with the label {runner}.")
+    else:
+        click.echo("  Commit it. It needs a runner that lets its jobs start Docker.")
+    if not host_ci.schedules_itself(host):
+        click.echo(
+            f"  Add a schedule to the project, {schedule} for example, and a project\n"
+            "  access token with the scope write_repository as the CI/CD variable\n"
+            "  SPLENT_CI_TOKEN. The next release comes from there."
+        )
 
 
 cli_command = spl_ci

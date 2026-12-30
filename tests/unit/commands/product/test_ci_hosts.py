@@ -243,12 +243,3 @@ class TestLine:
         assert yaml.safe_load(text)["jobs"]["line"]["runs-on"] == "ubuntu-latest"
         assert "https://api.github.com/repos" in text
         assert "uses: splent-io/splent_ci_alert@v1" in text
-
-    def test_on_gitlab_it_says_so(self, line):
-        _lives_on(line, "https://gitlab.com/my-team/shop_spl.git")
-
-        result = CliRunner().invoke(spl_ci.spl_ci, ["shop_spl"])
-
-        assert result.exit_code == 1
-        assert "gitlab.com" in result.output
-        assert not (line / ".gitlab").exists()

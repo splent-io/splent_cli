@@ -96,11 +96,21 @@ def connect(product_path: Path) -> str | None:
     )
 
 
-def tests_lines(host: forge.Forge) -> bool:
-    """Whether SPLENT writes the CI of a line for *host*."""
+def line_file(host: forge.Forge) -> tuple[str, str]:
+    """The CI file of a line on *host*, and its template."""
+    if host.is_gitlab:
+        return f"{folder(host)}/splent.yml", "spl/spl_gitlab_ci.yml.j2"
+    return f"{folder(host)}/splent-line.yml", "spl/spl_ci.yml.j2"
+
+
+def schedules_itself(host: forge.Forge) -> bool:
+    """Whether the CI file says when it runs. On the others it is set in the
+    project."""
     return not host.is_gitlab
 
 
 def docker_runner(host: forge.Forge) -> str:
-    """The label of a runner that gives its jobs Docker."""
+    """The label of a runner that gives its jobs Docker, "" where any does."""
+    if host.is_gitlab:
+        return ""
     return "ubuntu-latest" if host.is_github else "lab"

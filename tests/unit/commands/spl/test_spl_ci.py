@@ -27,7 +27,7 @@ def line(tmp_path, monkeypatch):
     folder.mkdir()
     (folder / "metadata.toml").write_text('[spl]\nname = "shop_spl"\n')
     (folder / "shop_spl.uvl").write_text("features\n\tshop_spl\n")
-    return folder / ".forgejo/workflows" / command.WORKFLOW
+    return folder / ".forgejo/workflows/splent-line.yml"
 
 
 def _run(*args):
@@ -110,13 +110,57 @@ def test_without_the_line_it_says_so(tmp_path, monkeypatch):
     assert result.exit_code == 1 and "no working copy of shop_spl" in result.output
 
 
+def _on_gitlab(line, *args):
+    """The jobs spl:ci writes for a line whose origin is on GitLab."""
+    folder = line.parents[2]
+    for command_ in (
+        ["init", "-q"],
+        ["remote", "add", "origin", "https://gitlab.com/my-team/shop.git"],
+    ):
+        subprocess.run(["git", "-C", str(folder), *command_], check=True)
+    result = _run(*args)
+    assert result.exit_code == 0, result.output
+    path = folder / ".gitlab/ci/splent.yml"
+    assert generated_untouched(path.read_text()) is True
+    assert "splent.yml" in (folder / ".gitlab-ci.yml").read_text()
+    return yaml.safe_load(path.read_text()), result.output
+
+
+def test_on_gitlab_it_writes_the_jobs_of_gitlab(line):
+    jobs, said = _on_gitlab(line, "-j", "3")
+    assert not line.exists()
+    assert "--jobs 3" in "\n".join(jobs["splent-line-test"]["script"])
+    assert jobs["splent-line-release"]["rules"] == [
+        {"if": '$CI_PIPELINE_SOURCE == "schedule"'}
+    ]
+    assert jobs[".splent-line"]["services"][0]["alias"] == "docker"
+    # Any runner of the project, unless one is named.
+    assert "tags" not in jobs[".splent-line"]
+    assert "Add a schedule" in said and "SPLENT_CI_TOKEN" in said
+
+
+def test_on_gitlab_a_runner_can_be_named(line):
+    jobs, _ = _on_gitlab(line, "--runner", "lab")
+    assert jobs[".splent-line"]["tags"] == ["lab"]
+
+
 class TestTheTag:
     """The script of the tag job, on a repository of its own."""
 
-    @pytest.fixture
-    def repo(self, line, tmp_path):
-        _run()
-        self.script = _step(line, "tag", "Tag the release")["run"]
+    @pytest.fixture(params=["forge", "gitlab"])
+    def repo(self, line, tmp_path, request):
+        if request.param == "gitlab":
+            jobs, _ = _on_gitlab(line)
+            self.script = (
+                "SPLENT_CI_TOKEN=t\n" + jobs["splent-line-tag"]["script"][0]
+            ).replace(
+                "https://oauth2:${SPLENT_CI_TOKEN}@${CI_SERVER_HOST}"
+                "/${CI_PROJECT_PATH}.git",
+                "origin",
+            )
+        else:
+            _run()
+            self.script = _step(line, "tag", "Tag the release")["run"]
         self.origin, self.clone = tmp_path / "origin.git", tmp_path / "clone"
         self._git(tmp_path, "init", "-q", "--bare", str(self.origin))
         self._git(tmp_path, "clone", "-q", str(self.origin), str(self.clone))
