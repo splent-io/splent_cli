@@ -11,7 +11,10 @@ what the branches and the tag end up being. The API is the only thing stubbed.
     production before the page the app links to
 """
 
+import base64
+import http.server
 import subprocess
+import threading
 from unittest.mock import patch
 
 import click
@@ -109,6 +112,7 @@ class TestDeclaration:
         )
         assert mirror.web_url == "https://github.com/org/repo"
         assert mirror.push_url == "git@github.com:org/repo.git"
+        assert mirror.https_url == "https://github.com/org/repo.git"
         assert mirror.branches == ("main", "develop")
         assert mirror.repository.host == "github.com"
 
@@ -205,6 +209,75 @@ class TestCheck:
             mirror.host, mirror.org, mirror.repo, mirror.branches, str(tmp_path / "no")
         )
         assert source_mirror.check(gone, str(work), "v1.0.0").blocked
+
+
+class TestAddress:
+    """SSH first, HTTPS with the mirror's token when SSH does not get in."""
+
+    def _mirror(self, mirror, ssh, https):
+        return source_mirror.SourceMirror(
+            mirror.host, mirror.org, mirror.repo, mirror.branches, ssh, https
+        )
+
+    def test_https_publishes_what_ssh_cannot(self, repos, api, tmp_path):
+        work, bare, mirror = repos
+        head = _release_tag(work)
+        both = self._mirror(mirror, str(tmp_path / "no-key"), str(bare))
+
+        assert source_mirror.publish(both, str(work), "v1.0.0") is None
+        assert _refs(bare)["refs/heads/main"] == head
+
+    def test_neither_says_what_each_answered(self, repos, api, tmp_path):
+        work, _, mirror = repos
+        gone = self._mirror(mirror, str(tmp_path / "a"), str(tmp_path / "b"))
+        with pytest.raises(source_mirror.MirrorUnreachable) as raised:
+            source_mirror.missing(gone, str(work), "v1.0.0")
+        assert str(tmp_path / "a") in str(raised.value)
+        assert str(tmp_path / "b") in str(raised.value)
+
+    @pytest.mark.parametrize(
+        "transport, urls", [("", ["s", "h"]), ("ssh", ["s"]), ("https", ["h"])]
+    )
+    def test_the_transport_the_user_asks_for(self, monkeypatch, transport, urls):
+        monkeypatch.setenv("SPLENT_CLONE_TRANSPORT", transport)
+        mirror = source_mirror.SourceMirror("x.org", "o", "r", ("main",), "s", "h")
+        assert mirror.push_urls == urls
+
+    def test_git_sends_the_mirrors_token_and_no_other(self, repos, monkeypatch):
+        """The host's own token is one more header git would send with it."""
+        work, bare, _ = repos
+        _git(bare, "update-server-info")
+        seen = []
+
+        class Host(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *args):
+                super().__init__(*args, directory=str(bare))
+
+            def do_GET(self):
+                seen.append(self.headers.get_all("Authorization"))
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            host = f"127.0.0.1:{server.server_port}"
+            url = f"http://{host}/"
+            monkeypatch.setenv("SPLENT_CLONE_TRANSPORT", "https")
+            monkeypatch.setenv("SPLENT_SOURCE_MIRROR_TOKEN", "mine")
+            monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+            monkeypatch.setenv("GIT_CONFIG_KEY_0", f"http.http://{host}/.extraHeader")
+            monkeypatch.setenv("GIT_CONFIG_VALUE_0", "Authorization: Basic b3RoZXI=")
+            mirror = source_mirror.SourceMirror(
+                "github.com", "o", "r", ("main",), "s", url
+            )
+            _, refs = source_mirror._remote_refs(mirror, str(work))
+            server.shutdown()
+
+        assert "refs/heads/main" in refs
+        credential = base64.b64encode(b"x-access-token:mine").decode()
+        assert seen and all(sent == [f"Basic {credential}"] for sent in seen)
 
 
 class TestPublish:

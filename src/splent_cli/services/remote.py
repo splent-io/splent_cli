@@ -338,6 +338,25 @@ class Repository:
         """The HTTPS clone URL, with no credential in it."""
         return self._forge.https_url(self.namespace, self.name)[0]
 
+    def git_env(self, url: str) -> dict[str, str]:
+        """:func:`batch_env`, with this repository's own token for *url*.
+
+        The empty header drops the ones git already holds for the host, which
+        it would send as well.
+        """
+        env = batch_env()
+        credential = self._explicit_token and self._forge.basic_credential(
+            self._explicit_token
+        )
+        if credential:
+            index = int(env.get("GIT_CONFIG_COUNT") or 0)
+            for value in ("", f"Authorization: Basic {credential}"):
+                env[f"GIT_CONFIG_KEY_{index}"] = f"http.{url}.extraHeader"
+                env[f"GIT_CONFIG_VALUE_{index}"] = value
+                index += 1
+            env["GIT_CONFIG_COUNT"] = str(index)
+        return env
+
     def _token(self, anonymous: bool) -> str | None:
         # An empty token is an anonymous request; None would let some calls
         # pick the host's token up on their own.
@@ -759,6 +778,11 @@ def batch_env() -> dict[str, str]:
     host's token for HTTPS, so an unreachable remote errors at once.
     """
     return _git_url._non_interactive_env()
+
+
+def transports() -> tuple[str, ...]:
+    """``ssh`` and ``https``, in the order git tries them on this machine."""
+    return _git_url.clone_transports()
 
 
 def redact(text: str) -> str:

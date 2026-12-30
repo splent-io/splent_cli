@@ -14,7 +14,8 @@ creates the release there, before the image goes out. Branches only ever move
 forward: a mirror with commits this repository lacks refuses the release at the
 gate, before anything changes.
 
-The push goes over SSH, as the forge's does. The API calls take a token, from
+The push goes over SSH and, when this machine has no key the host takes, over
+HTTPS, as clones do. The token for HTTPS and for the API is
 SPLENT_SOURCE_MIRROR_TOKEN when set, else the one the CLI uses for that host.
 """
 
@@ -51,6 +52,14 @@ class SourceMirror:
     repo: str
     branches: tuple[str, ...]
     push_url: str
+    https_url: str = ""
+
+    @property
+    def push_urls(self) -> list[str]:
+        """Where git may push, in order. SPLENT_CLONE_TRANSPORT leaves one."""
+        by_transport = {"ssh": self.push_url, "https": self.https_url}
+        allowed = [by_transport[t] for t in remote.transports() if by_transport[t]]
+        return allowed or [self.push_url]
 
     @property
     def web_url(self) -> str:
@@ -99,17 +108,19 @@ def declared(pyproject_path: str) -> SourceMirror | None:
             "[tool.splent.release.source_mirror] branches must be a list of branch "
             'names, for example branches = ["main"].'
         )
+    repository = remote.at(parsed.hostname, org, repo)
     return SourceMirror(
         host=parsed.hostname,
         org=org,
         repo=repo,
         branches=tuple(dict.fromkeys(b.strip() for b in branches)),
-        push_url=remote.at(parsed.hostname, org, repo).ssh_url,
+        push_url=repository.ssh_url,
+        https_url=repository.https_url,
     )
 
 
 def token(mirror: SourceMirror) -> str | None:
-    """The token for the mirror's API. Never printed.
+    """The token for the mirror. Never printed.
 
     SPLENT_SOURCE_MIRROR_TOKEN when set, else the token for the mirror's host,
     so a token for one host never goes to another.
@@ -120,31 +131,48 @@ def token(mirror: SourceMirror) -> str | None:
     )
 
 
-def _git(path: str, *args: str) -> subprocess.CompletedProcess:
-    return git(path, *args, env=remote.batch_env(), timeout=GIT_NETWORK_TIMEOUT)
+def _git(
+    path: str, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    return git(path, *args, env=env or remote.batch_env(), timeout=GIT_NETWORK_TIMEOUT)
 
 
-def _remote_refs(mirror: SourceMirror, path: str) -> dict[str, str]:
-    """``{ref: sha}`` of the mirror's branches and tags."""
-    try:
-        result = _git(path, "ls-remote", "--heads", "--tags", mirror.push_url)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise MirrorUnreachable(f"git ls-remote did not finish ({e})") from e
-    if result.returncode != 0:
-        raise MirrorUnreachable(result.stderr.strip() or "git ls-remote failed")
+def _ask(
+    mirror: SourceMirror, path: str, url: str, *args: str
+) -> subprocess.CompletedProcess:
+    """git on the mirror at *url*, with the mirror's token."""
+    return _git(path, *args, env=mirror.repository.git_env(url))
+
+
+def _remote_refs(mirror: SourceMirror, path: str) -> tuple[str, dict[str, str]]:
+    """The first address that answers, and ``{ref: sha}`` of what is there."""
+    failures = []
+    for url in mirror.push_urls:
+        try:
+            result = _ask(mirror, path, url, "ls-remote", "--heads", "--tags", url)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failures.append(f"{url}: git ls-remote did not finish ({e})")
+            continue
+        if result.returncode == 0:
+            break
+        failures.append(f"{url}: {result.stderr.strip() or 'git ls-remote failed'}")
+    else:
+        raise MirrorUnreachable("\n".join(failures))
     refs = {}
     for line in result.stdout.splitlines():
         sha, _, ref = line.partition("\t")
         if ref:
             refs[ref] = sha
-    return refs
+    return url, refs
 
 
-def _have_commit(mirror: SourceMirror, path: str, sha: str, branch: str) -> bool:
+def _have_commit(
+    mirror: SourceMirror, path: str, url: str, sha: str, branch: str
+) -> bool:
     """Whether *sha*, the tip of the mirror's *branch*, is here, fetching it if not."""
     if _git(path, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0:
         return True
-    _git(path, "fetch", "--no-tags", mirror.push_url, f"refs/heads/{branch}")
+    _ask(mirror, path, url, "fetch", "--no-tags", url, f"refs/heads/{branch}")
     return _git(path, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
@@ -175,11 +203,12 @@ def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStat
         return blocked(f"this token cannot push to {mirror.web_url}")
 
     try:
-        refs = _remote_refs(mirror, path)
+        url, refs = _remote_refs(mirror, path)
     except MirrorUnreachable as e:
         return blocked(
-            f"git cannot reach {mirror.push_url} ({e})",
-            "The push goes over SSH, with the key this machine uses for the host.",
+            f"git cannot reach {mirror.web_url} ({e})",
+            "The push goes over SSH, with the key this machine uses for the host, "
+            f"or over HTTPS, with {TOKEN_VAR} or {repository.account.token_var}.",
         )
     if f"refs/tags/{tag}" in refs:
         return blocked(
@@ -191,7 +220,8 @@ def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStat
         for branch in mirror.branches
         if (sha := refs.get(f"refs/heads/{branch}"))
         and not (
-            _have_commit(mirror, path, sha, branch) and is_ancestor(path, sha, "HEAD")
+            _have_commit(mirror, path, url, sha, branch)
+            and is_ancestor(path, sha, "HEAD")
         )
     ]
     if behind:
@@ -199,7 +229,7 @@ def check(mirror: SourceMirror, path: str, tag: str) -> release_gate.ChannelStat
         return blocked(
             f"{names} on {mirror.web_url} has commits this repository lacks",
             "A branch only moves forward. Bring them in with "
-            f"git fetch {mirror.push_url} {behind[0]} && git merge FETCH_HEAD "
+            f"git fetch {url} {behind[0]} && git merge FETCH_HEAD "
             "(-s ours when this repository's tree is the one that stands).",
         )
     st.ok = True
@@ -212,7 +242,7 @@ def names_of(mirror: SourceMirror) -> str:
 
 
 def _branches_to_move(
-    mirror: SourceMirror, path: str, commit: str, refs: dict[str, str]
+    mirror: SourceMirror, path: str, url: str, commit: str, refs: dict[str, str]
 ) -> list[str]:
     """The branches that do not hold *commit* yet."""
     return [
@@ -220,7 +250,7 @@ def _branches_to_move(
         for branch in mirror.branches
         if not (
             (sha := refs.get(f"refs/heads/{branch}"))
-            and _have_commit(mirror, path, sha, branch)
+            and _have_commit(mirror, path, url, sha, branch)
             and is_ancestor(path, commit, sha)
         )
     ]
@@ -238,13 +268,13 @@ def missing(mirror: SourceMirror, path: str, tag: str) -> list[str]:
 
     Raises :class:`MirrorUnreachable` when it cannot tell.
     """
-    refs = _remote_refs(mirror, path)
+    url, refs = _remote_refs(mirror, path)
     commit = _local_commit(path, tag)
     steps = []
     if commit is None:
         move = list(mirror.branches)
     else:
-        move = _branches_to_move(mirror, path, commit, refs)
+        move = _branches_to_move(mirror, path, url, commit, refs)
     if move:
         steps.append(f"move {', '.join(move)} on {mirror.web_url} to {tag}")
     if f"refs/tags/{tag}" not in refs:
@@ -279,15 +309,15 @@ def publish(mirror: SourceMirror, path: str, tag: str) -> str | None:
     if commit is None:
         return f"there is no {tag} here to publish"
     try:
-        refs = _remote_refs(mirror, path)
-        move = _branches_to_move(mirror, path, commit, refs)
+        url, refs = _remote_refs(mirror, path)
+        move = _branches_to_move(mirror, path, url, commit, refs)
         refspecs = [f"{commit}:refs/heads/{branch}" for branch in move]
         if f"refs/tags/{tag}" not in refs:
             refspecs.append(f"refs/tags/{tag}:refs/tags/{tag}")
         if refspecs:
             # All of it or none of it: a tag without its branches, or the
             # reverse, is the state this exists to avoid.
-            pushed = _git(path, "push", "--atomic", mirror.push_url, *refspecs)
+            pushed = _ask(mirror, path, url, "push", "--atomic", url, *refspecs)
             if pushed.returncode != 0:
                 return pushed.stderr.strip() or "git push failed"
     except (MirrorUnreachable, OSError, subprocess.TimeoutExpired) as e:

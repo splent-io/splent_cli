@@ -212,14 +212,16 @@ class Forge:
         url = f"https://{self.host}/{namespace}/{repo}.git"
         return url, url
 
-    def basic_credential(self) -> str | None:
+    def basic_credential(self, token: str | None = None) -> str | None:
         """``base64(user:token)`` for HTTP Basic, or ``None`` without a token.
+
+        *token* is one the user set for one repository, instead of the host's.
 
         Every forge reads the token from the password half. GitHub and Gitea
         ignore the user name; GitLab wants ``oauth2`` when it is not the
         account's own.
         """
-        tok = self.token()
+        tok = token or self.token()
         if not tok:
             return None
         fallback = "oauth2" if self.is_gitlab else "x-access-token"
