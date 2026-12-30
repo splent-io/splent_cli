@@ -11,6 +11,7 @@ from splent_cli.utils.template_drift import (
     file_diff,
     render_template,
     resolve_feature_rel,
+    with_own_rules,
 )
 from splent_cli.commands.feature.feature_drift import (
     is_snapshot,
@@ -31,7 +32,7 @@ def template_changes(root: Path, feature_name: str, org_safe: str, only_ci=False
     for rel_tpl, tpl_name in ({} if only_ci else files).items():
         rel_path = resolve_feature_rel(rel_tpl, org_safe, feature_name)
         abs_path = root / rel_path
-        expected = render_template(tpl_name, ctx)
+        expected = with_own_rules(abs_path, render_template(tpl_name, ctx))
         diff = file_diff(abs_path, expected)
         if diff is not None:
             changes[rel_path] = (abs_path, expected, count_changed_lines(diff))
@@ -67,7 +68,8 @@ def feature_sync_template(feature_identifier, dry_run, yes, only_ci):
     templates. Only touches: webpack.config.js, MANIFEST.in, .gitignore,
     or, for a feature with frontend/, MANIFEST.in, .gitignore and
     frontend/.npmrc.
-    Never touches developer-owned source files (routes, models, services…).
+    Never touches developer-owned source files (routes, models, services…),
+    and keeps the rules you added to MANIFEST.in and .gitignore.
 
     \b
     It also writes the CI file that runs the feature's tests without a

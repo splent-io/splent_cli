@@ -1,6 +1,8 @@
 """ecosystem:release, over real repositories with an origin of their own."""
 
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +21,21 @@ dependencies = [
 """
 
 
+@dataclass
+class CI:
+    """A CI file whose current text is "new"."""
+
+    path: Path
+    text = "new"
+
+    @property
+    def edited(self):
+        return self.path.read_text() == "mine"
+
+    def write(self):
+        self.path.write_text(self.text)
+
+
 def _git(where, *args):
     return subprocess.run(
         ["git", *args], cwd=where, check=True, capture_output=True, text=True
@@ -35,10 +52,10 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKING_DIR", str(root))
     monkeypatch.setattr(command, "newest", lambda package: "1.47.0")
     monkeypatch.setattr(command.context, "is_detached", lambda: False)
-    monkeypatch.setattr(command, "template_changes", lambda *a: ({}, None))
+    monkeypatch.setattr(command, "ci_file", lambda root, name: CI(root / "ci.yml"))
     asked = []
 
-    def add(name, floor):
+    def add(name, floor, ci="new"):
         origin = tmp_path / f"{name}.git"
         _git(tmp_path, "init", "--quiet", "--bare", "-b", "main", str(origin))
         path = root / f"splent_feature_{name}"
@@ -47,6 +64,7 @@ def lab(tmp_path, monkeypatch):
         package = path / "src" / "splent_io" / path.name
         package.mkdir(parents=True)
         (package / "__init__.py").write_text("")
+        (path / "ci.yml").write_text(ci)
         (path / "pyproject.toml").write_text(PROJECT.format(name=name, floor=floor))
         _git(path, "add", "-A")
         _git(path, "commit", "-qm", "first")
@@ -155,3 +173,11 @@ def test_a_clean_copy_behind_its_origin_is_brought_up_first(lab):
     assert lab.run("--yes").exit_code == 0
     assert _git(mail, "rev-parse", "HEAD") == new
     assert lab.asked == [("mail", "minor")]
+
+
+def test_the_ci_file_is_renewed_unless_somebody_edited_it(lab):
+    old, edited = lab.add("mail", "1.47.0", "old"), lab.add("notes", "1.47.0", "mine")
+    assert lab.run("--yes").exit_code == 0
+    assert lab.asked == [("mail", "patch")]
+    assert (old / "ci.yml").read_text() == "new"
+    assert (edited / "ci.yml").read_text() == "mine"

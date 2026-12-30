@@ -254,3 +254,22 @@ def test_is_plain_name():
     assert fres.is_plain_name(NAME)
     for bad in ("", ".", "..", "a/b", "a\\b", "../x", "a\0b"):
         assert not fres.is_plain_name(bad)
+
+
+def test_the_rules_the_developer_added_are_kept(ws):
+    root = _feature(ws / NAME)
+    inside = f"src/{ORG}/{NAME}"
+    (root / "MANIFEST.in").write_text(
+        f"recursive-include {inside}/assets/dist *.js\n"
+        f"recursive-include {inside}/seed_media *.jpg *.png\n"
+    )
+    (root / ".gitignore").write_text("*.map\n*.mo\n.ruff_cache/\n")
+    assert _sync([NAME, "--yes"]).exit_code == 0
+    manifest = (root / "MANIFEST.in").read_text()
+    assert manifest.endswith(f"recursive-include {inside}/seed_media *.jpg *.png\n")
+    assert "assets/dist *.js" not in manifest
+    assert (root / ".gitignore").read_text().endswith("own.\n.ruff_cache/\n")
+    # A second run finds nothing to do.
+    assert "already up to date" in _sync([NAME]).output
+    drift = CliRunner().invoke(fd.feature_drift, [NAME]).output
+    assert "changed" not in drift

@@ -12,14 +12,14 @@ import sys
 import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import click
 
-from splent_cli.commands.feature.feature_sync_template import template_changes
 from splent_cli.commands.ecosystem.ecosystem_status import newest
 from splent_cli.services import context, published_status, release, remote
 from splent_cli.utils import workspace_entities as entities
+from splent_cli.utils.feature_ci import ci_file
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, git_out, is_ancestor
 from splent_cli.utils.proc import run
 
@@ -32,7 +32,7 @@ class _Plan:
 
     feature: entities.Feature
     floor: str | None = None
-    files: list[str] = field(default_factory=list)
+    ci: bool = False
     commits: int = 0
     bump: str = "patch"
     problem: str | None = None
@@ -41,7 +41,7 @@ class _Plan:
 
     @property
     def edits(self) -> bool:
-        return bool(self.floor or self.files)
+        return bool(self.floor or self.ci)
 
     @property
     def said(self) -> str:
@@ -50,8 +50,8 @@ class _Plan:
             said.append(f"pull {self.pull}")
         if self.floor:
             said.append(f"framework {self.floor}")
-        if self.files:
-            said.append(", ".join(self.files))
+        if self.ci:
+            said.append("its CI")
         if self.commits:
             said.append(f"{self.commits} unreleased commit(s)")
         return "; ".join(said)
@@ -130,29 +130,29 @@ def _read(plan: _Plan, path: Path, framework: str) -> None:
     floor = _FLOOR.search(text)
     if floor and published_status.older(floor[2], framework):
         plan.floor = f"{floor[2]} -> {framework}"
-    changes, _ = template_changes(path, plan.feature.name, plan.feature.namespace)
-    plan.files = sorted(changes)
+    ci = ci_file(path, plan.feature.name)
+    plan.ci = not ci.edited and not _is(ci.path, ci.text)
     plan.commits, plan.bump = _unreleased(path)
 
 
+def _is(path: Path, text: str) -> bool:
+    return path.is_file() and path.read_text(encoding="utf-8") == text
+
+
 def _edit(plan: _Plan, framework: str) -> None:
-    """Write the new floor and the files of the template, in one commit."""
+    """Write the new floor and the CI file, in one commit."""
     path = plan.feature.path
     if plan.floor:
         project = path / "pyproject.toml"
         text = project.read_text(encoding="utf-8")
         text = _FLOOR.sub(rf"\g<1>{framework}\g<3>", text, count=1)
         project.write_text(text, encoding="utf-8", newline="\n")
-    if plan.files:
-        run(
-            [sys.executable, "-m", "splent_cli"]
-            + ["feature:sync-template", _ref(plan.feature), "--yes"],
-            capture=True,
-        )
+    if plan.ci:
+        ci_file(path, plan.feature.name).write()
     git(path, "add", "--all", check=True)
     message = f"chore: use splent_framework {framework}"
     if not plan.floor:
-        message = "chore: update the files of the template"
+        message = "ci: use the current template"
     git(path, "commit", "--quiet", "-m", message, check=True)
 
 
@@ -229,8 +229,8 @@ def ecosystem_release(names, yes):
 
     \b
     A feature gets the newest framework as the lowest it accepts and the
-    files of the current template. Its tests run in a neutral app. If they
-    pass it is released, and if they fail it is left as it was.
+    current CI file. Its tests run in a neutral app. If they pass it is
+    released, and if they fail it is left as it was.
 
     \b
     Without a FEATURE it takes every one at the workspace root.

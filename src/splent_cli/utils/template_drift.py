@@ -257,6 +257,49 @@ def owned_text(path: Path, expected: str) -> str:
     return "\n\n".join([current.rstrip("\n"), *missing]).lstrip("\n") + "\n"
 
 
+#: What older templates wrote in .gitignore and the current one does not.
+_IGNORED_BEFORE = frozenset(
+    {"*.bundle.js", "*.bundle.js.map", "*.map", "*.mo", "build/", "dist/"}
+)
+
+
+def _rules(text: str) -> list[str]:
+    lines = (line.strip() for line in text.splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _own_rule(name: str, rule: str, template: list[str]) -> bool:
+    """Whether the developer added RULE, which the TEMPLATE does not have."""
+    if rule in template:
+        return False
+    if name == ".gitignore":
+        return rule not in _IGNORED_BEFORE
+    verb, *rest = rule.split()
+    if verb != "recursive-include" or not rest:
+        return True
+    # What older templates listed is under a folder the current one takes.
+    folders = {r.split()[1] for r in template if r.startswith("recursive-include ")}
+    return not any(rest[0] == f or rest[0].startswith(f + "/") for f in folders)
+
+
+def with_own_rules(path: Path, expected: str) -> str:
+    """The text of the template for MANIFEST.in or .gitignore, and after it
+    the rules the developer added to the file at PATH. Without them a file
+    the package needs would stop travelling in it, and nothing would say so.
+    """
+    if path.name not in ("MANIFEST.in", ".gitignore"):
+        return expected
+    try:
+        current = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return expected
+    template = _rules(expected)
+    own = [r for r in _rules(current) if _own_rule(path.name, r, template)]
+    if not own:
+        return expected
+    return "\n".join([expected.rstrip("\n"), "", "# This feature's own.", *own, ""])
+
+
 def file_diff(path: Path, expected: str) -> list[str] | None:
     """Return unified diff lines if file differs from expected, else None."""
     try:

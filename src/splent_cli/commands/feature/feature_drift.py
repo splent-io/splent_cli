@@ -17,6 +17,7 @@ from splent_cli.utils.template_drift import (
     get_stored_cli_version,
     render_template,
     resolve_feature_rel,
+    with_own_rules,
 )
 from splent_cli.utils.cache_utils import features_cache
 
@@ -132,6 +133,7 @@ def feature_drift(feature_identifier, verbose):
 
     for rel_path, expected in expected_files.items():
         abs_path = cache_path / rel_path
+        expected = with_own_rules(abs_path, expected)
         diff = file_diff(abs_path, expected)
 
         filename = Path(rel_path).name
