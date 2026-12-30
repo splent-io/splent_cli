@@ -91,7 +91,7 @@ def generated_untouched(text: str) -> bool | None:
 
 #: When the scheduled feature-upgrade workflow runs, unless the product sets
 #: upgrade_schedule under [tool.splent.ci]. Mondays at 06:00 UTC.
-DEFAULT_UPGRADE_SCHEDULE = "0 6 * * 1"
+DEFAULT_UPGRADE_SCHEDULE = "0 6 * * *"
 
 #: The branch whose pushes the validate workflow checks, unless the product
 #: sets branch under [tool.splent.ci], for a repository whose default branch

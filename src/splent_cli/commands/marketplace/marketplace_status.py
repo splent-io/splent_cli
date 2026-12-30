@@ -14,7 +14,7 @@ from splent_cli.services.published_status import Status
 _SOME = 6
 
 
-def _newest(package: str) -> str | None:
+def newest(package: str) -> str | None:
     return published_status.newest_of(registry.pypi_versions(package))
 
 
@@ -157,7 +157,7 @@ def marketplace_status(name, everything, as_json):
     """
     index = line_matrix.index_for(context.workspace())
     status = published_status.read(
-        index, _newest("splent_framework"), _newest("splent_cli")
+        index, newest("splent_framework"), newest("splent_cli")
     )
     if name:
         status = status.only(name)

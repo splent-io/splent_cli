@@ -20,6 +20,10 @@ _FEATURE_GITLAB = "feature/feature_gitlab_ci.yml.j2"
 #: The templates of the files written here.
 TEMPLATES = frozenset({_VALIDATE, _UPGRADE, _GITLAB, _FEATURE, _FEATURE_GITLAB})
 
+#: The workflow that releases a line, and the one that upgrades a product.
+LINE_WORKFLOW = "splent-line.yml"
+UPGRADE_WORKFLOW = "splent-upgrade.yml"
+
 #: Where GitLab starts. The repository's own file, which includes SPLENT's.
 GITLAB_ROOT = ".gitlab-ci.yml"
 
@@ -62,7 +66,7 @@ def product_files(host: forge.Forge | None = None) -> dict[str, str]:
         return {f"{where}/splent.yml": _GITLAB}
     return {
         f"{where}/splent-validate.yml": _VALIDATE,
-        f"{where}/splent-upgrade.yml": _UPGRADE,
+        f"{where}/{UPGRADE_WORKFLOW}": _UPGRADE,
     }
 
 
@@ -108,7 +112,7 @@ def line_file(host: forge.Forge) -> tuple[str, str]:
     """The CI file of a line on *host*, and its template."""
     if host.is_gitlab:
         return f"{folder(host)}/splent.yml", "spl/spl_gitlab_ci.yml.j2"
-    return f"{folder(host)}/splent-line.yml", "spl/spl_ci.yml.j2"
+    return f"{folder(host)}/{LINE_WORKFLOW}", "spl/spl_ci.yml.j2"
 
 
 def schedules_itself(host: forge.Forge) -> bool:
