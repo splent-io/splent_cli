@@ -2,7 +2,7 @@ import os
 
 import click
 
-from splent_cli.services import compose, registry, remote
+from splent_cli.services import compose, registry, remote, whereabouts
 from splent_cli.utils.feature_utils import (
     FEATURE_LIST_KEYS,
     load_product_features,
@@ -304,6 +304,10 @@ def feature_versions(
             "Missing argument '<feature_name>'. Use --all to check all features."
         )
 
+    try:
+        feature_identifier = whereabouts.full_ref(feature_identifier)
+    except remote.BadReference as exc:
+        raise click.ClickException(str(exc)) from exc
     _, namespace_remote, _, feature_name = compose.parse_feature_identifier(
         feature_identifier
     )

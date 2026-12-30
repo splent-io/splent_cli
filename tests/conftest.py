@@ -297,6 +297,14 @@ def forge_env_is_clean(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def the_marketplace_knows_nothing(monkeypatch):
+    """Where a feature lives is not looked up in the real marketplace."""
+    from splent_cli.services import whereabouts
+
+    monkeypatch.setattr(whereabouts, "_published_index", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def ssh_hosts_are_not_remembered():
     """A host that refused SSH in one test is tried again in the next.
 

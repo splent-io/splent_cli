@@ -621,6 +621,7 @@ class _ProductState:
     origins: dict  # namespace/repo key, or namespace key, to host
     details: dict  # host to Forge from [tool.splent.forges]
     default_host: str | None  # [tool.splent] forge
+    declared: frozenset = frozenset()  # namespace/repo keys, host or not
 
     @property
     def hosts_in_use(self) -> set[str]:
@@ -690,6 +691,7 @@ def product_state(data: dict) -> _ProductState:
     details = parse_forges_table(splent.get("forges"))
     origins: dict[str, str] = {}
     by_namespace: dict[str, set[str]] = {}
+    declared: set[str] = set()
     for key, entries in splent.items():
         if not (key == "features" or key.startswith("features_")):
             continue
@@ -701,13 +703,14 @@ def product_state(data: dict) -> _ProductState:
             host_, local = split_source(entry)
             host_ = host_ or default_host
             ns, repo = _entry_key(local)
+            declared.add(namespace_key(ns, repo))
             if host_:
                 origins[namespace_key(ns, repo)] = host_
             by_namespace.setdefault(namespace_key(ns), set()).add(host_ or "")
     for ns_key, hosts in by_namespace.items():
         if len(hosts) == 1 and "" not in hosts:
             origins[ns_key] = next(iter(hosts))
-    return _ProductState(origins, details, default_host)
+    return _ProductState(origins, details, default_host, frozenset(declared))
 
 
 def _product_pyproject() -> str | None:
@@ -782,6 +785,28 @@ def origin(namespace: str | None, repo: str | None = None) -> str | None:
             if key in table:
                 return table[key]
     return None
+
+
+def declared(namespace: str, repo: str) -> bool:
+    """Whether something says already where *namespace/repo* lives: the
+    product has it, with a host or without, or gives one for its short
+    references, or a command was told."""
+    state = _state()
+    return bool(
+        state.default_host
+        or namespace_key(namespace, repo) in state.declared
+        or origin(namespace, repo)
+    )
+
+
+def chosen_by_variable() -> str | None:
+    """The host SPLENT_FORGE_HOST puts in the place of SPLENT's own, if any.
+
+    It is read for the workspaces that have it. A repository says where it
+    lives, and one host for all of them cannot be right.
+    """
+    host_ = (os.getenv("SPLENT_FORGE_HOST") or "").strip().lower()
+    return host_ if host_ not in ("", DEFAULT_HOST) else None
 
 
 def of(namespace: str | None, repo: str | None = None) -> Forge:

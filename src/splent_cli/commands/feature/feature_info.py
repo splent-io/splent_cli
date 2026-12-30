@@ -13,7 +13,7 @@ import tomllib
 
 import click
 
-from splent_cli.services import context, marketplace, remote
+from splent_cli.services import context, marketplace, remote, whereabouts
 from splent_cli.utils.feature_requirements import requirement_names
 from splent_cli.utils.feature_utils import (
     get_normalize_feature_name_in_splent_format,
@@ -92,6 +92,10 @@ def feature_info(feature_ref, refresh, as_json):
     workspace = str(context.workspace())
     # A host in front (github.com/acme/splent_feature_x) says which forge to
     # ask; the index and the rest of the command know the feature without it.
+    try:
+        feature_ref = whereabouts.full_ref(feature_ref)
+    except remote.BadReference as exc:
+        raise click.ClickException(str(exc)) from exc
     feature_ref = local_ref(feature_ref, note=True)
 
     index, origin = marketplace.resolve_index(workspace, refresh=refresh)

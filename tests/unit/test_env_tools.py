@@ -309,7 +309,9 @@ def test_missing_keys_list_is_comma_separated(workspace):
     line = next(ln for ln in result.stdout.splitlines() if "missing here" in ln)
     listed = line.split("missing here", 1)[1].lstrip(": ")
     keys = listed.split(", ")
-    assert "SPLENT_FORGE_HOST" in keys
+    assert "SPLENT_FORGE_TOKEN" in keys
+    # Nobody has to choose a host.
+    assert "SPLENT_FORGE_HOST" not in keys
     assert "TWINE_PASSWORD" in keys
     assert all(" " not in k and "," not in k for k in keys)
 
@@ -324,7 +326,7 @@ def test_check_accepts_documented_keys(workspace):
         workspace,
         "DOCKERHUB_USERNAME=me\nDOCKERHUB_PASSWORD=pw\n"
         "PYPI_USERNAME=__token__\nPYPI_PASSWORD=pypi-x\n"
-        "SPLENT_FORGE_KIND=forgejo\n",
+        "SPLENT_FORGE_KIND=forgejo\nSPLENT_FORGE_HOST=git.example.org\n",
     )
     result = _run(workspace, "check")
     assert "unknown keys" not in result.stdout
@@ -340,7 +342,6 @@ def test_check_still_reports_marketplace_token_in_env(workspace):
 def test_env_example_documents_the_extra_keys():
     text = (CLI_ROOT / ".env.example").read_text()
     for key in (
-        "SPLENT_FORGE_KIND",
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_PASSWORD",
         "PYPI_USERNAME",

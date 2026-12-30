@@ -409,11 +409,16 @@ def split_ref(entry: str, *, note: bool = False) -> tuple[str | None, str]:
     """``(host, local)`` for *entry*; ``host`` is ``None`` for the default forge.
 
     Unlike :func:`local_ref` it refuses a malformed reference, raising
-    ``remote.BadReference`` (a ``ValueError``). With ``note``, the host is
+    ``remote.BadReference`` (a ``ValueError``). With ``note``, for what a
+    person typed, the marketplace says the host they left out, and it is
     remembered as that feature's forge.
     """
     from splent_cli.utils import forge
 
+    if note:
+        from splent_cli.services import whereabouts
+
+        entry = whereabouts.full_ref(entry)
     host = forge.split_source(entry)[0]
     local = forge.note_source(entry) if note else forge.split_source(entry)[1]
     return host, local

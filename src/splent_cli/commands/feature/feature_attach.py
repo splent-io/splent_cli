@@ -1,6 +1,6 @@
 import os
 import click
-from splent_cli.services import context, compose
+from splent_cli.services import compose, context, remote, whereabouts
 from splent_cli.utils.feature_utils import (
     drop_feature_entries,
     entry_host,
@@ -71,6 +71,10 @@ def feature_attach(feature_identifier, version, env_scope):
     ws = context.workspace()
 
     # --- Parse feature identifier -------------------------------------------
+    try:
+        feature_identifier = whereabouts.full_ref(feature_identifier)
+    except remote.BadReference as exc:
+        raise click.ClickException(str(exc)) from exc
     namespace, namespace_remote, namespace_fs, feature_name = (
         compose.parse_feature_identifier(feature_identifier)
     )

@@ -20,12 +20,14 @@ SRC = Path(splent_cli.__file__).parent
 
 #: The facade and what it hides. ``feature_utils`` reads and writes feature
 #: references, so it may split the host off one; ``host_ci`` writes the CI
-#: files each host reads; ``proc`` hands every
+#: files each host reads; ``whereabouts`` finds the host a
+#: reference leaves out; ``proc`` hands every
 #: subprocess the credentials of all hosts.
 BEHIND_THE_FACADE = {
     "services/remote.py",
     "services/host_ci.py",
     "services/registry.py",
+    "services/whereabouts.py",
     "utils/forge.py",
     "utils/git_url.py",
     "utils/feature_utils.py",

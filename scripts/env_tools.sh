@@ -392,10 +392,11 @@ do_check() {
         unknown="$(comm -13 <(printf '%s\n' "$example_keys") <(printf '%s\n' "$env_keys"))"
         # GITHUB_USER / GITHUB_TOKEN are the forge credentials' older names,
         # still read as fallbacks of SPLENT_FORGE_USER / SPLENT_FORGE_TOKEN.
-        # SPLENT_FORGE_KIND, DOCKERHUB_* and PYPI_* are optional keys the
+        # SPLENT_FORGE_HOST and its details are read for older workspaces.
+        # DOCKERHUB_* and PYPI_* are optional keys the
         # tokens guide tells users to add by hand (commented in .env.example).
         # SPLENT_MARKETPLACE_TOKEN is deliberately absent: it never goes here.
-        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_APP_DIR SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
+        local KNOWN_EXTRA=" SPLENT_HOST_PROJECT_DIR SPLENT_APP SPLENT_APP_DIR SPLENT_ENV GITHUB_USER GITHUB_TOKEN SPLENT_FORGE_HOST SPLENT_FORGE_SSH_HOST SPLENT_FORGE_SSH_PORT SPLENT_FORGE_API SPLENT_FORGE_KIND DOCKERHUB_USERNAME DOCKERHUB_PASSWORD PYPI_USERNAME PYPI_PASSWORD "
         local reported=""
         while IFS= read -r k; do
             [ -z "$k" ] && continue

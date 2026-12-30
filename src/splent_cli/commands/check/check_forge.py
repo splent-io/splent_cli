@@ -107,11 +107,19 @@ def _check_account(acct: remote.Account) -> bool:
 def _unusable_answer(acct: remote.Account, reason: str) -> None:
     _tally.fail(
         f"No usable answer from {acct.api}, {reason}",
-        "   Check SPLENT_FORGE_HOST (and SPLENT_FORGE_API if set) in .env.",
+        "   Check the name of the host, and its details in [tool.splent.forges].",
     )
 
 
 def _check_all() -> None:
+    chosen = remote.chosen_by_variable()
+    if chosen:
+        _tally.warn(
+            f"SPLENT_FORGE_HOST makes {chosen} the host of everything that does "
+            "not say its own",
+            "   It will stop being read. Take it out of .env, the marketplace "
+            "says where each feature lives.",
+        )
     results = [_check_account(acct) for acct in remote.accounts()]
     if not all(results):
         raise SystemExit(1)
@@ -124,8 +132,7 @@ def _check_all() -> None:
 def check_forge():
     """Check that the user and token of each host work against its API.
 
-    The default host (git.splent.io unless SPLENT_FORGE_HOST says otherwise)
-    needs both. Any other host the product uses is checked when it has a token.
+    The default host, git.splent.io, needs both. Any other host the product uses is checked when it has a token.
     """
     _check_all()
 

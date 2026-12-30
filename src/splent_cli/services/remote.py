@@ -725,6 +725,11 @@ def check_sources(data: dict) -> list[str]:
     return problems
 
 
+def chosen_by_variable() -> str | None:
+    """The host SPLENT_FORGE_HOST puts in the place of SPLENT's own, if any."""
+    return _forge.chosen_by_variable()
+
+
 def namespace(name: str) -> Namespace:
     """An organization, as ``acme`` (the default host) or ``github.com/acme``."""
     host, _, rest = name.partition("/")
