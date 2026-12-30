@@ -3264,6 +3264,7 @@ def feature_release(
     # A parameter change that breaks a product needs the version to say so,
     # before anything is bumped, committed or tagged.
     _refuse_breaking_params(feature_path, feature_name, tag)
+    _refuse_an_invalid_model(feature_path, feature_name)
 
     # Why the forge is off decides the advice: with --no-forge, release:resume
     # pushes the tag later; a package that does not publish to the forge
@@ -3421,6 +3422,23 @@ def _refuse_breaking_params(feature_path, feature_name, tag) -> None:
         + (" (or major)" if compat.required_bump() == "minor" else "")
         + ", or keep the old declaration compatible."
     )
+    click.echo("  Nothing was changed. No version bump, no commit, no tag, no release.")
+    raise SystemExit(1)
+
+
+def _refuse_an_invalid_model(feature_path, feature_name) -> None:
+    """Stop the release when the feature publishes a model (feature.uvl)
+    that a line could not take."""
+    from splent_cli.services import feature_model
+
+    problems = feature_model.problems(feature_path, feature_name)
+    if not problems:
+        return
+    click.secho(
+        f"  error: a line could not take {feature_model.FEATURE_MODEL}:", fg="red"
+    )
+    for problem in problems:
+        click.secho(f"     {problem}", fg="red")
     click.echo("  Nothing was changed. No version bump, no commit, no tag, no release.")
     raise SystemExit(1)
 

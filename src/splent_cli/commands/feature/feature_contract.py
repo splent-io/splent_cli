@@ -668,6 +668,7 @@ def _report_params(feature_path, name):
     refuses that change without a major bump (a minor one below 1.0.0)."""
     from splent_framework.params.schema import read_pyproject
 
+    from splent_cli.services import feature_model
     from splent_cli.utils.feature_params import release_compatibility
 
     pyproject = feature_path / "pyproject.toml"
@@ -687,6 +688,8 @@ def _report_params(feature_path, name):
     )
     for error in declared.errors:
         click.secho(f"  ❌ [tool.splent.config_schema] {error}", fg="red")
+    for problem in feature_model.problems(feature_path, name):
+        click.secho(f"  ❌ {feature_model.FEATURE_MODEL}: {problem}", fg="red")
     compat = release_compatibility(str(feature_path), name)
     if compat.changes:
         click.secho(

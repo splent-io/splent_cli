@@ -369,7 +369,16 @@ def _check_bundle(
 def _check_params(r: Rehearsal, feature_path: str, feature_name: str, tag: str) -> None:
     """What feature:release refuses about the parameters (P6): a change
     that breaks a product, released without the bump that says so."""
+    from splent_cli.services import feature_model
     from splent_cli.utils.feature_params import release_compatibility
+
+    problems = feature_model.problems(feature_path, feature_name)
+    for problem in problems:
+        _line("model", problem, fg="red")
+    if problems:
+        r.block(f"a line could not take {feature_model.FEATURE_MODEL}")
+    elif os.path.isfile(os.path.join(feature_path, feature_model.FEATURE_MODEL)):
+        _line("model", f"{feature_model.FEATURE_MODEL} stands by itself", fg="green")
 
     compat = release_compatibility(feature_path, feature_name)
     if compat.previous is None:
