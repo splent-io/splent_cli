@@ -10,12 +10,14 @@ directly, rule by rule, and named: a selected node whose parent is out, a
 mandatory child left out, a group whose selected children are too few or
 too many, a cross-tree constraint that does not hold. :func:`why_not` lists
 each of those, in the model's order, and says nothing it cannot evaluate
-(an arithmetic constraint), so an empty list only means the reason is not
-one of these.
+(a comparison with a number that has no value), so an empty list only means
+the reason is not one of these.
 """
 
 from __future__ import annotations
 
+import operator
+from collections.abc import Mapping
 from enum import Enum
 
 from splent_cli.commands.uvl.uvl_utils import read_feature_model
@@ -30,18 +32,55 @@ def _operation(node) -> str | None:
     return node.data.name if isinstance(node.data, Enum) else None
 
 
-def _value(node, selected: set[str]) -> bool | None:
-    """The constraint below NODE under the selection, None when it is not a
-    boolean one (a comparison, a sum)."""
+_ARITHMETIC = {
+    "ADD": operator.add,
+    "SUB": operator.sub,
+    "MUL": operator.mul,
+}
+_COMPARISONS = {
+    "EQUALS": operator.eq,
+    "NOT_EQUALS": operator.ne,
+    "LOWER": operator.lt,
+    "LOWER_EQUALS": operator.le,
+    "GREATER": operator.gt,
+    "GREATER_EQUALS": operator.ge,
+}
+
+
+def _number(node, numbers: Mapping[str, int | None]) -> int | None:
+    """The number below NODE, None for one without a value."""
+    op = _operation(node)
+    if op is None:
+        if isinstance(node.data, int):
+            return node.data
+        text = str(node.data)
+        return int(text) if text.isdigit() else numbers.get(text)
+    if op not in _ARITHMETIC:
+        return None
+    left, right = _number(node.left, numbers), _number(node.right, numbers)
+    return None if None in (left, right) else _ARITHMETIC[op](left, right)
+
+
+def _value(node, selected: set[str], numbers: Mapping[str, int | None]) -> bool | None:
+    """The constraint below NODE under the selection, None when a number it
+    compares has no value."""
     if node is None:
         return None
     op = _operation(node)
     if op is None:
         return str(node.data) in selected
-    left = _value(node.left, selected)
+    if op in _COMPARISONS:
+        # A number whose node is out is not one of the product's.
+        if any(n in numbers and n not in selected for n in _terms(node)):
+            return None
+        sides = _number(node.left, numbers), _number(node.right, numbers)
+        return None if None in sides else _COMPARISONS[op](*sides)
+    left = _value(node.left, selected, numbers)
     if op == "NOT":
         return None if left is None else not left
-    right = _value(node.right, selected)
+    right = _value(node.right, selected, numbers)
+    if op in _IMPLIES and left is False:
+        return True
     if left is None or right is None:
         return None
     if op in _IMPLIES:
@@ -65,11 +104,20 @@ _SYMBOLS = {
     "IMPLIES": "=>",
     "REQUIRES": "=>",
     "EQUIVALENCE": "<=>",
+    "EQUALS": "==",
+    "NOT_EQUALS": "!=",
+    "LOWER": "<",
+    "LOWER_EQUALS": "<=",
+    "GREATER": ">",
+    "GREATER_EQUALS": ">=",
+    "ADD": "+",
+    "SUB": "-",
+    "MUL": "*",
 }
 
 
 def _text(node, nested: bool = False) -> str | None:
-    """A boolean constraint as the model writes it (``theme => settings``),
+    """A constraint as the model writes it (``theme => settings``),
     None for one the model writes otherwise."""
     op = _operation(node)
     if op is None:
@@ -85,7 +133,7 @@ def _text(node, nested: bool = False) -> str | None:
     if symbol is None or left is None or right is None:
         return None
     text = f"{left} {symbol} {right}"
-    return f"({text})" if nested else text
+    return f"({text})" if nested and op not in _COMPARISONS else text
 
 
 def _terms(node) -> list[str]:
@@ -93,14 +141,19 @@ def _terms(node) -> list[str]:
     if node is None:
         return []
     if _operation(node) is None:
-        return [str(node.data)]
+        name = str(node.data)
+        return [] if name.isdigit() else [name]
     found = _terms(node.left)
     found += [name for name in _terms(node.right) if name not in found]
     return found
 
 
-def _state(names: list[str], selected: set[str]) -> str:
-    """``a is selected, b is not`` for the features of a constraint."""
+def _state(
+    names: list[str], selected: set[str], numbers: Mapping[str, int | None]
+) -> str:
+    """``a is selected, b is not, c is 20`` for what a constraint names."""
+    values = [f"{n} is {numbers[n]}" for n in names if numbers.get(n) is not None]
+    names = [name for name in names if numbers.get(name) is None]
     on = [name for name in names if name in selected]
     off = [name for name in names if name not in selected]
     parts = []
@@ -109,7 +162,7 @@ def _state(names: list[str], selected: set[str]) -> str:
     if off:
         verb = "is not" if len(off) == 1 else "are not"
         parts.append(f"{', '.join(off)} {verb}")
-    return ", ".join(parts)
+    return ", ".join(parts + values)
 
 
 def _package(feature) -> str:
@@ -162,9 +215,15 @@ def _group_problem(feature, relation, selected: set[str]) -> str | None:
     )
 
 
-def why_not(uvl_path: str, selected: set[str]) -> list[str]:
+def why_not(
+    uvl_path: str,
+    selected: set[str],
+    numbers: Mapping[str, int | None] | None = None,
+) -> list[str]:
     """What makes SELECTED, every node in it and none other, not a valid
-    configuration of the model at UVL_PATH: one sentence per broken rule."""
+    configuration of the model at UVL_PATH: one sentence per broken rule.
+    NUMBERS are the values of its Integer nodes."""
+    numbers = numbers or {}
     model = read_feature_model(uvl_path)
     reasons: list[str] = []
     for feature in model.get_features():
@@ -181,10 +240,10 @@ def why_not(uvl_path: str, selected: set[str]) -> list[str]:
                 reasons.append(problem)
     for constraint in model.get_constraints():
         root = constraint.ast.root
-        if _value(root, selected) is False:
+        if _value(root, selected, numbers) is False:
             written = _text(root) or constraint.ast.pretty_str()
             reasons.append(
                 f"the constraint {written} does not hold: "
-                f"{_state(_terms(root), selected)}"
+                f"{_state(_terms(root), selected, numbers)}"
             )
     return reasons

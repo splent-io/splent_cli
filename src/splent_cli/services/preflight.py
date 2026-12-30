@@ -341,7 +341,7 @@ def run_preflight(
         else:
             if interactive:
                 click.secho("  validate UVL configuration is NOT satisfiable", fg="red")
-                for reason in _unsat_reasons(uvl_path, selected):
+                for reason in _unsat_reasons(uvl_path, selected, workspace, data):
                     click.secho(f"           {reason}", fg="red")
                 click.secho(
                     "           run 'splent product:validate' to inspect",

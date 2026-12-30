@@ -27,6 +27,10 @@ author names them for the reader:
   without choices has one such node, which stands for the list: it is
   selected when the list is not empty (hubfile's generic_files, for
   HUBFILE_FILE_EXTENSIONS).
+- An ``Integer`` node with ``param`` is the number an int or a size holds, a
+  size in megabytes, rounded up. The rules of the model compare it
+  (``nginx_max_body_mb >= media_max_upload_mb``). It is there whenever its
+  feature is, and one with no limit, or no value yet, is not compared.
 - ``value 'C'`` makes a node the choice C of the parameter its own
   ``param`` names, or else its parent's.
 
@@ -66,6 +70,10 @@ from splent_cli.utils.feature_params import INFO, WARNING, Finding, _names
 PARAM = "param"
 VALUE = "value"
 
+#: The types an Integer node can stand for.
+NUMBERS = ("int", "size")
+_MB = 1024 * 1024
+
 
 @dataclass(frozen=True)
 class ParamNode:
@@ -76,6 +84,7 @@ class ParamNode:
     value: str | None  # None for a bool's node, or one that holds the choices
     owner: str  # the nearest ancestor with a package, as its short name
     package: str  # the node's own, which a parameter node has none of
+    number: bool = False  # an Integer node
 
 
 def parameter_nodes(tree) -> list[ParamNode]:
@@ -96,6 +105,7 @@ def parameter_nodes(tree) -> list[ParamNode]:
                 value=attributes.get(VALUE),
                 owner=short_name(tree.package(owner)) if owner else "",
                 package=tree.package(name),
+                number=name in tree.numbers,
             )
         )
     return sorted(nodes, key=lambda node: node.name)
@@ -132,6 +142,33 @@ def selects(node: ParamNode, param, value) -> bool:
     return False
 
 
+def as_number(param, value) -> int | None:
+    """``value`` of ``param`` as its Integer node has it."""
+    if value is None or param.type not in NUMBERS:
+        return None
+    return -(-value // _MB) if param.type == "size" else value
+
+
+def numbers(tree, params: dict, product_config: dict) -> dict[str, int | None]:
+    """What each Integer node of the model is in the product, by name, with
+    None for one that has no limit or no value yet.
+
+    A limit the product leaves out is the one the build works out from what
+    its features ask (splent_cli.utils.front)."""
+    from splent_cli.utils.front import limits_of
+
+    worked = limits_of(params, product_config)
+    found = {}
+    for node in parameter_nodes(tree):
+        param = params.get(node.key)
+        if node.number and param is not None and param.uvl:
+            value = product_value(param, product_config)
+            if value is None and param.key in worked:
+                value = param.convert(worked[param.key])
+            found[node.name] = as_number(param, value)
+    return found
+
+
 def selection(tree, params: dict, product_config: dict) -> dict[str, str]:
     """The nodes the product's values select, each with what selected it
     (``CAPTCHA_PROTECTED_FORMS = signup``).
@@ -143,6 +180,10 @@ def selection(tree, params: dict, product_config: dict) -> dict[str, str]:
     for node in parameter_nodes(tree):
         param = params.get(node.key)
         if param is None or not param.uvl:
+            continue
+        if node.number:
+            if param.type in NUMBERS and not node.package:
+                chosen[node.name] = node.key
             continue
         value = product_value(param, product_config)
         if selects(node, param, value):
@@ -156,10 +197,9 @@ def selection(tree, params: dict, product_config: dict) -> dict[str, str]:
     return chosen
 
 
-def parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
-    """The nodes the product's parameters select in the model, each with what
-    selected it. Only the parameters of the features in ``selected``, by
-    short name, for the features of ``env``."""
+def _of_product(workspace, data, selected, env) -> tuple[dict, dict]:
+    """The parameters of the features in ``selected``, by short name, and the
+    product's [tool.splent.config]."""
     from splent_cli.utils.feature_params import product_params
 
     params = {
@@ -169,7 +209,21 @@ def parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
     }
     splent = data.get("tool", {}).get("splent", {})
     config = splent.get("config", {}) if isinstance(splent, dict) else {}
-    return selection(tree, params, config if isinstance(config, dict) else {})
+    return params, config if isinstance(config, dict) else {}
+
+
+def parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]:
+    """The nodes the product's parameters select in the model, each with what
+    selected it. Only the parameters of the features in ``selected``, by
+    short name, for the features of ``env``."""
+    return selection(tree, *_of_product(workspace, data, selected, env))
+
+
+def parameter_numbers(workspace, data, tree, selected, env) -> dict[str, int | None]:
+    """:func:`numbers` for the features of the product in ``selected``."""
+    if not tree.numbers:
+        return {}
+    return numbers(tree, *_of_product(workspace, data, selected, env))
 
 
 def defaults(tree, params: dict) -> list[dict]:
@@ -220,6 +274,8 @@ def wanted(node: ParamNode, param=None) -> str:
     ``HUB_PUBLIC_API = true``. ``param`` is the parameter's declaration,
     when a feature of the product has one."""
     kind = getattr(param, "type", None)
+    if node.number:
+        return f"{node.key}, a {'size' if kind == 'size' else 'number'}"
     if node.value is not None:
         if kind == "list":
             return f"{node.key} includes {node.value}"
@@ -299,6 +355,9 @@ def _node_problem(node: ParamNode, params: dict, with_schema: set) -> str:
             f"{where} stands for {node.key}, which {param.short} declares without "
             "uvl = true, so its value never selects it"
         )
+    if node.number != (param.type in NUMBERS):
+        said = "is an Integer" if node.number else "is not an Integer"
+        return f"{where} {said}, and {node.key} is {param.expected()}"
     if param.type == "bool":
         if node.value is not None:
             return (
@@ -321,7 +380,7 @@ def _coverage(param, nodes: list[ParamNode]) -> tuple[str, str]:
     where = f"{param.key} ({param.short}) has uvl = true"
     if not nodes:
         return f"{where} and the model has no node for it", ""
-    if param.type == "bool":
+    if param.type == "bool" or param.type in NUMBERS:
         return "", ""
     present = {node.value for node in nodes if node.value is not None}
     missing = [choice for choice in param.choices if choice not in present]

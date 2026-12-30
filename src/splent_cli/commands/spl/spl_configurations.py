@@ -77,6 +77,8 @@ def spl_configs(spl_name, count, with_sat):
     click.echo(f"  Features : {len(universe)}")
     click.echo()
     click.secho(f"  {n} valid configuration(s)", bold=True)
+    if fm.without_numbers:
+        click.echo("  The rules that compare numbers are not counted.")
     click.echo()
 
     # Core features

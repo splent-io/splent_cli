@@ -11,6 +11,7 @@ import pickle
 import re
 import sys
 import tempfile
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -147,10 +148,13 @@ class FeatureModelAnalysis:
     """flamapy's SAT and BDD operations on one feature model.
 
     flamapy's own facade lives in the ``flamapy`` package, which installs
-    every solver plugin (z3 among them, about 30 MB). These are the
-    operations the CLI uses, run through flamapy-fw with the sat and bdd
-    plugins only. Each backend model is built once, on first use. As with
+    every solver plugin. These are the operations the CLI uses, run through
+    flamapy-fw. Each backend model is built once, on first use. As with
     flamapy's facade, an operation flamapy refuses returns None.
+
+    SAT and BDD read a model without the rules that compare numbers, so only
+    satisfiable_configuration, which asks Z3 for those, takes them into
+    account. ``without_numbers`` are the rules the others leave out.
     """
 
     def __init__(self, uvl_path: str):
@@ -158,11 +162,22 @@ class FeatureModelAnalysis:
         self.fm_model = read_feature_model(uvl_path)
         self._backends: dict = {}
 
+    @property
+    def without_numbers(self) -> list:
+        return [
+            rule
+            for rule in self.fm_model.get_constraints()
+            if rule.is_arithmetic_constraint() or rule.is_aggregation_constraint()
+        ]
+
     def _backend(self, extension: str):
         if extension not in self._backends:
-            self._backends[extension] = self.discover.use_transformation_m2m(
-                self.fm_model, extension
-            )
+            with warnings.catch_warnings():
+                # What they leave out is in without_numbers.
+                warnings.filterwarnings("ignore", message=".* leaves out the ")
+                self._backends[extension] = self.discover.use_transformation_m2m(
+                    self.fm_model, extension
+                )
         return self._backends[extension]
 
     def _run(self, extension: str, operation: str, configuration=None):
@@ -195,8 +210,14 @@ class FeatureModelAnalysis:
         return self._run("bdd", "BDDConfigurations")
 
     def satisfiable_configuration(
-        self, configuration_path: str, full_configuration: bool = False
+        self,
+        configuration_path: str,
+        full_configuration: bool = False,
+        numbers: dict[str, int | None] | None = None,
     ):
+        """Whether the model allows the configuration. ``numbers`` are the
+        values of its Integer nodes, by name; one that is None, or not there,
+        can be any."""
         from flamapy.core.exceptions import FlamaException
 
         try:
@@ -206,7 +227,20 @@ class FeatureModelAnalysis:
         except FlamaException:
             return None
         configuration.is_full = bool(full_configuration)
-        return self._run("pysat", "PySATSatisfiableConfiguration", configuration)
+        ok = self._run("pysat", "PySATSatisfiableConfiguration", configuration)
+        if not ok or not self.without_numbers:
+            return ok
+
+        elements = {}
+        integers = {f.name for f in self.fm_model.get_features() if f.is_numerical()}
+        for name, chosen in configuration.elements.items():
+            if name not in integers or not chosen:
+                elements[name] = bool(chosen)
+            elif (numbers or {}).get(name) is not None:
+                elements[name] = numbers[name]
+        configuration.elements = elements
+        configuration.is_full = False
+        return self._run("z3", "Z3SatisfiableConfiguration", configuration)
 
 
 def read_splent_app(workspace: str) -> str:
@@ -339,11 +373,13 @@ def get_root_feature(fm):
 @dataclass
 class ModelTree:
     """The tree of a feature model: who is whose parent, and each node's
-    attributes ({org 'splent-io', package 'splent_feature_auth'})."""
+    attributes ({org 'splent-io', package 'splent_feature_auth'}). ``numbers``
+    are its Integer nodes."""
 
     root: str
     parents: dict[str, str] = field(default_factory=dict)
     attributes: dict[str, dict[str, str]] = field(default_factory=dict)
+    numbers: set[str] = field(default_factory=set)
 
     def package(self, name: str) -> str:
         """The node's package, or "" for an abstract node."""
@@ -367,6 +403,8 @@ def read_model_tree(uvl_path: str) -> ModelTree:
         name = getattr(node, "name", None)
         if not name:
             continue
+        if getattr(node, "is_numerical", bool)():
+            tree.numbers.add(name)
         get_attributes = getattr(node, "get_attributes", None)
         tree.attributes[name] = {
             attr.name: str(attr.default_value).strip("'\"")

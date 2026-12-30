@@ -110,6 +110,22 @@ def _fill_limits(params: dict, env: dict) -> list[Worked]:
     return filled
 
 
+def limits_of(params: dict, product_config: dict) -> dict[str, str]:
+    """The limits a product with PRODUCT_CONFIG leaves to be worked out, by
+    key. None of them when the sizes do not fit: the build says which."""
+    from splent_framework.params.schema import PLACEHOLDER, env_text
+
+    env = {}
+    for key, value in product_config.items():
+        if value == PLACEHOLDER or not (key in params or key == _APP_CAP):
+            continue
+        env[key] = env_text(params[key], value) if key in params else str(value)
+    try:
+        return {w.key: w.value for w in _fill_limits(params, env)}
+    except click.ClickException:
+        return {}
+
+
 def _fill_paths(params: dict, env: dict, marks: dict) -> list[Worked]:
     from splent_framework.params.schema import env_text
 

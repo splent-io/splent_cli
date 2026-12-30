@@ -81,6 +81,16 @@ def _parameter_selection(workspace, data, tree, selected, env) -> dict[str, str]
     return parameter_selection(workspace, data, tree, selected, env)
 
 
+def _parameter_numbers(workspace, data, uvl_path, selected, env=None) -> dict:
+    """The values of the model's Integer nodes in the product, by name."""
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
+    from splent_cli.utils.uvl_params import parameter_numbers
+
+    tree = read_model_tree(uvl_path)
+    env = env or context.resolve_env()
+    return parameter_numbers(workspace, data, tree, selected, env)
+
+
 def _run_sat_check(
     workspace, app_name, data, feature_list, print_config, uvl_path=None
 ):
@@ -122,7 +132,11 @@ def _run_sat_check(
         from splent_cli.commands.uvl.uvl_utils import flama_model
 
         fm = flama_model(local_uvl)
-        ok = fm.satisfiable_configuration(conf_path, full_configuration=False)
+        ok = fm.satisfiable_configuration(
+            conf_path,
+            full_configuration=False,
+            numbers=_parameter_numbers(workspace, data, local_uvl, selected, env),
+        )
     finally:
         try:
             os.remove(conf_path)
@@ -132,14 +146,15 @@ def _run_sat_check(
     return ok, selected, universe, local_uvl
 
 
-def _unsat_reasons(uvl_path, selected) -> list[str]:
+def _unsat_reasons(uvl_path, selected, workspace, data) -> list[str]:
     """Why the selection phase 1 checked is not a configuration of the
     model, one line per broken rule (splent_cli.utils.uvl_diagnosis); empty
     when the model cannot be read or none of its rules says."""
     from splent_cli.utils.uvl_diagnosis import why_not
 
     try:
-        return why_not(uvl_path, set(selected))
+        numbers = _parameter_numbers(workspace, data, uvl_path, selected)
+        return why_not(uvl_path, set(selected), numbers)
     except Exception:  # noqa: BLE001 - the verdict stands without its reasons
         return []
 
@@ -1050,7 +1065,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             )
             # The solver only says no. Each rule of the model the selection
             # breaks is named, so nobody has to search the model for it.
-            for reason in _unsat_reasons(uvl_path, selected):
+            for reason in _unsat_reasons(uvl_path, selected, workspace, data):
                 click.secho(f"        {reason}", fg="red")
             failed = True
 

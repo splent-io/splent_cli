@@ -52,6 +52,7 @@ class SPLFeature:
     card_min: int = 1  # feature cardinality lower bound
     card_max: int = 1  # feature cardinality upper bound
     attributes: dict[str, str] = field(default_factory=dict)
+    is_number: bool = False
 
     @property
     def is_abstract(self) -> bool:
@@ -179,6 +180,7 @@ class SPLModel:
             root=self.root_name,
             parents={n: f.parent for n, f in self.features.items() if f.parent},
             attributes={n: dict(f.attributes) for n, f in self.features.items()},
+            numbers={n for n, f in self.features.items() if f.is_number},
         )
 
     def groups_needing_selection(self) -> list[tuple[str, SPLGroup]]:
@@ -327,6 +329,7 @@ def _load_spl_model(uvl_path: str, spl_name: str) -> SPLModel:
             package=attrs.get("package", ""),
             parent=parent_name,
             attributes=attrs,
+            is_number=node.is_numerical(),
         )
         model.features[node.name] = feat
 
@@ -884,11 +887,11 @@ def _feature_root(workspace: str, org: str, package: str) -> str | None:
     return None
 
 
-def _parameter_selection(
+def _parameters(
     workspace: str, data: dict, model: SPLModel, selected: set[str]
-) -> dict[str, str]:
-    """The parameter nodes the product's values select (P7), each with what
-    selected it, for the features in ``selected``.
+) -> tuple[dict, dict]:
+    """The parameters of the features in ``selected``, by key, and the values
+    the product sets.
 
     The values are the product's [tool.splent.config], else each feature's
     default, read from the copy of the feature this workspace has. The
@@ -896,8 +899,6 @@ def _parameter_selection(
     change, and product:params shows them.
     """
     from splent_framework.params.schema import read_pyproject
-
-    from splent_cli.utils.uvl_params import selection
 
     params: dict = {}
     for name in sorted(selected):
@@ -916,7 +917,17 @@ def _parameter_selection(
             params.setdefault(key, param)
     splent = data.get("tool", {}).get("splent", {})
     config = splent.get("config", {}) if isinstance(splent, dict) else {}
-    return selection(model.tree(), params, config if isinstance(config, dict) else {})
+    return params, config if isinstance(config, dict) else {}
+
+
+def _parameter_selection(
+    workspace: str, data: dict, model: SPLModel, selected: set[str]
+) -> dict[str, str]:
+    """The parameter nodes the product's values select (P7), each with what
+    selected it, for the features in ``selected``."""
+    from splent_cli.utils.uvl_params import selection
+
+    return selection(model.tree(), *_parameters(workspace, data, model, selected))
 
 
 def _read_contract_env(
@@ -1099,13 +1110,19 @@ def product_configure():
         list_all_features_from_uvl,
         write_csvconf_full,
     )
+    from splent_cli.utils.uvl_params import numbers
 
     universe, _ = list_all_features_from_uvl(model.uvl_path)
     conf_path = write_csvconf_full(universe, all_selected)
 
     try:
         fma = flama_model(model.uvl_path)
-        ok = fma.satisfiable_configuration(conf_path, full_configuration=False)
+        declared = _parameters(workspace, data, model, all_selected)
+        ok = fma.satisfiable_configuration(
+            conf_path,
+            full_configuration=False,
+            numbers=numbers(model.tree(), *declared),
+        )
     finally:
         try:
             os.remove(conf_path)
