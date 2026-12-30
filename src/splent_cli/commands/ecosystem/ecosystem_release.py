@@ -9,6 +9,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -34,6 +36,8 @@ class _Plan:
     commits: int = 0
     bump: str = "patch"
     problem: str | None = None
+    #: Where the clean copy moves first, when origin is ahead of it.
+    pull: str | None = None
 
     @property
     def edits(self) -> bool:
@@ -42,6 +46,8 @@ class _Plan:
     @property
     def said(self) -> str:
         said = []
+        if self.pull:
+            said.append(f"pull {self.pull}")
         if self.floor:
             said.append(f"framework {self.floor}")
         if self.files:
@@ -75,9 +81,14 @@ def _problem(path) -> str | None:
         return "origin does not answer"
     if fetched.returncode != 0:
         return "origin cannot be read"
-    if not is_ancestor(path, f"origin/{branch}", "HEAD"):
-        return f"it is behind origin/{branch}"
+    if not _joins(path, f"origin/{branch}"):
+        return f"it and origin/{branch} have different commits"
     return None
+
+
+def _joins(path, upstream: str) -> bool:
+    """Whether one of the two holds everything the other has."""
+    return is_ancestor(path, upstream, "HEAD") or is_ancestor(path, "HEAD", upstream)
 
 
 def _unreleased(path) -> tuple[int, str]:
@@ -93,14 +104,35 @@ def _plan(feature: entities.Feature, framework: str) -> _Plan:
     plan = _Plan(feature, problem=_problem(feature.path))
     if plan.problem:
         return plan
-    text = (feature.path / "pyproject.toml").read_text(encoding="utf-8")
+    upstream = f"origin/{release.release_branch(str(feature.path))}"
+    if is_ancestor(feature.path, upstream, "HEAD"):
+        _read(plan, feature.path, framework)
+        return plan
+    # The plan changes nothing, so what origin has is read in a copy of it.
+    plan.pull = upstream
+    with tempfile.TemporaryDirectory() as folder:
+        there = Path(folder) / feature.folder
+        git(
+            feature.path,
+            *("worktree", "add", "--quiet", "--detach", str(there), upstream),
+            check=True,
+        )
+        try:
+            _read(plan, there, framework)
+        finally:
+            git(feature.path, "worktree", "remove", "--force", str(there))
+    return plan
+
+
+def _read(plan: _Plan, path: Path, framework: str) -> None:
+    """Fill the plan with what the feature needs as it is in PATH."""
+    text = (path / "pyproject.toml").read_text(encoding="utf-8")
     floor = _FLOOR.search(text)
     if floor and published_status.older(floor[2], framework):
         plan.floor = f"{floor[2]} -> {framework}"
-    changes, _ = template_changes(feature.path, feature.name, feature.namespace)
+    changes, _ = template_changes(path, plan.feature.name, plan.feature.namespace)
     plan.files = sorted(changes)
-    plan.commits, plan.bump = _unreleased(feature.path)
-    return plan
+    plan.commits, plan.bump = _unreleased(path)
 
 
 def _edit(plan: _Plan, framework: str) -> None:
@@ -131,6 +163,8 @@ def _ref(feature: entities.Feature) -> str:
 def _release(plan: _Plan, framework: str) -> str | None:
     """Release one feature. What went wrong, or None."""
     path = plan.feature.path
+    if plan.pull:
+        git(path, "merge", "--quiet", "--ff-only", plan.pull, check=True)
     before = git_out(path, "rev-parse", "HEAD")
     after = before
     try:

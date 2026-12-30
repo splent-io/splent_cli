@@ -126,10 +126,11 @@ def test_a_copy_with_work_in_it_is_left_alone(lab, tmp_path):
     _git(notes, "switch", "-qc", "trial")
     _commit(tools, "fix: from another computer")
     _git(tools, "reset", "-q", "--hard", "HEAD~1")
+    _git(tools, "commit", "-qm", "fix: from this one", "--allow-empty")
     output = lab.run("--yes").output
     assert "changes without a commit" in output
     assert "not on main" in output
-    assert "behind origin/main" in output
+    assert "different commits" in output
     assert lab.asked == [] and (mail / "new.txt").read_text() == "mine"
 
 
@@ -139,3 +140,18 @@ def test_only_the_features_named(lab):
     assert lab.run("notes", "--yes").exit_code == 0
     assert lab.asked == [("notes", "patch")]
     assert lab.run("nothing").exit_code == 1
+
+
+def test_a_clean_copy_behind_its_origin_is_brought_up_first(lab):
+    mail = lab.add("mail", "1.47.0")
+    old = _git(mail, "rev-parse", "HEAD")
+    _commit(mail, "feat: from another computer")
+    new = _git(mail, "rev-parse", "HEAD")
+    _git(mail, "reset", "-q", "--hard", old)
+    output = lab.run().output
+    assert "minor  pull origin/main; 1 unreleased commit(s)" in output
+    assert _git(mail, "rev-parse", "HEAD") == old
+    assert len(_git(mail, "worktree", "list").splitlines()) == 1
+    assert lab.run("--yes").exit_code == 0
+    assert _git(mail, "rev-parse", "HEAD") == new
+    assert lab.asked == [("mail", "minor")]
