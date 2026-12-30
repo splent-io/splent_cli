@@ -436,7 +436,11 @@ class TestRunReport:
         self, calls, monkeypatch
     ):
         calls, replies = calls
-        replies[sys.executable] = {"ok": False, "error": "x", "missing": "authlib"}
+        replies[sys.executable] = {
+            "ok": False,
+            "error": "x",
+            "missing": "a_package_nobody_has",
+        }
         replies["docker"] = {"ok": True, "named": ["a"]}
         monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: True)
 
@@ -453,7 +457,7 @@ class TestRunReport:
         self, calls, monkeypatch
     ):
         calls, replies = calls
-        failure = {"ok": False, "error": "x", "missing": "authlib"}
+        failure = {"ok": False, "error": "x", "missing": "a_package_nobody_has"}
         replies[sys.executable] = failure
         monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: False)
 
@@ -464,7 +468,11 @@ class TestRunReport:
         self, calls, monkeypatch
     ):
         calls, replies = calls
-        replies[sys.executable] = {"ok": False, "error": "x", "missing": "authlib"}
+        replies[sys.executable] = {
+            "ok": False,
+            "error": "x",
+            "missing": "a_package_nobody_has",
+        }
         replies["docker"] = {"ok": True, "named": ["a"]}
         monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: True)
         menu_keys.run_report("demo", LAYOUT)
@@ -483,7 +491,11 @@ class TestRunReport:
 
     def test_an_app_built_here_again_wins_and_is_remembered(self, calls, monkeypatch):
         calls, replies = calls
-        replies[sys.executable] = {"ok": False, "error": "x", "missing": "authlib"}
+        replies[sys.executable] = {
+            "ok": False,
+            "error": "x",
+            "missing": "a_package_nobody_has",
+        }
         replies["docker"] = {"ok": True, "named": ["there"]}
         monkeypatch.setattr(menu_keys, "_web_container_running", lambda name: True)
         menu_keys.run_report("demo", LAYOUT)
