@@ -477,3 +477,12 @@ class TestTheImage:
             r"docker/spl",
             render_template("product/product_Dockerfile.prod.j2", product_ctx("x")),
         )
+
+
+def test_the_image_runs_the_product_from_its_source():
+    """The package pip installs in /opt/product leaves the templates out, so a
+    container started without the PYTHONPATH of deploy/.env had none."""
+    dockerfile = render_template("product/product_Dockerfile.prod.j2", product_ctx(APP))
+    runtime = dockerfile.split("Stage 4: Runtime", 1)[1]
+    path = re.search(r"^ENV PYTHONPATH=(.+)$", runtime, re.M).group(1)
+    assert path.split(":") == [f"/workspace/{APP}/src", "/opt/product"]
