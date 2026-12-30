@@ -23,6 +23,10 @@ from splent_cli.utils.feature_ci import ci_file
 from splent_cli.utils.git import GIT_NETWORK_TIMEOUT, git, git_out, is_ancestor
 from splent_cli.utils.proc import run
 
+#: What a release does not carry to whoever uses the feature: the hidden files
+#: at the root, the CI of any host among them, and the page of the repository.
+_NOT_SHIPPED = (":(exclude,glob).*", ":(exclude,glob).*/**", ":(exclude)README.md")
+
 _FLOOR = re.compile(r"""(["']splent_framework\s*>=\s*)([0-9][0-9.]*)(["'])""")
 
 
@@ -92,9 +96,11 @@ def _joins(path, upstream: str) -> bool:
 
 
 def _unreleased(path) -> tuple[int, str]:
-    """The commits since the newest tag, and the bump they ask for."""
+    """The commits since the newest tag that change what the feature ships,
+    and the bump they ask for."""
     tag = release.local_latest_tag(str(path))
-    said = git_out(path, "log", "--format=%s", f"{tag}..HEAD" if tag else "HEAD")
+    since = f"{tag}..HEAD" if tag else "HEAD"
+    said = git_out(path, "log", "--format=%s", since, "--", ".", *_NOT_SHIPPED)
     subjects = [line for line in (said or "").splitlines() if line]
     new = any(re.match(r"feat(\(.*\))?!?:", subject) for subject in subjects)
     return len(subjects), "minor" if new else "patch"
@@ -256,7 +262,7 @@ def ecosystem_release(names, yes):
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
         plans = list(pool.map(lambda f: _plan(f, framework), features))
     held = [p for p in plans if p.problem]
-    ready = [p for p in plans if not p.problem and (p.edits or p.commits)]
+    ready = [p for p in plans if not p.problem and (p.floor or p.commits)]
     current = len(plans) - len(held) - len(ready)
 
     click.echo()

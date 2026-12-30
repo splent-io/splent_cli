@@ -91,8 +91,11 @@ def lab(tmp_path, monkeypatch):
     )
 
 
-def _commit(path, subject):
-    _git(path, "commit", "-qm", subject, "--allow-empty")
+def _commit(path, subject, file="code.py"):
+    (path / file).parent.mkdir(exist_ok=True)
+    (path / file).write_text(subject)
+    _git(path, "add", "-A")
+    _git(path, "commit", "-qm", subject)
     _git(path, "push", "-q", "origin", "main")
 
 
@@ -176,8 +179,13 @@ def test_a_clean_copy_behind_its_origin_is_brought_up_first(lab):
 
 
 def test_the_ci_file_is_renewed_unless_somebody_edited_it(lab):
-    old, edited = lab.add("mail", "1.47.0", "old"), lab.add("notes", "1.47.0", "mine")
+    old, edited = lab.add("mail", "1.46.0", "old"), lab.add("notes", "1.46.0", "mine")
     assert lab.run("--yes").exit_code == 0
-    assert lab.asked == [("mail", "patch")]
     assert (old / "ci.yml").read_text() == "new"
     assert (edited / "ci.yml").read_text() == "mine"
+
+
+def test_what_does_not_reach_a_product_is_no_reason_to_release(lab):
+    _commit(lab.add("mail", "1.47.0", "old"), "ci: on its own", ".forgejo/ci.yml")
+    assert "1 of 1 are up to date" in lab.run("--yes").output
+    assert lab.asked == []
