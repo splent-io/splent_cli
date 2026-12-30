@@ -51,6 +51,7 @@ GLOBALS_SINCE: dict[str, str] = {
     "field_values": "1.50.0",
     "deadline_text": "1.50.0",
     "is_open": "1.50.0",
+    "period_picker": "1.50.0",
     "person_name": "1.50.0",
     "role_label": "1.50.0",
 }
