@@ -50,7 +50,7 @@ import os
 import re
 import tomllib
 from typing import Iterable, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from splent_cli.utils import project_toml
 
 GITHUB_HOST = "github.com"
@@ -313,6 +313,42 @@ class Forge:
                 f"Bearer {token}" if self.is_gitlab else f"token {token}"
             )
         return headers
+
+    def pull_requests_url(self, org: str, repo: str) -> str:
+        name = "merge_requests" if self.is_gitlab else "pulls"
+        return f"{self.repo_api(org, repo)}/{name}"
+
+    def pull_request_ref(self, number: int) -> str:
+        """The git ref that has the commits of a pull request."""
+        name = "merge-requests" if self.is_gitlab else "pull"
+        return f"refs/{name}/{number}/head"
+
+    def new_pull_request_url(
+        self, org: str, repo: str, *, branch: str, base: str
+    ) -> str:
+        """The page where a person opens the pull request of a branch."""
+        page = self.web_url(org, repo)
+        if self.is_gitlab:
+            query = urlencode(
+                {
+                    "merge_request[source_branch]": branch,
+                    "merge_request[target_branch]": base,
+                }
+            )
+            return f"{page}/-/merge_requests/new?{query}"
+        return f"{page}/compare/{base}...{quote(branch)}"
+
+    def pull_request_payload(
+        self, *, title: str, body: str, branch: str, base: str
+    ) -> dict:
+        if self.is_gitlab:
+            return {
+                "title": title,
+                "description": body,
+                "source_branch": branch,
+                "target_branch": base,
+            }
+        return {"title": title, "body": body, "head": branch, "base": base}
 
     def release_payload(
         self, *, tag: str, name: str, body: str, draft: bool, prerelease: bool

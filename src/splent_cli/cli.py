@@ -470,7 +470,9 @@ class SPLENTCLI(click.Group):
             "🧱 Database": [cmd for cmd in all_cmds if cmd.startswith("db:")],
             "💾 Cache": [cmd for cmd in all_cmds if cmd.startswith("cache:")],
             "🔍 Checks": [cmd for cmd in all_cmds if cmd.startswith("check:")],
-            "🚀 Release": [cmd for cmd in all_cmds if cmd.startswith("release:")],
+            "🚀 Release": [
+                cmd for cmd in all_cmds if cmd.startswith(("release:", "pr:"))
+            ],
             "🧰 Utilities": [
                 cmd
                 for cmd in all_cmds

@@ -525,6 +525,46 @@ class Repository:
             timeout=timeout,
         )
 
+    def pull_request(self, number: int) -> dict | None:
+        """A pull request of this repository, ``None`` when it has no such one."""
+        return _call(
+            self.account,
+            registry.fetch_pull_request,
+            self.namespace,
+            self.name,
+            number,
+            self.credential,
+            f=self._forge,
+        )
+
+    def pull_request_ref(self, number: int) -> str:
+        return self._forge.pull_request_ref(number)
+
+    def new_pull_request_url(self, branch: str, base: str) -> str:
+        return self._forge.new_pull_request_url(
+            self.namespace, self.name, branch=branch, base=base
+        )
+
+    def open_pull_request(
+        self, *, title: str, body: str, branch: str, base: str
+    ) -> str | None:
+        """Open the pull request of *branch*, a branch of this repository. Its
+        page, or ``None`` when that branch has one already."""
+        if not self.credential:
+            raise RemoteError(self.account.missing("open the pull request"))
+        return _call(
+            self.account,
+            registry.create_pull_request,
+            self.namespace,
+            self.name,
+            title=title,
+            body=body,
+            branch=branch,
+            base=base,
+            token=self.credential,
+            f=self._forge,
+        )
+
     def fork(self, org: str | None = None) -> Repository:
         """Fork into the token's account, or into *org*. The fork may take a
         moment to fill."""

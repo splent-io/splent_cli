@@ -593,6 +593,65 @@ def github_create_release(
         raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
 
 
+def fetch_pull_request(
+    org: str,
+    repo: str,
+    number: int,
+    token: str | None = None,
+    *,
+    f: "forge.Forge | None" = None,
+) -> dict | None:
+    """A pull request, or a merge request. ``None`` on 404."""
+    f = f or forge.of(org, repo)
+    return github_json(f"{f.pull_requests_url(org, repo)}/{number}", token, f=f)
+
+
+def create_pull_request(
+    org: str,
+    repo: str,
+    *,
+    title: str,
+    body: str,
+    branch: str,
+    base: str,
+    token: str,
+    timeout: int = 30,
+    f: "forge.Forge | None" = None,
+) -> str | None:
+    """Open the pull request of *branch*. Its page, or ``None`` when that
+    branch has one open already.
+
+    Raises RegistryError when the forge refuses.
+    """
+    f = f or forge.of(org, repo)
+    headers = _github_headers(_scoped_token(f, token), f=f)
+    headers["Content-Type"] = "application/json"
+    fields = f.pull_request_payload(title=title, body=body, branch=branch, base=base)
+    req = _forge_request(
+        f.pull_requests_url(org, repo),
+        headers,
+        data=json.dumps(fields).encode(),
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = (e.read() or b"").decode("utf-8", errors="replace")
+        # GitHub says it with a 422, which it uses for every other mistake too.
+        if e.code == 409 or (e.code == 422 and "already exists" in detail):
+            return None
+        remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
+        raise RegistryError(
+            f"{f.label} refused the pull request (HTTP {e.code})",
+            status=e.code,
+            rate_limited=e.code == 429 or (e.code == 403 and remaining == "0"),
+        )
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RegistryError(f"Network error: {getattr(e, 'reason', e)}")
+    return data.get("html_url") or data.get("web_url")
+
+
 def dispatch_workflow(
     org: str,
     repo: str,

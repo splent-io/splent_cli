@@ -96,6 +96,14 @@ def connect(product_path: Path) -> str | None:
     )
 
 
+def runs(path: str) -> bool:
+    """Whether a host takes what it runs by itself from *path*, any of them:
+    a repository may have the files of more than one."""
+    return path.startswith(
+        (".forgejo/", ".gitea/", ".github/", ".gitlab/", ".gitlab-ci.yml")
+    )
+
+
 def line_file(host: forge.Forge) -> tuple[str, str]:
     """The CI file of a line on *host*, and its template."""
     if host.is_gitlab:
