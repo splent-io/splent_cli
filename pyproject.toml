@@ -54,10 +54,11 @@ dev = [
     "PyYAML==6.0.3"
 ]
 uvl = [
-    "flamapy-fw==2.6.0",
-    "flamapy-fm==2.6.0",
-    "flamapy-sat==2.6.0",
-    "flamapy-bdd==2.6.0",
+    "flamapy-fw==2.9.0",
+    "flamapy-fm==2.9.0",
+    "flamapy-sat==2.9.0",
+    "flamapy-bdd==2.9.0",
+    "flamapy-z3==2.9.0",
 ]
 
 [project.scripts]
