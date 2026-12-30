@@ -39,6 +39,18 @@ def _require_flamapy():
         )
 
 
+def _require_z3():
+    """Without it flamapy answers nothing, which reads as a product the model
+    refuses."""
+    try:
+        import flamapy.metamodels.z3_metamodel  # noqa: F401
+    except ImportError:
+        raise click.ClickException(
+            "The model compares numbers, and flamapy-z3 is not installed. "
+            "Install it with: pip install --upgrade splent_cli[uvl]"
+        )
+
+
 def _discover_metamodels():
     _require_flamapy()
     from flamapy.core.discover import DiscoverMetamodels
@@ -231,6 +243,7 @@ class FeatureModelAnalysis:
         if not ok or not self.without_numbers:
             return ok
 
+        _require_z3()
         elements = {}
         integers = {f.name for f in self.fm_model.get_features() if f.is_numerical()}
         for name, chosen in configuration.elements.items():

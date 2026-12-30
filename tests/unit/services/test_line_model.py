@@ -120,6 +120,7 @@ def test_an_imported_feature_is_not_taken_out_by_halves(line, monkeypatch):
     from splent_cli.commands.spl.spl_remove_feature import cli_command
 
     monkeypatch.setenv("WORKING_DIR", str(line.parent))
+    monkeypatch.delenv("SPLENT_APP", raising=False)
     result = CliRunner().invoke(cli_command, ["shop_spl", "proxy"])
     assert result.exit_code == 1
     assert "comes from its own model, proxy.uvl" in result.output

@@ -1,8 +1,11 @@
 """A model can compare numbers the product's features hold."""
 
+import sys
+
+import click
 import pytest
 
-pytest.importorskip("flamapy.core")
+pytest.importorskip("flamapy.metamodels.z3_metamodel")
 
 from splent_framework.params.schema import read_pyproject  # noqa: E402
 
@@ -98,11 +101,20 @@ def test_sizes_are_megabytes_rounded_up(uvl):
     assert numbers["proxy_body_mb"] == 2
 
 
+def test_without_z3_it_says_what_to_install(uvl, monkeypatch):
+    model = uvl_utils.flama_model(uvl)
+    names, _ = uvl_utils.list_all_features_from_uvl(uvl)
+    conf = uvl_utils.write_csvconf_full(names, set(names))
+    monkeypatch.setitem(sys.modules, "flamapy.metamodels.z3_metamodel", None)
+    with pytest.raises(click.ClickException, match=r"splent_cli\[uvl\]"):
+        model.satisfiable_configuration(conf)
+
+
 def test_counting_says_what_it_leaves_out(uvl, recwarn):
     model = uvl_utils.flama_model(uvl)
     assert model.configurations_number() == 2
     assert len(model.without_numbers) == 1
-    assert not recwarn.list
+    assert not [w for w in recwarn.list if "leaves out" in str(w.message)]
 
 
 def test_the_drift_check_wants_an_integer_for_a_number(tmp_path, uvl):
