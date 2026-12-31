@@ -129,11 +129,25 @@ def _text(node, nested: bool = False) -> str | None:
         inner = _text(node.left), _text(node.right)
         return None if None in inner else f"!({inner[0]} & {inner[1]})"
     symbol = _SYMBOLS.get(op)
-    left, right = _text(node.left, True), _text(node.right, True)
+    # a | b | c needs no parentheses, whichever way it was read.
+    left, right = (
+        _text(side, not (op in ("AND", "OR") and _operation(side) == op))
+        for side in (node.left, node.right)
+    )
     if symbol is None or left is None or right is None:
         return None
     text = f"{left} {symbol} {right}"
     return f"({text})" if nested and op not in _COMPARISONS else text
+
+
+def rule_text(constraint) -> str:
+    """A constraint of a model, as the model writes it."""
+    return _text(constraint.ast.root) or constraint.ast.pretty_str()
+
+
+def rule_terms(constraint) -> list[str]:
+    """The features a constraint of a model names."""
+    return _terms(constraint.ast.root)
 
 
 def _terms(node) -> list[str]:
@@ -241,9 +255,8 @@ def why_not(
     for constraint in model.get_constraints():
         root = constraint.ast.root
         if _value(root, selected, numbers) is False:
-            written = _text(root) or constraint.ast.pretty_str()
             reasons.append(
-                f"the constraint {written} does not hold: "
+                f"the constraint {rule_text(constraint)} does not hold: "
                 f"{_state(_terms(root), selected, numbers)}"
             )
     return reasons
