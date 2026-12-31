@@ -129,3 +129,20 @@ class TestTargets:
 
         assert result.exit_code == 0, result.output
         assert set(_targets_of(ruff["calls"])) == {str(good)}
+
+
+class TestLayers:
+    def test_a_route_that_queries_fails_the_run(self, ws, ruff):
+        package = ws / "splent_feature_notes/src/splent_io/splent_feature_notes"
+        _mk(package)
+        (ws / "splent_feature_notes" / "pyproject.toml").write_text(
+            "[project]\nname='x'\n\n[tool.splent.contract]\n"
+        )
+        routes = package / "routes.py"
+        routes.write_text("notes = db.session.get(Note, 1)\n")
+        run = ["--target", "features"]
+        result = CliRunner().invoke(lint_mod.linter, run)
+        assert result.exit_code == 2
+        assert "routes.py:1  a route that uses the database session" in result.output
+        routes.write_text("note = notes.get_by_id(1)\n")
+        assert CliRunner().invoke(lint_mod.linter, run).exit_code == 0

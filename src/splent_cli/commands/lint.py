@@ -37,6 +37,20 @@ def _resolve_directories(targets: tuple[str, ...]) -> list[str]:
     return [d for d in dirs if os.path.isdir(d)]
 
 
+def _check_layers(directories: list[str]) -> bool:
+    """Whether the routes, services and repositories of each feature keep to
+    their own, saying where they do not."""
+    from splent_cli.services.layers import SAYS, breaches
+
+    found = {d: breaches(d) for d in directories}
+    for directory, theirs in found.items():
+        if theirs:
+            click.secho(f"❌ Layers of {os.path.basename(directory)}\n", fg="red")
+        for breach in theirs:
+            click.echo(f"   {breach.path}:{breach.line}  {SAYS[breach.rule]}")
+    return not any(found.values())
+
+
 @click.command("lint", short_help="Lint the project with Ruff (optionally auto-fix).")
 @click.option("--fix", is_flag=True, help="Auto-fix lint issues and reformat code.")
 @click.option(
@@ -52,6 +66,10 @@ def linter(fix, targets):
     Without --fix: reports lint issues and format violations.\n
     With --fix:    auto-fixes lint issues and reformats all code.\n
     Without --target: runs on all targets (cli, framework, app, features).
+
+    In features it also checks that each layer keeps to its own: the queries
+    in the repositories, no database session in the routes, and no request
+    in the services.
     """
     directories = _resolve_directories(targets)
 
@@ -139,9 +157,13 @@ def linter(fix, targets):
             else:
                 click.echo(click.style(f"✅ {directory} format OK.\n", fg="green"))
 
+    layers_ok = True
+    if not targets or "features" in targets:
+        layers_ok = _check_layers(_resolve_directories(("features",)))
+
     # ── Summary ─────────────────────────────────────────────────────────────
     click.echo()
-    if lint_ok and format_ok:
+    if lint_ok and format_ok and layers_ok:
         click.echo(click.style("✔️  All checks passed.\n", fg="cyan", bold=True))
     else:
         click.echo(click.style("✖  Some checks failed.\n", fg="red", bold=True))

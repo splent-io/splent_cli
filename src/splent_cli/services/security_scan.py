@@ -146,7 +146,7 @@ def _rules_allowed(comment: str) -> set[str]:
     return {rule.strip() for rule in match.group(1).split(",")}
 
 
-def _python_allows(source: str) -> dict[int, set[str]]:
+def allowed_lines(source: str) -> dict[int, set[str]]:
     """``{line: rules}`` of the ``# splent: allow`` comments of SOURCE."""
     allows: dict[int, set[str]] = {}
     try:
@@ -826,7 +826,7 @@ def scan_python(source: str, path: str = "<string>") -> list[Finding]:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return []
-    scan = _PythonScan(tree, path, _python_allows(source))
+    scan = _PythonScan(tree, path, allowed_lines(source))
     for stmt in tree.body:
         scan.visit(stmt)
     return sorted(scan.findings, key=lambda f: (f.line, f.rule))
