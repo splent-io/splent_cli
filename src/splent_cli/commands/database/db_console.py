@@ -5,6 +5,7 @@ import os
 from splent_cli.services import context
 from splent_cli.utils import db_client
 from splent_cli.utils.decorators import reaches_product_services
+from splent_cli.utils.instances import database_name
 from splent_cli.utils.proc import run, require_tool
 
 
@@ -19,7 +20,7 @@ def db_console():
     mariadb_hostname = os.getenv("MARIADB_HOSTNAME")
     mariadb_user = os.getenv("MARIADB_USER")
     mariadb_password = os.getenv("MARIADB_PASSWORD")
-    mariadb_database = os.getenv("MARIADB_DATABASE")
+    mariadb_database = database_name()
 
     missing = [
         name

@@ -9,6 +9,7 @@ from sqlalchemy import text, MetaData
 
 from splent_cli.utils.feature_package import import_namespace
 from splent_cli.utils.decorators import requires_db
+from splent_cli.utils.instances import is_front
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
 from splent_framework.db import db
@@ -200,6 +201,11 @@ def db_reset(feature_name, yes):
     untouched. Useful after changing a model or a refinement.
     """
     app = current_app
+    if is_front(app):
+        # Its database has the list of the instances, and nothing else.
+        raise click.ClickException(
+            "This product has instances. Say which one with SPLENT_INSTANCE."
+        )
     product_path = PathUtils.get_app_base_dir()
     product_name = context.active_app() or ""
 

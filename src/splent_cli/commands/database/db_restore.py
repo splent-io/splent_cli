@@ -12,6 +12,7 @@ from splent_framework.utils.workspace_env import load_workspace_env
 from splent_cli.services import context
 from splent_cli.utils import db_client
 from splent_cli.utils.decorators import reaches_product_services
+from splent_cli.utils.instances import database_name
 from splent_cli.utils.proc import run
 
 # Same-second collisions get _1, _2, ... ; this many tries means something
@@ -79,7 +80,7 @@ def db_restore(filename, yes):
     host = os.getenv("MARIADB_HOSTNAME")
     user = os.getenv("MARIADB_USER")
     password = os.getenv("MARIADB_PASSWORD")
-    database = os.getenv("MARIADB_DATABASE")
+    database = database_name()
 
     missing = [
         k
