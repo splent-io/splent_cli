@@ -504,6 +504,13 @@ a:hover {
     transition: border-color var(--s-transition), box-shadow var(--s-transition) !important;
 }
 
+/* As tall as the fields next to it, with room for its arrow. */
+.form-select {
+    font-size: 0.88rem !important;
+    padding-top: 0.55rem !important;
+    padding-bottom: 0.55rem !important;
+}
+
 .form-control:focus {
     border-color: var(--s-primary) !important;
     box-shadow: 0 0 0 3px var(--s-primary-soft) !important;
