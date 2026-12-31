@@ -53,6 +53,7 @@ def _render(
         ]
     app.jinja_env.globals.update(
         SPLENT_APP="demo_app",
+        flashes=lambda: "",
         get_template_hooks=lambda name: [
             (lambda html=html: html) for html in hooks.get(name, [])
         ],
@@ -200,6 +201,7 @@ def test_a_page_names_itself_before_the_site():
     )
     app.jinja_env.globals.update(
         SPLENT_APP="demo_app",
+        flashes=lambda: "",
         get_template_hooks=lambda name: [],
         current_user=SimpleNamespace(
             is_authenticated=False, is_anonymous=True, email=""
@@ -237,6 +239,7 @@ def test_a_page_keeps_the_variables_its_view_passed():
     )
     app.jinja_env.globals.update(
         SPLENT_APP="demo_app",
+        flashes=lambda: "",
         get_template_hooks=lambda name: [],
         menu_sections=lambda: [MAIN],
         user_menu_sections=lambda: [],

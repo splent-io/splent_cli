@@ -53,6 +53,7 @@ GLOBALS_SINCE: dict[str, str] = {
     "is_open": "1.50.0",
     "period_picker": "1.50.0",
     "person_name": "1.50.0",
+    "person_url": "1.50.0",
     "role_label": "1.50.0",
 }
 

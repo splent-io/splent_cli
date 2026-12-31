@@ -179,9 +179,7 @@
                 {# What a view flashed before it redirected here: a feature's
                    "saved" or "not allowed" reaches the next page, and its
                    tests can read it there. #}
-                {% for category, message in get_flashed_messages(with_categories=true) %}
-                <div class="alert alert-{{ {'error': 'danger', 'message': 'info'}.get(category, category) }}" role="alert">{{ message }}</div>
-                {% endfor %}
+                {{ flashes() }}
 
                 <div class="card">
                     <div class="card-body">

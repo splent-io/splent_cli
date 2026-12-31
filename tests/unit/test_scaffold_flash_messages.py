@@ -14,4 +14,4 @@ def test_the_scaffold_shell_renders_flashed_messages():
     template = Path(PathUtils.get_splent_cli_templates_dir()) / (
         "product/product_base_template.html"
     )
-    assert "get_flashed_messages(with_categories=true)" in template.read_text()
+    assert "{{ flashes() }}" in template.read_text()
