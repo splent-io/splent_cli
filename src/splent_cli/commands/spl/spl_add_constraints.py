@@ -10,6 +10,7 @@ import re
 import click
 
 from splent_cli.services import context, line_model
+from splent_cli.services.model_review import breakable
 from splent_cli.commands.spl.spl_add_feature import _parsed_features
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_source
 from splent_cli.utils.io_utils import atomic_write, backup_file
@@ -242,10 +243,20 @@ def spl_fix(spl_name):
             else:
                 missing.append((short, imp_short, "undeclared"))
 
+    # One about what every product has says nothing. The contract of the
+    # importer already says what it loads after.
+    kept = set(
+        breakable(line_model.whole(uvl_path), [(a, b) for a, b, _ in missing])
+        if missing
+        else ()
+    )
+    missing = [entry for entry in missing if entry[:2] in kept]
+
     if not missing:
         click.echo()
         click.secho(
-            "  All cross-feature imports have matching UVL constraints.", fg="green"
+            "  The model rules out every product a cross-feature import would break.",
+            fg="green",
         )
         click.echo()
         return

@@ -61,6 +61,28 @@ def review(uvl_path: str) -> Review:
     )
 
 
+def breakable(uvl_path: str, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The ``(a, b)`` of PAIRS whose rule ``a => b`` would rule something out:
+    some product has a without b."""
+    try:
+        from pysat.solvers import Solver
+    except ImportError:
+        return pairs
+    analysis = flama_model(uvl_path)
+    sat = analysis.discover.use_transformation_m2m(analysis.fm_model, "pysat")
+    ids = sat.variables
+    with Solver(
+        name="glucose3", bootstrap_with=sat.get_all_clauses().clauses
+    ) as solver:
+        return [
+            (a, b)
+            for a, b in pairs
+            if a not in ids
+            or b not in ids
+            or solver.solve(assumptions=[ids[a], -ids[b]])
+        ]
+
+
 def _said_optional(model) -> set[str]:
     """The children of an ``optional``, which no group chooses among."""
     found, stack = set(), [get_root_feature(model)]
@@ -76,7 +98,9 @@ def _telling(model, rules: list) -> list[bool]:
     """Whether each rule rules out something the rest of the model allows.
 
     It does when the rest has a product that breaks it. A rule is several
-    clauses, and to break it is to break any of them.
+    clauses, and to break it is to break any of them. One that says nothing
+    is left out for the next, the last ones first, so the ones found can all
+    be deleted at once.
     """
     from pysat.solvers import Solver
 
@@ -86,12 +110,14 @@ def _telling(model, rules: list) -> list[bool]:
         of_each = [_clauses(model, [rule]) - tree for rule in rules]
     finally:
         model.ctcs = kept
-    found = []
-    for index, clauses in enumerate(of_each):
-        others = tree.union(*(c for i, c in enumerate(of_each) if i != index))
+    found = [True] * len(rules)
+    for index in reversed(range(len(rules))):
+        others = tree.union(
+            *(c for i, c in enumerate(of_each) if i != index and found[i])
+        )
         with Solver(name="glucose3", bootstrap_with=map(list, others)) as solver:
-            found.append(
-                any(solver.solve(assumptions=[-lit for lit in c]) for c in clauses)
+            found[index] = any(
+                solver.solve(assumptions=[-lit for lit in c]) for c in of_each[index]
             )
     return found
 

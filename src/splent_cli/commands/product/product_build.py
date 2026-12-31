@@ -1245,6 +1245,11 @@ def _contracts_snapshot(workspace: str, declared_features: Sequence[str]) -> dic
             contract = splent.get("contract")
             if isinstance(contract, dict) and "extensible" in contract:
                 item["extensible"] = contract["extensible"]
+            if isinstance(contract, dict) and "requires" in contract:
+                # The image loads each feature after what it requires.
+                needs = contract["requires"]
+                needs = needs.get("features") if isinstance(needs, dict) else None
+                item["requires"] = {"features": needs or []}
             declared = read_pyproject(name, data)
             if declared.declared:
                 item["config_schema"] = {

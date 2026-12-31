@@ -167,7 +167,7 @@ class TestAddFeatureBackupAndValidate:
         malformed = """\
 features
 \tSamplePlatform
-\t\tmandatory
+\t\toptional
 \t\t\tauth {org 'splent-io', package 'splent_feature_auth'}
 """
         uvl_path = _make_uvl(workspace, malformed)
@@ -396,7 +396,7 @@ class TestAddConstraintsCommand:
         result = runner.invoke(spl_fix, [SPL])
 
         assert result.exit_code == 0, result.output
-        assert "matching UVL constraints" in result.output
+        assert "The model rules out every product" in result.output
         assert uvl_path.read_bytes() == before
 
     def test_missing_constraint_added_and_validated(self, workspace, runner):

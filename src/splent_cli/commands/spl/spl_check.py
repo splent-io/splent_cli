@@ -45,7 +45,7 @@ def spl_check(spl_name):
         "Rules that rule nothing out",
         found.idle,
         "yellow",
-        "Without one of them, the products are the same.",
+        "Without them, the products are the same.",
     )
     _list(
         "Features on their own",

@@ -7,7 +7,7 @@ from splent_cli.utils.feature_package import import_namespace
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import resolve_feature_key_from_entry
-from splent_cli.utils.refinement_facts import read_refines
+from splent_cli.utils.refinement_facts import load_order_facts
 from splent_cli.utils.feature_utils import (
     get_features_from_pyproject,
     parse_feature_entry,
@@ -44,8 +44,8 @@ def _resolve_feature_order(features_raw: list[str]) -> list[str]:
         except (OSError, KeyError, AttributeError):
             pass
 
-    refines = read_refines(product_dir, features_raw) if product_dir else {}
-    return FeatureLoadOrderResolver().resolve(features_raw, uvl_path, refines=refines)
+    facts = load_order_facts(product_dir, features_raw) if product_dir else {}
+    return FeatureLoadOrderResolver().resolve(features_raw, uvl_path, **facts)
 
 
 def _collect_seeders(module_name):

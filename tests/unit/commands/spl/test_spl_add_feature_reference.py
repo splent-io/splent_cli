@@ -136,10 +136,14 @@ class TestAdding:
             cached / "splent_feature_tags@v1.0.0",
             "splent_feature_tags",
             contract=False,
-            py_src="from splent_io.splent_feature_auth import models\n",
+            py_src="from splent_io.splent_feature_auth import models\n"
+            "from splent_io.splent_feature_notes import models as notes\n",
         )
 
         result = runner.invoke(spl_add_feature, [SPL, "tags", "-y"])
 
         assert result.exit_code == 0, result.output
-        assert "\ttags => auth" in uvl.read_text()
+        assert "\ttags => notes" in uvl.read_text()
+        # Every product has auth, so the model needs no rule about it.
+        assert "=> auth" not in uvl.read_text()
+        assert "It needs auth, which every product has" in result.output

@@ -14,7 +14,7 @@ from splent_cli.commands.database.db_upgrade import (
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.lifecycle import advance_state, resolve_feature_key_from_entry
-from splent_cli.utils.refinement_facts import read_refines
+from splent_cli.utils.refinement_facts import load_order_facts
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 from splent_framework.utils.feature_utils import get_features_from_pyproject
@@ -32,22 +32,28 @@ def _find_dependents(feature: str, product_dir: str) -> list[str]:
     package names, the UVL dependents first and then any other refiner.
     """
     dependents = _uvl_dependents(feature, product_dir)
-    for refiner in _refiners_of(feature, product_dir):
-        if refiner not in dependents:
-            dependents.append(refiner)
+    for other in _declared_dependents(feature, product_dir):
+        if other not in dependents:
+            dependents.append(other)
     return dependents
 
 
-def _refiners_of(feature: str, product_dir: str) -> list[str]:
-    """The product's features that refine `feature`, in declared order."""
+def _declared_dependents(feature: str, product_dir: str) -> list[str]:
+    """The product's features that refine `feature`, or whose contract
+    requires it."""
     try:
         entries = PyprojectReader.for_product(product_dir).features_for_env(
             os.getenv("SPLENT_ENV")
         )
-        refines = read_refines(product_dir, entries)
+        facts = load_order_facts(product_dir, entries)
     except Exception:
         return []
-    return [refiner for refiner, base in refines.items() if base == feature]
+    found = [refiner for refiner, base in facts["refines"].items() if base == feature]
+    return found + [
+        package
+        for package, needs in facts.get("requires", {}).items()
+        if feature in needs and package not in found
+    ]
 
 
 def _uvl_dependents(feature: str, product_dir: str) -> list[str]:

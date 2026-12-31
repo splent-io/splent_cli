@@ -1222,6 +1222,19 @@ def read_refines(product_dir: str | os.PathLike, entries: list[str]) -> dict[str
     return FeatureManager.read_refines(str(product_dir), list(entries))
 
 
+def load_order_facts(product_dir: str | os.PathLike, entries: list[str]) -> dict:
+    """What orders a product's features besides its model, as the arguments
+    FeatureLoadOrderResolver takes: ``resolve(entries, uvl, **facts)``."""
+    from splent_framework.managers.feature_manager import FeatureManager
+
+    facts: dict = {"refines": read_refines(product_dir, entries)}
+    # A framework before 1.50 orders by the model and the refinements alone.
+    read_requires = getattr(FeatureManager, "read_requires", None)
+    if read_requires is not None:
+        facts["requires"] = read_requires(str(product_dir), list(entries))
+    return facts
+
+
 # ---------------------------------------------------------------------------
 # The product check
 # ---------------------------------------------------------------------------
@@ -1294,7 +1307,7 @@ def check_product(
         refinements, extensibles, known, conflicts=False
     )
 
-    ordered = _ordered_names(sources, entries, uvl_path, refinements)
+    ordered = _ordered_names(product_dir, sources, entries, uvl_path, refinements)
     result.refiners = [name for name in ordered if name in refinements]
     packages = _packages(sources)
 
@@ -1332,17 +1345,16 @@ def check_product(
     return result
 
 
-def _ordered_names(sources, entries, uvl_path, refinements) -> list[str]:
+def _ordered_names(product_dir, sources, entries, uvl_path, refinements) -> list[str]:
     """Feature names in load order, the declared order when it cannot be
     resolved (validation reports why)."""
     from splent_framework.managers.feature_loader import FeatureError
     from splent_framework.managers.feature_order import FeatureLoadOrderResolver
 
-    refines = {name: config.refines for name, config in refinements.items()}
     try:
-        ordered = FeatureLoadOrderResolver().resolve(
-            list(entries), uvl_path, refines=refines
-        )
+        facts = load_order_facts(product_dir, entries)
+        facts["refines"] = {n: config.refines for n, config in refinements.items()}
+        ordered = FeatureLoadOrderResolver().resolve(list(entries), uvl_path, **facts)
     except FeatureError:
         ordered = list(entries)
     by_entry = {s.entry: s.name for s in sources}

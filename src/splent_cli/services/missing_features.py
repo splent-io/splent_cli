@@ -13,7 +13,7 @@ from splent_cli.commands.uvl.uvl_utils import (
     resolve_uvl_path as _resolve_uvl_path,
     normalize_feature_name as _normalize_feature_name,
     list_all_features_from_uvl as _list_all_features_from_uvl,
-    extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
+    implications_of as _implications_of,
     print_uvl_header as _print_uvl_header,
     parameter_nodes_of as _parameter_nodes_of,
     parameters_to_set as _parameters_to_set,
@@ -169,7 +169,7 @@ def add_missing(pyproject, yes) -> None:
     selected_names |= set(chosen)
 
     # compute missing via implications
-    pairs = _extract_implications_from_uvl_text(uvl_text)
+    pairs = _implications_of(local_uvl)
     req_graph = _build_req_graph(pairs)
     required = _closure_requires(selected_names, req_graph)
 

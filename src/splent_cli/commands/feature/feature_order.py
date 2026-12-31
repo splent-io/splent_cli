@@ -23,7 +23,7 @@ import click
 
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
 from splent_cli.services import context
-from splent_cli.utils.refinement_facts import read_refines
+from splent_cli.utils.refinement_facts import load_order_facts
 from splent_cli.utils.feature_utils import local_ref
 from splent_framework.managers.feature_loader import FeatureError
 from splent_framework.managers.feature_order import FeatureLoadOrderResolver
@@ -70,14 +70,18 @@ def _closure(start: str, graph: dict[str, list[str]], declared: set[str]) -> lis
     return sorted(seen)
 
 
-def _build_requires_map(uvl: str | None) -> dict[str, list[str]]:
-    """Return {package_name: [required_package_names]} from UVL constraints.
+def _build_requires_map(
+    uvl: str | None, requires: dict[str, list[str]] | None = None
+) -> dict[str, list[str]]:
+    """Return {package_name: [required_package_names]} from what each contract
+    requires and the UVL constraints.
 
     Uses FeatureLoadOrderResolver's own parsers so the logic stays in one place.
     Short names (e.g. 'profile') are resolved to package names (e.g. 'splent_feature_profile').
     """
+    result = {package: list(needs) for package, needs in (requires or {}).items()}
     if not uvl or not os.path.isfile(uvl):
-        return {}
+        return result
 
     text = Path(uvl).read_text(encoding="utf-8", errors="replace")
     pkg_map = FeatureLoadOrderResolver._parse_package_map(text)  # {short → pkg}
@@ -85,12 +89,13 @@ def _build_requires_map(uvl: str | None) -> dict[str, list[str]]:
         text
     )  # [(requirer_short, required_short)]
 
-    result: dict[str, list[str]] = {}
     for requirer_short, required_short in constraints:
         requirer_pkg = pkg_map.get(requirer_short)
         required_pkg = pkg_map.get(required_short)
         if requirer_pkg and required_pkg:
-            result.setdefault(requirer_pkg, []).append(required_pkg)
+            needs = result.setdefault(requirer_pkg, [])
+            if required_pkg not in needs:
+                needs.append(required_pkg)
     return result
 
 
@@ -138,14 +143,15 @@ def _parse_entry(entry: str) -> tuple[str, str, str | None]:
 def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
     """
     Display the order in which features are loaded (and seeded), resolved by
-    UVL dependency constraints.  Features that depend on others always appear
+    what each one requires.  Features that depend on others always appear
     after their dependencies.
 
     The features ordered are [tool.splent].features plus the list for the
     environment in SPLENT_ENV (features_dev or features_prod), the same list
     FeatureManager loads.
 
-    The 'Requires' column shows direct feature dependencies from the UVL constraints.
+    The 'Requires' column shows what each feature requires, from
+    its contract and the UVL constraints.
 
     With --reverse FEATURE, shows the transitive set of features that would
     break if FEATURE were removed (reverse dependency closure).
@@ -175,9 +181,8 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
 
     uvl = _uvl_path(product_dir, workspace)
     try:
-        ordered = FeatureLoadOrderResolver().resolve(
-            features_raw, uvl, refines=read_refines(product_dir, features_raw)
-        )
+        facts = load_order_facts(product_dir, features_raw)
+        ordered = FeatureLoadOrderResolver().resolve(features_raw, uvl, **facts)
     except FeatureError as e:
         # The framework message ends with the hint; show it on its own line.
         message, sep, hint = str(e).partition(" Review ")
@@ -185,7 +190,7 @@ def feature_order(as_json, no_namespace, no_version, short, reverse_feature):
         if sep:
             click.secho(f"   Review {hint}", fg="red")
         raise SystemExit(1)
-    requires_map = _build_requires_map(uvl)
+    requires_map = _build_requires_map(uvl, facts.get("requires"))
 
     # ── Reverse mode ──────────────────────────────────────────────
     if reverse_feature is not None:

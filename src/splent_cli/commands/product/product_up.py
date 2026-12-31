@@ -128,7 +128,7 @@ def _feature_plan(workspace, product_path, env):
         return features, dag.chain(features)
 
     from splent_cli.services import spl_store
-    from splent_cli.utils.refinement_facts import read_refines
+    from splent_cli.utils.refinement_facts import load_order_facts
 
     uvl = None
     spl_name = data.get("tool", {}).get("splent", {}).get("spl")
@@ -142,13 +142,13 @@ def _feature_plan(workspace, product_path, env):
         )
     try:
         resolver = FeatureLoadOrderResolver()
-        refines = read_refines(product_path, features)
-        ordered = resolver.resolve(features, uvl, refines=refines)
+        facts = load_order_facts(product_path, features)
+        ordered = resolver.resolve(features, uvl, **facts)
         # Frameworks before 1.31 order without saying why.
         dependencies = getattr(resolver, "dependencies", None)
         if dependencies is None:
             return ordered, dag.chain(ordered)
-        return ordered, dependencies(features, uvl, refines=refines)
+        return ordered, dependencies(features, uvl, **facts)
     except Exception as e:
         where = f"UVL load order from {uvl}" if uvl else "the feature load order"
         click.secho(

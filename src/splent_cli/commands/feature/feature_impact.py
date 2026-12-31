@@ -4,7 +4,8 @@ splent feature:impact
 Shows the full dependency impact of a feature within the active product:
 what it requires, what depends on it, and what would break if removed.
 
-All dependency information is resolved from the product's UVL constraints.
+What it requires is read from each feature's contract and the product's UVL
+constraints.
 
 With --products it answers another question, before a release: which of the
 products that use the feature would a version of it break. Each one is
@@ -26,6 +27,7 @@ from splent_cli.commands.feature.feature_order import (
     _parse_entry,
 )
 from splent_framework.utils.pyproject_reader import PyprojectReader
+from splent_cli.utils.refinement_facts import load_order_facts
 from splent_cli.utils.refs import short_name
 
 
@@ -303,7 +305,9 @@ def feature_impact(feature_ref, across, version, only, levels, jobs, as_json):
         raise SystemExit(1)
 
     # Build dependency graphs
-    requires_map = _build_requires_map(uvl)
+    requires_map = _build_requires_map(
+        uvl, load_order_facts(product_dir, features_raw).get("requires")
+    )
     reverse_map = _build_reverse_map(requires_map)
 
     # Direct dependencies (what I need)

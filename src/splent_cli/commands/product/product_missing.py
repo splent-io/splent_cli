@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 import click
 
@@ -11,7 +10,7 @@ from splent_cli.commands.uvl.uvl_utils import (
     resolve_uvl_path as _resolve_uvl_path,
     normalize_feature_name as _normalize_feature_name,
     list_all_features_from_uvl as _list_all_features_from_uvl,
-    extract_implications_from_uvl_text as _extract_implications_from_uvl_text,
+    implications_of as _implications_of,
     print_uvl_header as _print_uvl_header,
     parameter_nodes_of as _parameter_nodes_of,
     parameters_to_set as _parameters_to_set,
@@ -81,9 +80,7 @@ def product_missing(pyproject, fail, add, yes):
     features = set(selected)
     selected |= set(chosen)
 
-    # parse implications from UVL text
-    uvl_text = Path(local_uvl).read_text(encoding="utf-8", errors="replace")
-    implications = _extract_implications_from_uvl_text(uvl_text)
+    implications = _implications_of(local_uvl)
 
     # compute missing
     violations = []
@@ -105,7 +102,7 @@ def product_missing(pyproject, fail, add, yes):
     click.echo()
 
     if not violations:
-        click.echo("OK: no missing dependencies (implication constraints satisfied).")
+        click.echo("OK: no missing dependencies.")
         click.echo()
         return
 

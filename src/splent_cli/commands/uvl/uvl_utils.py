@@ -393,6 +393,8 @@ class ModelTree:
     parents: dict[str, str] = field(default_factory=dict)
     attributes: dict[str, dict[str, str]] = field(default_factory=dict)
     numbers: set[str] = field(default_factory=set)
+    #: The ones their parent never goes without.
+    mandatory: set[str] = field(default_factory=set)
 
     def package(self, name: str) -> str:
         """The node's package, or "" for an abstract node."""
@@ -423,12 +425,43 @@ def read_model_tree(uvl_path: str) -> ModelTree:
             attr.name: str(attr.default_value).strip("'\"")
             for attr in (get_attributes() if get_attributes else [])
         }
+        for relation in getattr(node, "get_relations", list)():
+            if relation.is_mandatory():
+                tree.mandatory |= {child.name for child in relation.children}
         for child in iter_children(node):
             child_name = getattr(child, "name", None)
             if child_name:
                 tree.parents[child_name] = name
             stack.append(child)
     return tree
+
+
+def implications_of(uvl_path: str) -> list[tuple[str, str]]:
+    """The ``(a, b)`` of a model where a product with a needs b: its ``a => b``
+    constraints, and what the tree says of the features with a package (each
+    needs the one it hangs from and the mandatory ones under it)."""
+    with open(uvl_path, encoding="utf-8", errors="replace") as file:
+        pairs = extract_implications_from_uvl_text(file.read())
+    tree = read_model_tree(uvl_path)
+    under: dict[str, list[str]] = {}
+    for child in sorted(tree.mandatory):
+        under.setdefault(tree.parents[child], []).append(child)
+    for name in sorted(tree.attributes):
+        if name != tree.root and not tree.package(name):
+            continue
+        # Through the nodes with no package, up to the first that has one.
+        seen, stack = {name}, [name]
+        while stack:
+            node = stack.pop()
+            for near in [*under.get(node, ()), tree.parents.get(node)]:
+                if near is None or near in seen or near == tree.root:
+                    continue
+                seen.add(near)
+                if not tree.package(near):
+                    stack.append(near)
+                elif (name, near) not in pairs:
+                    pairs.append((name, near))
+    return pairs
 
 
 def parameter_nodes_of(workspace, data, local_uvl, selected, env):

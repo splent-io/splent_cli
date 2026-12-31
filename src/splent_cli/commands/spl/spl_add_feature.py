@@ -10,6 +10,7 @@ import click
 from splent_cli.utils.feature_package import package_dir
 from splent_cli.utils.refs import FEATURE_PREFIX
 from splent_cli.services import context, line_model
+from splent_cli.services.model_review import breakable
 from splent_cli.commands.spl.spl_utils import _editable_uvl, _resolve_source
 from splent_cli.utils.feature_utils import (
     editable_feature_dir,
@@ -227,6 +228,18 @@ def _scan_feature_deps(
     return deps
 
 
+def _worth_a_rule(uvl_path: str, deps: set[str]) -> tuple[set[str], list[str]]:
+    """The DEPS some product goes without, which need a constraint, and the
+    ones every product has."""
+    if not deps or _parsed_features(uvl_path) is None:
+        return deps, []
+    from splent_cli.commands.uvl.uvl_utils import read_model_tree
+
+    root = read_model_tree(uvl_path).root
+    needed = {b for _, b in breakable(uvl_path, [(root, dep) for dep in sorted(deps)])}
+    return needed, sorted(deps - needed)
+
+
 @click.command(
     "spl:add-feature",
     short_help="Add a feature to an SPL with auto-detected constraints.",
@@ -318,13 +331,19 @@ def spl_add_feature(spl_name, feature, org, yes):
         namespace,
     )
 
+    detected_deps, always = _worth_a_rule(line_model.whole(uvl_path), detected_deps)
+    if always:
+        click.echo(
+            f"  It needs {', '.join(always)}, which every product has, so the "
+            "model needs no rule."
+        )
     if detected_deps:
         click.echo()
         click.echo("  Detected dependencies:")
         for dep in sorted(detected_deps):
             click.echo(f"    {short_name} => {dep}")
         click.echo()
-    else:
+    elif not always:
         click.echo("  No dependencies detected.")
         click.echo()
 
