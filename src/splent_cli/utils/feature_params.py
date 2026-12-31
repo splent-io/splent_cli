@@ -327,7 +327,7 @@ def check_product(
 
     splent = data.get("tool", {}).get("splent", {})
     if isinstance(splent, dict) and "wording" in splent:
-        _check_wording(splent["wording"], features, result)
+        _check_wording(splent["wording"], features, splent.get("config"), result)
     product_config = splent.get("config", {}) if isinstance(splent, dict) else {}
     if not isinstance(product_config, dict):
         result.add(ERROR, "[tool.splent.config] must be a table of keys and values")
@@ -375,7 +375,20 @@ def check_product(
     return result
 
 
-def _check_wording(wording, features, result: ParamsCheck) -> None:
+def _role_names(config) -> set[str]:
+    """What the pages call the roles of the product, which its config names
+    in lists (splent_framework.roles.role_label)."""
+    lists = config.values() if isinstance(config, dict) else ()
+    return {
+        name.replace("_", " ").capitalize()
+        for value in lists
+        if isinstance(value, list)
+        for name in value
+        if isinstance(name, str)
+    }
+
+
+def _check_wording(wording, features, config, result: ParamsCheck) -> None:
     """The product's [tool.splent.wording]: that it can be used, and that
     some feature says each sentence. One a feature changed in a release would
     go back to the feature's words without anybody noticing."""
@@ -386,7 +399,7 @@ def _check_wording(wording, features, result: ParamsCheck) -> None:
         result.add(ERROR, f"[tool.splent.wording] {error}")
     if errors:
         return
-    said, unread = _framework_sentences(), []
+    said, unread = _framework_sentences() | _role_names(config), []
     for feature in features:
         found = _sentences(feature.root) if feature.found else None
         if found is None:

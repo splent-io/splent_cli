@@ -240,6 +240,16 @@ def _optional_features(feature_path: str) -> set[str]:
     constraint: the model leaves the other feature optional, and nothing
     breaks without it. Version ranges ("hubfile>=0.5.0") are dropped.
     """
+    return _declared_features(feature_path, "features_optional")
+
+
+def _required_features(feature_path: str) -> set[str]:
+    """The packages a feature's contract requires, always with it. The model
+    repeats none that every product has, so the contract is what declares it."""
+    return _declared_features(feature_path, "features")
+
+
+def _declared_features(feature_path: str, key: str) -> set[str]:
     import tomllib
 
     try:
@@ -251,7 +261,7 @@ def _optional_features(feature_path: str) -> set[str]:
         data.get("tool", {}).get("splent", {}).get("contract", {}).get("requires", {})
     )
     names = set()
-    for entry in requires.get("features_optional") or []:
+    for entry in requires.get(key) or []:
         name = re.split(r"[<>=!~\s]", str(entry), maxsplit=1)[0]
         if name:
             names.add(get_normalize_feature_name_in_splent_format(name))

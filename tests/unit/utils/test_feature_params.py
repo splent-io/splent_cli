@@ -231,6 +231,16 @@ class TestWording:
         check = self._run(workspace, {"My file": "x"}, "media")
         assert check.ok and "'My file'" in check.warnings[0]
 
+    def test_the_roles_of_the_product_are_known(self, workspace):
+        self._speaks(workspace, "media", "My files")
+        root, data = product(workspace, ["media"])
+        splent = data["tool"]["splent"]
+        splent["config"] = {"X_ROLES": ["member", "head_of_area"]}
+        splent["wording"] = {"Head of area": "x", "head_of_area": "x"}
+        check = check_product(str(workspace), str(root), data)
+        said = [w for w in check.warnings if "wording" in w]
+        assert len(said) == 1 and "'Head of area'" not in said[0]
+
     def test_a_feature_without_translations_is_only_said(self, workspace):
         self._speaks(workspace, "media", "My files")
         feature(workspace, "auth", PLAIN)

@@ -16,7 +16,7 @@ touch ~/.gitconfig
 mkdir splent_workspace && cd splent_workspace
 git clone https://{{ forge_host }}/splent-io/splent_framework.git
 git clone https://{{ forge_host }}/splent-io/splent_cli.git
-git clone {{ repository_url or "<url-of-this-repository>" }}
+git clone {{ (repository_url or "<url-of-this-repository>") | safe }}
 cd splent_cli && make setup
 ```
 
@@ -39,7 +39,7 @@ SPLENT is not installed there.
 ### 1. Download it
 
 ```bash
-git clone {{ repository_url or "<url-of-this-repository>" }}
+git clone {{ (repository_url or "<url-of-this-repository>") | safe }}
 cd {{ product_name }}/deploy
 cp .env.example .env
 ```

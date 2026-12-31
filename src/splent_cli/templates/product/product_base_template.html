@@ -52,7 +52,9 @@
         and the site's name follows it. -#}
     {% set _page_title %}{% block title %}{{ title if title is defined else '' }}{% endblock %}{% endset %}
     {% set _page_title = _page_title | trim %}
-    <title>{{ (_page_title ~ ' · ' if _page_title else '') ~ (config.SITE_NAME or SPLENT_APP) }}</title>
+    {#- A page may name the site itself, and once is enough. #}
+    {% set _site = config.SITE_NAME or SPLENT_APP %}
+    <title>{{ _page_title if _page_title.endswith(_site) else (_page_title ~ ' · ' if _page_title else '') ~ _site }}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
 
     {# No web fonts from a third party: every visit told Google who came, and

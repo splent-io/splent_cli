@@ -290,3 +290,16 @@ def test_what_features_register_for_this_shell_is_loaded():
         )
     # The other tests draw it without render_assets, as an older framework does.
     assert source.count("{% if render_assets is defined %}") == 2
+
+
+@pytest.mark.parametrize(
+    ("page", "title"),
+    [
+        ("{% block title %}Files{% endblock %}", "Files · Demo hub"),
+        ("{% block title %}Log in · Demo hub{% endblock %}", "Log in · Demo hub"),
+        ("{% block title %}Demo hub{% endblock %}", "Demo hub"),
+        ("", "Demo hub"),
+    ],
+)
+def test_the_title_names_the_site_once(page, title):
+    assert f"<title>{title}</title>" in _render(page=page)

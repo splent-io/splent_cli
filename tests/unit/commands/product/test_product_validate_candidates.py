@@ -174,3 +174,19 @@ class TestACandidatePyproject:
         assert own.exit_code == 0, own_out
         assert result.exit_code == 2, out
         assert "/records/<pid>" in out
+
+    def test_what_the_contract_requires_needs_no_rule(self, ws):
+        self._imports(ws, "files", "rating")
+        contract = ws / "splent_feature_files" / "pyproject.toml"
+        contract.write_text(
+            contract.read_text()
+            + '\n[tool.splent.contract.requires]\nfeatures = ["rating>=0.1"]\n'
+        )
+        (ws / APP / "pyproject.toml").write_text(_pyproject([]))
+        candidate = ws / "candidate.toml"
+        candidate.write_text(_pyproject(["files", "rating", "signup"]))
+
+        result, out = validate("--only", "deps", "--pyproject", str(candidate))
+
+        assert result.exit_code == 0, out
+        assert "Every import is declared" in out

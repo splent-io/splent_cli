@@ -6,7 +6,7 @@ product:validate checks a product in eight phases.
      parameters select (P7, splent_cli.utils.uvl_params) and their
      abstract parents.
   2. Compatibility (contracts). Route, blueprint, model or service collisions?
-  3. Dependencies (imports). Do feature imports respect the UVL constraints?
+  3. Dependencies (imports). Does each feature declare what it imports?
   4. Refinement (refiners). Do the refiners collide with each other or with
      their bases, in this product and anywhere else the SPL allows them?
   5. Menus (layout keys). Does every key [tool.splent.layout.menu] names have
@@ -228,6 +228,7 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
     from splent_cli.services.feature_imports import (
         _optional_features,
         _parse_uvl_deps,
+        _required_features,
         _resolve_feature_paths,
         _scan_feature_imports,
     )
@@ -281,6 +282,7 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
         allowed = allowed_deps.get(pkg_name, set())
         # What the feature reaches only when the product has it.
         optional = _optional_features(fpath)
+        required = _required_features(fpath)
         all_deps = py_imports | tpl_deps
 
         if not all_deps:
@@ -297,9 +299,11 @@ def _run_deps_check(workspace, product, data=None, uvl_path=None):
                     violations.append(
                         f"{short} imports {imp_short} (INVERTED, UVL says {imp_short} => {short})"
                     )
+                elif imp in required:
+                    ok_count += 1
                 else:
                     violations.append(
-                        f"{short} imports {imp_short} (UNDECLARED, no UVL constraint)"
+                        f"{short} imports {imp_short} (UNDECLARED, not in its contract)"
                     )
 
     return violations, ok_count
@@ -910,7 +914,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
        parameter with uvl = true selects its nodes in the model from the
        product's value before the solver runs.
     2. Compatibility (contracts). Route, blueprint, model or service collisions?
-    3. Dependencies (imports). Do imports respect the UVL constraints?
+    3. Dependencies (imports). Does each feature declare what it imports?
     4. Refinement (refiners). Do refiners collide with each other or with
        their bases? Two refiners the SPL allows together and that collide
        are a warning.
@@ -1153,7 +1157,7 @@ def product_validate(feature_list, pyproject, model, print_config, only, strict)
             failed = True
         else:
             click.secho(
-                f"     ✅ All imports respect UVL constraints ({ok_count} checks)",
+                f"     ✅ Every import is declared ({ok_count} checks)",
                 fg="green",
             )
 
