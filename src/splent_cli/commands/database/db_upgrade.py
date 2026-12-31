@@ -10,6 +10,7 @@ from flask_migrate import upgrade as alembic_upgrade
 from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_cli.utils.feature_utils import get_normalize_feature_name_in_splent_format
+from splent_cli.utils.instances import in_each_instance
 from splent_cli.utils.lifecycle import (
     _ships_migrations,
     advance_state,
@@ -237,17 +238,21 @@ def db_upgrade(feature, fresh_marker, lock_timeout):
     migration at once: the second waits, then finds nothing to apply.
     --fresh-marker is decided under that lock, before anything is migrated,
     so only the replica that migrates an empty database finds it fresh.
+
+    \b
+    A product with instances has a database for each: they are all
+    migrated, unless SPLENT_INSTANCE names one.
     """
     app = current_app
     plan = _plan(feature)
-    if plan is None and not fresh_marker:
-        return
-    engine = app.extensions["migrate"].db.engine
-    with migration_lock(engine, lock_timeout):
-        if fresh_marker:
-            record_fresh_database(engine, fresh_marker)
-        if plan is not None:
-            _apply(app, *plan)
+    if plan is not None or fresh_marker:
+        engine = app.extensions["migrate"].db.engine
+        with migration_lock(engine, lock_timeout):
+            if fresh_marker:
+                record_fresh_database(engine, fresh_marker)
+            if plan is not None:
+                _apply(app, *plan)
+    in_each_instance(app, "db:upgrade", *([feature] if feature else []))
 
 
 def _plan(feature):

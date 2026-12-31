@@ -36,7 +36,7 @@
                             {# The site root, not an endpoint: a product need not install the public
                                feature, and an unresolvable endpoint here turns every error page
                                into a 500. #}
-                            <a href="/" class="btn btn-lg btn-primary">{{ _('Back to the home page') }}</a>
+                            <a href="{{ request.script_root }}/" class="btn btn-lg btn-primary">{{ _('Back to the home page') }}</a>
                         </div>
 
 					</div>

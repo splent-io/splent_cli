@@ -75,7 +75,7 @@
     <nav id="sidebar" class="sidebar js-sidebar">
         <div class="sidebar-content js-simplebar">
 
-            <a class="sidebar-brand" href="/">
+            <a class="sidebar-brand" href="{{ request.script_root }}/">
                 {# What the site calls itself, not what the code calls it.
                    SPLENT_APP is the package name and is the last resort. #}
                 {{ config.SITE_NAME or SPLENT_APP }}
@@ -117,9 +117,9 @@
 
             {# WordPress keeps the site itself one click away from the toolbar,
                so the operator always sees what the visitors see. #}
-            <a class="topbar-site" href="/">
+            <a class="topbar-site" href="{{ request.script_root }}/">
                 <i class="align-middle" data-feather="external-link"></i>
-                <span>{{ config.SITE_NAME or SPLENT_APP }}</span>
+                <span>{{ config.SITE_NAME or SPLENT_APP }}{% if instance_here is defined and instance_here() %} · {{ instance_here().title }}{% endif %}</span>
             </a>
 
             {{ slot("layout.header.menu") }}
@@ -172,6 +172,9 @@
         </nav>
 
         <main class="content">
+            {% if instance_here is defined and instance_here() and instance_here().state == 'closed' %}
+            <div class="alert alert-secondary rounded-0 mb-0 py-2 px-4" role="status">{{ _('%(title)s is closed. It can only be read.', title=instance_here().title) }}</div>
+            {% endif %}
             <div class="container p-0">
 
                 {% block breadcrumb %}{% endblock %}

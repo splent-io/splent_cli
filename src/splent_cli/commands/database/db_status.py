@@ -13,6 +13,7 @@ from splent_cli.utils.decorators import requires_db
 from splent_cli.services import context
 from splent_framework.managers.migration_manager import MigrationManager
 from splent_framework.utils.path_utils import PathUtils
+from splent_cli.utils.instances import in_each_instance
 from splent_cli.utils.refs import unpinned
 
 
@@ -182,6 +183,8 @@ def db_status(check):
         click.echo()
     if check and issues:
         raise SystemExit(1)
+    if check:
+        in_each_instance(app, "db:status", "--check")
 
 
 cli_command = db_status
