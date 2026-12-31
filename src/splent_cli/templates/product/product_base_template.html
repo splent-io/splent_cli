@@ -65,6 +65,8 @@
     {% block head_extra %}{% endblock %}
     {% block head %}{% endblock %}
 
+    {# What features register for this shell (register_asset, shell="app"). #}
+    {% if render_assets is defined %}{{ render_assets("css", shell="app") }}{% endif %}
     {{ slot("layout.head.css") }}
 </head>
 
@@ -214,6 +216,7 @@
 
 <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 
+{% if render_assets is defined %}{{ render_assets("js", shell="app") }}{% endif %}
 {{ slot("layout.scripts") }}
 
 {% block scripts %}{% endblock %}

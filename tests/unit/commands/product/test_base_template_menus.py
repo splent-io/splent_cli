@@ -276,3 +276,17 @@ def test_a_page_that_names_neither_links_no_address():
 
     assert 'rel="canonical"' not in html
     assert "App generated with SPLENT" in html
+
+
+def test_what_features_register_for_this_shell_is_loaded():
+    """A script registered with shell="app" reached no page of a product."""
+    source = TEMPLATE.read_text(encoding="utf-8")
+    head, body = source.split("</head>")
+    for kind, part in (("css", head), ("js", body)):
+        call = f'{{{{ render_assets("{kind}", shell="app") }}}}'
+        assert call in part
+        assert part.index(call) < part.index(
+            f'slot("layout.{"head.css" if kind == "css" else "scripts"}") }}}}'
+        )
+    # The other tests draw it without render_assets, as an older framework does.
+    assert source.count("{% if render_assets is defined %}") == 2
